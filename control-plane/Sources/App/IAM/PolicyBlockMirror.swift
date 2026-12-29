@@ -10,6 +10,10 @@ import Vapor
 ///
 /// The copy has no end date, because guardrails have none. An older server
 /// keeps enforcing it after the policy has ended.
+///
+/// Nor has it labels (#2010), which an older server can't look up. It blocks at
+/// the whole place, and everyone where the policy names people by label: too much
+/// until the upgrade is done, and never too little.
 enum PolicyBlockMirror {
     /// Writes the copies of a block again, one for each place. The caller bumps
     /// the policy-set version, since an older server compiles guardrails.
@@ -49,14 +53,16 @@ enum PolicyBlockMirror {
     static func text(
         _ policy: AccessPolicy, names: AccessPolicyStore.Names, place: IAMNode, guardrailID: UUID
     ) -> String {
-        let callers = ConditionalPolicyDescriptor.callers(naming: names.who.map(\.type), everyone: policy.everyone)
+        let everyone = policy.everyone || names.who.contains { $0.type == .label }
+        let except = names.except.filter { $0.type != .label }
+        let callers = ConditionalPolicyDescriptor.callers(naming: names.who.map(\.type), everyone: everyone)
         let principal = callers.count == 1 ? "principal is \(callers.first!.cedarEntityType.rawValue)" : "principal"
         var text = """
             @id(\(CedarText.stringLiteral(GuardrailRendering.policyID(guardrailID))))
             forbid (\(principal), \(actions(policy.permissions.map(PolicyPermission.init))), resource in \(place.cedarUID.cedarLiteral))
             """
-        if !policy.everyone { text += "\nwhen { \(matching(names.who)) }" }
-        if !names.except.isEmpty { text += "\nunless { \(matching(names.except)) }" }
+        if !everyone { text += "\nwhen { \(matching(names.who)) }" }
+        if !except.isEmpty { text += "\nunless { \(matching(except)) }" }
         if let condition = policy.condition { text += "\nwhen {\n\(condition)\n}" }
         return text + ";"
     }

@@ -107,6 +107,18 @@ permission. The answer names the policies that allow or block it.
 
 Policies written in Cedar are on **Custom Policies**.
 
+### Match on labels
+
+Instead of a name, choose a label in **Who**. It stands for everyone and
+everything in the groups that carry it, also those added later. Beside a place,
+**Only With a Label** limits the policy to what has a label there. **Has the same
+label as who asks** lets one policy give each team what has that team's
+label.
+
+Labels aren't inherited: a VM doesn't have the labels of its project. So a block
+with a label asks what to do with resources that have no such label. Blocking them
+is the safe choice, since nobody can get around the block by leaving a label out.
+
 ### Put people and machines in a group
 
 A group gives several people and machines the same access. Open **Access**,

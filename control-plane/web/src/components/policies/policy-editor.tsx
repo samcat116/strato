@@ -26,21 +26,25 @@ import { confirmAction } from "@/providers/confirmation-provider";
 import type {
   AccessPolicy,
   AccessPolicyEffect,
-  AccessPolicyNameType,
+  AccessPolicyWhoType,
   IAMNodeType,
 } from "@/types/api";
 import { OptionPicker } from "./option-picker";
-import { matchKnown, parsePolicyFile, policyFile, type Reference } from "./policy-file";
+import { matchKnown, narrowed, parsePolicyFile, policyFile, type Reference } from "./policy-file";
 import {
   createRequest,
   draftOf,
   emptyDraft,
+  isNarrowed,
+  itemKey,
+  labelPrincipal,
   missingPart,
   permissionLabel,
   shortType,
   sourceLabel,
   systemAdminDraft,
   typeLabel,
+  unlabeledOf,
   updateRequest,
   type Named,
   type Place,
@@ -48,6 +52,7 @@ import {
   type PolicyDraft,
 } from "./policy-model";
 import { Chip, EffectBadge, FieldGroup } from "./policy-parts";
+import { PlaceLabels } from "./place-labels";
 import { PolicySummary } from "./policy-summary";
 import {
   useNameOptions,
@@ -117,6 +122,8 @@ export function PolicyEditor({
     : { href: "/admin/users", label: "Back to Users" };
   const [draft, setDraft] = useState(initial);
   const [error, setError] = useState<string | null>(null);
+  // Only a wish for this save, so it is neither in the draft nor in the file.
+  const [locksLabels, setLocksLabels] = useState(true);
   const readOnly = !!policy && !policy.canChange;
   const options = useOptions(organizationId, draft);
   const file = usePolicyFile(organizationId, draft, setDraft, options, policy?.effect);
@@ -138,13 +145,14 @@ export function PolicyEditor({
 
   const save = async () => {
     setError(null);
+    const locks = locksLabels ? {} : { lockLabelKeys: [] };
     try {
       if (policy) {
         const data = updateRequest(policy, initial, draft);
-        if (data) await update.mutateAsync({ id: policy.id, data });
+        if (data) await update.mutateAsync({ id: policy.id, data: { ...data, ...locks } });
         toast.success(`Saved ${draft.name}`);
       } else {
-        await create.mutateAsync(createRequest(draft));
+        await create.mutateAsync({ ...createRequest(draft), ...locks });
         toast.success(`Created ${draft.name}`);
       }
       router.push(back.href);
@@ -250,6 +258,7 @@ export function PolicyEditor({
                   customRole={keepsRole ? (policy.customRoleName ?? policy.customRoleId) : undefined}
                   hiddenPlaces={policy?.hiddenPlaces ?? 0}
                   forInstallation={!organizationId}
+                  organizationId={organizationId}
                   options={options}
                   findName={file.find}
                   onEdit={edit}
@@ -291,6 +300,8 @@ export function PolicyEditor({
             <PolicySummary
               draft={draft}
               replaces={policy?.id}
+              locksLabels={locksLabels}
+              onLocksLabelsChange={setLocksLabels}
               missing={
                 keepsRole
                   ? "A policy with a custom role has no preview."
@@ -356,7 +367,10 @@ function usePolicyFile(
     });
     // The server answers with the types that a policy takes.
     return {
-      who: found.who as Named<AccessPolicyNameType>[],
+      // A label comes with its key, and the form knows it by that.
+      who: found.who.map(({ key, value, ...item }) =>
+        key === undefined ? (item as Principal) : labelPrincipal({ key, ...(value !== undefined && { value }) })
+      ),
       where: found.where as Named<IAMNodeType>[],
     };
   };
@@ -396,14 +410,14 @@ function usePolicyFile(
         (_, index) => ![...who, ...except][index]
       );
       const unknownPlaces = file.where.filter((_, index) => !where[index]);
-      const accept = (names: Named<AccessPolicyNameType>[], places: Named<IAMNodeType>[]) => {
+      const accept = (names: Principal[], places: Named<IAMNodeType>[]) => {
         const rest = [...names];
         const restPlaces = [...places];
         setDraft({
           ...file,
           who: who.map((item) => item ?? rest.shift()!),
           except: except.map((item) => item ?? rest.shift()!),
-          where: where.map((item) => item ?? restPlaces.shift()!),
+          where: where.map((item, index) => item ?? narrowed(restPlaces.shift()!, file.where[index])),
         });
       };
       if (unknown.length + unknownPlaces.length === 0) {
@@ -470,6 +484,7 @@ function PolicyFields({
   customRole,
   hiddenPlaces,
   forInstallation,
+  organizationId,
   options,
   findName,
   onEdit,
@@ -482,6 +497,7 @@ function PolicyFields({
   hiddenPlaces: number;
   /** Such a policy says who and until when. The rest of it can't be different. */
   forInstallation: boolean;
+  organizationId?: string;
   options: Options;
   findName: (field: "who" | "where", text: string) => Promise<Named>;
   onEdit: (changes: DraftEdit) => void;
@@ -568,7 +584,21 @@ function PolicyFields({
         )}
       </FieldGroup>}
 
-      <FieldGroup label="Who">
+      <FieldGroup
+        label={
+          forInstallation ? (
+            "Who"
+          ) : (
+            <span className="flex items-center gap-1.5">
+              Who
+              <InfoTip label="Who">
+                A label stands for every person and machine in a group that carries it. The labels
+                of a VM or sandbox itself don&apos;t count here.
+              </InfoTip>
+            </span>
+          )
+        }
+      >
         {blocks && (
           <label className="flex items-center gap-2 text-sm">
             <input
@@ -583,10 +613,10 @@ function PolicyFields({
           </label>
         )}
         {!draft.everyone && (
-          <NamedList<AccessPolicyNameType>
+          <NamedList<AccessPolicyWhoType>
             id="policy-who"
             label="Add who it is for"
-            placeholder={forInstallation ? "Add a person…" : "Add a person, group or machine…"}
+            placeholder={forInstallation ? "Add a person…" : "Add a person, group, label or machine…"}
             field="who"
             items={draft.who}
             options={options.principals}
@@ -599,7 +629,7 @@ function PolicyFields({
 
       {blocks && (
         <FieldGroup label="Except">
-          <NamedList<AccessPolicyNameType>
+          <NamedList<AccessPolicyWhoType>
             id="policy-except"
             label="Add an exception"
             placeholder="Add an exception…"
@@ -634,7 +664,34 @@ function PolicyFields({
           readOnly={readOnly}
           find={findName}
           onChange={(change) => onEdit((current) => ({ where: change(current.where) }))}
+          details={(place, change) => (
+            <PlaceLabels
+              place={place}
+              organizationId={organizationId}
+              readOnly={readOnly}
+              onChange={change}
+            />
+          )}
         />
+        {blocks && draft.where.some(isNarrowed) && (
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <label htmlFor="policy-unlabeled">What lacks the label is</label>
+            <NativeSelect
+              id="policy-unlabeled"
+              className="w-auto"
+              value={unlabeledOf(draft) ?? "block"}
+              onChange={(event) => onEdit({ unlabeled: event.target.value as AccessPolicyEffect })}
+            >
+              <option value="block">blocked too</option>
+              <option value="allow">not blocked</option>
+            </NativeSelect>
+          </div>
+        )}
+        {!blocks && draft.where.some(isNarrowed) && (
+          <p className="text-xs text-muted-foreground">
+            With a label, the policy gives no permission to create something new.
+          </p>
+        )}
         {hiddenPlaces > 0 && (
           <p className="text-xs text-muted-foreground">
             It also applies to {hiddenPlaces} {hiddenPlaces === 1 ? "place" : "places"} you
@@ -706,6 +763,7 @@ function NamedList<Type extends string>({
   readOnly,
   find,
   onChange,
+  details,
 }: {
   id: string;
   label: string;
@@ -717,29 +775,44 @@ function NamedList<Type extends string>({
   find: (field: "who" | "where", text: string) => Promise<Named>;
   /** Gets a function because a lookup can end after other edits of the list. */
   onChange: (change: (items: Named<Type>[]) => Named<Type>[]) => void;
+  /** What can be changed about each. They come in rows then. */
+  details?: (item: Named<Type>, onChange: (item: Named<Type>) => void) => React.ReactNode;
 }) {
   const [problem, setProblem] = useState<string | null>(null);
-  const same = (a: Named, b: Named) => a.type === b.type && a.id === b.id;
+  const same = (a: Named, b: Named) => itemKey(a) === itemKey(b);
   const add = (item: Named<Type>) => {
     setProblem(null);
     onChange((items) => (items.some((other) => same(other, item)) ? items : [...items, item]));
   };
+  const replace = (item: Named<Type>, by: Named<Type>) =>
+    onChange((items) =>
+      items
+        .map((other) => (same(other, item) ? by : other))
+        .filter((other, index, all) => all.findIndex((first) => same(first, other)) === index)
+    );
+  const chips = items.map((item, index) => {
+    const option = options.find(({ item: { type, id } }) => type === item.type && id === item.id);
+    const where = item.project ? ` in ${item.project}` : "";
+    const chip = (
+      <Chip
+        key={itemKey(item)}
+        label={option?.label ?? item.name ?? item.id}
+        detail={typeLabel(item.type) + where}
+        onRemove={() => onChange((items) => items.filter((other) => !same(other, item)))}
+      />
+    );
+    if (!details) return chip;
+    // By its place in the list, so that what is open in a row stays open.
+    return (
+      <li key={index} className="space-y-1">
+        <ul>{chip}</ul>
+        {details(item, (changed) => replace(item, changed))}
+      </li>
+    );
+  });
   return (
     <>
-      <ChipList>
-        {items.map((item) => {
-          const option = options.find((candidate) => same(candidate.item, item));
-          const where = item.project ? ` in ${item.project}` : "";
-          return (
-            <Chip
-              key={`${item.type}/${item.id}`}
-              label={option?.label ?? item.name ?? item.id}
-              detail={typeLabel(item.type) + where}
-              onRemove={() => onChange((items) => items.filter((other) => !same(other, item)))}
-            />
-          );
-        })}
-      </ChipList>
+      {details ? items.length > 0 && <ul className="space-y-3">{chips}</ul> : <ChipList>{chips}</ChipList>}
       {!readOnly && (
         <OptionPicker
           id={id}

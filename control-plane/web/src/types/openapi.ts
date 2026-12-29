@@ -13244,14 +13244,53 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
-        AccessPolicyNamedPrincipal: {
-            type: components["schemas"]["AccessPolicyNameType"];
+        /**
+         * @description `label` is for the members of every group in the organization that carries a label. `workload` is one that Strato doesn't run, by the ID of its registration.
+         * @enum {string}
+         */
+        AccessPolicyWhoType: "user" | "group" | "service_account" | "virtual_machine" | "sandbox" | "workload" | "label";
+        /** @description Someone a policy names, by `id`, or everyone who carries a label, by `key` and maybe `value`. People and machines carry the labels of their groups. A VM's own labels don't count. */
+        AccessPolicyWho: {
+            type: components["schemas"]["AccessPolicyWhoType"];
+            /**
+             * Format: uuid
+             * @description Left out for a label. A VM or sandbox goes by its own ID.
+             */
+            id?: string;
+            /** @description Only for a label. */
+            key?: string;
+            /** @description Only for a label. Without one, any value counts. */
+            value?: string;
+        };
+        AccessPolicyLabel: {
+            key: string;
+            /** @description Without one, any value counts. */
+            value?: string;
+        };
+        /** @description Somewhere a policy applies. With `labels` or `sameLabels`, only to the resources there that have all of them as labels of their own. The same place can be listed again with other labels, and then either is enough. */
+        AccessPolicyPlace: {
+            type: components["schemas"]["IAMNodeType"];
             /** Format: uuid */
             id: string;
-            /** @description Left out when it no longer exists. */
+            labels?: components["schemas"]["AccessPolicyLabel"][];
+            /** @description Label keys of which the resource and whoever asks must have the same value. */
+            sameLabels?: string[];
+        };
+        AccessPolicyNamedPrincipal: {
+            type: components["schemas"]["AccessPolicyWhoType"];
+            /**
+             * Format: uuid
+             * @description Made from the key and value for a label.
+             */
+            id: string;
+            /** @description Left out when it no longer exists. `team=payments` for a label. */
             name?: string;
             /** @description The name of its project, for what is in one. */
             project?: string;
+            /** @description Only for a label. */
+            key?: string;
+            /** @description Only for a label that names one value. */
+            value?: string;
         };
         AccessPolicyNamedPlace: {
             type: components["schemas"]["IAMNodeType"];
@@ -13261,6 +13300,10 @@ export interface components {
             name?: string;
             /** @description The name of its project, for what is in one. */
             project?: string;
+            /** @description Only what has all of these there. */
+            labels?: components["schemas"]["AccessPolicyLabel"][];
+            /** @description Only what has the same value of these as whoever asks. */
+            sameLabels?: string[];
         };
         /** @description What is allowed or blocked, for whom, where and until when. */
         AccessPolicy: {
@@ -13285,9 +13328,15 @@ export interface components {
             everyone: boolean;
             who: components["schemas"]["AccessPolicyNamedPrincipal"][];
             except: components["schemas"]["AccessPolicyNamedPrincipal"][];
+            /** @description A place that is narrowed in several ways is listed for each. */
             where: components["schemas"]["AccessPolicyNamedPlace"][];
             /** @description How many places are left out of `where` because the caller can't read policies there. */
             hiddenPlaces: number;
+            /**
+             * @description Only on a block that is narrowed by labels. Whether it also blocks what lacks one of them.
+             * @enum {string}
+             */
+            unlabeled?: "allow" | "block";
             /** Format: date-time */
             until?: string;
             /** @description Whether `until` has passed, so that it no longer applies. */
@@ -13342,10 +13391,24 @@ export interface components {
             who?: string[];
             /** @description Only for a block. Who it skips. */
             except?: string[];
-            where: string[];
+            /** @description The name of a place, or an object when labels narrow it. */
+            where: components["schemas"]["AccessPolicyFileWhere"][];
+            /**
+             * @description Only for a block that is narrowed by labels, which must say it. Whether it also blocks what lacks one of them.
+             * @enum {string}
+             */
+            unlabeled?: "allow" | "block";
             /** Format: date-time */
             until?: string;
             when?: string;
+        };
+        AccessPolicyFileWhere: string | components["schemas"]["AccessPolicyFilePlace"];
+        AccessPolicyFilePlace: {
+            /** @example folder/production */
+            place: string;
+            /** @description Each is `key=value`, or `key` for any value. */
+            labels?: string[];
+            sameLabels?: string[];
         };
         AccessPolicyPlanRequest: {
             /** Format: uuid */
@@ -13425,6 +13488,10 @@ export interface components {
             name: string;
             /** @description The name of its project, for what is in one. */
             project?: string;
+            /** @description Only for a label, which `who` takes instead of the ID. */
+            key?: string;
+            /** @description Only for a label. */
+            value?: string;
         };
         AccessPolicyCreateRequest: {
             /** @description Unique in the organization. */
@@ -13435,11 +13502,16 @@ export interface components {
             permissions: string[];
             /** @description Only for a block. Instead of `who`. */
             everyone?: boolean;
-            who?: components["schemas"]["AccessPolicyName"][];
+            who?: components["schemas"]["AccessPolicyWho"][];
             /** @description Only for a block. Who it skips. */
-            except?: components["schemas"]["AccessPolicyName"][];
-            /** @description Organizations, folders, projects or single resources. The policy also applies to everything in them. An allow can have at most 1000 pairs of who and where. */
-            where: components["schemas"]["IAMNode"][];
+            except?: components["schemas"]["AccessPolicyWho"][];
+            /** @description Organizations, folders, projects or single resources. The policy also applies to everything in them. An allow can have at most 1000 pairs of who and where. An allow that labels narrow gives no permission to create. */
+            where: components["schemas"]["AccessPolicyPlace"][];
+            /**
+             * @description Only for a block that is narrowed by labels, which must say it. Whether it also blocks what lacks one of them.
+             * @enum {string}
+             */
+            unlabeled?: "allow" | "block";
             /**
              * Format: date-time
              * @description When it stops applying. Without one it has no end.
@@ -13447,7 +13519,7 @@ export interface components {
             until?: string;
             /** @description A Cedar expression that must also hold, such as `resource has environment && resource.environment == "production"`. */
             when?: string;
-            /** @description The label keys to lock at every organization and folder in `where`, so that nobody below can change the label to get around the policy. Left out, a block locks the keys that `when` newly reads there, and so does an allow for what only a system administrator can allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at those places. Keys can't be locked at a project or a single resource. */
+            /** @description The label keys to lock at every organization and folder in `where`, so that nobody below can change the label to get around the policy. Left out, a block locks the keys that `when` newly reads or that newly narrow the place, and so does an allow for what only a system administrator can allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at those places. Keys can't be locked at a project or a single resource. */
             lockLabelKeys?: string[];
         };
         AccessPolicyPreviewRequest: {
@@ -13464,11 +13536,16 @@ export interface components {
             permissions: string[];
             /** @description Only for a block. Instead of `who`. */
             everyone?: boolean;
-            who?: components["schemas"]["AccessPolicyName"][];
+            who?: components["schemas"]["AccessPolicyWho"][];
             /** @description Only for a block. Who it skips. */
-            except?: components["schemas"]["AccessPolicyName"][];
-            /** @description Organizations, folders, projects or single resources. The policy also applies to everything in them. An allow can have at most 1000 pairs of who and where. */
-            where: components["schemas"]["IAMNode"][];
+            except?: components["schemas"]["AccessPolicyWho"][];
+            /** @description Organizations, folders, projects or single resources. The policy also applies to everything in them. An allow can have at most 1000 pairs of who and where. An allow that labels narrow gives no permission to create. */
+            where: components["schemas"]["AccessPolicyPlace"][];
+            /**
+             * @description Only for a block that is narrowed by labels, which must say it. Whether it also blocks what lacks one of them.
+             * @enum {string}
+             */
+            unlabeled?: "allow" | "block";
             /**
              * Format: date-time
              * @description When it stops applying. Without one it has no end.
@@ -13476,7 +13553,7 @@ export interface components {
             until?: string;
             /** @description A Cedar expression that must also hold, such as `resource has environment && resource.environment == "production"`. */
             when?: string;
-            /** @description The label keys to lock at every organization and folder in `where`, so that nobody below can change the label to get around the policy. Left out, a block locks the keys that `when` newly reads there, and so does an allow for what only a system administrator can allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at those places. Keys can't be locked at a project or a single resource. */
+            /** @description The label keys to lock at every organization and folder in `where`, so that nobody below can change the label to get around the policy. Left out, a block locks the keys that `when` newly reads or that newly narrow the place, and so does an allow for what only a system administrator can allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at those places. Keys can't be locked at a project or a single resource. */
             lockLabelKeys?: string[];
         };
         /** @description Fields left out stay as they are. `null` removes a description, an end or a condition. A list replaces the whole list. */
@@ -13490,11 +13567,16 @@ export interface components {
             permissions?: string[];
             /** @description Only for a block. Instead of `who`. */
             everyone?: boolean;
-            who?: components["schemas"]["AccessPolicyName"][];
+            who?: components["schemas"]["AccessPolicyWho"][];
             /** @description Only for a block. Who it skips. */
-            except?: components["schemas"]["AccessPolicyName"][];
-            /** @description Organizations, folders, projects or single resources. The policy also applies to everything in them. An allow can have at most 1000 pairs of who and where. */
-            where?: components["schemas"]["IAMNode"][];
+            except?: components["schemas"]["AccessPolicyWho"][];
+            /** @description Organizations, folders, projects or single resources. The policy also applies to everything in them. An allow can have at most 1000 pairs of who and where. An allow that labels narrow gives no permission to create. */
+            where?: components["schemas"]["AccessPolicyPlace"][];
+            /**
+             * @description Only for a block that is narrowed by labels, which must say it. Whether it also blocks what lacks one of them.
+             * @enum {string|null}
+             */
+            unlabeled?: "allow" | "block" | null;
             /**
              * Format: date-time
              * @description When it stops applying. Without one it has no end.
@@ -13502,7 +13584,7 @@ export interface components {
             until?: string | null;
             /** @description A Cedar expression that must also hold, such as `resource has environment && resource.environment == "production"`. */
             when?: string | null;
-            /** @description The label keys to lock at every organization and folder in `where`, so that nobody below can change the label to get around the policy. Left out, a block locks the keys that `when` newly reads there, and so does an allow for what only a system administrator can allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at those places. Keys can't be locked at a project or a single resource. */
+            /** @description The label keys to lock at every organization and folder in `where`, so that nobody below can change the label to get around the policy. Left out, a block locks the keys that `when` newly reads or that newly narrow the place, and so does an allow for what only a system administrator can allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at those places. Keys can't be locked at a project or a single resource. */
             lockLabelKeys?: string[];
         };
         AccessPolicyPreview: {
@@ -13527,7 +13609,7 @@ export interface components {
             kind: "policy" | "guardrail";
             /** @description The permissions that both name. */
             actions: string[];
-            /** @description It has a condition, or is a guardrail that may be for other people, so it may not count. */
+            /** @description It has a condition, is narrowed by labels, or is a guardrail that may be for other people, so it may not count. */
             conditional: boolean;
         };
         IAMPolicyCreateRequest: {
@@ -26171,9 +26253,9 @@ export interface operations {
                 organization?: string;
                 /** @description A place, as `type/ID`, such as `project/6d2f7a0e-4c0b-4f0e-9a53-0d9b1d1f4c11`. The policies that make people system administrators are at `platform/00000000-0000-0000-0000-0000000000ff`. */
                 where?: string;
-                /** @description With `where`, also list the policies set above the place. */
+                /** @description With `where`, also list the policies set above the place. For a single resource, those whose labels leave it out are not listed. */
                 inherited?: boolean;
-                /** @description Someone, as `type/ID`, such as `group/ID` or `virtual_machine/ID`. Lists the policies that name them or a group they are in, and the blocks for everyone, without those that leave them out. */
+                /** @description Someone, as `type/ID`, such as `group/ID` or `virtual_machine/ID`. Lists the policies that name them, a group they are in or a label they carry, and the blocks for everyone, without those that leave them out. */
                 who?: string;
                 /** @description Only the policy with exactly this name. */
                 name?: string;

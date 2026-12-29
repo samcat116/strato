@@ -174,6 +174,7 @@ enum RoleBindingService {
             case .group: try await Group.keepRow(principal.id, on: db)
             case .serviceAccount: try await ServiceAccount.keepRow(principal.id, on: db)
             case .workload: try await WorkloadRegistration.keepRow(principal.id, on: db)
+            case .label: throw Abort(.badRequest, reason: "Only a policy can name a label")
             }
         guard kept else { throw Abort(.notFound, reason: "The principal of this grant no longer exists") }
     }

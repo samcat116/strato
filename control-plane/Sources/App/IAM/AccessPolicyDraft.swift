@@ -52,6 +52,7 @@ struct AccessPolicyDraft: Sendable {
         guard !names.places.isEmpty else {
             throw Abort(.badRequest, reason: "Say where the policy applies in 'where'")
         }
+        try draft.requireLabels()
         let rows =
             effect == .allow
             ? names.who.count * names.places.count
@@ -67,6 +68,38 @@ struct AccessPolicyDraft: Sendable {
         return draft
     }
 
+    /// Checks the labels it matches on (#2010), and puts them in one order.
+    private mutating func requireLabels() throws {
+        names.labels = names.labels.filter { names.who.contains($0.key) || names.except.contains($0.key) }
+        for label in names.labels.values { try label.validate() }
+
+        var ways = names.narrowing.places.filter { names.places.contains($0.key) }
+        for (place, choices) in ways {
+            for choice in choices { try choice.validate() }
+            ways[place] = Set(choices.map(\.normalized))
+        }
+        names.narrowing.places = ways
+        let count = ways.values.reduce(0) { $0 + $1.count }
+        guard count <= Self.maximumPairs else {
+            throw Abort(.badRequest, reason: "One policy can narrow places in at most \(Self.maximumPairs) ways")
+        }
+        switch (effect, ways.isEmpty, names.narrowing.unlabeled) {
+        case (.block, false, nil):
+            throw Abort(
+                .badRequest,
+                reason:
+                    "Say in 'unlabeled' what happens to resources without the label: 'block' or 'allow'. Labels aren't inherited, so many can lack it"
+            )
+        case (.allow, _, .some):
+            throw Abort(
+                .badRequest,
+                reason: "Only a block has 'unlabeled'. What lacks the label isn't covered by an allow")
+        case (.block, true, .some):
+            throw Abort(.badRequest, reason: "'unlabeled' is for a block that is narrowed by a label in 'where'")
+        default: break
+        }
+    }
+
     /// Whether it makes people system admins, which no other policy can.
     var isForInstallation: Bool { permissions.contains(SystemAdmins.permission) }
 
@@ -80,8 +113,9 @@ struct AccessPolicyDraft: Sendable {
                     "'\(permission)' is for the whole installation. It must be the only permission of an allow that applies to the installation and nowhere else"
             )
         }
-        guard !everyone, names.except.isEmpty, condition == nil else {
-            throw Abort(.badRequest, reason: "A policy with '\(permission)' can't have exceptions or a condition")
+        guard !everyone, names.except.isEmpty, condition == nil, names.narrowing == PolicyNarrowing() else {
+            throw Abort(
+                .badRequest, reason: "A policy with '\(permission)' can't have exceptions, a condition or labels")
         }
         guard !names.who.isEmpty else { throw Abort(.badRequest, reason: "Say who the policy is for in 'who'") }
         guard names.who.count <= Self.maximumPairs, names.who.allSatisfy({ $0.type == .user }) else {
@@ -159,18 +193,21 @@ struct AccessPolicyDraft: Sendable {
 
     var entries: [PolicyPermission] { permissions.map(PolicyPermission.init) }
 
-    /// The label keys that saving it locks unless its author decides otherwise: the
-    /// ones it depends on, if whoever may change such a label could get around the
-    /// policy.
+    /// The label keys that saving it locks at `place` unless its author decides
+    /// otherwise: the ones of a resource there that it depends on, if whoever may
+    /// change such a label could get around the policy.
     ///
     /// That goes for a block, which a label can take a resource out of. An admin
     /// below who lets something into an allow could allow the same there, except
-    /// for what only a system administrator can allow.
-    var labelKeysToLock: Set<String> {
-        guard let condition,
-            effect == .block || IAMRoleRegistry.systemAdminOnlyActions.contains(where: entries.covers)
-        else { return [] }
-        return (try? CedarAuthoredPolicyInspector.labelKeys(condition: condition)) ?? []
+    /// for what only a system administrator can allow. The labels in `who` are not
+    /// among them: people carry those of their groups, which belong to the whole
+    /// organization.
+    func labelKeysToLock(at place: IAMNode) -> Set<String> {
+        guard effect == .block || IAMRoleRegistry.systemAdminOnlyActions.contains(where: entries.covers) else {
+            return []
+        }
+        let read = condition.flatMap { try? CedarAuthoredPolicyInspector.labelKeys(condition: $0) } ?? []
+        return names.narrowing.places[place, default: []].reduce(into: read) { $0.formUnion($1.keys) }
     }
 
     /// Whether saving it changes the compiled policy set of any server.

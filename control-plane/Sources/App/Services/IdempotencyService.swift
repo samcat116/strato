@@ -370,8 +370,8 @@ extension MutationActor {
             self = .serviceAccount(principal.id)
         case .workload:
             self = .workload(principal.id)
-        case .group:
-            preconditionFailure("A group cannot act as an HTTP request principal")
+        case .group, .label:
+            preconditionFailure("A \(principal.type.rawValue) cannot act as an HTTP request principal")
         }
     }
 }

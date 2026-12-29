@@ -81,13 +81,14 @@ struct AccessPolicyWriter {
         }
         if draft.customRoleID == nil {
             try requireReach(of: draft)
-        } else if !added.isEmpty || draft.condition != nil {
+        } else if !added.isEmpty || draft.condition != nil || !draft.names.labelKeys.isEmpty {
             // A condition compiles from the listed permissions, and there are none.
+            // Labels narrow the listed permissions too.
+            let addition = !added.isEmpty ? "places" : draft.condition != nil ? "a condition" : "labels"
             throw Abort(
                 .conflict,
                 reason:
-                    "This policy takes its permissions from a role. List its permissions before adding \(added.isEmpty ? "a condition" : "places")"
-            )
+                    "This policy takes its permissions from a role. List its permissions before adding \(addition)")
         }
 
         let (external, newMembers) = try await requireNames(of: draft, replacing: before, organizationID: root.id)
@@ -183,7 +184,8 @@ struct AccessPolicyWriter {
         }
     }
 
-    /// At least one permission must mean something at each place.
+    /// At least one permission must mean something at each place, and at a place
+    /// narrowed by labels it must be about something that exists.
     private func requireReach(of draft: AccessPolicyDraft) throws {
         let entries = draft.entries
         let types = Set(
@@ -191,6 +193,14 @@ struct AccessPolicyWriter {
         for type in Set(draft.names.places.map(\.type)).sorted(by: { $0.rawValue < $1.rawValue })
         where types.isDisjoint(with: CedarSchemaBuilder.descendantTypes(of: type.cedarEntityType)) {
             throw Abort(.badRequest, reason: "None of these permissions means anything on a \(type.label)")
+        }
+        guard draft.effect == .allow, !draft.names.narrowing.places.isEmpty else { return }
+        guard IAMRoleRegistry.allActions.contains(where: { entries.covers($0) && !$0.hasSuffix(":create") }) else {
+            throw Abort(
+                .badRequest,
+                reason:
+                    "What doesn't exist yet has no labels, so a place narrowed by labels can't allow creating. Allow it for the whole place in another policy"
+            )
         }
     }
 
@@ -203,7 +213,8 @@ struct AccessPolicyWriter {
         of draft: AccessPolicyDraft, replacing before: AccessPolicyDraft?, organizationID: UUID
     ) async throws -> (external: [(principal: IAMPrincipal, place: IAMNode)], newMembers: [UUID]) {
         let known = (before?.names.who ?? []).union(before?.names.except ?? [])
-        let named = draft.names.who.union(draft.names.except)
+        // A label only counts for the members of the organization's own groups.
+        let named = draft.names.who.union(draft.names.except).filter { $0.type != .label }
         var outside: Set<IAMPrincipal> = []
         for principal in named
         where try await CrossOrgBindingGate.isExternal(
@@ -260,6 +271,7 @@ struct AccessPolicyWriter {
     private func widens(_ old: AccessPolicyDraft, to new: AccessPolicyDraft) -> Bool {
         let actions = { (draft: AccessPolicyDraft) in IAMRoleRegistry.allActions.filter(draft.entries.covers) }
         return !actions(new).isSubset(of: actions(old)) || new.condition != old.condition
+            || new.names.narrowing != old.names.narrowing
             || (new.endsAt ?? .distantFuture) > (old.endsAt ?? .distantFuture)
     }
 
@@ -338,12 +350,10 @@ struct AccessPolicyWriter {
                 reason:
                     "A label key can be locked at an organization or a folder, and this policy applies to neither")
         }
-        let before = before.map { (places: $0.names.places, keys: $0.labelKeysToLock) }
         var locks: [IAMNode: Set<String>] = [:]
         for place in places {
-            let keys =
-                draft.lockLabelKeys.map { Set($0) }
-                ?? draft.labelKeysToLock.subtracting(before?.places.contains(place) == true ? before?.keys ?? [] : [])
+            let read = before.flatMap { $0.names.places.contains(place) ? $0.labelKeysToLock(at: place) : nil } ?? []
+            let keys = draft.lockLabelKeys.map { Set($0) } ?? draft.labelKeysToLock(at: place).subtracting(read)
             guard !keys.isEmpty else { continue }
             let locked = try await LabelKeyLocks.along(chains[place] ?? [], keys: keys, on: req.db).map(\.key)
             let open = keys.subtracting(locked)
@@ -570,11 +580,12 @@ struct AccessPolicyWriter {
             policy = AccessPolicy(
                 id: id, organizationID: checked.organizationID, name: draft.name, description: draft.description,
                 effect: draft.effect, permissions: draft.permissions, everyone: draft.everyone,
-                condition: draft.condition, endsAt: draft.endsAt, origin: set == nil ? .manual : .files,
+                condition: draft.condition, labels: StoredPolicyLabels(draft.names), endsAt: draft.endsAt,
+                origin: set == nil ? .manual : .files,
                 originRef: set, createdBy: author)
             try await namingConflicts(draft.name) { try await policy.create(on: db) }
             try await AccessPolicyStore.insertNames(
-                of: policy, who: draft.names.who, except: draft.names.except, places: draft.names.places, on: db)
+                of: policy, draft.names, on: db)
         case .update(let current, let checked):
             draft = checked.draft
             policy = try await locked(current, on: db)
@@ -585,6 +596,7 @@ struct AccessPolicyWriter {
             policy.customRoleID = draft.customRoleID
             policy.everyone = draft.everyone
             policy.condition = draft.condition
+            policy.labels = StoredPolicyLabels(draft.names)
             policy.endsAt = draft.endsAt
             policy.revision += 1
             if let set {

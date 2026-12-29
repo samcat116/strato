@@ -18,6 +18,9 @@ enum IAMPrincipalType: String, Codable, Sendable, CaseIterable {
     case group
     case serviceAccount = "service_account"
     case workload
+    /// Everyone in one organization who carries a label (#2010). Only a policy
+    /// names one, by `LabelTerm.principal(in:)`: there is no row with that ID.
+    case label
 
     /// The table whose rows this principal type names — the model's own
     /// `schema`, the same contract `IAMNodeType.table` carries and for the
@@ -25,12 +28,13 @@ enum IAMPrincipalType: String, Codable, Sendable, CaseIterable {
     /// cascading principals against the real foreign keys, and a principal
     /// table that cascades away with a container strands its bindings exactly
     /// as a node table does.
-    var table: String {
+    var table: String? {
         switch self {
         case .user: return User.schema
         case .group: return Group.schema
         case .serviceAccount: return ServiceAccount.schema
         case .workload: return WorkloadRegistration.schema
+        case .label: return nil
         }
     }
 }
@@ -50,9 +54,9 @@ struct IAMPrincipal: Hashable, Sendable {
     /// The request principal for a binding subject, or nil for a group — the
     /// gate that keeps groups out of the evaluator. A group does not act (its
     /// members do, through their group parent edges), and the compiled schema
-    /// declares no request environment for it.
+    /// declares no request environment for it. The same goes for a label.
     static func requestPrincipal(type: IAMPrincipalType, id: UUID) -> IAMPrincipal? {
-        guard type != .group else { return nil }
+        guard type != .group, type != .label else { return nil }
         return IAMPrincipal(type: type, id: id)
     }
 

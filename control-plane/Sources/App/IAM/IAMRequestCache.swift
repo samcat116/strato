@@ -13,8 +13,9 @@ import Vapor
 //
 // Everything cached here is immutable for the life of a request by
 // construction: the caller's group and organization memberships, the resource
-// tree above a node, the bindings a principal holds at a node (#735), the blocks
-// set at a node (#2002), and the verdict for one `(principal, action, node)` triple. A mutation landing
+// tree above a node, the bindings a principal holds at a node (#735), the blocks set
+// there that can concern the principal (#2002), and the verdict for one
+// `(principal, action, node)` triple. A mutation landing
 // mid-request cannot make a decision already made wrong — the request was
 // authorized against the state it read.
 
@@ -26,14 +27,20 @@ import Vapor
 struct IAMPrincipalFacts: Sendable, Equatable {
     /// The policies that make a person system admin now (`SystemAdmins`).
     let systemAdminPolicyIDs: [UUID]
-    let groupIDs: [UUID]
+    let groups: [GroupMembers.Membership]
     let organizationIDs: [UUID]
 
     /// What there is to know about a principal in no group, and about an id with
     /// no row behind it.
-    static let none = IAMPrincipalFacts(systemAdminPolicyIDs: [], groupIDs: [], organizationIDs: [])
+    static let none = IAMPrincipalFacts(systemAdminPolicyIDs: [], groups: [], organizationIDs: [])
 
     var isSystemAdmin: Bool { !systemAdminPolicyIDs.isEmpty }
+    var groupIDs: [UUID] { groups.map(\.id) }
+
+    /// Every name under which a policy can mean the principal these are about.
+    func identities(of principal: IAMPrincipal) -> [IAMPrincipal] {
+        GroupMembers.identities(of: principal, in: groups)
+    }
 
     /// Load the facts for `principal`, answering from `cache` when it holds them.
     ///
@@ -63,12 +70,12 @@ struct IAMPrincipalFacts: Sendable, Equatable {
         // The two loads are independent, so they go out together.
         async let groups = GroupMembers.groups(of: pending, on: db)
         async let standing = standing(of: pending.filter { $0.type == .user }.map(\.id), on: db)
-        let (groupIDs, people) = try await (groups, standing)
+        let (memberships, people) = try await (groups, standing)
 
         for principal in pending {
             let own = principal.type == .user ? people[principal.id] : nil
             let loaded = IAMPrincipalFacts(
-                systemAdminPolicyIDs: own?.systemAdminPolicyIDs ?? [], groupIDs: groupIDs[principal] ?? [],
+                systemAdminPolicyIDs: own?.systemAdminPolicyIDs ?? [], groups: memberships[principal] ?? [],
                 organizationIDs: own?.organizationIDs ?? [])
             cache?.store(facts: loaded, of: principal)
             facts[principal] = loaded
@@ -155,7 +162,7 @@ final class IAMRequestCache: Sendable {
         var facts: [IAMPrincipal: IAMPrincipalFacts] = [:]
         var chains: [IAMNode: IAMResourceTree.Resolution] = [:]
         var bindings: [BindingKey: [IAMBindingFact]] = [:]
-        var blocks: [IAMNode: [IAMBlockFact]] = [:]
+        var blocks: [BindingKey: [IAMBlockFact]] = [:]
         var containerLabels: [IAMNode: [String: String]] = [:]
         var decisions: [DecisionKey: CedarCheckDecision] = [:]
     }
@@ -188,12 +195,12 @@ final class IAMRequestCache: Sendable {
         state.withLockedValue { $0.bindings[key] = bindings }
     }
 
-    func blocks(at node: IAMNode) -> [IAMBlockFact]? {
-        state.withLockedValue { $0.blocks[node] }
+    func blocks(at key: BindingKey) -> [IAMBlockFact]? {
+        state.withLockedValue { $0.blocks[key] }
     }
 
-    func store(blocks: [IAMBlockFact], at node: IAMNode) {
-        state.withLockedValue { $0.blocks[node] = blocks }
+    func store(blocks: [IAMBlockFact], at key: BindingKey) {
+        state.withLockedValue { $0.blocks[key] = blocks }
     }
 
     /// The labels of an organization, folder or project that a check was about.

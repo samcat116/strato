@@ -6,8 +6,8 @@ enum LabelRules {
     /// The label keys read by the rules that can apply to something at the end of
     /// `chain`. A text that no longer parses reads none: it isn't in force either.
     ///
-    /// Policies with a condition count for their whole organization, because what
-    /// is asked is which keys mean something there, not what one policy covers.
+    /// Policies with a condition or labels count for their whole organization, because
+    /// what is asked is which keys mean something there, not what one policy covers.
     static func keys(along chain: [IAMNode], on db: any Database) async throws -> Set<String> {
         var keys: Set<String> = []
         for guardrail in try await GuardrailStore.effective(along: chain, on: db) where guardrail.authored {
@@ -23,9 +23,12 @@ enum LabelRules {
         }
         if let organization = chain.last, organization.type == .organization {
             for policy in try await AccessPolicy.query(on: db)
-                .filter(\.$organizationID == organization.id).filter(\.$condition != nil).all()
+                .filter(\.$organizationID == organization.id)
+                .group(.or, { $0.filter(\.$condition != nil).filter(\.$labels != nil) }).all()
             {
-                guard let condition = policy.condition, policy.endsAt.map({ $0 > Date() }) ?? true else { continue }
+                guard policy.endsAt.map({ $0 > Date() }) ?? true else { continue }
+                keys.formUnion(policy.labels?.keys ?? [])
+                guard let condition = policy.condition else { continue }
                 keys.formUnion((try? CedarAuthoredPolicyInspector.labelKeys(condition: condition)) ?? [])
             }
         }

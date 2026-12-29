@@ -15,6 +15,7 @@ import {
 import type { AccessPolicyEffect } from "@/types/api";
 import type { PickerOption } from "./option-picker";
 import {
+  labelPrincipal,
   permissionLabel,
   serviceLabel,
   SHORTCUTS,
@@ -80,12 +81,22 @@ export function useNameOptions(organizationId: string): {
       })),
     ];
 
+    // What people and machines carry comes from their groups.
+    const labels = new Map<string, Set<string>>();
+    for (const [key, value] of groups.flatMap((group) => Object.entries(group.labels ?? {}))) {
+      labels.set(key, (labels.get(key) ?? new Set()).add(value));
+    }
+
     const principals: Omit<NamedOption<Principal>, "key">[] = [
       ...groups.map(({ id, name }) => ({
         item: { type: "group" as const, id, name },
         label: name,
         group: "Groups",
       })),
+      ...[...labels].sort().flatMap(([key, values]) => [
+        ...[...values].sort().map((value) => ({ item: labelPrincipal({ key, value }) })),
+        { item: labelPrincipal({ key }), detail: "Any value" },
+      ]).map((option) => ({ ...option, label: option.item.name!, group: "Labels of groups" })),
       ...members.map(({ id, username, displayName, email }) => ({
         item: { type: "user" as const, id, name: username },
         label: displayName || username,

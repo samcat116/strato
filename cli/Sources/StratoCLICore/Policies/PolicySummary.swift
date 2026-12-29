@@ -32,7 +32,11 @@ public enum PolicySummary {
     }
 
     static func places(_ policy: Policy) -> String {
-        var places = policy._where.map { reference($0._type.rawValue, $0.name, $0.id, $0.project) }
+        var places = policy._where.map { place in
+            let labels = (place.labels ?? []).map(PolicyLabel.text) + (place.sameLabels ?? []).map { "same \($0)" }
+            return reference(place._type.rawValue, place.name, place.id, place.project)
+                + (labels.isEmpty ? "" : " with \(labels.joined(separator: " and "))")
+        }
         if policy.hiddenPlaces > 0 { places.append("\(policy.hiddenPlaces) you can't see") }
         return places.joined(separator: ", ")
     }
@@ -76,6 +80,7 @@ public enum PolicySummary {
             table.addRow(["except", policy.except.map(reference).joined(separator: ", ")])
         }
         table.addRow(["where", places(policy)])
+        if let unlabeled = policy.unlabeled { table.addRow(["unlabeled", unlabeled.rawValue]) }
         table.addRow(["until", until(policy, date: date)])
         if let condition = policy.when { table.addRow(["when", condition]) }
         if let since = policy.usageSince {

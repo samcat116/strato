@@ -23,6 +23,31 @@ struct PolicyNameLookup {
         let name: String
         /// The project it is in. Left out for what isn't in one.
         let project: String?
+        /// Only for a label.
+        var key: String?
+        var value: String?
+
+        init(type: String, id: UUID, name: String, project: String?) {
+            (self.type, self.id, self.name, self.project) = (type, id, name, project)
+        }
+
+        init(_ label: LabelTerm, in organizationID: UUID) {
+            self.init(
+                type: IAMPrincipalType.label.rawValue, id: label.principal(in: organizationID).id, name: label.text,
+                project: nil)
+            (key, value) = (label.key, label.value)
+        }
+
+        /// What a policy's `who` says for it.
+        var who: AccessPolicyController.Who {
+            get throws {
+                if let key { return .label(LabelTerm(key: key, value: value)) }
+                guard let kind = AccessPolicyController.Name.Kind(rawValue: type) else {
+                    throw Abort(.internalServerError, reason: "The lookup found a type that a policy can't name")
+                }
+                return .name(.init(type: kind, id: id))
+            }
+        }
     }
 
     /// Types that have a shorter or more familiar name than in the API.
@@ -50,6 +75,9 @@ struct PolicyNameLookup {
     private struct Reference: Hashable {
         let type: String
         let rest: String
+        /// Set for `label/team=payments`, which needs no looking up: a label that
+        /// nobody carries yet can be named too.
+        var label: LabelTerm?
 
         /// Everything that the name itself could be: names may contain a slash.
         var names: [String] {
@@ -92,6 +120,7 @@ struct PolicyNameLookup {
         func resolve(_ references: [Reference?], _ field: Field) -> [Match] {
             references.compactMap { reference in
                 guard let reference else { return nil }
+                if let label = reference.label { return Match(label, in: organizationID) }
                 if let id = UUID(uuidString: reference.rest) {
                     let known = candidates[field]?[reference.type]?.first { $0.match.id == id }
                     return known?.match ?? Match(type: reference.type, id: id, name: id.uuidString, project: nil)
@@ -124,12 +153,13 @@ struct PolicyNameLookup {
     /// takes to find only that one, and by ID where no name finds it. The
     /// opposite of `find`.
     func references(
-        who: Set<IAMPrincipal>, places: Set<IAMNode>
+        who: Set<IAMPrincipal>, places: Set<IAMNode>, labels: [IAMPrincipal: LabelTerm]
     ) async throws -> (who: [IAMPrincipal: String], places: [IAMNode: String]) {
+        let who = who.filter { $0.type != .label }
         let guests = try await AccessPolicyController.guests(among: who, on: req.db)
         let principals = who.reduce(into: [IAMPrincipal: (type: String, id: UUID)]()) { named, principal in
             let name = guests[principal]
-            named[principal] = ((name?.type ?? .init(principal.type)).rawValue, name?.id ?? principal.id)
+            named[principal] = (name?.type.rawValue ?? principal.type.rawValue, name?.id ?? principal.id)
         }
         let principalNames = try await IAMPrincipalNames.names(of: Array(who), on: req.db)
         let placeNames = try await IAMNodeNames.names(of: Array(places), on: req.db)
@@ -167,7 +197,7 @@ struct PolicyNameLookup {
             return "\(short)/\(reference.rest)"
         }
         return (
-            who: principals.reduce(into: [:]) {
+            who: principals.reduce(into: labels.mapValues { "label/\($0.text)" }) {
                 $0[$1.key] = text(.who, $1.value.type, $1.value.id, whoPaths[$1.key])
             },
             places: places.reduce(into: [:]) { $0[$1] = text(.where, $1.type.rawValue, $1.id, placePaths[$1]) }
@@ -182,6 +212,10 @@ struct PolicyNameLookup {
                 .badRequest, reason: "'\(text)' must be a type and a name or ID, such as project/billing")
         }
         let given = String(text[..<slash]).replacingOccurrences(of: "-", with: "_")
+        if field == .who, given == IAMPrincipalType.label.rawValue {
+            let rest = String(text[text.index(after: slash)...])
+            return Reference(type: given, rest: rest, label: try LabelTerm(text: rest))
+        }
         let type = aliases[given] ?? given
         let isKnown =
             switch field {
@@ -201,7 +235,7 @@ struct PolicyNameLookup {
     ) async throws -> [Field: [String: [Candidate]]] {
         guard let sql = req.db as? any SQLDatabase else { return [:] }
         let names = { (references: Set<Reference>) -> [String: Set<String>] in
-            references.filter { UUID(uuidString: $0.rest) == nil }
+            references.filter { $0.label == nil && UUID(uuidString: $0.rest) == nil }
                 .reduce(into: [:]) { $0[$1.type, default: []].formUnion($1.names) }
         }
         let whoNames = names(who)

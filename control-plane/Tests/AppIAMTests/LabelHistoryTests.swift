@@ -315,8 +315,10 @@ struct LabelHistoryTests {
                 WHERE table_schema = 'public' AND column_name = 'labels' AND data_type = 'jsonb'
                 """
             ).all(decodingColumn: "table_name", as: String.self)
-            // Groups came later, with a migration of their own.
-            #expect(Set(labeled) == Set(LabeledTables.all.map(\.name) + [App.Group.schema]))
+            // Groups came later, with a migration of their own. The labels of a policy
+            // are the ones it matches on. It carries none.
+            let recorded = LabeledTables.all.map(\.name) + [App.Group.schema]
+            #expect(Set(labeled).subtracting([AccessPolicy.schema]) == Set(recorded))
 
             try await AddLabelsToGroups().revert(on: fixture.app.db)
             try await AddManagedObjectStorageGateways().revert(on: fixture.app.db)

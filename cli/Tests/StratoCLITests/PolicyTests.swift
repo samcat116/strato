@@ -93,6 +93,32 @@ struct PolicyTests {
             ] as NSDictionary)
     }
 
+    @Test("A label is text with an escaped key, and goes to the server by key and value")
+    func labels() async throws {
+        for (text, key, value) in [
+            ("team=payments", "team", "payments"), ("team", "team", nil), ("team=", "team", ""),
+            (#"a\=b\\=c=d"#, #"a=b\"#, "c=d"),
+        ] {
+            let label = try PolicyLabel.parse(text)
+            #expect(label == .init(key: key, value: value))
+            #expect(PolicyLabel.text(label) == text)
+        }
+        #expect(throws: CLIError.self) { try PolicyLabel.parse("=x") }
+
+        let transport = MockTransport(responses: [
+            .init(
+                statusCode: 200,
+                json: """
+                    {"who":[{"type":"label","id":"\(Self.web)","name":"team=payments","key":"team",
+                    "value":"payments"}],"where":[]}
+                    """)
+        ])
+        try await withClient(transport) { policies in
+            let names = try await policies.names(who: ["label/team=payments"], except: [], places: [])
+            #expect(names.who == [.init(_type: .label, key: "team", value: "payments")])
+        }
+    }
+
     @Test("Only machines can be added to a group's machines")
     func machines() async throws {
         let web = #"{"type":"virtual_machine","id":"\#(Self.web)","name":"web-1","project":"billing"}"#
@@ -149,12 +175,25 @@ struct PolicyTests {
                 try Self.policy([
                     "name": "no-deletes", "effect": "block", "everyone": true, "who": [], "until": end, "ended": true,
                 ]),
+                try Self.policy([
+                    "who": [
+                        ["type": "label", "id": Self.bob, "name": "team=payments", "key": "team", "value": "payments"]
+                    ],
+                    "where": [
+                        [
+                            "type": "project", "id": Self.billing, "name": "shop",
+                            "labels": [["key": "class", "value": "restricted"]], "sameLabels": ["team"],
+                        ]
+                    ],
+                ]),
                 try Self.policy(["customRoleId": Self.web, "customRoleName": "Restarter", "permissions": []]),
             ], date: { _ in "DATE" }
         ).render()
         #expect(text.contains("vm/billing/web-1"))
         #expect(text.contains("project/billing, 2 you can't see"))
         #expect(text.contains("everyone") && text.contains("ended DATE"))
+        #expect(text.contains("label/team=payments"))
+        #expect(text.contains("project/shop with class=restricted and same team"))
         #expect(text.contains("custom role Restarter"))
     }
 

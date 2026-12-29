@@ -20,7 +20,7 @@ import { authorizationApi } from "@/lib/api/authorization";
 import { errorMessage } from "@/lib/errors";
 import { useActionCatalog } from "@/lib/hooks";
 import { useOrganization } from "@/providers";
-import type { AccessExplanation, IAMNodeType } from "@/types/api";
+import type { AccessExplanation, AccessPolicyNameType, IAMNodeType } from "@/types/api";
 import { OptionPicker } from "./option-picker";
 import {
   permissionLabel,
@@ -58,9 +58,9 @@ export function CheckAccess({ type, id }: { type: IAMNodeType; id: string }) {
 function CheckFields({ type, id }: { type: IAMNodeType; id: string }) {
   const { currentOrg } = useOrganization();
   const organizationId = currentOrg?.id ?? "";
-  // A group never makes a request, only its members do.
+  // A group never makes a request, only its members do. The same goes for a label.
   const people = useNameOptions(organizationId).principals.filter(
-    ({ item }) => item.type !== "group"
+    ({ item }) => item.type !== "group" && item.type !== "label"
   );
   const { data: catalog = [] } = useActionCatalog();
   const permissions = catalog.flatMap(({ service, actions }) =>
@@ -83,6 +83,7 @@ function CheckFields({ type, id }: { type: IAMNodeType; id: string }) {
       const found = await accessPoliciesApi.lookUp(organizationId, {
         who: [text.includes("/") ? text : `user/${text}`],
       });
+      if (found.who[0].type === "label") throw new Error("A label asks for nothing. Pick someone who carries it.");
       setWho(found.who[0] as Principal);
     } catch (failure) {
       setProblem(errorMessage(failure, "The name couldn't be looked up"));
@@ -164,7 +165,7 @@ function Answer({
     queryFn: ({ signal }) =>
       authorizationApi.explain(
         { key: "answer", action: permission, node },
-        { type: who.type, id: who.id },
+        { type: who.type as AccessPolicyNameType, id: who.id },
         signal
       ),
     // Policies change, and somebody is waiting for what holds now.

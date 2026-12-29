@@ -29,9 +29,55 @@ struct PolicyFileSet {
         let everyone: Bool?
         let who: [String]?
         let except: [String]?
-        let `where`: [String]
+        let `where`: [Place]
+        /// Whether a block that is narrowed by a label also blocks what lacks it.
+        let unlabeled: AccessPolicyEffect?
         let until: Date?
         let when: String?
+
+        /// A place, and the labels that narrow it. Just its name when none do. Each
+        /// label is written like `team=payments`, or `team` for any value.
+        struct Place: Content, Comparable {
+            var place: String
+            var labels: [String] = []
+            /// The keys of which it must have the same value as the caller.
+            var sameLabels: [String] = []
+
+            private enum CodingKeys: String, CodingKey { case place, labels, sameLabels }
+
+            init(_ place: String, _ narrowing: PlaceLabels = PlaceLabels()) {
+                self.place = place
+                labels = narrowing.labels.map(\.text)
+                sameLabels = narrowing.same
+            }
+
+            init(from decoder: any Decoder) throws {
+                if let name = try? decoder.singleValueContainer().decode(String.self) {
+                    self.init(name)
+                    return
+                }
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.init(try container.decode(String.self, forKey: .place))
+                labels = try container.decodeIfPresent([String].self, forKey: .labels) ?? []
+                sameLabels = try container.decodeIfPresent([String].self, forKey: .sameLabels) ?? []
+            }
+
+            func encode(to encoder: any Encoder) throws {
+                guard !labels.isEmpty || !sameLabels.isEmpty else {
+                    var container = encoder.singleValueContainer()
+                    return try container.encode(place)
+                }
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(place, forKey: .place)
+                if !labels.isEmpty { try container.encode(labels, forKey: .labels) }
+                if !sameLabels.isEmpty { try container.encode(sameLabels, forKey: .sameLabels) }
+            }
+
+            static func < (a: Place, b: Place) -> Bool {
+                (a.place, a.labels.joined(separator: "\n"), a.sameLabels.joined(separator: "\n"))
+                    < (b.place, b.labels.joined(separator: "\n"), b.sameLabels.joined(separator: "\n"))
+            }
+        }
     }
 
     struct Plan: Content {
@@ -281,25 +327,30 @@ struct PolicyFileSet {
 
     private func drafts(_ files: [File]) async throws -> [AccessPolicyDraft] {
         let found = try await PolicyNameLookup(req: req, organizationID: organizationID).find(
-            who: files.flatMap { ($0.who ?? []) + ($0.except ?? []) }, places: files.flatMap(\.where))
-        let who = try found.who.map { match in
-            guard let kind = AccessPolicyController.Name.Kind(rawValue: match.type) else {
-                throw Abort(.internalServerError, reason: "The lookup found a type that a policy can't name")
-            }
-            return AccessPolicyController.Name(type: kind, id: match.id)
-        }
-        let principals = try await AccessPolicyController.principals(who, on: req.db)
-        var names = who.compactMap { principals[$0] }[...]
+            who: files.flatMap { ($0.who ?? []) + ($0.except ?? []) }, places: files.flatMap { $0.where.map(\.place) })
+        let who = try found.who.map { try $0.who }
+        let principals = try await AccessPolicyController.principals(who.compactMap(\.name), on: req.db)
+        var names = who[...]
         var places = try found.places.map { try IAMNode(resourceType: $0.type, resourceId: $0.id.uuidString) }[...]
 
         var drafts: [AccessPolicyDraft] = []
         for file in files {
             var own = AccessPolicyStore.Names()
-            own.who = Set(names.prefix(file.who?.count ?? 0))
-            names = names.dropFirst(file.who?.count ?? 0)
-            own.except = Set(names.prefix(file.except?.count ?? 0))
-            names = names.dropFirst(file.except?.count ?? 0)
-            own.places = Set(places.prefix(file.where.count))
+            for (list, count) in [(\AccessPolicyStore.Names.who, file.who?.count), (\.except, file.except?.count)] {
+                for name in names.prefix(count ?? 0) {
+                    own.add(name, as: name.name.flatMap { principals[$0] }, in: organizationID, to: list)
+                }
+                names = names.dropFirst(count ?? 0)
+            }
+            try await blaming(file.name) {
+                try own.setPlaces(
+                    zip(places, file.where).map { node, place in
+                        try (
+                            node,
+                            PlaceLabels(labels: place.labels.map(LabelTerm.init(text:)), same: place.sameLabels)
+                        )
+                    }, unlabeled: file.unlabeled)
+            }
             places = places.dropFirst(file.where.count)
             let draft = AccessPolicyDraft(
                 name: file.name, description: file.description?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -350,7 +401,21 @@ struct PolicyFileSet {
 
     private static func parts(of names: AccessPolicyStore.Names) -> [String] {
         names.who.map(\.subject).sorted() + [""] + names.except.map(\.subject).sorted() + [""]
-            + names.places.map { "\($0.type.rawValue):\($0.id)" }.sorted()
+            + names.places.map { "\($0.type.rawValue):\($0.id)" }.sorted() + [names.narrowing.unlabeled?.rawValue ?? ""]
+            + names.narrowing.places.flatMap { place, ways in ways.map { part(of: $0, at: place) } }.sorted()
+    }
+
+    /// Field by field, not the text for people, so that no two meanings count as one.
+    private static func part(of labels: PlaceLabels, at place: IAMNode) -> String {
+        struct Part: Encodable {
+            let type: String
+            let id: UUID
+            let labels: PlaceLabels
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let part = Part(type: place.type.rawValue, id: place.id, labels: labels)
+        return (try? encoder.encode(part)).map { String(decoding: $0, as: UTF8.self) } ?? ""
     }
 
     private func describe(
@@ -359,7 +424,8 @@ struct PolicyFileSet {
         let drafts = steps.flatMap { [$0.before, $0.after].compactMap { $0 } }
         let references = try await PolicyNameLookup(req: req, organizationID: organizationID).references(
             who: drafts.reduce(into: []) { $0.formUnion($1.names.who.union($1.names.except)) },
-            places: drafts.reduce(into: []) { $0.formUnion($1.names.places) })
+            places: drafts.reduce(into: []) { $0.formUnion($1.names.places) },
+            labels: drafts.reduce(into: [:]) { $0.merge($1.names.labels) { first, _ in first } })
         let words = Words(who: references.who, places: references.places)
         let access = Self.access(of: steps, same: same, words)
         return Plan(
@@ -384,7 +450,7 @@ struct PolicyFileSet {
 
         /// The fields of a file, in the order a file has them.
         static let order = [
-            "description", "allow", "block", "who", "except", "where", "until", "when",
+            "description", "allow", "block", "who", "except", "where", "unlabeled", "until", "when",
         ]
 
         func fields(of draft: AccessPolicyDraft?) -> [String: [String]] {
@@ -394,10 +460,19 @@ struct PolicyFileSet {
                 draft.effect.rawValue: draft.permissions.sorted(),
                 "who": draft.everyone ? ["everyone"] : draft.names.who.compactMap { who[$0] }.sorted(),
                 "except": draft.names.except.compactMap { who[$0] }.sorted(),
-                "where": draft.names.places.compactMap { places[$0] }.sorted(),
+                "where": draft.names.places.flatMap { place in
+                    draft.names.ways(at: place).map { self.place(place, $0) }
+                }.sorted(),
+                "unlabeled": draft.names.narrowing.unlabeled.map { [$0.rawValue] } ?? [],
                 "until": draft.endsAt.map { [$0.formatted(.iso8601)] } ?? [],
                 "when": draft.condition.map { [$0] } ?? [],
             ]
+        }
+
+        /// `folder/Production [class=restricted]`
+        func place(_ place: IAMNode, _ labels: PlaceLabels, unlabeled: Bool = false) -> String {
+            let name = places[place] ?? ""
+            return labels.isEmpty ? name : "\(name) [\(labels.text)\(unlabeled ? ", or unlabeled" : "")]"
         }
     }
 
@@ -410,7 +485,9 @@ struct PolicyFileSet {
             let effect: AccessPolicyEffect
             let principal: IAMPrincipal?
             let place: IAMNode
+            let labels: PlaceLabels
             let condition: String?
+            let unlabeled: Bool
         }
         struct Reach {
             var before: Set<String> = []
@@ -427,10 +504,14 @@ struct PolicyFileSet {
                 excepted.map { [$0] } ?? (draft.everyone ? [nil] : draft.names.who.map { $0 })
             for principal in principals {
                 for place in draft.names.places {
-                    let key = Key(
-                        effect: draft.effect, principal: principal, place: place, condition: draft.condition)
-                    guard new || reaches[key] != nil else { continue }
-                    for side in sides { reaches[key, default: Reach()][keyPath: side].formUnion(actions) }
+                    for labels in draft.names.ways(at: place) {
+                        let key = Key(
+                            effect: draft.effect, principal: principal, place: place, labels: labels,
+                            condition: draft.condition,
+                            unlabeled: draft.names.narrowing.unlabeled == .block)
+                        guard new || reaches[key] != nil else { continue }
+                        for side in sides { reaches[key, default: Reach()][keyPath: side].formUnion(actions) }
+                    }
                 }
             }
         }
@@ -450,7 +531,8 @@ struct PolicyFileSet {
         return reaches.compactMap { key, reach -> Plan.Access? in
             guard reach.before != reach.after else { return nil }
             return Plan.Access(
-                effect: key.effect, who: key.principal.flatMap { words.who[$0] }, where: words.places[key.place] ?? "",
+                effect: key.effect, who: key.principal.flatMap { words.who[$0] },
+                where: words.place(key.place, key.labels, unlabeled: key.unlabeled),
                 added: reach.after.subtracting(reach.before).sorted(),
                 removed: reach.before.subtracting(reach.after).sorted(), conditional: key.condition != nil)
         }

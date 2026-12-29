@@ -64,7 +64,7 @@ struct MetadataFilter: Sendable, Equatable {
     }
 
     /// The key, and what follows the first `=` that no backslash is in front of.
-    private static func split(_ text: Substring) -> (key: String, value: String?) {
+    static func split(_ text: Substring) -> (key: String, value: String?) {
         var key = ""
         var rest = text
         while let character = rest.popFirst() {

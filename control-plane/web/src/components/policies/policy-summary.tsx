@@ -3,10 +3,19 @@
 import { useEffect, useState } from "react";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CheckboxField } from "@/components/ui/checkbox-field";
+import { ApiError } from "@/lib/api/client";
 import { errorMessage } from "@/lib/errors";
 import { useAccessPolicyPreview } from "@/lib/hooks";
 import type { AccessPolicyPreviewRequest } from "@/types/api";
-import { createRequest, endText, permissionLabel, type PolicyDraft } from "./policy-model";
+import {
+  createRequest,
+  endText,
+  isNarrowed,
+  permissionLabel,
+  unlabeledOf,
+  type PolicyDraft,
+} from "./policy-model";
 
 const PREVIEW_DELAY = 400;
 
@@ -17,10 +26,15 @@ const count = (number: number, one: string, many = `${one}s`) =>
 export function PolicySummary({
   draft,
   replaces,
+  locksLabels,
+  onLocksLabelsChange,
   missing,
 }: {
   draft: PolicyDraft;
   replaces?: string;
+  /** Whether saving also locks the labels that the policy depends on. */
+  locksLabels: boolean;
+  onLocksLabelsChange: (locks: boolean) => void;
   /** Why there is nothing to show yet. */
   missing: string | null;
 }) {
@@ -31,6 +45,7 @@ export function PolicySummary({
           // The answer doesn't depend on the name, which may not be there yet.
           ...createRequest({ ...draft, name: draft.name || "unnamed-policy", description: "" }),
           ...(replaces && { replaces }),
+          ...(!locksLabels && { lockLabelKeys: [] }),
         }
   );
   const [asked, setAsked] = useState(request);
@@ -42,6 +57,19 @@ export function PolicySummary({
     JSON.parse(asked) as AccessPolicyPreviewRequest | null
   );
   const blocks = draft.effect === "block";
+  const narrowed = draft.where.filter(isNarrowed).length;
+  const unlabeled = unlabeledOf(draft);
+  const lockedKeys = data?.lockedLabelKeys ?? [];
+  // Who may not lock them gets a refusal, and has to be able to say no.
+  const asksAboutLocks =
+    !missing &&
+    (!locksLabels ||
+      (error
+        ? blocks &&
+          error instanceof ApiError &&
+          error.status === 403 &&
+          (narrowed > 0 || !!draft.when?.trim())
+        : lockedKeys.length > 0));
 
   return (
     <Card>
@@ -85,6 +113,17 @@ export function PolicySummary({
                 ))}
               </ul>
             </details>
+            {narrowed > 0 && (
+              <p>
+                {narrowed < draft.where.length ? "In some of the places it" : "It"} counts only for
+                resources with the labels{" "}
+                {unlabeled === "block"
+                  ? "and for those that lack one."
+                  : unlabeled === "allow"
+                    ? "and not for those that lack one."
+                    : "and gives no permission to create new ones there."}
+              </p>
+            )}
             {draft.when?.trim() && <p>It counts only when the condition is true.</p>}
             {(data.affected.length > 0 || data.hiddenAffected > 0) && (
               <div>
@@ -105,6 +144,16 @@ export function PolicySummary({
               </div>
             )}
           </>
+        )}
+        {asksAboutLocks && (
+          <CheckboxField
+            id="lock-labels"
+            label="Lock the labels it depends on"
+            hint={locksLabels && !error ? lockedKeys.join(", ") : undefined}
+            info="Only people who may change labels at the policy's organizations and folders can then change these. Without the lock, a project's admin could relabel something to get around the policy."
+            checked={locksLabels}
+            onCheckedChange={onLocksLabelsChange}
+          />
         )}
       </CardContent>
     </Card>

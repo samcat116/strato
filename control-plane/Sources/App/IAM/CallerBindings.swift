@@ -1,8 +1,8 @@
 import Fluent
 import Vapor
 
-/// Whose role bindings count as the caller's: its own, and those of the groups it
-/// is in.
+/// Whose role bindings count as the caller's: its own, those of the groups it is
+/// in and those of the labels it carries.
 ///
 /// Lists use this to narrow a query before the evaluator decides each row, so
 /// it only has to find everything the caller could reach. It grants nothing.
@@ -17,7 +17,7 @@ struct CallerBindings: Sendable {
         let facts = try await IAMPrincipalFacts.load(principal, cache: req.iamCache, on: req.db)
         return CallerBindings(
             isSystemAdmin: facts.isSystemAdmin,
-            holders: [principal] + facts.groupIDs.map { IAMPrincipal(type: .group, id: $0) })
+            holders: facts.identities(of: principal))
     }
 
     /// The nodes of the given types that the caller's active bindings hang on.

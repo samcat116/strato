@@ -1,4 +1,4 @@
-import type { AccessPolicyNameType, IAMNodeType } from "@/types/api";
+import type { AccessPolicyWhoType, IAMNodeType } from "@/types/api";
 import type { Named, Place, Principal } from "./policy-model";
 import { useNameOptions, type NamedOption } from "./use-policy-options";
 
@@ -19,7 +19,7 @@ export function useStartingNames(
 ): { place?: Place; who?: Principal; isLoading: boolean } {
   const { places, principals, isLoading } = useNameOptions(organizationId);
   const place = named<IAMNodeType>(references.where, places);
-  const who = named<AccessPolicyNameType>(references.who, principals);
+  const who = named<AccessPolicyWhoType>(references.who, principals);
   return {
     place: place.item,
     who: who.item,

@@ -220,10 +220,12 @@ enum WhoCanService {
         action: String, node: IAMNode, app: Application, on db: any Database
     ) async throws -> WhoCanResult {
         let built = try await IAMDecisionEngine.compiledSet(app)
-        let chain = try await IAMResourceTree.ancestors(of: node, on: db)
+        let resolution = try await IAMResourceTree.resolve([node], on: db)[node]
+        let chain = resolution?.chain ?? [node]
+        let labels = try await EntitySliceLoader.labels(of: node, resolution, on: db)
         var entries: [WhoCanEntry] = []
 
-        entries += try await bindingEntries(action: action, chain: chain, on: db)
+        entries += try await bindingEntries(action: action, chain: chain, labels: labels, on: db)
         entries += try await membershipEntries(action: action, chain: chain, on: db)
         entries += try await systemAdminEntries(on: db)
 
@@ -237,7 +239,7 @@ enum WhoCanService {
         // reflected exactly in `ceilings` and per-entry `ceilinged`.
         let authoredPermits = try await authoredPolicyMatches(
             action: action, chain: chain, effect: .permit, on: db)
-        let ceilings = try await ceilingsInForce(action: action, chain: chain, on: db)
+        let ceilings = try await ceilingsInForce(action: action, chain: chain, labels: labels, on: db)
 
         return WhoCanResult(
             principals: principals,
@@ -289,7 +291,7 @@ enum WhoCanService {
     /// tree whose actions cover `action`, plus authored forbid policies scoped
     /// to the resource (#610).
     private static func ceilingsInForce(
-        action: String, chain: [IAMNode], on db: any Database
+        action: String, chain: [IAMNode], labels: [String: String], on db: any Database
     ) async throws -> [WhoCanCeiling] {
         var ceilings: [WhoCanCeiling] = []
 
@@ -311,7 +313,10 @@ enum WhoCanService {
                 WhoCanCeiling(kind: .policy, id: match.policyID, name: match.name, node: match.owner))
         }
 
-        for (policy, place) in try await blocks(covering: action, along: chain, on: db) {
+        // What is created has labels of its own, so there each may apply.
+        let asksAboutContents = chain.first.map { IAMRoleRegistry.asksAboutContents(action, of: $0.type) } ?? false
+        for (policy, place) in try await blocks(covering: action, along: chain, on: db)
+        where asksAboutContents || policy.labels?.narrowing.canApply(at: place, to: labels) ?? true {
             ceilings.append(
                 WhoCanCeiling(kind: .policy, id: try policy.requireID(), name: policy.name, node: place))
         }
@@ -450,6 +455,7 @@ enum WhoCanService {
                 switch entry.principal.type {
                 case .user: internalUsers.contains(entry.principal.id)
                 case .group: internalGroups.contains(entry.principal.id)
+                case .label: true
                 case .serviceAccount, .workload: internalMachines.contains(entry.principal.id)
                 }
             return isInternal ? entry : entry.markingPrincipalExternal()
@@ -535,6 +541,17 @@ enum WhoCanService {
         let node: IAMNode
         let principalType: IAMPrincipalType
 
+        var principal: IAMPrincipal { IAMPrincipal(type: principalType, id: binding.principalID) }
+
+        /// Whether it applies to a resource with these labels, for whoever is in
+        /// these groups.
+        func applies(to labels: [String: String], in groups: [GroupMembers.Membership]) -> Bool {
+            guard let policy, let narrowing = policy.labels?.narrowing else { return true }
+            return narrowing.applies(
+                at: node, to: labels,
+                carried: policy.organizationID.flatMap { GroupMembers.carried(in: groups)[$0] } ?? [:])
+        }
+
         func entry(for principal: WhoCanPrincipalRef, via group: WhoCanPrincipalRef? = nil) -> WhoCanEntry {
             WhoCanEntry(
                 principal: principal, source: .binding,
@@ -546,8 +563,11 @@ enum WhoCanService {
 
     /// The active bindings along the chain that give the action, through their
     /// policy or through a role.
+    ///
+    /// - Parameter holders: only the bindings that name one of these, or nil for
+    ///   all.
     private static func grantingBindings(
-        action: String, chain: [IAMNode], group: UUID? = nil, on db: any Database
+        action: String, chain: [IAMNode], holders: [IAMPrincipal]? = nil, on db: any Database
     ) async throws -> [GrantingBinding] {
         guard !chain.isEmpty else { return [] }
         let grantingRoles = Set(try await grantingRoleBindingValues(action: action, chain: chain, on: db))
@@ -563,9 +583,17 @@ enum WhoCanService {
             }
             .active()
             .join(AccessPolicy.self, on: \RoleBinding.$policyID == \AccessPolicy.$id, method: .left)
-        if let group {
-            query.filter(\.$principalType == IAMPrincipalType.group.rawValue).filter(\.$principalID == group)
+        if let holders {
+            query.group(.or) { any in
+                for holder in holders {
+                    any.group(.and) {
+                        $0.filter(\.$principalType == holder.type.rawValue).filter(\.$principalID == holder.id)
+                    }
+                }
+            }
         }
+        // A policy narrowed by labels never lets anyone create.
+        let asksAboutContents = chain.first.map { IAMRoleRegistry.asksAboutContents(action, of: $0.type) } ?? false
         return try await query.all().compactMap { binding in
             guard let nodeType = IAMNodeType(rawValue: binding.nodeType),
                 let principalType = IAMPrincipalType(rawValue: binding.principalType)
@@ -577,41 +605,63 @@ enum WhoCanService {
                 } else {
                     grantingRoles.contains(binding.roleID)
                 }
-            guard grants else { return nil }
-            return GrantingBinding(
-                binding: binding, policy: policy, node: IAMNode(type: nodeType, id: binding.nodeID),
-                principalType: principalType)
+            let node = IAMNode(type: nodeType, id: binding.nodeID)
+            guard grants, !(asksAboutContents && policy?.labels?.narrowing.places[node] != nil) else { return nil }
+            return GrantingBinding(binding: binding, policy: policy, node: node, principalType: principalType)
         }
     }
 
     /// The holders of the bindings that give the action, plus the members each
-    /// group binding expands to.
+    /// group binding expands to. One for a label stands for the groups that carry
+    /// it.
     private static func bindingEntries(
-        action: String, chain: [IAMNode], on db: any Database
+        action: String, chain: [IAMNode], labels: [String: String], on db: any Database
     ) async throws -> [WhoCanEntry] {
         let bindings = try await grantingBindings(action: action, chain: chain, on: db)
         guard !bindings.isEmpty else { return [] }
 
-        var entries = bindings.map {
-            $0.entry(for: WhoCanPrincipalRef(type: $0.principalType, id: $0.binding.principalID))
+        var carriers: [IAMPrincipal: [GroupMembers.Membership]] = [:]
+        if let organization = chain.last, organization.type == .organization {
+            carriers = try await GroupMembers.groups(
+                carrying: bindings.map(\.principal), inOrganization: organization.id, on: db)
+        }
+        var candidates: [(granting: GrantingBinding, holder: IAMPrincipal, group: IAMPrincipal?)] = []
+        for granting in bindings {
+            guard granting.principalType == .label else {
+                candidates.append((granting, granting.principal, nil))
+                continue
+            }
+            candidates += (carriers[granting.principal] ?? []).map {
+                (granting, IAMPrincipal(type: .group, id: $0.id), nil)
+            }
         }
 
         // Expand group bindings to their members. Groups are flat (there is
         // no group-in-group edge), so one pass fully resolves them; nested
         // groups would need this to iterate to a fixed point.
-        let groupBindings = bindings.filter { $0.principalType == .group }
-        guard !groupBindings.isEmpty else { return entries }
-
-        let membersByGroup = try await GroupMembers.members(
-            of: Set(groupBindings.map(\.binding.principalID)), on: db)
-
-        for granting in groupBindings {
-            let group = WhoCanPrincipalRef(type: .group, id: granting.binding.principalID)
-            for member in membersByGroup[group.id] ?? [] {
-                entries.append(granting.entry(for: WhoCanPrincipalRef(type: member.type, id: member.id), via: group))
+        let groupIDs = Set(candidates.filter { $0.holder.type == .group }.map(\.holder.id))
+        if !groupIDs.isEmpty {
+            let membersByGroup = try await GroupMembers.members(of: groupIDs, on: db)
+            for candidate in candidates where candidate.holder.type == .group {
+                candidates += (membersByGroup[candidate.holder.id] ?? []).map {
+                    (candidate.granting, $0, candidate.holder)
+                }
             }
         }
-        return entries
+
+        // Who carries what decides only where the resource must have the same label.
+        var groups: [IAMPrincipal: [GroupMembers.Membership]] = [:]
+        if bindings.contains(where: { $0.policy?.labels?.places.contains { !$0.same.isEmpty } == true }) {
+            groups = try await GroupMembers.groups(of: candidates.map(\.holder), on: db)
+            for group in try await Group.query(on: db).filter(\.$id ~~ groupIDs).all() {
+                groups[IAMPrincipal(type: .group, id: try group.requireID())] = [try .init(group)]
+            }
+        }
+        return candidates.filter { $0.granting.applies(to: labels, in: groups[$0.holder] ?? []) }.map {
+            $0.granting.entry(
+                for: WhoCanPrincipalRef(type: $0.holder.type, id: $0.holder.id),
+                via: $0.group.map { WhoCanPrincipalRef(type: $0.type, id: $0.id) })
+        }
     }
 
     /// Org members, for the two actions membership grants directly.
@@ -766,7 +816,7 @@ enum WhoCanService {
             return try await ServiceAccount.find(principal.id, on: db) != nil
         case .workload:
             return try await WorkloadRegistration.find(principal.id, on: db) != nil
-        case .group:
+        case .group, .label:
             return false
         }
     }
@@ -780,20 +830,30 @@ enum WhoCanService {
     ) async throws -> Bool {
         // A condition asks about a request, and a group makes none. So a policy
         // with one gives a group nothing, and blocks it.
-        let chain = try await IAMResourceTree.ancestors(of: node, on: db)
-        let grants = try await grantingBindings(action: action, chain: chain, group: groupID, on: db)
-        guard grants.contains(where: { $0.policy?.condition == nil }) else { return false }
+        guard let group = try await Group.find(groupID, on: db).map(GroupMembers.Membership.init) else { return false }
+        let resolution = try await IAMResourceTree.resolve([node], on: db)[node]
+        let chain = resolution?.chain ?? [node]
+        let labels = try await EntitySliceLoader.labels(of: node, resolution, on: db)
+        let identities = Set(GroupMembers.identities(of: IAMPrincipal(type: .group, id: groupID), in: [group]))
+        let grants = try await grantingBindings(action: action, chain: chain, holders: Array(identities), on: db)
+        guard grants.contains(where: { $0.policy?.condition == nil && $0.applies(to: labels, in: [group]) }) else {
+            return false
+        }
 
-        let group = IAMPrincipal(type: .group, id: groupID)
-        for (policy, _) in try await blocks(covering: action, along: chain, on: db) {
-            let names = try await AccessPolicyEntry.query(on: db)
-                .filter(\.$policyID == policy.requireID())
-                .filter(\.$kind != .where)
-                .filter(\.$entityType == group.type.rawValue)
-                .filter(\.$entityID == groupID)
-                .all()
-            if names.contains(where: { $0.kind == .except }) { continue }
-            if policy.everyone || !names.isEmpty { return false }
+        // A policy only sees the labels of its own organization's groups.
+        let carried = GroupMembers.carried(in: [group])
+        let blocks = try await blocks(covering: action, along: chain, on: db)
+        let names = try await AccessPolicyStore.names(of: blocks.compactMap(\.policy.id), on: db)
+        let asksAboutContents = IAMRoleRegistry.asksAboutContents(action, of: node.type)
+        for (policy, place) in blocks {
+            let own = names[try policy.requireID()] ?? .init()
+            // This block waits for the labels of what is created or listed.
+            if asksAboutContents, own.narrowing.places[place] != nil { continue }
+            guard own.except.isDisjoint(with: identities), policy.everyone || !own.who.isDisjoint(with: identities),
+                own.narrowing.applies(
+                    at: place, to: labels, carried: policy.organizationID.flatMap { carried[$0] } ?? [:])
+            else { continue }
+            return false
         }
         return true
     }

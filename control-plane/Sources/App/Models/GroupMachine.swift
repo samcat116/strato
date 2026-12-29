@@ -33,7 +33,7 @@ final class GroupMachine: Model, @unchecked Sendable {
         switch machine.type {
         case .serviceAccount: $serviceAccount.id = machine.id
         case .workload: $registration.id = machine.id
-        case .user, .group: return nil
+        case .user, .group, .label: return nil
         }
     }
 
@@ -48,12 +48,14 @@ enum GroupMembers {
     /// The groups each of these is in. One that is in none is left out.
     static func groups(
         of principals: some Collection<IAMPrincipal>, on db: any Database
-    ) async throws -> [IAMPrincipal: [UUID]] {
+    ) async throws -> [IAMPrincipal: [Membership]] {
         let ids = Dictionary(grouping: Set(principals), by: \.type).mapValues { $0.map(\.id) }
-        var groups: [IAMPrincipal: [UUID]] = [:]
+        var groups: [IAMPrincipal: [Membership]] = [:]
         if let users = ids[.user] {
-            for row in try await UserGroup.query(on: db).filter(\.$user.$id ~~ users).all() {
-                groups[.user(row.$user.id), default: []].append(row.$group.id)
+            let rows = try await UserGroup.query(on: db).filter(\.$user.$id ~~ users)
+                .join(Group.self, on: \UserGroup.$group.$id == \Group.$id).all()
+            for row in rows {
+                groups[.user(row.$user.id), default: []].append(try Membership(row.joined(Group.self)))
             }
         }
         let accounts = ids[.serviceAccount] ?? []
@@ -64,10 +66,11 @@ enum GroupMembers {
                 any.filter(\.$serviceAccount.$id ~~ accounts.map(Optional.some))
                 any.filter(\.$registration.$id ~~ workloads.map(Optional.some))
             }
+            .join(Group.self, on: \GroupMachine.$group.$id == \Group.$id)
             .all()
         for row in rows {
             guard let machine = row.machine else { continue }
-            groups[machine, default: []].append(row.$group.id)
+            groups[machine, default: []].append(try Membership(row.joined(Group.self)))
         }
         return groups
     }
@@ -80,17 +83,11 @@ enum GroupMembers {
     static func labels(
         of principals: some Collection<IAMPrincipal>, inOrganization organizationID: UUID, on db: any Database
     ) async throws -> [IAMPrincipal: [CarriedLabel]] {
-        let groups = try await groups(of: principals, on: db)
-        let labeled = Dictionary(
-            uniqueKeysWithValues: try await Group.query(on: db)
-                .filter(\.$id ~~ Set(groups.values.joined())).filter(\.$organization.$id == organizationID)
-                .all().map { (try $0.requireID(), $0) })
-        return groups.mapValues { ids in
+        try await groups(of: principals, on: db).mapValues { groups in
             var sources: [CarriedLabel.Pair: [CarriedLabel.Source]] = [:]
-            for group in ids.compactMap({ labeled[$0] }) {
-                guard let id = group.id else { continue }
+            for group in groups where group.organizationID == organizationID {
                 for (key, value) in group.labels {
-                    sources[.init(key: key, value: value), default: []].append(.init(id: id, name: group.name))
+                    sources[.init(key: key, value: value), default: []].append(.init(id: group.id, name: group.name))
                 }
             }
             return sources.map { pair, groups in
@@ -116,11 +113,55 @@ enum GroupMembers {
         return members
     }
 
-    /// A principal and the groups it is in: every name under which a policy, a
-    /// role or a guardrail can mean it.
+    /// The groups of an organization that carry each of these labels. A label that
+    /// none carries is left out.
+    static func groups(
+        carrying labels: some Collection<IAMPrincipal>, inOrganization organizationID: UUID, on db: any Database
+    ) async throws -> [IAMPrincipal: [Membership]] {
+        let wanted = labels.filter { $0.type == .label }
+        guard !wanted.isEmpty else { return [:] }
+        return try await Group.query(on: db).filter(\.$organization.$id == organizationID).sort(\.$name).all()
+            .map(Membership.init).reduce(into: [:]) { found, group in
+                for label in Set(group.carried.principals(in: organizationID)).intersection(wanted) {
+                    found[label, default: []].append(group)
+                }
+            }
+    }
+
+    /// Every name under which a policy, a role or a guardrail can mean a
+    /// principal: its own, its groups' and the labels it carries.
     static func identities(of principal: IAMPrincipal, on db: any Database) async throws -> Set<IAMPrincipal> {
-        let groups = try await groups(of: [principal], on: db)[principal] ?? []
-        return Set(groups.map { IAMPrincipal(type: .group, id: $0) }).union([principal])
+        Set(identities(of: principal, in: try await groups(of: [principal], on: db)[principal] ?? []))
+    }
+
+    static func identities(of principal: IAMPrincipal, in groups: [Membership]) -> [IAMPrincipal] {
+        [principal] + groups.map { IAMPrincipal(type: .group, id: $0.id) }
+            + carried(in: groups).flatMap { $1.principals(in: $0) }
+    }
+
+    /// The labels that whoever is in these groups carries, by organization.
+    static func carried(in groups: [Membership]) -> [UUID: CarriedLabels] {
+        groups.reduce(into: [:]) { carried, group in
+            guard !group.labels.isEmpty else { return }
+            carried[group.organizationID, default: [:]].merge(group.carried) { $0.union($1) }
+        }
+    }
+
+    /// A group that somebody is in, as access needs it.
+    struct Membership: Equatable, Sendable {
+        let id: UUID
+        let organizationID: UUID
+        let name: String
+        let labels: [String: String]
+
+        init(_ group: Group) throws {
+            id = try group.requireID()
+            organizationID = group.$organization.id
+            name = group.name
+            labels = group.labels
+        }
+
+        var carried: CarriedLabels { labels.mapValues { [$0] } }
     }
 }
 

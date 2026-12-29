@@ -60,6 +60,10 @@ enum CrossOrgBindingGate {
                 let registrationOrgID = try await registration.currentOrganizationID(on: db)
             else { return true }
             return registrationOrgID != organizationID
+        case .label:
+            // Which organization a label is in can't be read from its ID. A policy's
+            // own are always in it, and `AccessPolicyWriter` doesn't ask.
+            return true
         }
     }
 

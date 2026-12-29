@@ -76,8 +76,10 @@ struct GroupLabelTests {
                         organizationID: organizationID, name: name, effect: .allow, permissions: [permission])
                     try await policy.create(on: app.db)
                     try await AccessPolicyStore.insertNames(
-                        of: policy, who: [.user(user.requireID())],
-                        places: [IAMNode(type: .organization, id: organizationID)], on: app.db)
+                        of: policy,
+                        .init(
+                            who: [.user(user.requireID())],
+                            places: [IAMNode(type: .organization, id: organizationID)]), on: app.db)
                 }
                 users[name] = user
                 tokens[name] = try await user.generateAPIKey(on: app.db)

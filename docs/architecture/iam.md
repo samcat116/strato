@@ -231,6 +231,8 @@ all write the same objects. The [authored policies](#authored-policies) under
   pair of principal and place. A block has one `policy_entries` row for each
   principal it names (`who`), leaves out (`except`), and each place (`where`),
   or `everyone` set.
+- **[Labels](#labels-in-policies)** can stand in for names among who and except, and
+  narrow a place to what has them.
 - **A block wins** over every allow, including those of system administrators,
   and reaches everything below its places.
 - **`condition`** is a Cedar expression that must hold too.
@@ -338,6 +340,41 @@ because saving its names would give the revoked access back.
 `OrganizationAdmins` decides who counts: people named directly in a policy or
 binding that contains `admin`, without a condition or an end date, whose account
 can sign in.
+
+### Labels in policies
+
+`PolicyLabels.swift` holds the forms that a policy can match a label in:
+
+- **`{"type": "label", "key": "team", "value": "payments"}` in `who` or `except`** is
+  every person and machine in a group of the policy's organization that has the
+  label. Without `value`, any value will do. Lines of a list are alternatives, so
+  names and labels can be mixed. A machine's own labels don't count: whoever may
+  label a VM could otherwise give it access.
+- **`labels` on a place** narrows it to the resources below it that have all of
+  them. The same place can be listed again with other labels, as an alternative.
+- **`sameLabels` on a place** narrows it to what has the caller's own value for
+  each of these keys. One policy then does for every team.
+
+A label is looked up on the resource itself, since labels aren't inherited. In
+an allow, a missing label is no match. A block that is narrowed must say in
+`unlabeled` whether it blocks what lacks the label (`block`) or lets it be
+(`allow`). For `sameLabels`, that also covers a resource whose label the caller has
+no value for at all.
+
+**An allow with labels never allows creating**, or listing and filling a container,
+because such a question is about the container and not about what will be in it.
+For a new DNS record, the container is its zone.
+Saving one with only such permissions is refused. A block that is narrowed does look
+at them: it compares with the labels that the request asks for.
+
+A row holds a principal of type `label`, whose ID is made from the organization, the
+key and the value (`LabelTerm.principal(in:)`), so a request finds it with the same
+index as a group. The text, the narrowing of the places and `unlabeled` are in
+`policies.labels`, as JSON.
+
+An older server gives nothing for such an allow. For a block, its guardrail covers
+all of the place, all callers where the policy names some by label, and no
+exceptions by label: more than the block says, until the update is done.
 
 ### Role bindings
 
@@ -570,10 +607,13 @@ anything below, setting that label, changing it, or removing it also takes
   none. Keys can't be locked at a project, so for a guardrail there, whoever has
   `label:manage` on the project can change whether it applies. The same goes for
   authored policies, which lock nothing by themselves.
-- **Saving a policy that blocks locks the keys that its condition newly reads**,
-  at each organization and folder it applies to, and at a place it gets later.
+- **Saving a policy that blocks locks the keys that its condition newly reads, and
+  those that newly narrow the place**, at each organization and folder it applies to,
+  and at a place it gets later. The labels in `who` aren't locked: people carry the
+  labels of their groups, which belong to the whole organization.
   `lockLabelKeys` works as for a guardrail, and a preview says which keys would be
-  locked. Policy files have no such choice: a plan lists the keys as `locked labels`. An allow locks nothing unless asked, because an admin below who relabels
+  locked. The form asks. Policy files have no such choice: a plan lists the keys as
+  `locked labels`. An allow locks nothing unless asked, because an admin below who relabels
   something to let it in could allow the same there. The exception is an allow
   with one of the `systemAdminOnlyActions`, which locks like a block.
 - Deleting a rule leaves its locks.

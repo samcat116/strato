@@ -37,15 +37,55 @@ enum AccessPolicyStore {
         var who: Set<IAMPrincipal> = []
         var except: Set<IAMPrincipal> = []
         var places: Set<IAMNode> = []
+        /// What the labels among who and except say. A row holds only an ID that is
+        /// made from it.
+        var labels: [IAMPrincipal: LabelTerm] = [:]
+        var narrowing = PolicyNarrowing()
+
+        /// Names somebody, or everyone who carries a label.
+        mutating func add(
+            _ who: AccessPolicyController.Who, as principal: IAMPrincipal?, in organizationID: UUID,
+            to list: WritableKeyPath<Names, Set<IAMPrincipal>>
+        ) {
+            switch who {
+            case .name:
+                if let principal { self[keyPath: list].insert(principal) }
+            case .label(let label):
+                let principal = label.principal(in: organizationID)
+                labels[principal] = label
+                self[keyPath: list].insert(principal)
+            }
+        }
+
+        /// A place that is listed several times matches in any of these ways.
+        mutating func setPlaces(_ places: [(IAMNode, PlaceLabels)], unlabeled: AccessPolicyEffect?) throws {
+            self.places = Set(places.map(\.0))
+            narrowing = PolicyNarrowing(unlabeled: unlabeled)
+            for (place, labels) in places where !labels.isEmpty {
+                narrowing.places[place, default: []].insert(labels.normalized)
+            }
+            if places.contains(where: { $1.isEmpty && narrowing.places[$0] != nil }) {
+                throw Abort(
+                    .badRequest,
+                    reason: "A place is listed with labels and without. Without any, it already covers all of it")
+            }
+        }
+
+        /// The ways to match at a place: one that asks for nothing when no label
+        /// narrows it.
+        func ways(at place: IAMNode) -> [PlaceLabels] {
+            narrowing.places[place].map { $0.sorted { $0.text < $1.text } } ?? [PlaceLabels()]
+        }
+
+        /// The keys of every label it matches on.
+        var labelKeys: Set<String> {
+            narrowing.places.values.joined().reduce(into: Set(labels.values.map(\.key))) { $0.formUnion($1.keys) }
+        }
     }
 
     /// Writes the rows that hold a policy's names and places, for a policy that has
     /// none yet.
-    static func insertNames(
-        of policy: AccessPolicy, who: Set<IAMPrincipal>, except: Set<IAMPrincipal> = [], places: Set<IAMNode>,
-        on db: any Database
-    ) async throws {
-        let names = Names(who: who, except: except, places: places)
+    static func insertNames(of policy: AccessPolicy, _ names: Names, on db: any Database) async throws {
         guard policy.effect == .allow else { return try await entries(for: policy, names).create(on: db) }
         try await bindings(for: policy, names).create(on: db)
     }
@@ -59,7 +99,8 @@ enum AccessPolicyStore {
         for (type, members) in Dictionary(grouping: principals, by: \.type).sorted(by: {
             $0.key.rawValue < $1.key.rawValue
         }) {
-            try await keep(members.map(\.id), in: type.table, on: db)
+            guard let table = type.table else { continue }
+            try await keep(members.map(\.id), in: table, on: db)
         }
     }
 
@@ -168,6 +209,14 @@ enum AccessPolicyStore {
     static func names(of ids: some Collection<UUID>, on db: any Database) async throws -> [UUID: Names] {
         guard !ids.isEmpty else { return [:] }
         var names: [UUID: Names] = [:]
+        for policy in try await AccessPolicy.query(on: db).filter(\.$id ~~ ids).filter(\.$labels != nil).all() {
+            guard let id = policy.id, let labels = policy.labels, let organizationID = policy.organizationID else {
+                continue
+            }
+            names[id, default: Names()].narrowing = labels.narrowing
+            names[id, default: Names()].labels = Dictionary(
+                labels.named.map { ($0.principal(in: organizationID), $0) }, uniquingKeysWith: { first, _ in first })
+        }
         for row in try await RoleBinding.query(on: db).filter(\.$policyID ~~ ids).all() {
             guard let id = row.policyID, let principal = IAMPrincipalType(rawValue: row.principalType),
                 let node = IAMNodeType(rawValue: row.nodeType)
@@ -188,6 +237,10 @@ enum AccessPolicyStore {
                     names[entry.policyID, default: Names()].except.insert(principal)
                 }
             }
+        }
+        for (id, own) in names where !own.narrowing.places.isEmpty {
+            // A place that is gone took its row along.
+            names[id]?.narrowing.places = own.narrowing.places.filter { own.places.contains($0.key) }
         }
         return names
     }
@@ -214,8 +267,8 @@ enum AccessPolicyStore {
         return Array(Set(bindings + entries))
     }
 
-    /// The policies that reach a principal: those that name it or a group it is
-    /// in, and blocks for everyone, without those that leave it out.
+    /// The policies that reach a principal: those that name it, a group it is in or
+    /// a label it carries, and blocks for everyone, without those that leave it out.
     static func ids(reaching principal: IAMPrincipal?, on db: any Database) async throws -> [UUID] {
         guard let principal else { return [] }
         let byType = Dictionary(grouping: try await GroupMembers.identities(of: principal, on: db), by: \.type)

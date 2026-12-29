@@ -262,6 +262,18 @@ remove those who don't belong there.
 When the organization has no working SCIM token, or the sign-in provider is off,
 the groups it filled can be changed by hand again.
 
+## After updating: labels in policies
+
+Policies can name people and machines by the labels of their groups, and cover only
+what has a label. Update every control plane server before you save the first one.
+Servers that aren't updated yet allow nothing for such a policy. A block with labels
+blocks more there: everything in its places, and everyone where it names people by
+label.
+
+Whoever may change a label then decides who a policy counts for. Changing labels
+takes `label:manage`, and [locking a key](../architecture/iam.md#labels-in-rules)
+keeps that with the admins above a project.
+
 ## After updating: a permission for each job
 
 Some jobs used to take a permission that was meant for something else. Now each

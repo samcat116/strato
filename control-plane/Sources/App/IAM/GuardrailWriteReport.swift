@@ -347,6 +347,10 @@ enum GuardrailWriteReport {
             return try await rendering.covers(
                 principalType: binding.principalType, principalID: binding.principalID,
                 organizationID: organizationID, on: db)
+
+        case .label:
+            // Its policy says more than a role, so it isn't compared here.
+            return false
         }
     }
 
@@ -439,7 +443,7 @@ enum GuardrailWriteReport {
         // their own request environments.
         let principalType: CedarEntityType
         switch binding.principalType {
-        case .user, .group: principalType = .user
+        case .user, .group, .label: principalType = .user
         case .serviceAccount: principalType = .serviceAccount
         case .workload: principalType = .workload
         }

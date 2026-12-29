@@ -8,7 +8,7 @@ import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAccessPolicies } from "@/lib/hooks";
 import type { AccessPolicyNameType } from "@/types/api";
-import { pathOf, permissionsOf } from "./policy-model";
+import { narrowingTexts, pathOf, permissionsOf } from "./policy-model";
 import { EffectBadge } from "./policy-parts";
 
 /** The policies that reach someone, short enough for a side panel. */
@@ -36,7 +36,10 @@ export function PolicyReach({ type, id }: { type: AccessPolicyNameType; id: stri
             <EffectBadge effect={policy.effect} />
           </div>
           <p className="text-xs break-words text-muted-foreground">
-            {permissionsOf(policy).join(", ")} on {policy.where.map(pathOf).join(", ")}
+            {permissionsOf(policy).join(", ")} on {" "}
+            {policy.where
+              .map((place) => [pathOf(place), ...narrowingTexts(place)].join(" with "))
+              .join(", ")}
           </p>
         </div>
       ))}

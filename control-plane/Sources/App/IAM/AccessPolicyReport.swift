@@ -5,7 +5,8 @@ import Vapor
 /// What a policy does next to the ones that exist: which blocks take from an
 /// allow, and which allows a block takes from (#2002).
 ///
-/// It compares names, places and permissions, and doesn't evaluate conditions.
+/// It compares names, places and permissions, and doesn't evaluate conditions or
+/// the labels that narrow a place.
 /// Cedar decides each request.
 struct AccessPolicyReport: Sendable {
     struct Related: Sendable {
@@ -15,13 +16,14 @@ struct AccessPolicyReport: Sendable {
         let guardrail: Bool
         /// The permissions that both name.
         let actions: [String]
-        /// Whether the other policy has a condition, which decides whether it counts.
+        /// Whether the other policy has a condition or is narrowed by labels, which
+        /// decides whether it counts.
         let conditional: Bool
         /// Where the other policy applies, for deciding whether the reader may see it.
         let places: Set<IAMNode>
     }
 
-    /// How many people the policy names, directly or through a group. Nil when it
+    /// How many people the policy names, directly or through a group or label. Nil when it
     /// is for everyone.
     let people: Int?
     let machines: Int?
@@ -67,7 +69,7 @@ struct AccessPolicyReport: Sendable {
             naming: names.values.reduce(into: draft.names.who.union(draft.names.except)) {
                 $0.formUnion($1.who)
                 $0.formUnion($1.except)
-            }, on: db)
+            }, organizationID: organizationID, on: db)
         let own = callers.reached(by: draft.names, everyone: draft.everyone)
 
         var related: [Related] = []
@@ -79,7 +81,8 @@ struct AccessPolicyReport: Sendable {
             related.append(
                 Related(
                     id: policyID, name: policy.name, guardrail: false,
-                    actions: (shared[policyID] ?? []).sorted(), conditional: policy.condition != nil,
+                    actions: (shared[policyID] ?? []).sorted(),
+                    conditional: policy.condition != nil || !theirs.narrowing.places.isEmpty,
                     places: theirs.places))
         }
         if draft.effect == .allow {
@@ -88,7 +91,7 @@ struct AccessPolicyReport: Sendable {
         let named = callers.members(of: draft.names.who)
         return AccessPolicyReport(
             people: draft.everyone ? nil : named.count { $0.type == .user },
-            machines: draft.everyone ? nil : named.count { $0.type != .user && $0.type != .group },
+            machines: draft.everyone ? nil : named.count { $0.type != .user && $0.type != .group && $0.type != .label },
             related: related.sorted { ($0.name, $0.id.uuidString) < ($1.name, $1.id.uuidString) })
     }
 
@@ -145,19 +148,26 @@ struct AccessPolicyReport: Sendable {
         }
     }
 
-    /// Who is behind the names: the members of groups, and the rest as themselves.
+    /// Who is behind the names: the members of groups and of the groups that carry a
+    /// label, and the rest as themselves.
     private struct Callers {
         private let membersByGroup: [UUID: Set<IAMPrincipal>]
+        private let groupsByLabel: [IAMPrincipal: Set<IAMPrincipal>]
 
-        init(naming principals: Set<IAMPrincipal>, on db: any Database) async throws {
+        init(naming principals: Set<IAMPrincipal>, organizationID: UUID, on db: any Database) async throws {
+            groupsByLabel = try await GroupMembers.groups(
+                carrying: principals, inOrganization: organizationID, on: db
+            ).mapValues { Set($0.map { IAMPrincipal(type: .group, id: $0.id) }) }
             membersByGroup = try await GroupMembers.members(
-                of: principals.filter { $0.type == .group }.map(\.id), on: db)
+                of: groupsByLabel.values.reduce(into: principals) { $0.formUnion($1) }
+                    .filter { $0.type == .group }.map(\.id), on: db)
         }
 
         /// A group counts as itself too, so that two policies for one empty group
-        /// still meet.
+        /// still meet. So does a label.
         func members(of names: Set<IAMPrincipal>) -> Set<IAMPrincipal> {
-            names.reduce(into: names) { $0.formUnion($1.type == .group ? membersByGroup[$1.id] ?? [] : []) }
+            let named = names.reduce(into: names) { $0.formUnion(groupsByLabel[$1] ?? []) }
+            return named.reduce(into: named) { $0.formUnion($1.type == .group ? membersByGroup[$1.id] ?? [] : []) }
         }
 
         func reached(by names: AccessPolicyStore.Names, everyone: Bool) -> Reached {
