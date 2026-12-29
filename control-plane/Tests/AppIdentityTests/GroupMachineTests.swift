@@ -165,6 +165,42 @@ struct GroupMachineTests {
         }
     }
 
+    @Test("A condition from when groups held only people still holds for them")
+    func olderCondition() async throws {
+        try await withFixture { fixture in
+            let member = try await fixture.builder.createUser(username: "mia", email: "mia@example.com")
+            try await fixture.builder.addUserToOrganization(
+                user: member, organization: fixture.organization, role: "member")
+            try await fixture.group.addMember(member.requireID(), on: fixture.app.db)
+            let (name, machine) = try await fixture.machine(.serviceAccount)
+            #expect(try await fixture.add(name).status == .noContent)
+
+            try await fixture.policy("deletes", .allow, ["vm:delete", "volume:delete"])
+            try await fixture.policy("reads", .allow, ["vm:read"], when: "true")
+            try await fixture.policy("others-keep-off", .block, ["volume:delete"], when: "true")
+            try await fixture.policy("members-keep-off", .block, ["vm:delete"], when: "true")
+            // Only a person has organizations, so none of these can be saved today.
+            let isMember =
+                "principal.memberOfOrgs.contains(Organization::\"\(fixture.organization.id!.uuidString.lowercased())\")"
+            for (policy, condition) in [
+                ("reads", isMember), ("others-keep-off", "!\(isMember)"), ("members-keep-off", isMember),
+            ] {
+                try await AccessPolicy.query(on: fixture.app.db).filter(\.$name == policy)
+                    .set(\.$condition, to: condition).update()
+            }
+            let version = try await PolicySetVersionService.current(on: fixture.app.db)
+            await fixture.app.cedarPolicySet.rebuild(version: version, on: fixture.app.db)
+
+            let person = IAMPrincipal.user(try member.requireID())
+            #expect(try await fixture.can(person, "vm:read"))
+            #expect(try await fixture.can(person, "volume:delete"))
+            #expect(try await !fixture.can(person, "vm:delete"))
+            for action in ["vm:read", "volume:delete", "vm:delete"] {
+                #expect(try await !fixture.can(machine, action), "\(action)")
+            }
+        }
+    }
+
     @Test("A machine in a group uses its access through the API, and lists what the group sees")
     func requests() async throws {
         try await withFixture { fixture in
