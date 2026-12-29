@@ -327,11 +327,15 @@ struct OIDCIdentityService {
                 continue
             }
 
-            let isMember = try await group.hasMember(userID, on: db)
-            if desired {
+            // Holds the group, as changes by hand do. Otherwise a removal that was
+            // allowed before this sign-in confirmed the membership comes after it.
+            try await db.transaction { db in
+                guard try await Group.lockRow(groupID, on: db) else { return }
+                guard desired else { return try await group.removeMember(userID, on: db) }
+                guard try await !UserOrganization.keepMembers([userID], of: organizationID, on: db).isEmpty else {
+                    return
+                }
                 try await group.addMember(userID, source: .signIn, on: db)
-            } else if !desired && isMember {
-                try await group.removeMember(userID, on: db)
             }
         }
     }
