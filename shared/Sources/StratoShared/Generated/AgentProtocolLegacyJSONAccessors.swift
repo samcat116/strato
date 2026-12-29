@@ -2000,6 +2000,16 @@ extension Strato_Agent_V1_DesiredStateMessage {
             }
         }
     }
+    var _jsonAgentUpdateReview: Strato_Agent_V1_AgentUpdateReview? {
+        get { hasAgentUpdateReview ? (agentUpdateReview) : nil }
+        set {
+            if let value = newValue {
+                self.agentUpdateReview = value
+            } else {
+                clearAgentUpdateReview()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVMState {

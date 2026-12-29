@@ -529,10 +529,37 @@ extension Agent {
     /// pinned artifact goes, because it may carry a presigned credential and
     /// this update is not finishing on its own. Re-issuing the update supplies
     /// a fresh one. Callers save.
-    func recordUpdateFailure(_ reason: String) {
+    func recordUpdateFailure(_ reason: String, cause: AgentUpdateFailureCause = .other) {
         updateFailureReason = reason
+        updateHealthBaseline?.failureCause = cause
         updateBlockedReason = nil
         updateArtifactOverride = nil
+    }
+
+    /// Whether this version may stay, for the agent that runs it. Only what the
+    /// new version did wrong sends it back; an update that failed for another
+    /// reason is an operator's to look at.
+    var updateReview: AgentUpdateReview {
+        guard let assigned = updateDesiredVersion,
+            !AgentVersionTarget.updateAvailable(agentVersion: version, target: assigned)
+        else { return AgentUpdateReview(verdict: .keep) }
+        guard let reason = updateFailureReason else { return AgentUpdateReview(verdict: .pending) }
+        guard updateHealthBaseline?.failureCause == .unhealthy else { return AgentUpdateReview(verdict: .keep) }
+        return AgentUpdateReview(verdict: .goBack, reason: reason)
+    }
+
+    /// The new version is here, after nobody could tell what became of it. That
+    /// says nothing against it: its checks start over with their full time.
+    private func resumeUpdateVerification(at receivedAt: Date) {
+        let isReturning =
+            updateTargetRegisteredAt == nil
+            || lastHeartbeat.map { receivedAt.timeIntervalSince($0) >= Self.onlineWindow } ?? true
+        guard isReturning else { return }
+        if updateHealthBaseline?.failureCause == .lostContact {
+            updateFailureReason = nil
+            updateHealthBaseline?.failureCause = nil
+        }
+        if updateFailureReason == nil { updateAttemptedAt = receivedAt }
     }
 }
 
@@ -548,9 +575,9 @@ extension Agent {
         receivedAt: Date
     ) {
         if let target = updateDesiredVersion {
-            updateTargetRegisteredAt =
-                AgentVersionTarget.updateAvailable(agentVersion: registration.version, target: target)
-                ? nil : receivedAt
+            let isTarget = !AgentVersionTarget.updateAvailable(agentVersion: registration.version, target: target)
+            if isTarget { resumeUpdateVerification(at: receivedAt) }
+            updateTargetRegisteredAt = isTarget ? receivedAt : nil
             updateVerificationStartedAt = nil
             updateInventoryReceivedAt = nil
         }
@@ -620,8 +647,10 @@ extension Agent {
         guard !administrativelyOffline else { return false }
         guard let lastHeartbeat = lastHeartbeat else { return false }
         let heartbeatAge = instant.date.timeIntervalSince(lastHeartbeat)
-        return heartbeatAge >= 0 && heartbeatAge < 60
+        return heartbeatAge >= 0 && heartbeatAge < Self.onlineWindow
     }
+
+    static let onlineWindow: TimeInterval = 60
 
     /// Host CPU architecture as a typed value; nil for agents that registered
     /// before architecture reporting (or an unrecognized raw value).
@@ -1065,6 +1094,35 @@ struct AgentUpdateHealthBaseline: Codable, Sendable {
     let inventoryHealthy: Bool
     /// When somebody asked for another try of the same assignment.
     var requestedAgainAt: Date?
+    /// Set with the reason of the failure. A name that this version doesn't know
+    /// must not keep the row from loading.
+    private var failureCauseName: String?
+
+    init(assignedAt: Date, capabilities: [String], inventoryHealthy: Bool) {
+        self.assignedAt = assignedAt
+        self.capabilities = capabilities
+        self.inventoryHealthy = inventoryHealthy
+    }
+
+    var failureCause: AgentUpdateFailureCause? {
+        get { failureCauseName.map { AgentUpdateFailureCause(rawValue: $0) ?? .other } }
+        set { failureCauseName = newValue?.rawValue }
+    }
+}
+
+/// What a failed update says about the new version.
+enum AgentUpdateFailureCause: String, Sendable {
+    /// The new version is connected and doesn't work as the one before it did.
+    case unhealthy
+    /// Nobody knows how the new version is doing.
+    case lostContact
+    /// The agent reported it, or there was nothing to compare the version with.
+    case other
+}
+
+struct AgentUpdateFailure: Sendable {
+    let reason: String
+    let cause: AgentUpdateFailureCause
 }
 
 extension Agent {
@@ -1111,19 +1169,40 @@ extension Agent {
             && instant.date.timeIntervalSince(dependenciesAt) < Self.dependencyObservationStaleAfter
     }
 
-    func updateHealthVerificationFailure(at instant: ClusterInstant) -> String? {
+    /// The cause of a missing report. An agent that still sends heartbeats could
+    /// have sent it; from any other, nothing gets through. A heartbeat comes
+    /// every 20 seconds, so this knows about a lost connection before the reports
+    /// count as stale.
+    func missingUpdateReportCause(at instant: ClusterInstant) -> AgentUpdateFailureCause {
+        guard let lastHeartbeat, isOnline(at: instant), instant.date.timeIntervalSince(lastHeartbeat) < 30 else {
+            return .lostContact
+        }
+        return .unhealthy
+    }
+
+    func updateHealthVerificationFailure(at instant: ClusterInstant) -> AgentUpdateFailure? {
         guard let baseline = updateHealthBaseline else {
-            return
-                "missing pre-update health baseline; review agent health and explicitly cancel this assignment after any needed recovery"
+            return AgentUpdateFailure(
+                reason:
+                    "missing pre-update health baseline; review agent health and explicitly cancel this assignment after any needed recovery",
+                cause: .other)
         }
         guard baseline.inventoryHealthy else {
-            return
-                "inventory was degraded at assignment; recover inventory, review agent health, and explicitly cancel this assignment"
+            return AgentUpdateFailure(
+                reason:
+                    "inventory was degraded at assignment; recover inventory, review agent health, and explicitly cancel this assignment",
+                cause: .other)
         }
         if updateVerificationStartedAt != nil && !hasFreshUpdateHealth(at: instant) {
-            return
-                "agent disappeared or target-version health became stale during verification; check agent and inventory reports"
+            return AgentUpdateFailure(
+                reason:
+                    "agent disappeared or target-version health became stale during verification; check agent and inventory reports",
+                cause: missingUpdateReportCause(at: instant))
         }
+        return regression(from: baseline, at: instant).map { AgentUpdateFailure(reason: $0, cause: .unhealthy) }
+    }
+
+    private func regression(from baseline: AgentUpdateHealthBaseline, at instant: ClusterInstant) -> String? {
         guard hasFreshUpdateHealth(at: instant) else { return nil }
         if manifestInventoryComplete == false || manifestStatusReason != nil {
             return "target-version inventory is incomplete or degraded: "

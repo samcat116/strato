@@ -172,24 +172,31 @@ public struct HostRequirementCheck: Sendable {
 public struct AgentUpdateContract: Codable, Sendable, Equatable {
     /// Has `check-host`, which takes the options of `run`.
     public var checksHost: Bool
+    /// Keeps ``AgentUpdateProgress``. The guard would take one that doesn't for an
+    /// agent that never starts.
+    public var recordsProgress: Bool
 
-    public static let current = AgentUpdateContract(checksHost: true)
+    public static let current = AgentUpdateContract(checksHost: true, recordsProgress: true)
 
-    init(checksHost: Bool) { self.checksHost = checksHost }
+    init(checksHost: Bool, recordsProgress: Bool) {
+        self.checksHost = checksHost
+        self.recordsProgress = recordsProgress
+    }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         checksHost = try container.decodeIfPresent(Bool.self, forKey: .checksHost) ?? false
+        recordsProgress = try container.decodeIfPresent(Bool.self, forKey: .recordsProgress) ?? false
     }
 
     /// What an agent from before the contract offers.
-    static let none = AgentUpdateContract(checksHost: false)
+    static let none = AgentUpdateContract(checksHost: false, recordsProgress: false)
 }
 
 /// How the running agent has its successor check the host.
 public struct AgentUpdateHostCheck: Sendable {
     /// The options that this agent was started with. The next one gets them too.
-    let options: [String]
+    public let options: [String]
     /// What this agent already misses. An update doesn't make that worse, and can
     /// be what fixes it.
     let currentReport: @Sendable () async -> HostRequirementReport

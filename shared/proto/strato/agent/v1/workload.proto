@@ -375,6 +375,27 @@ enum AgentUpdateArtifactKind {
   AGENT_UPDATE_ARTIFACT_KIND_BINARY = 2;
 }
 
+// Whether an agent that was just updated may stay (#2132).
+enum AgentUpdateVerdict {
+  AGENT_UPDATE_VERDICT_UNSPECIFIED = 0;
+  // The control plane has no objection to this version.
+  AGENT_UPDATE_VERDICT_KEEP = 1;
+  // The update that installed this version is still being checked.
+  AGENT_UPDATE_VERDICT_PENDING = 2;
+  // This version failed its health check. An agent that the update guard still
+  // watches makes room for the version before it; any other ignores this.
+  AGENT_UPDATE_VERDICT_GO_BACK = 3;
+}
+
+// The control plane's answer to an agent that asks whether its version works.
+message AgentUpdateReview {
+  // Required:
+  optional AgentUpdateVerdict verdict = 1;
+  // Why the agent should go back. Doesn't end with a period.
+  // Optional:
+  optional string reason = 2;
+}
+
 // The complete block-device policy an agent selected for one attachment.
 //
 // This is applied state, not a capability claim. Optional driver values mean
@@ -1601,6 +1622,10 @@ message DesiredStateMessage {
   // the networks that it knows. Absence means none.
   // Optional:
   DesiredPrivateObjectStorage private_object_storage = 24;
+  // What the control plane thinks of the version that the agent runs. Always
+  // sent; absence means a control plane that doesn't judge agent versions.
+  // Optional:
+  AgentUpdateReview agent_update_review = 25;
 }
 
 message DesiredStateMessageRequestTracesSection {

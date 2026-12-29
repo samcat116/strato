@@ -67,10 +67,7 @@ actor Agent {
     /// are fetched over SVID mTLS (issue #493) — the same Envoy listener that
     /// carries the WebSocket.
     var controlPlaneHTTPBase: String {
-        (WebSocketURLs.removingQuery(from: webSocketURL) ?? webSocketURL)
-            .replacingOccurrences(of: "ws://", with: "http://")
-            .replacingOccurrences(of: "wss://", with: "https://")
-            .replacingOccurrences(of: "/agent/ws", with: "")
+        WebSocketURLs.httpBase(of: webSocketURL)
     }
 
     var websocketClient: WebSocketClient?
@@ -465,6 +462,8 @@ actor Agent {
     // another try. Assignments from older control planes have no time (0).
     var autoUpdateStatus: ObservedAgentUpdateStatus?
     var attemptedAutoUpdateArtifacts: [String: Int64] = [:]
+    /// Set once this agent has read its saved state.
+    var updateParticipant: AgentUpdateParticipant?
 
     init(agentID: String, webSocketURL: String, configuration: AgentRuntimeConfiguration, logger: Logger) {
         self.configuration = configuration
