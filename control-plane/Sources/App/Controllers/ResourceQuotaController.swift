@@ -567,13 +567,14 @@ struct ResourceQuotaController: RouteCollection {
     /// inventory the hierarchy endpoints filter per row, in scalar form, from
     /// the one route nothing had narrowed.
     private func verifyQuotaAccess(quota: ResourceQuota, on req: Request) async throws {
-        guard QuotaVisibility.measuredNode(of: quota) != nil else {
+        guard let node = QuotaVisibility.measuredNode(of: quota) else {
             // A scopeless row measures nothing and belongs to no organization.
             try await req.requirePlatformAction("quota:read", Self.scopelessQuotaReason)
             return
         }
         guard try await QuotaVisibility.canRead(quota, on: req) else {
-            throw Abort(.forbidden, reason: "Insufficient permissions for this operation")
+            throw try await req.refusal(
+                of: "quota:read", on: node, "Insufficient permissions for this operation")
         }
     }
 

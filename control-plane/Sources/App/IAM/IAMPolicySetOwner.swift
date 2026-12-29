@@ -147,9 +147,7 @@ struct IAMPolicySetOwner {
     /// same reason: what a role or policy says is a statement about who can do
     /// what, not data inside the subtree.
     func requirePolicyAdmin(write: Bool, req: Request) async throws {
-        guard try await req.can(write ? "iam:setPolicy" : "iam:readPolicy", on: node) else {
-            throw Abort(.forbidden, reason: deniedReason)
-        }
+        try await req.authorize(write ? "iam:setPolicy" : "iam:readPolicy", on: node, deniedReason)
     }
 
     /// The gate for policies that already exist, which their owner's own rules

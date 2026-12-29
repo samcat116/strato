@@ -265,7 +265,7 @@ final class IntegrationAuthorizationTests {
             #expect(real.status == .forbidden)
             #expect(invented.status == real.status)
             // The error body's key order is not stable, so compare the reason.
-            let reason = "Requires '\(surface.read)' on this organization"
+            let reason = "This takes \(surface.read) on the organization \(fixture.organization.name), "
             #expect(real.body.contains(reason))
             #expect(invented.body.contains(reason))
         }
