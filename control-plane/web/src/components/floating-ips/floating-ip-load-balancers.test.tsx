@@ -14,6 +14,7 @@ import { FloatingIPTable } from "./floating-ip-table";
 
 const denied = vi.hoisted(() => new Set<string>());
 vi.mock("@/lib/hooks/use-permissions", () => ({ usePermissions: () => ({ permissions: {} }) }));
+vi.mock("@/lib/hooks/use-label-keys", () => ({ useLabelKeys: () => [] }));
 vi.mock("@/lib/hooks", () => ({
   usePermissions: (checks: ActionCheckItem[]) => ({
     permissions: Object.fromEntries(
