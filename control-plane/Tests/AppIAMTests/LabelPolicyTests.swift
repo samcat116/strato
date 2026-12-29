@@ -501,6 +501,15 @@ struct LabelPolicyTests {
             }
             let first = try await plan([file])
             #expect(first.changes.map(\.name) == ["restricted"])
+            // A label can be called `same team`, which isn't the same `team`.
+            var lookalike = file
+            lookalike["where"] = [
+                ["place": "project/Shop", "labels": ["class=restricted", "same team"]],
+                ["place": "project/Shop", "labels": ["class=secret"]],
+            ]
+            let other = try await plan([lookalike])
+            #expect(other.fingerprint != first.fingerprint)
+            #expect(other.changes[0].fields.map(\.after) != first.changes[0].fields.map(\.after))
             let applied = try await fixture.send(
                 .POST, "/api/policies/apply",
                 [
