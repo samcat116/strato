@@ -361,7 +361,9 @@ struct AccessPolicyController: RouteCollection {
         if let current, current.policy.effect != draft.effect {
             throw Abort(.badRequest, reason: "An allow can't become a block or the other way round. Add a new policy")
         }
-        let checked = try await AccessPolicyWriter(req: req).check(draft, replacing: current)
+        let writer = AccessPolicyWriter(req: req)
+        let checked = try await writer.check(draft, replacing: current)
+        if let current { try await writer.requireAdministrator(after: checked, replacing: current) }
 
         let report = try await AccessPolicyReport.make(
             for: checked.draft, id: current?.id, organizationID: checked.organizationID, on: req.db)

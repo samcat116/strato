@@ -104,33 +104,39 @@ struct AccessPolicyReport: Sendable {
             || b.contains { chains[$0]?.isDisjoint(with: a) == false }
     }
 
-    /// The guardrails above the places that name one of the actions. Who they are
-    /// for and under what condition is left to the reader, so each counts as one
-    /// that may apply.
+    /// The guardrails above and below the places that name one of the actions. Who
+    /// they are for and under what condition is left to the reader, so each counts
+    /// as one that may apply.
     private static func guardrails(
         over names: AccessPolicyStore.Names, actions: Set<String>, on db: any Database
     ) async throws -> [Related] {
-        var found: [UUID: Related] = [:]
-        for place in names.places {
-            for guardrail in try await GuardrailStore.effective(at: place, on: db) {
-                guard let id = guardrail.id, found[id] == nil, let node = guardrail.node else { continue }
-                let covered: Set<String>
-                if guardrail.authored {
-                    guard
-                        let shape = try? CedarAuthoredPolicyInspector.describe(
-                            cedarText: guardrail.cedarText ?? "", policyID: GuardrailRendering.policyID(id))
-                    else { continue }
-                    covered = actions.filter(shape.actionScope.couldMatch)
-                } else {
-                    covered = actions.filter { GuardrailRendering.patternsCover(guardrail.actions, action: $0) }
-                }
-                guard !covered.isEmpty else { continue }
-                found[id] = Related(
-                    id: id, name: guardrail.name, guardrail: true, actions: covered.sorted(), conditional: true,
-                    places: [node])
+        let rows = try await Guardrail.query(on: db)
+            .filter(\.$enabled == true)
+            .filter(\.$policyID == nil)
+            .all()
+        let nodes = rows.compactMap(\.node)
+        guard !nodes.isEmpty else { return [] }
+        let chains = try await IAMResourceTree.resolve(Array(names.places.union(nodes)), on: db)
+            .mapValues { Set($0.chain) }
+        return rows.compactMap { guardrail in
+            guard let id = guardrail.id, let node = guardrail.node, meet(names.places, [node], chains: chains) else {
+                return nil
             }
+            let covered: Set<String>
+            if guardrail.authored {
+                guard
+                    let shape = try? CedarAuthoredPolicyInspector.describe(
+                        cedarText: guardrail.cedarText ?? "", policyID: GuardrailRendering.policyID(id))
+                else { return nil }
+                covered = actions.filter(shape.actionScope.couldMatch)
+            } else {
+                covered = actions.filter { GuardrailRendering.patternsCover(guardrail.actions, action: $0) }
+            }
+            guard !covered.isEmpty else { return nil }
+            return Related(
+                id: id, name: guardrail.name, guardrail: true, actions: covered.sorted(), conditional: true,
+                places: [node])
         }
-        return Array(found.values)
     }
 
     /// Who is behind the names: the members of groups, and the rest as themselves.

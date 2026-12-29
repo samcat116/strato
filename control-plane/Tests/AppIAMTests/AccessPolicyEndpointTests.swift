@@ -444,6 +444,19 @@ struct AccessPolicyEndpointTests {
                 let refused = try await fixture.send(
                     .PATCH, "/\(policy.id)", change.merging(["revision": policy.revision]) { $1 })
                 #expect(refused.status == .conflict, "\(change)")
+
+                let whole: [String: Any] = [
+                    "name": policy.name, "effect": "allow", "permissions": ["admin"],
+                    "who": [Self.ref("user", fixture.organizationAdmin.user.id)],
+                    "where": [Self.ref("organization", fixture.organization.id)],
+                ]
+                func preview(_ body: [String: Any]) async throws -> HTTPStatus {
+                    try await fixture.send(
+                        .POST, "/preview", body.merging(["replaces": policy.id.uuidString]) { $1 }
+                    ).status
+                }
+                #expect(try await preview(whole.merging(change) { $1 }) == .conflict, "\(change)")
+                #expect(try await preview(whole.merging(["description": "why"]) { $1 }) == .ok)
             }
             #expect(try await fixture.send(.DELETE, "/\(policy.id)").status == .conflict)
             #expect(try await AccessPolicy.find(policy.id, on: fixture.app.db)?.revision == policy.revision)
@@ -646,6 +659,20 @@ struct AccessPolicyEndpointTests {
             #expect(allow.people == 1 && allow.machines == 0)
             #expect(allow.actions.contains("vm:restart") && !allow.actions.contains("vm:delete"))
             #expect(allow.affected.map(\.id) == [onVM.id] && allow.affected.first?.actions == ["vm:restart"])
+
+            // A guardrail counts wherever it meets the places, also below them.
+            for (name, project) in [("shop-stays-up", fixture.project), ("elsewhere", fixture.otherProject)] {
+                _ = try await GuardrailStore.create(
+                    name: name, description: nil, effect: nil,
+                    node: IAMNode(type: .project, id: project.requireID()), actions: ["vm:stop"],
+                    principalMatch: .any, resourceMatch: .any, createdBy: nil, on: db)
+            }
+            let stopping = try await ask([
+                "name": "crew", "effect": "allow", "permissions": ["vm:stop"],
+                "who": [Self.ref("group", fixture.group.id)],
+                "where": [Self.ref("organization", fixture.organization.id)],
+            ])
+            #expect(Set(stopping.affected.map(\.name)) == ["elsewhere", "other-place", "shop-stays-up"])
 
             let block: [String: Any] = [
                 "name": "none", "effect": "block", "permissions": ["vm:delete"], "everyone": true,

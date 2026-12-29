@@ -73,6 +73,22 @@ struct AccessPolicyWriter {
         return Checked(draft: draft, organizationID: root.id, chains: chains, external: external)
     }
 
+    static let noAdministratorLeft = Abort(
+        .conflict,
+        reason:
+            "The organization would have no administrator left. One person needs 'admin' on it by name, without an end date"
+    )
+
+    /// What `save` checks after its write, asked before it, for a preview.
+    func requireAdministrator(after checked: Checked, replacing current: Current) async throws {
+        let organizationID = checked.organizationID
+        guard try await OrganizationAdmins.hasLasting(organizationID, on: req.db),
+            try await !OrganizationAdmins.hasLasting(organizationID, withoutPolicy: current.id, on: req.db),
+            try await !OrganizationAdmins.wouldLast(checked.draft, of: organizationID, on: req.db)
+        else { return }
+        throw Self.noAdministratorLeft
+    }
+
     /// Whoever changes or deletes a policy must hold every place it applies to:
     /// they would change access there too.
     func requireControl(of current: Current) async throws {
@@ -327,11 +343,7 @@ struct AccessPolicyWriter {
             let hadAdmin = try await OrganizationAdmins.hasLasting(organizationID, on: db)
             try await write(db)
             if hadAdmin, try await !OrganizationAdmins.hasLasting(organizationID, on: db) {
-                throw Abort(
-                    .conflict,
-                    reason:
-                        "The organization would have no administrator left. One person needs 'admin' on it by name, without an end date"
-                )
+                throw Self.noAdministratorLeft
             }
             if compiled {
                 try await PolicySetVersionService.bump(

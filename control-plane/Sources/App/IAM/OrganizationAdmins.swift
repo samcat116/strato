@@ -39,7 +39,8 @@ enum OrganizationAdmins {
     /// Only people named directly count. A group can lose its members, and a
     /// machine can't invite anyone.
     static func hasLasting(
-        _ organizationID: UUID, besides excluded: UUID? = nil, on db: any Database
+        _ organizationID: UUID, besides excluded: UUID? = nil, withoutPolicy policyID: UUID? = nil,
+        on db: any Database
     ) async throws -> Bool {
         let query = people(of: organizationID, on: db)
             .filter(\.$expiresAt == nil)
@@ -50,7 +51,33 @@ enum OrganizationAdmins {
                 active.filter(User.self, \.$scimActive == true)
             }
         if let excluded { query.filter(\.$principalID != excluded) }
+        if let policyID {
+            query.group(.or) { other in
+                other.filter(\.$policyID == nil)
+                other.filter(\.$policyID != policyID)
+            }
+        }
         return try await query.first() != nil
+    }
+
+    /// Whether a policy that isn't saved yet would name a lasting administrator.
+    static func wouldLast(
+        _ draft: AccessPolicyDraft, of organizationID: UUID, on db: any Database
+    ) async throws -> Bool {
+        guard draft.effect == .allow, draft.customRoleID == nil,
+            draft.permissions.contains(IAMRole.admin.rawValue), draft.condition == nil, draft.endsAt == nil,
+            draft.names.places.contains(IAMNode(type: .organization, id: organizationID))
+        else { return false }
+        let people = draft.names.who.filter { $0.type == .user }.map(\.id)
+        guard !people.isEmpty else { return false }
+        return try await User.query(on: db)
+            .filter(\.$id ~~ people)
+            .filter(\.$disabledAt == nil)
+            .group(.or) { active in
+                active.filter(\.$scimProvisioned == false)
+                active.filter(\.$scimActive == true)
+            }
+            .first() != nil
     }
 
     private static func people(of organizationID: UUID, on db: any Database) -> QueryBuilder<RoleBinding> {
