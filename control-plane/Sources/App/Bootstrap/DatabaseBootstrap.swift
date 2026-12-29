@@ -364,6 +364,8 @@ extension Application {
         migrations.add(RecordLabelChanges())
         migrations.add(CreateLabelKeyLocks())
         migrations.add(LockPoliciesLosingNames())
+        // #1676: the S3 gateways of sites.
+        migrations.add(CreateObjectStorageGateways())
         // #2039: when each policy was last used.
         migrations.add(CreatePolicyUsage())
         // #2009: sign-in takes back only what it gave.

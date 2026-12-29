@@ -62,6 +62,7 @@ func routes(_ app: Application) throws {
     try app.register(collection: StorageDeviceController())
     // Bring-your-own Ceph cluster registration and project-scoped RBD pools.
     try app.register(collection: CephStorageController())
+    try app.register(collection: ObjectStorageGatewayController())
 
     // SCIM controllers
     try app.register(collection: SCIMController())

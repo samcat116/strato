@@ -43,6 +43,7 @@ const deploymentSidebar = [
     text: 'Storage and Networking',
     items: [
       { text: 'Ceph Storage', link: '/deployment/ceph' },
+      { text: 'Object Storage', link: '/deployment/object-storage' },
       { text: 'Hosts With One Network Card', link: '/deployment/single-nic-ovn' },
       { text: 'Resolving Names from Outside', link: '/deployment/outside-dns' },
       { text: 'Sandbox Previews', link: '/deployment/sandbox-previews' }
