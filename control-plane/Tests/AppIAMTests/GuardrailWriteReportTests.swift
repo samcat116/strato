@@ -158,6 +158,14 @@ final class GuardrailWriteReportTests {
             let taken = try #require(found.first).ceilingedActions
             #expect(taken.contains("org:readAuditLog"))
             #expect(taken.contains("org:update") == (action == "org:update"))
+
+            // A custom role from before the split, which has the job without naming it.
+            let role = try await ceilings(
+                app,
+                ProposedBinding(
+                    principalType: .user, principalID: user.id!, roleActions: ["org:update"], roleLabel: "keeper",
+                    node: tree.orgNode))
+            #expect(try #require(role.first).ceilingedActions.contains("org:readAuditLog"))
         }
     }
 

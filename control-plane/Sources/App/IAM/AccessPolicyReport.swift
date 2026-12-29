@@ -98,8 +98,7 @@ struct AccessPolicyReport: Sendable {
     ) async throws -> Set<String> {
         if let customRoleID {
             let role = try await IAMRoleDefinition.find(customRoleID, on: db).flatMap(RoleDescriptor.init(row:))
-            let named = Set(role?.actions ?? [])
-            return IAMRoleRegistry.allActions.filter { IAMRoleRegistry.covers(named, $0) }
+            return IAMRoleRegistry.expanded(role?.actions ?? [])
         }
         if permissions.contains(SystemAdmins.permission) { return IAMRoleRegistry.allActions }
         return IAMRoleRegistry.allActions.filter(permissions.map(PolicyPermission.init).covers)
