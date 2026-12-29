@@ -98,7 +98,15 @@ struct OIDCController: RouteCollection {
 
         try await requireRoleAdministration(for: provider, req: req)
 
-        try await provider.save(on: req.db)
+        try await req.db.transaction { db in
+            // Checked again under a lock: two identical requests can both pass
+            // the check above.
+            guard try await Organization.lockRow(organizationID, on: db) else {
+                throw Abort(.notFound, reason: "Organization not found")
+            }
+            try await requireUnusedName(createRequest.name, organizationID: organizationID, on: db)
+            try await provider.save(on: db)
+        }
 
         // If discovery URL is provided, attempt to fetch configuration.
         // discoveryChanged is false here: omission-clearing exists to purge
@@ -637,18 +645,20 @@ struct OIDCController: RouteCollection {
         try await req.can("org:update", on: IAMNode(type: .organization, id: organizationID))
     }
 
+    private func requireUnusedName(_ name: String, organizationID: UUID, on db: any Database) async throws {
+        let existingProvider = try await OIDCProvider.query(on: db)
+            .filter(\.$organization.$id == organizationID)
+            .filter(\.$name == name)
+            .first()
+        guard existingProvider == nil else {
+            throw Abort(.badRequest, reason: "A provider with this name already exists in the organization")
+        }
+    }
+
     private func validateProviderConfiguration(
         _ request: CreateOIDCProviderRequest, on database: Database, organizationID: UUID
     ) async throws {
-        // Check for duplicate provider names within the organization
-        let existingProvider = try await OIDCProvider.query(on: database)
-            .filter(\.$organization.$id == organizationID)
-            .filter(\.$name == request.name)
-            .first()
-
-        if existingProvider != nil {
-            throw Abort(.badRequest, reason: "A provider with this name already exists in the organization")
-        }
+        try await requireUnusedName(request.name, organizationID: organizationID, on: database)
 
         // Validate that either discovery URL or required endpoints are provided
         if let discoveryURL = request.discoveryURL, !discoveryURL.isEmpty {

@@ -258,6 +258,9 @@ struct PolicyController: RouteCollection {
 
         let name = policy.name
         try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
+            guard try await IAMPolicy.lockRow(id, on: db) else {
+                throw Abort(.notFound, reason: "Policy not found")
+            }
             try await IAMPolicy.query(on: db).filter(\.$id == id).delete()
             try await PolicySetVersionService.bump(
                 reason: "policy deleted: \(name)", changedBy: req.actingUserID, on: db)

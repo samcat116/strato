@@ -6,25 +6,35 @@ import Testing
 import Vapor
 import VaporTesting
 
-import AppTestSupport
 @testable import App
 
 /// A site whose agents and Ceph cluster are only played.
-struct ManagedCephFixture {
-    static let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP ceph"
+package struct ManagedCephFixture {
+    package static let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP ceph"
 
-    let app: Application
-    let builder: TestDataBuilder
-    let site: Site
-    let project: Project
-    let token: String
-    let memberToken: String
+    package let app: Application
+    package let builder: TestDataBuilder
+    package let site: Site
+    package let project: Project
+    package let token: String
+    package let memberToken: String
 
-    func path(_ suffix: String = "") throws -> String {
+    package init(
+        app: Application, builder: TestDataBuilder, site: Site, project: Project, token: String, memberToken: String
+    ) {
+        self.app = app
+        self.builder = builder
+        self.site = site
+        self.project = project
+        self.token = token
+        self.memberToken = memberToken
+    }
+
+    package func path(_ suffix: String = "") throws -> String {
         "/api/sites/\(try site.requireID())/ceph-cluster\(suffix)"
     }
 
-    func send(
+    package func send(
         _ method: HTTPMethod, _ path: String, body: (any Content)? = nil, token: String? = nil
     ) async throws -> TestingHTTPResponse {
         var response: TestingHTTPResponse?
@@ -37,18 +47,18 @@ struct ManagedCephFixture {
         return try #require(response)
     }
 
-    func create(controller: UUID? = nil, copies: Int? = nil) async throws -> TestingHTTPResponse {
+    package func create(controller: UUID? = nil, copies: Int? = nil) async throws -> TestingHTTPResponse {
         try await send(
             .POST, path("/managed"),
             body: CreateManagedCephClusterRequest(storageControllerAgentId: controller, replicaCount: copies))
     }
 
-    func current() async throws -> CephClusterResponse {
+    package func current() async throws -> CephClusterResponse {
         try await send(.GET, path()).content.decode(CephClusterResponse.self)
     }
 
     /// - Parameter problem: What the host lacks. Nil when it can run Ceph.
-    func addAgent(
+    package func addAgent(
         _ name: String, problem: String? = nil,
         capabilities: [String] = [AgentProtocolCompatibility.cephCluster], reports: Bool = true
     ) async throws -> UUID {
@@ -63,11 +73,11 @@ struct ManagedCephFixture {
         return try #require(UUID(uuidString: id))
     }
 
-    func desired(_ agent: UUID) async throws -> DesiredCephCluster? {
+    package func desired(_ agent: UUID) async throws -> DesiredCephCluster? {
         try await DesiredStateAssembler(app: app).assemble(agentId: agent.uuidString).optionalCephCluster
     }
 
-    func report(_ ceph: ObservedCephCluster, from agent: UUID) async throws {
+    package func report(_ ceph: ObservedCephCluster, from agent: UUID) async throws {
         let row = try #require(try await Agent.find(agent, on: app.db))
         var report = ObservedStateReport(
             agentId: agent.uuidString, vms: [], resources: row.resources)
@@ -77,7 +87,7 @@ struct ManagedCephFixture {
     }
 
     /// What the controller reports once the cluster runs.
-    func created(_ desired: DesiredCephCluster, fsid: String? = nil) -> ObservedCephCluster {
+    package func created(_ desired: DesiredCephCluster, fsid: String? = nil) -> ObservedCephCluster {
         var status = ObservedCephStatus()
         status.health = .warning
         status.checks.values = [
@@ -98,7 +108,7 @@ struct ManagedCephFixture {
 
     /// Creates a cluster and has every host let its orchestrator in.
     /// - Returns: The storage controller.
-    func createWithMembers(_ agents: [String: UUID], copies: Int? = nil) async throws -> UUID {
+    package func createWithMembers(_ agents: [String: UUID], copies: Int? = nil) async throws -> UUID {
         let controller = try #require(agents.min { $0.key < $1.key })
         _ = try await create(controller: controller.value, copies: copies)
         try await reportController(controller.value, name: controller.key)
@@ -109,7 +119,7 @@ struct ManagedCephFixture {
         return controller.value
     }
 
-    func reportMember(_ agent: UUID, name: String) async throws {
+    package func reportMember(_ agent: UUID, name: String) async throws {
         let desired = try #require(try await desired(agent))
         try await report(
             ObservedCephCluster(
@@ -120,7 +130,7 @@ struct ManagedCephFixture {
 
     /// Reports the cluster as the storage controller finds it when everything it
     /// was asked for is done. `change` makes that differ.
-    func reportController(
+    package func reportController(
         _ agent: UUID, name: String, osds: [ObservedCephOsd] = [], clients: [String]? = nil,
         generation: Int64? = nil, change: (inout ObservedCephCluster) -> Void = { _ in }
     ) async throws {
@@ -141,7 +151,7 @@ struct ManagedCephFixture {
         try await report(observed, from: agent)
     }
 
-    func setOnline(_ isOnline: Bool, agent: UUID) async throws {
+    package func setOnline(_ isOnline: Bool, agent: UUID) async throws {
         let row = try #require(try await Agent.find(agent, on: app.db))
         row.lastHeartbeat = isOnline ? Date() : Date().addingTimeInterval(-600)
         try await row.save(on: app.db)
@@ -149,7 +159,9 @@ struct ManagedCephFixture {
 
     /// Adds a disk to the host. `mark` gives it to Ceph through the API.
     @discardableResult
-    func addDisk(_ serial: String, to agent: UUID, path: String = "/dev/sdb", mark: Bool = true) async throws -> UUID {
+    package func addDisk(_ serial: String, to agent: UUID, path: String = "/dev/sdb", mark: Bool = true) async throws
+        -> UUID
+    {
         let device = StorageDevice(
             agentID: agent, identityKind: .serial, identityValue: serial, devicePath: path,
             stablePath: "/dev/disk/by-id/\(serial)", sizeBytes: 1000, serial: serial, rotational: false, uses: [],
@@ -163,11 +175,11 @@ struct ManagedCephFixture {
         return id
     }
 
-    func setEligible(_ isEligible: Bool, disk: UUID) async throws -> TestingHTTPResponse {
+    package func setEligible(_ isEligible: Bool, disk: UUID) async throws -> TestingHTTPResponse {
         try await send(.PATCH, "/api/storage-devices/\(disk)", body: ["osdEligible": isEligible])
     }
 
-    func grant(_ project: UUID, name: String? = nil) async throws -> TestingHTTPResponse {
+    package func grant(_ project: UUID, name: String? = nil) async throws -> TestingHTTPResponse {
         try await send(
             .PUT, path("/projects/\(project)/managed"), body: GrantManagedCephAccessRequest(storagePoolName: name))
     }
@@ -175,7 +187,7 @@ struct ManagedCephFixture {
 
 /// One connection, as in production, so that a request that needs a second one while
 /// it holds a transaction fails here too.
-func withManagedCephFixture(
+package func withManagedCephFixture(
     connections: Int = 1, _ test: (ManagedCephFixture) async throws -> Void
 ) async throws {
     try await withTestApp(maxConnectionsPerEventLoop: connections) { app in
