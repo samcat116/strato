@@ -6060,8 +6060,82 @@ export interface paths {
         /**
          * List the labels an organization uses
          * @description Every label key that resources in the organization have, with its values, the most used first, to suggest them where a label is typed. At most 1000 pairs. The labels of deleted resources stay in the list. Takes `label:manage` on the organization.
+         *
+         *     Locked keys and keys that rules read come first, and are there even when no resource has them.
          */
         get: operations["listOrganizationLabelKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{organizationID}/label-locks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * List locked label keys
+         * @description The label keys that are locked in the whole organization, and in the folders that the caller can read. On a resource below the place, such a label can only be set, changed or removed with `label:manage` at that place. A copy keeps it.
+         */
+        get: operations["listLabelLocks"];
+        put?: never;
+        /**
+         * Lock a label key
+         * @description Locks a label key in the whole organization or in one folder. Takes `label:manage` there. Labels that resources have already stay as they are.
+         */
+        post: operations["createLabelLock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{organizationID}/label-locks/{lockID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: string;
+                /** @description The lock's id. */
+                lockID: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Unlock a label key
+         * @description Takes `label:manage` at the place where the key is locked. Policies that read the label stay in force, so whoever may change labels on a resource can then change whether they apply to it.
+         */
+        delete: operations["deleteLabelLock"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/iam/label-coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count the resources without a label
+         * @description How many resources of each type in a place lack a label key. Labels aren't inherited, so a rule that depends on one says nothing about the resources without it. Takes `label:manage` or `iam:readPolicy` at the place.
+         */
+        get: operations["getLabelCoverage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6083,6 +6157,8 @@ export interface paths {
         /**
          * List the labels a project uses
          * @description Every label key that resources in the project have, with its values, the most used first, to suggest them where a label is typed. At most 1000 pairs. The labels of deleted resources stay in the list. Takes `label:manage` on the project. A caller who has it on the whole organization gets the organization's labels, so that a new project can start with the ones others use.
+         *
+         *     Locked keys and keys that rules read come first, and are there even when no resource has them.
          */
         get: operations["listProjectLabelKeys"];
         put?: never;
@@ -12111,6 +12187,8 @@ export interface components {
             /** @description Whether the forbid was hand-authored (`true`) or assembled from the matchers (`false`, #610). On an authored row the matcher fields are placeholders; a builder UI reads this to choose the editor. */
             authored: boolean;
             enabled: boolean;
+            /** @description The label keys that an authored forbid reads, sorted. */
+            labelKeys?: string[];
             /** Format: uuid */
             createdBy?: string;
             /** Format: date-time */
@@ -12123,6 +12201,8 @@ export interface components {
             guardrail: components["schemas"]["IAMGuardrail"];
             /** @description Active role bindings beneath the attach node that this ceiling now constrains. Empty when the symbolic analysis could not run; the ceiling is in force either way. */
             shadowedBindings: components["schemas"]["IAMShadowedBinding"][];
+            /** @description The label keys that this write locked at the guardrail's node. */
+            lockedLabelKeys?: string[];
         };
         IAMShadowedBinding: {
             /** @enum {string} */
@@ -12171,6 +12251,8 @@ export interface components {
             resourceMatch?: components["schemas"]["IAMGuardrailResourceMatch"];
             /** @description Advanced (#610): a hand-written Cedar `forbid`, held to the guardrail shape (forbid-only, contained to the attach node, not self-locking). Use lowercase UUIDs in entity references, including in conditions. Sent instead of the matchers — the two together are a `400`. */
             cedarText?: string;
+            /** @description The label keys to lock at the guardrail's node, so that nobody below it can change the label to escape the guardrail. Left out, the keys that the text newly reads are locked, except on a project, where keys can't be locked. Send an empty list to lock none. Takes `label:manage` on the node. */
+            lockLabelKeys?: string[];
             /** @default true */
             enabled: boolean;
         };
@@ -12182,6 +12264,8 @@ export interface components {
             resourceMatch?: components["schemas"]["IAMGuardrailResourceMatch"];
             /** @description Advanced (#610): edit an authored guardrail's Cedar text. Rejected on a matcher-built guardrail. */
             cedarText?: string;
+            /** @description The label keys to lock at the guardrail's node, so that nobody below it can change the label to escape the guardrail. Left out, the keys that the text newly reads are locked, except on a project, where keys can't be locked. Send an empty list to lock none. Takes `label:manage` on the node. */
+            lockLabelKeys?: string[];
             enabled?: boolean;
         };
         IAMGuardrailListResponse: {
@@ -12333,6 +12417,44 @@ export interface components {
             key: string;
             /** @description The most used value first. */
             values: string[];
+            /** @description The locks on this key that apply to something in the place. Changing the label there takes `label:manage` at the place of each. */
+            locks?: components["schemas"]["LabelLock"][];
+            /** @description Whether a policy or guardrail that can apply there reads this label. Rules never read annotations. */
+            usedInRules?: boolean;
+        };
+        /** @description A label key that is locked at an organization or folder. */
+        LabelLock: {
+            /** Format: uuid */
+            id: string;
+            key: string;
+            place: {
+                /** @enum {string} */
+                type: "organization" | "organizational_unit";
+                /** Format: uuid */
+                id: string;
+                name: string;
+            };
+            /** @description Whether the caller has `label:manage` at the place, so may change such a label below it and unlock the key. */
+            canManage: boolean;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        CreateLabelLockRequest: {
+            key: string;
+            /**
+             * Format: uuid
+             * @description The folder to lock it in. Left out, it is locked in the whole organization.
+             */
+            folderId?: string;
+        };
+        LabelCoverage: {
+            key: string;
+            items: {
+                resourceType: components["schemas"]["IAMNodeType"];
+                total: number;
+                /** @description How many of them don't have the label. */
+                missing: number;
+            }[];
         };
         LabelChangeListPage: {
             items: components["schemas"]["LabelChange"][];
@@ -24227,7 +24349,10 @@ export interface operations {
     };
     listOrganizationLabelKeys: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description For something in this folder: also the locks and rules set there. Takes `label:manage` on the folder; the labels in use are only listed for a caller who has it on the organization. */
+                folder_id?: string;
+            };
             header?: never;
             path: {
                 /** @description The organization's id. */
@@ -24237,7 +24362,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The label keys, the most used first. */
+            /** @description The label keys, locked ones and those that rules read first, then the most used. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24249,6 +24374,121 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listLabelLocks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The locks, sorted by key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["LabelLock"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createLabelLock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateLabelLockRequest"];
+            };
+        };
+        responses: {
+            /** @description The key is locked. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelLock"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    deleteLabelLock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id. */
+                organizationID: string;
+                /** @description The lock's id. */
+                lockID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key is unlocked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getLabelCoverage: {
+        parameters: {
+            query: {
+                /** @description `organization`, `organizational_unit` (a folder) or `project`. */
+                nodeType: string;
+                /** @description The place's id. */
+                nodeId: string;
+                /** @description The label key. */
+                key: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts, for the types that the place has any resources of. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelCoverage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     listProjectLabelKeys: {
@@ -24263,7 +24503,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The label keys, the most used first. */
+            /** @description The label keys, locked ones and those that rules read first, then the most used. */
             200: {
                 headers: {
                     [name: string]: unknown;

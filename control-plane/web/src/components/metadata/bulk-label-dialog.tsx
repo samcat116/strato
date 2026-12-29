@@ -8,7 +8,7 @@ import { FormDialog } from "@/components/ui/form-dialog";
 import { errorMessage } from "@/lib/errors";
 import { useLabelKeys } from "@/lib/hooks/use-label-keys";
 import { invalidateMetadata } from "./metadata-dialog";
-import { MetadataEntriesEditor } from "./metadata-fields";
+import { foreignLocks, MetadataEntriesEditor } from "./metadata-fields";
 import type { MetadataTarget } from "./metadata-target";
 import { draftEntry, entriesToMap } from "./use-metadata-draft";
 
@@ -108,24 +108,29 @@ export function BulkLabelDialog({
         <fieldset className="space-y-2">
           <legend className="mb-2 text-sm font-medium">Remove</legend>
           <div className="grid max-h-40 gap-2 overflow-y-auto sm:grid-cols-2">
-            {[...counts].sort().map(([key, count]) => (
-              <CheckboxField
-                key={key}
-                id={`remove-label-${key}`}
-                label={
-                  <span className="font-mono">
-                    {key} <span className="text-muted-foreground">on {count}</span>
-                  </span>
-                }
-                checked={removed.has(key)}
-                onCheckedChange={(checked) => {
-                  const next = new Set(removed);
-                  if (checked) next.add(key);
-                  else next.delete(key);
-                  setRemoved(next);
-                }}
-              />
-            ))}
+            {[...counts].sort().map(([key, count]) => {
+              const [lock] = foreignLocks(suggestions.find((suggestion) => suggestion.key === key));
+              return (
+                <CheckboxField
+                  key={key}
+                  id={`remove-label-${key}`}
+                  label={
+                    <span className="font-mono">
+                      {key} <span className="text-muted-foreground">on {count}</span>
+                    </span>
+                  }
+                  hint={lock && `Locked at ${lock.place.name}`}
+                  disabled={!!lock}
+                  checked={removed.has(key)}
+                  onCheckedChange={(checked) => {
+                    const next = new Set(removed);
+                    if (checked) next.add(key);
+                    else next.delete(key);
+                    setRemoved(next);
+                  }}
+                />
+              );
+            })}
           </div>
         </fieldset>
       )}

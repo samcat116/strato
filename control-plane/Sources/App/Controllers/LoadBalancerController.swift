@@ -80,7 +80,7 @@ struct LoadBalancerController: RouteCollection {
             on: req.db)
 
         let labels = try await req.authorizedInitialLabels(
-            request.labels, in: IAMNode(type: .project, id: projectID))
+            request.labels, in: IAMNode(type: .project, id: projectID), creatingWith: "loadbalancer:create")
         let networkID = try network.requireID()
         let creatorID = req.actingUserID
         let loadBalancer: LoadBalancer

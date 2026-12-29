@@ -108,7 +108,7 @@ struct DNSController: RouteCollection {
             createdByID: req.actingUserID
         )
         zone.labels = try await req.authorizedInitialLabels(
-            request.labels, in: IAMNode(type: .project, id: projectID))
+            request.labels, in: IAMNode(type: .project, id: projectID), creatingWith: "dns:create")
         zone.annotations = request.annotations ?? [:]
         do {
             try await zone.save(labelsBy: req.requireMutationActor(), on: req.db)
@@ -368,7 +368,7 @@ struct DNSController: RouteCollection {
             createdByID: req.actingUserID
         )
         record.labels = try await req.authorizedInitialLabels(
-            request.labels, in: IAMNode(type: .dnsZone, id: zoneID))
+            request.labels, in: IAMNode(type: .dnsZone, id: zoneID), creatingWith: "dns:create")
         record.annotations = request.annotations ?? [:]
         let affectedNetworkIDs = try await DNSZoneService.attachedNetworkIDs(zoneID, on: req.db)
         do {

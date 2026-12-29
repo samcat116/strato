@@ -109,7 +109,7 @@ export function FolderFormDialog({
               ? { type: "organizational_unit", id: parentId }
               : { type: "organization", id: organizationId }
           }
-          place={{ type: "organization", id: organizationId }}
+          place={{ type: "organization", id: organizationId, folderId: parentId || undefined }}
         />
       )}
     </FormDialog>

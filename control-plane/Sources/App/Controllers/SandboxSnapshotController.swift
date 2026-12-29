@@ -77,7 +77,9 @@ extension SandboxController {
             : "snapshot-\(Int(Date().timeIntervalSince1970))"
 
         let labels = try await req.authorizedCopyLabels(
-            request.labels, of: sandbox, in: IAMNode(type: .project, id: sandbox.$project.id))
+            request.labels, of: sandbox, in: IAMNode(type: .project, id: sandbox.$project.id),
+            creatingWith: "sandbox:snapshot",
+            on: IAMNode(type: .sandbox, id: sandbox.requireID()))
 
         let snapshot = SandboxSnapshot(
             id: UUID(), name: name,

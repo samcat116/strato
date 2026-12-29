@@ -149,7 +149,7 @@ struct ServiceAccountController: RouteCollection {
 
         let account = ServiceAccount(name: name, description: body.description ?? "", projectID: projectID)
         account.labels = try await req.authorizedInitialLabels(
-            body.labels, in: IAMNode(type: .project, id: projectID))
+            body.labels, in: IAMNode(type: .project, id: projectID), creatingWith: "serviceaccount:create")
         account.annotations = body.annotations ?? [:]
         do {
             try await account.save(labelsBy: req.requireMutationActor(), on: req.db)

@@ -156,7 +156,7 @@ enum SandboxCreationWorkflow {
             sandbox.startAsCopy(
                 of: forkSource.snapshot,
                 labels: try await req.authorizedCopyLabels(
-                    createRequest.labels, of: forkSource.snapshot, in: container),
+                    createRequest.labels, of: forkSource.snapshot, in: container, creatingWith: "sandbox:create"),
                 annotations: createRequest.annotations)
         } else {
             let cpus = createRequest.cpus ?? 1
@@ -198,7 +198,8 @@ enum SandboxCreationWorkflow {
                 ttlSeconds: createRequest.ttlSeconds,
                 cpuTemplate: cpuTemplate
             )
-            sandbox.labels = try await req.authorizedInitialLabels(createRequest.labels, in: container)
+            sandbox.labels = try await req.authorizedInitialLabels(
+                createRequest.labels, in: container, creatingWith: "sandbox:create")
             sandbox.annotations = createRequest.annotations ?? [:]
         }
         sandbox.resourceClass = resourceClass

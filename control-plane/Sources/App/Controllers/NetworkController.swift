@@ -203,7 +203,7 @@ struct NetworkController: RouteCollection {
             siteID: siteId
         )
         network.labels = try await req.authorizedInitialLabels(
-            request.labels, in: IAMNode(type: .project, id: projectId))
+            request.labels, in: IAMNode(type: .project, id: projectId), creatingWith: "network:create")
         network.annotations = request.annotations ?? [:]
         do {
             try await DatabaseTransactionRetry.run(on: req.db) { db in

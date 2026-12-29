@@ -364,8 +364,8 @@ enrolls without any, and gets them through `PATCH /api/agents/:id`.
 - *Labels* are meant for access decisions, so changing them takes
   `label:manage` (`admin`) on the resource, on top of its own update action.
   Setting labels on a new resource takes it on the container it is created in.
-  A request that changes labels without it is refused as a whole. No policy
-  reads labels yet.
+  A request that changes labels without it is refused as a whole. Rules can
+  [read them](#labels-in-rules), and a key that a rule depends on can be locked.
 - *Annotations* are free-form, and the resource's update action is enough to
   change them. **No policy may read an annotation**: anyone who can edit the
   resource can write one. A guest reads its VM's annotations as instance tags,
@@ -398,6 +398,66 @@ updated or deleted, and outlive the resource. See
 
 `Request.authorizedLabelChange`, `authorizedInitialLabels`, and
 `authorizedCopyLabels` (`ResourceLabels.swift`) make these checks for every type.
+
+### Labels in rules
+
+Authored guardrails and policies, custom roles, and the condition of a policy can
+read the labels of the resource that a request is about. Cedar gets them as
+entity tags:
+
+```
+forbid(principal, action == Action::"vm:delete", resource in Organization::"…")
+when { resource.hasTag("class") && resource.getTag("class").contains("production") };
+```
+
+- **A tag is a set of strings**, today always with one, so rules use `contains`.
+- **Only the resource itself has tags.** Labels aren't inherited, so the project
+  or folder it is in comes without them, and a rule can't mistake one for the
+  other. A rule about creating something reads the labels of the place it is
+  created in, because that is the resource then.
+- **Annotations are never passed on.**
+- **A rule must say what happens without the label.** Cedar refuses a text that
+  reads `getTag` without testing `hasTag` first. For a `forbid`, decide whether
+  resources without the label are blocked:
+  `!resource.hasTag("class") || …` blocks them.
+  `GET /api/iam/label-coverage?nodeType=&nodeId=&key=` counts them.
+- **A rule for all actions needs a type.** Users and the deployment have no tags,
+  so such a rule starts with `resource is VM &&`, or names its actions.
+
+**Labels that a request asks for** are in `context.newLabels`, for the create
+action and for `label:manage`. This is how a rule can demand a label on anything
+new, or refuse a value:
+
+```
+forbid(principal, action == Action::"vm:create", resource in Folder::"…")
+when { context has newLabels && !context.newLabels.hasTag("team") };
+```
+
+The create action is checked twice: first in general, where `newLabels` is
+absent, and then with the labels. So start with `context has newLabels`, and don't
+let a `permit` depend on it: the first check would refuse everyone.
+
+**Locked labels.** Whoever may change a label can change which rules apply to a
+resource. A label key can therefore be locked at an organization or a folder
+(`label_key_locks`, `/api/organizations/:organizationID/label-locks`). On
+anything below, setting that label, changing it, or removing it also takes
+`label:manage` where it is locked. The refusal names the lock.
+
+- It holds for new resources, updates, and copies. A copy keeps a locked label.
+- Moving a project or folder in takes the same permission if something in it has
+  the label.
+- Locking and unlocking take `label:manage` at that place. A lock takes nothing
+  from whoever has that, and a lock further down never opens one above.
+- Labels that are set already stay as they are.
+- **Writing an authored guardrail locks the keys that its text newly reads**, at
+  the guardrail's node. `lockLabelKeys` replaces that choice; an empty list locks
+  none. Keys can't be locked at a project, so for a guardrail there, whoever has
+  `label:manage` on the project can change whether it applies. The same goes for
+  authored policies, which lock nothing by themselves.
+- Deleting a rule leaves its locks.
+
+`GET /api/{organizations,projects}/{id}/label-keys` says for each key where it is
+locked and whether a rule reads it. `LabelKeyLocks` and `LabelRules` hold the code.
 
 **Volume actions.** `volume:export` is separate from `volume:snapshot` because
 an export copies data out of the storage pool. Making a volume from an export
@@ -985,8 +1045,9 @@ The schema, static policies, loader, and compiled-set cache are in
 
 - **The schema is generated from the role registry** (`CedarSchemaBuilder`):
   one entity type per `IAMNodeType` (folders are `Folder`), the per-operation
-  action inventory, and the request `Context`. `credentialRestricted` is the
-  one populated request-side attribute; `mfa` and `sourceIP` are declared but
+  action inventory, and the request `Context`. `credentialRestricted` and
+  [`newLabels`](#labels-in-rules) are the
+  populated request-side attributes; `mfa` and `sourceIP` are declared but
   unpopulated. A role's or guardrail's own `when` clause is what carries a
   condition.
 - **Roles are nested action groups, lower inside higher.** `vm:read` is a

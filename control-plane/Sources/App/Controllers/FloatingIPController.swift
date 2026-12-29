@@ -408,7 +408,7 @@ struct FloatingIPController: RouteCollection {
         }
 
         let labels = try await req.authorizedInitialLabels(
-            request.labels, in: IAMNode(type: .project, id: projectId))
+            request.labels, in: IAMNode(type: .project, id: projectId), creatingWith: "floatingip:create")
 
         let creatorID = req.actingUserID
         let floatingIP: FloatingIP

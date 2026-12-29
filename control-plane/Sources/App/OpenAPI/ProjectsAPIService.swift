@@ -95,6 +95,10 @@ struct ProjectsAPIService: APIProtocol {
             update.labels?.additionalProperties, annotations: update.annotations?.additionalProperties)
         let labels = try await req.authorizedLabelChange(
             update.labels?.additionalProperties, of: project, at: IAMNode(type: .project, id: projectID))
+        if let labels, let destination {
+            try await req.requireLabelLocksAllow(
+                LabelKeyLocks.changed(from: project.labels, to: labels), at: destination.node, "Changing it")
+        }
 
         // Metadata and parentage are one edit operation. Keep every validation,
         // save, and quota reservation update on the same connection so a
@@ -687,6 +691,11 @@ struct ProjectsAPIService: APIProtocol {
         let organizationID: UUID?
         let ouID: UUID?
         let rootOrganizationID: UUID
+
+        var node: IAMNode {
+            ouID.map { IAMNode(type: .organizationalUnit, id: $0) }
+                ?? IAMNode(type: .organization, id: rootOrganizationID)
+        }
     }
 
     private static func resolveDestination(
@@ -727,12 +736,12 @@ struct ProjectsAPIService: APIProtocol {
     private static func authorizeMove(
         projectID: UUID, to destination: ProjectDestination, on req: Request
     ) async throws -> ProjectTransferIAM.MoveAuthorization {
-        let target =
-            destination.ouID.map { IAMNode(type: .organizationalUnit, id: $0) }
-            ?? IAMNode(type: .organization, id: destination.rootOrganizationID)
-        return try await ProjectTransferIAM.authorizeMove(
-            project: IAMNode(type: .project, id: projectID), destination: target,
+        let project = IAMNode(type: .project, id: projectID)
+        let move = try await ProjectTransferIAM.authorizeMove(
+            project: project, destination: destination.node,
             destinationOrganization: destination.rootOrganizationID, on: req)
+        try await req.requireLabelLocksAllowMove(of: project, from: move.source, to: move.destination)
+        return move
     }
 
     private static func moveProject(
@@ -933,7 +942,7 @@ struct ProjectsAPIService: APIProtocol {
         try Validate.labels(
             create.labels?.additionalProperties, annotations: create.annotations?.additionalProperties)
         let labels = try await req.authorizedInitialLabels(
-            create.labels?.additionalProperties, in: container)
+            create.labels?.additionalProperties, in: container, creatingWith: "project:create")
 
         let project = Project(
             // Already normalized by the caller, which had to normalize before

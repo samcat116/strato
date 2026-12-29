@@ -338,7 +338,11 @@ export function ProjectFormDialog({
                   ? { type: "organization", id: organizationId }
                   : { type: "organizational_unit", id: location }
               }
-              place={{ type: "organization", id: organizationId }}
+              place={{
+                type: "organization",
+                id: organizationId,
+                folderId: location === ORGANIZATION_ROOT ? undefined : location,
+              }}
             />
           )}
         </DialogForm>

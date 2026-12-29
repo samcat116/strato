@@ -1,0 +1,503 @@
+import AppTestSupport
+import Fluent
+import Foundation
+import Testing
+import Vapor
+import VaporTesting
+
+@testable import App
+
+/// Labels as part of access decisions, and the locks that keep people from
+/// changing them to get around one (issue #1842). That every way to copy a
+/// resource respects a lock is checked in `StorageLabelsTests`.
+@Suite("Label Access", .serialized, .postgresFixture)
+struct LabelAccessTests {
+    private struct Fixture {
+        let app: Application
+        let organization: Organization
+        let folder: OrganizationalUnit
+        /// In the folder.
+        let project: Project
+        let vm: VM
+        let admin: String
+        /// An admin of the project, and of nothing above it.
+        let projectAdmin: String
+
+        var organizationNode: IAMNode { get throws { IAMNode(type: .organization, id: try organization.requireID()) } }
+        var folderNode: IAMNode { get throws { IAMNode(type: .organizationalUnit, id: try folder.requireID()) } }
+        var projectNode: IAMNode { get throws { IAMNode(type: .project, id: try project.requireID()) } }
+        var vmNode: IAMNode { get throws { IAMNode(type: .virtualMachine, id: try vm.requireID()) } }
+        var locksPath: String { get throws { "/api/organizations/\(try organization.requireID())/label-locks" } }
+        var vmPath: String { get throws { "/api/vms/\(try vm.requireID())" } }
+        var projectPath: String { get throws { "/api/projects/\(try project.requireID())" } }
+
+        @discardableResult
+        func send(
+            _ method: HTTPMethod, _ path: String, as token: String, _ body: (some Content)?
+        ) async throws -> TestingHTTPResponse {
+            var result: TestingHTTPResponse?
+            try await app.test(method, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                if let body { try req.content.encode(body) }
+            } afterResponse: { response in
+                result = response
+            }
+            return try #require(result)
+        }
+
+        func get(_ path: String, as token: String) async throws -> TestingHTTPResponse {
+            try await send(.GET, path, as: token, nil as Body?)
+        }
+
+        /// Whether the caller of `token` may do `action`, as enforcement decides it.
+        func may(_ action: String, on node: IAMNode, as token: String) async throws -> Bool {
+            let response = try await send(
+                .POST, "/api/authorization/check", as: token,
+                AuthorizationController.CheckRequest(checks: [.init(key: "it", action: action, node: node)]))
+            let results = try response.content.decode(AuthorizationController.CheckResponse.self).results
+            return try #require(results["it"])
+        }
+
+        func setLabels(_ labels: [String: String], ofVMAs token: String) async throws -> TestingHTTPResponse {
+            try await send(.PUT, vmPath, as: token, Body(labels: labels))
+        }
+
+        func labels() async throws -> [String: String] {
+            try #require(await VM.find(vm.id, on: app.db)).labels
+        }
+
+        @discardableResult
+        func lock(_ key: String, inFolder: Bool = false, as token: String? = nil) async throws -> TestingHTTPResponse {
+            try await send(
+                .POST, locksPath, as: token ?? admin,
+                CreateLabelLockRequest(key: key, folderId: inFolder ? try folder.requireID() : nil))
+        }
+
+        /// Attaches a forbid, which must be contained in its node.
+        func forbid(
+            _ action: String, in node: IAMNode, when condition: String, lockLabelKeys: [String]? = nil,
+            as token: String? = nil
+        ) async throws -> TestingHTTPResponse {
+            let text = """
+                forbid(principal, action == Action::"\(action)", resource in \(node.cedarUID.cedarLiteral))
+                when { \(condition) };
+                """
+            return try await send(
+                .POST, "/api/iam/guardrails", as: token ?? admin,
+                GuardrailController.CreateGuardrailRequest(
+                    name: "rule-\(UUID().uuidString.prefix(8).lowercased())", description: nil, effect: nil,
+                    nodeType: node.type.rawValue, nodeId: node.id.uuidString, actions: nil, principalMatch: nil,
+                    resourceMatch: nil, cedarText: text, enabled: nil, lockLabelKeys: lockLabelKeys))
+        }
+    }
+
+    private struct Body: Content {
+        var name: String?
+        var description: String?
+        var labels: [String: String]?
+        var annotations: [String: String]?
+        var projectId: UUID?
+        var sizeGB: Int?
+        var organizationalUnitId: UUID?
+        var organizationId: UUID?
+        var newParentOuId: UUID?
+    }
+
+    private static let isScratch = #"resource.hasTag("class") && resource.getTag("class").contains("scratch")"#
+
+    private func withFixture(_ test: (Fixture) async throws -> Void) async throws {
+        try await withTestApp { app in
+            // Which grants a guardrail narrows isn't the subject here.
+            app.guardrailAnalyzer = PermissiveGuardrailAnalyzer()
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Access Org")
+            let folder = try await builder.createOU(name: "Platform", description: "d", organization: organization)
+            let project = try await builder.createProject(name: "Web", description: "d", ou: folder)
+            let vm = try await builder.createVM(name: "web-1", project: project)
+
+            var tokens: [String] = []
+            for (name, role) in [("admin", "admin"), ("project-admin", "member")] {
+                let user = try await builder.createUser(username: "access-\(name)", email: "\(name)@example.com")
+                try await builder.addUserToOrganization(user: user, organization: organization, role: role)
+                user.currentOrganizationId = try organization.requireID()
+                try await user.save(on: app.db)
+                if name == "project-admin" {
+                    try await RoleBindingService.grant(
+                        principalType: .user, principalID: user.requireID(), role: .admin,
+                        nodeType: .project, nodeID: project.requireID(), createdBy: nil, on: app.db)
+                }
+                tokens.append(try await user.generateAPIKey(on: app.db))
+            }
+            let fixture = Fixture(
+                app: app, organization: organization, folder: folder, project: project, vm: vm,
+                admin: tokens[0], projectAdmin: tokens[1])
+            try await withLabelHistoryChecked(app) { try await test(fixture) }
+        }
+    }
+
+    private func expectLocked(
+        _ response: TestingHTTPResponse, _ key: String, at place: String,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        #expect(response.status == .forbidden, sourceLocation: sourceLocation)
+        #expect(
+            response.body.string.contains("The label '\(key)' is locked at \(place)"),
+            "\(response.body.string)", sourceLocation: sourceLocation)
+    }
+
+    // MARK: - Reading
+
+    @Test("A rule reads the labels of the resource itself, not its annotations and not its project's labels")
+    func rulesReadOwnLabels() async throws {
+        try await withFixture { fixture in
+            let written = try await fixture.forbid("vm:delete", in: fixture.organizationNode, when: Self.isScratch)
+            #expect(written.status == .created, "\(written.body.string)")
+            func mayDelete() async throws -> Bool {
+                try await fixture.may("vm:delete", on: fixture.vmNode, as: fixture.admin)
+            }
+            #expect(try await mayDelete())
+
+            // Neither an annotation nor a label of what it is in counts.
+            let annotated = Body(annotations: ["class": "scratch"])
+            #expect(try await fixture.send(.PUT, fixture.vmPath, as: fixture.admin, annotated).status == .ok)
+            let labeled = Body(labels: ["class": "scratch"])
+            #expect(try await fixture.send(.PUT, fixture.projectPath, as: fixture.admin, labeled).status == .ok)
+            #expect(try await mayDelete())
+
+            #expect(try await fixture.setLabels(["class": "production"], ofVMAs: fixture.admin).status == .ok)
+            #expect(try await mayDelete())
+            #expect(try await fixture.setLabels(["class": "scratch"], ofVMAs: fixture.admin).status == .ok)
+            #expect(try await !mayDelete())
+            // Nothing else about the VM changes.
+            #expect(try await fixture.may("vm:start", on: fixture.vmNode, as: fixture.admin))
+        }
+    }
+
+    @Test("A rule on projects, folders and organizations reads their labels")
+    func rulesReadContainerLabels() async throws {
+        try await withFixture { fixture in
+            let written = try await fixture.forbid("vm:create", in: fixture.organizationNode, when: Self.isScratch)
+            #expect(written.status == .created, "\(written.body.string)")
+            #expect(try await fixture.may("vm:create", on: fixture.projectNode, as: fixture.projectAdmin))
+
+            let labeled = Body(labels: ["class": "scratch"])
+            #expect(try await fixture.send(.PUT, fixture.projectPath, as: fixture.admin, labeled).status == .ok)
+            #expect(try await !fixture.may("vm:create", on: fixture.projectNode, as: fixture.projectAdmin))
+        }
+    }
+
+    @Test("A rule can require a label on what is created, and sees the labels that a change asks for")
+    func rulesReadRequestedLabels() async throws {
+        try await withFixture { fixture in
+            let written = try await fixture.forbid(
+                "volume:create", in: fixture.folderNode,
+                when: #"context has newLabels && !context.newLabels.hasTag("team")"#, lockLabelKeys: [])
+            #expect(written.status == .created, "\(written.body.string)")
+            // Asked in general, with no labels to look at, the answer is yes.
+            #expect(try await fixture.may("volume:create", on: fixture.projectNode, as: fixture.projectAdmin))
+
+            var volume = Body(name: "data", projectId: try fixture.project.requireID(), sizeGB: 1)
+            for labels in [nil, [:], ["tier": "prod"]] as [[String: String]?] {
+                volume.labels = labels
+                let refused = try await fixture.send(.POST, "/api/volumes", as: fixture.projectAdmin, volume)
+                #expect(refused.status == .forbidden)
+                #expect(refused.body.string.contains("with these labels"), "\(refused.body.string)")
+            }
+            #expect(try await Volume.query(on: fixture.app.db).count() == 0)
+            volume.labels = ["team": "web"]
+            let created = try await fixture.send(.POST, "/api/volumes", as: fixture.projectAdmin, volume)
+            #expect([.ok, .accepted].contains(created.status), "\(created.body.string)")
+
+            let relabeling = try await fixture.forbid(
+                "label:manage", in: fixture.folderNode,
+                when: """
+                    resource is VM && context has newLabels && context.newLabels.hasTag("class") \
+                    && context.newLabels.getTag("class").contains("scratch")
+                    """, lockLabelKeys: [])
+            #expect(relabeling.status == .created, "\(relabeling.body.string)")
+            #expect(try await fixture.setLabels(["class": "prod"], ofVMAs: fixture.projectAdmin).status == .ok)
+            #expect(
+                try await fixture.setLabels(["class": "scratch"], ofVMAs: fixture.projectAdmin).status == .forbidden)
+            #expect(try await fixture.labels() == ["class": "prod"])
+        }
+    }
+
+    // MARK: - Locks
+
+    @Test("A project admin changes ordinary labels but not a locked one, and is told where it is locked")
+    func lockedLabel() async throws {
+        try await withFixture { fixture in
+            #expect(
+                try await fixture.setLabels(["class": "prod", "tier": "one"], ofVMAs: fixture.admin).status == .ok)
+            #expect(try await fixture.lock("class").status == .created)
+            #expect(try await fixture.lock("zone", inFolder: true).status == .created)
+
+            // An ordinary label, with the locked one sent back unchanged.
+            for labels in [["class": "prod", "tier": "two"], ["class": "prod"], ["class": "prod", "team": "web"]] {
+                #expect(try await fixture.setLabels(labels, ofVMAs: fixture.projectAdmin).status == .ok)
+            }
+            let place = "the organization 'Access Org'"
+            for labels in [["class": "scratch", "team": "web"], ["team": "web"], [:]] {
+                expectLocked(try await fixture.setLabels(labels, ofVMAs: fixture.projectAdmin), "class", at: place)
+            }
+            expectLocked(
+                try await fixture.setLabels(
+                    ["class": "prod", "team": "web", "zone": "a"], ofVMAs: fixture.projectAdmin),
+                "zone", at: "the folder 'Platform'")
+            #expect(try await fixture.labels() == ["class": "prod", "team": "web"])
+
+            // Setting it on something new, and on the project itself.
+            var volume = Body(name: "data", projectId: try fixture.project.requireID(), sizeGB: 1)
+            volume.labels = ["class": "prod"]
+            expectLocked(
+                try await fixture.send(.POST, "/api/volumes", as: fixture.projectAdmin, volume), "class", at: place)
+            #expect(try await Volume.query(on: fixture.app.db).count() == 0)
+            volume.labels = ["team": "web"]
+            let created = try await fixture.send(.POST, "/api/volumes", as: fixture.projectAdmin, volume)
+            #expect([.ok, .accepted].contains(created.status), "\(created.body.string)")
+            expectLocked(
+                try await fixture.send(
+                    .PUT, fixture.projectPath, as: fixture.projectAdmin, Body(labels: ["class": "prod"])),
+                "class", at: place)
+
+            #expect(try await fixture.setLabels(["class": "scratch"], ofVMAs: fixture.admin).status == .ok)
+        }
+    }
+
+    @Test("Whoever manages labels in a folder changes what is locked there, not what is locked above it")
+    func lockedAboveAFolderAdmin() async throws {
+        try await withFixture { fixture in
+            let builder = TestDataBuilder(db: fixture.app.db)
+            let user = try await builder.createUser(username: "access-folder", email: "folder@example.com")
+            try await builder.addUserToOrganization(user: user, organization: fixture.organization)
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: user.requireID(), role: .admin,
+                nodeType: .organizationalUnit, nodeID: fixture.folder.requireID(), createdBy: nil, on: fixture.app.db)
+            let folderAdmin = try await user.generateAPIKey(on: fixture.app.db)
+
+            #expect(try await fixture.lock("zone", inFolder: true, as: folderAdmin).status == .created)
+            #expect(try await fixture.lock("class", as: folderAdmin).status == .forbidden)
+            #expect(try await fixture.lock("class").status == .created)
+            #expect(try await fixture.setLabels(["zone": "a"], ofVMAs: folderAdmin).status == .ok)
+            expectLocked(
+                try await fixture.setLabels(["zone": "a", "class": "prod"], ofVMAs: folderAdmin),
+                "class", at: "the organization 'Access Org'")
+        }
+    }
+
+    @Test("Moving a project or folder in with a locked label takes the permission where it is locked")
+    func movingAroundALock() async throws {
+        try await withFixture { fixture in
+            let builder = TestDataBuilder(db: fixture.app.db)
+            let organizationID = try fixture.organization.requireID()
+            let source = try await builder.createOU(
+                name: "Drafts", description: "d", organization: fixture.organization)
+            let project = try await builder.createProject(name: "Draft", description: "d", ou: source)
+            let vm = try await builder.createVM(name: "draft-1", project: project)
+            vm.labels = ["class": "prod"]
+            try await vm.save(labelsBy: .serviceAccount(UUID()), on: fixture.app.db)
+
+            // Updates folders and projects everywhere, but manages no labels.
+            let user = try await builder.createUser(username: "access-mover", email: "mover@example.com")
+            let roleID = UUID()
+            let actions = [
+                "org:read", "org:update", "folder:read", "folder:update", "folder:create", "folder:delete",
+                "project:read", "project:update", "project:create", "project:transfer", "project:delete",
+            ]
+            try await IAMRoleDefinition(
+                id: roleID, name: "mover", ownerType: .organization, ownerID: organizationID,
+                cedarText: RoleDescriptor.canonicalPermitText(id: roleID, actions: actions), actions: actions,
+                managed: false
+            ).save(on: fixture.app.db)
+            try await PolicySetVersionService.bump(reason: "test mover", on: fixture.app.db)
+            await fixture.app.announcePolicySetChange()
+            try await builder.addUserToOrganization(
+                user: user, organization: fixture.organization, role: roleID.uuidString)
+            let mover = try await user.generateAPIKey(on: fixture.app.db)
+
+            #expect(try await fixture.lock("class", inFolder: true).status == .created)
+            let folderID = try fixture.folder.requireID()
+            let transfer = "/api/projects/\(try project.requireID())/transfer"
+            expectLocked(
+                try await fixture.send(.POST, transfer, as: mover, Body(organizationalUnitId: folderID)),
+                "class", at: "the folder 'Platform'")
+            let move = "/api/organizations/\(organizationID)/ous/\(try source.requireID())/move"
+            expectLocked(
+                try await fixture.send(.POST, move, as: mover, Body(newParentOuId: folderID)),
+                "class", at: "the folder 'Platform'")
+
+            // Without the label, the same move is allowed.
+            vm.labels = ["team": "web"]
+            try await vm.save(labelsBy: .serviceAccount(UUID()), on: fixture.app.db)
+            let moved = try await fixture.send(.POST, transfer, as: mover, Body(organizationalUnitId: folderID))
+            #expect(moved.status == .ok, "\(moved.body.string)")
+        }
+    }
+
+    @Test("Locking and unlocking take the label permission at that place, and everyone in it sees the lock")
+    func managingLocks() async throws {
+        try await withFixture { fixture in
+            #expect(try await fixture.lock("class", as: fixture.projectAdmin).status == .forbidden)
+            #expect(try await fixture.lock("no spaces\n").status == .badRequest)
+            let lock = try await fixture.lock("class").content.decode(LabelLockResponse.self)
+            #expect(lock.key == "class" && lock.canManage && lock.place.name == "Access Org")
+            #expect(try await fixture.lock("class").status == .conflict)
+            // The same key can be locked further down too.
+            #expect(try await fixture.lock("class", inFolder: true).status == .created)
+
+            let seen = try await fixture.get(fixture.locksPath, as: fixture.projectAdmin)
+                .content.decode(LabelLockListResponse.self).items
+            #expect(seen.contains { $0.id == lock.id && !$0.canManage })
+
+            let builder = TestDataBuilder(db: fixture.app.db)
+            let outsider = try await builder.createUser(username: "access-outsider", email: "outsider@example.com")
+            let other = try await builder.createOrganization(name: "Other Org")
+            try await builder.addUserToOrganization(user: outsider, organization: other, role: "admin")
+            let outsiderToken = try await outsider.generateAPIKey(on: fixture.app.db)
+            #expect(try await fixture.get(fixture.locksPath, as: outsiderToken).status == .forbidden)
+            let foreign = "/api/organizations/\(try other.requireID())/label-locks"
+            #expect(
+                try await fixture.send(
+                    .DELETE, "\(foreign)/\(lock.id)", as: outsiderToken, nil as Body?
+                ).status == .notFound)
+            #expect(
+                try await fixture.send(
+                    .POST, foreign, as: outsiderToken,
+                    CreateLabelLockRequest(key: "class", folderId: try fixture.folder.requireID())
+                ).status == .notFound)
+
+            let path = "\(try fixture.locksPath)/\(lock.id)"
+            #expect(try await fixture.send(.DELETE, path, as: fixture.projectAdmin, nil as Body?).status == .forbidden)
+            #expect(try await fixture.send(.DELETE, path, as: fixture.admin, nil as Body?).status == .noContent)
+            expectLocked(
+                try await fixture.setLabels(["class": "prod"], ofVMAs: fixture.projectAdmin),
+                "class", at: "the folder 'Platform'")
+        }
+    }
+
+    // MARK: - Guardrails
+
+    @Test("A guardrail locks the label keys it reads, unless its author decides otherwise")
+    func guardrailLocksItsKeys() async throws {
+        try await withFixture { fixture in
+            func locked(_ response: TestingHTTPResponse) throws -> [String] {
+                #expect(response.status == .created, "\(response.body.string)")
+                return try response.content.decode(GuardrailController.GuardrailWriteResponse.self).lockedLabelKeys
+            }
+            let organization = try fixture.organizationNode
+            #expect(try await locked(fixture.forbid("vm:delete", in: organization, when: Self.isScratch)) == ["class"])
+            // Locked above already.
+            #expect(try await locked(fixture.forbid("vm:start", in: fixture.folderNode, when: Self.isScratch)) == [])
+            let tier = #"resource.hasTag("tier")"#
+            #expect(
+                try await locked(fixture.forbid("vm:stop", in: organization, when: tier, lockLabelKeys: [])) == [])
+            #expect(
+                try await locked(
+                    fixture.forbid("vm:restart", in: organization, when: tier, lockLabelKeys: ["tier", "team"]))
+                    == ["team", "tier"])
+            // A key can't be locked at a project, so there nothing is, and asking for it is an error.
+            let zone = #"resource.hasTag("zone")"#
+            #expect(try await locked(fixture.forbid("vm:stop", in: fixture.projectNode, when: zone)) == [])
+            #expect(
+                try await fixture.forbid("vm:stop", in: fixture.projectNode, when: zone, lockLabelKeys: ["zone"])
+                    .status == .badRequest)
+
+            let keys = try await LabelKeyLock.query(on: fixture.app.db).sort(\.$key).all().map(\.key)
+            #expect(keys == ["class", "team", "tier"])
+        }
+    }
+
+    @Test("The keys to lock are read off the resource and the requested labels, not off people or notes")
+    func keysInAText() throws {
+        let text = #"""
+            // resource.hasTag("comment")
+            forbid(principal, action == Action::"vm:create", resource in Folder::"f")
+            when { resource.hasTag("class") && resource.getTag("class").contains("prod") }
+            unless {
+                principal.hasTag("team") && context has newLabels
+                && context.newLabels.hasTag("owner") && "hasTag" != "tier"
+            };
+            """#
+        #expect(try CedarAuthoredPolicyInspector.labelKeys(cedarText: text) == ["class", "owner"])
+        #expect(try CedarAuthoredPolicyInspector.labelKeys(condition: Self.isScratch) == ["class"])
+        #expect(try CedarAuthoredPolicyInspector.labelKeys(condition: "true").isEmpty)
+    }
+
+    @Test("Changing a guardrail locks only the keys that it newly reads")
+    func editedGuardrailLocksNewKeys() async throws {
+        try await withFixture { fixture in
+            let node = try fixture.organizationNode
+            let written = try await fixture.forbid("vm:delete", in: node, when: Self.isScratch, lockLabelKeys: [])
+            let guardrail = try written.content.decode(GuardrailController.GuardrailWriteResponse.self).guardrail
+            #expect(guardrail.labelKeys == ["class"])
+
+            func update(_ condition: String) async throws -> [String] {
+                let text = """
+                    forbid(principal, action == Action::"vm:delete", resource in \(node.cedarUID.cedarLiteral))
+                    when { \(condition) };
+                    """
+                let response = try await fixture.send(
+                    .PATCH, "/api/iam/guardrails/\(guardrail.id)", as: fixture.admin, ["cedarText": text])
+                #expect(response.status == .ok, "\(response.body.string)")
+                return try response.content.decode(GuardrailController.GuardrailWriteResponse.self).lockedLabelKeys
+            }
+            // Its author chose not to lock `class`, and that stays so.
+            #expect(try await update("\(Self.isScratch) && resource.hasTag(\"tier\")") == ["tier"])
+            #expect(try await update(Self.isScratch) == [])
+        }
+    }
+
+    // MARK: - Help for whoever sets labels
+
+    @Test("Suggested keys come with their locks and whether a rule reads them")
+    func markedKeys() async throws {
+        try await withFixture { fixture in
+            _ = try await fixture.setLabels(["team": "web"], ofVMAs: fixture.admin)
+            _ = try await fixture.forbid(
+                "vm:delete", in: fixture.organizationNode, when: Self.isScratch, lockLabelKeys: [])
+            #expect(try await fixture.lock("zone", inFolder: true).status == .created)
+
+            func keys(_ path: String, as token: String) async throws -> [LabelKeyResponse] {
+                let response = try await fixture.get(path, as: token)
+                #expect(response.status == .ok, "\(response.body.string)")
+                return try response.content.decode(LabelKeyListResponse.self).items
+            }
+            let inProject = try await keys("\(fixture.projectPath)/label-keys", as: fixture.projectAdmin)
+            #expect(inProject.map(\.key) == ["class", "zone", "team"])
+            #expect(inProject.map(\.usedInRules) == [true, false, false])
+            #expect(inProject.map { $0.locks.map(\.place.name) } == [[], ["Platform"], []])
+            #expect(inProject.flatMap(\.locks).allSatisfy { !$0.canManage })
+
+            // The folder's lock says nothing about the rest of the organization.
+            let organizationKeys = "/api/organizations/\(try fixture.organization.requireID())/label-keys"
+            #expect(try await keys(organizationKeys, as: fixture.admin).map(\.key) == ["class", "team"])
+            let inFolder = try await keys(
+                "\(organizationKeys)?folder_id=\(try fixture.folder.requireID())", as: fixture.admin)
+            #expect(inFolder.map(\.key) == ["class", "zone", "team"])
+        }
+    }
+
+    @Test("The resources without a label are counted by type")
+    func coverage() async throws {
+        try await withFixture { fixture in
+            let builder = TestDataBuilder(db: fixture.app.db)
+            _ = try await builder.createVM(name: "web-2", project: fixture.project)
+            _ = try await fixture.setLabels(["class": "prod"], ofVMAs: fixture.admin)
+
+            func coverage(_ node: IAMNode, as token: String) async throws -> TestingHTTPResponse {
+                try await fixture.get(
+                    "/api/iam/label-coverage?nodeType=\(node.type.rawValue)&nodeId=\(node.id)&key=class", as: token)
+            }
+            for node in [try fixture.organizationNode, try fixture.folderNode, try fixture.projectNode] {
+                let items = try await coverage(node, as: fixture.admin)
+                    .content.decode(LabelCoverageResponse.self).items
+                let machines = try #require(items.first { $0.resourceType == .virtualMachine })
+                #expect(machines.total == 2 && machines.missing == 1)
+                #expect(items.contains { $0.resourceType == .project } == (node.type != .project))
+            }
+            #expect(try await coverage(fixture.projectNode, as: fixture.projectAdmin).status == .ok)
+            #expect(try await coverage(fixture.organizationNode, as: fixture.projectAdmin).status == .forbidden)
+            #expect(try await coverage(fixture.vmNode, as: fixture.admin).status == .badRequest)
+        }
+    }
+}

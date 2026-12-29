@@ -39,6 +39,10 @@ struct IAMLeafFacts: Sendable, Equatable {
     /// the types that genuinely have none (environment is an attribute, never
     /// a container) and for a leaf whose row is missing.
     var environment: String?
+    /// The labels of the node itself (#1842), or nil when the walk didn't read
+    /// its row, as for an organization, which ends the walk without one.
+    /// `EntitySliceLoader` reads them when that is what a check is about.
+    var labels: [String: String]?
 }
 
 /// Walks the resource tree upward. Role bindings attach to any node — an
@@ -123,9 +127,8 @@ enum IAMResourceTree {
             // on a sibling leaf in the same project reuses the shared
             // project→org chain instead of re-walking it. Every node above a
             // leaf is a container (project/folder/org), and containers carry no
-            // leaf facts (environment and network attributes live only on
-            // leaves), so each one's resolution is exactly its suffix with
-            // empty facts.
+            // environment, so each one's resolution is its suffix with the
+            // labels that the walk found on the way.
             //
             // Within one batch this is redundant — the lockstep walk already
             // resolves a shared container once for every path through it — but
@@ -137,7 +140,9 @@ enum IAMResourceTree {
                 for index in chain.indices.dropFirst() where cache.chain(of: chain[index]) == nil {
                     cache.store(
                         chain: Resolution(
-                            chain: Array(chain[index...]), leaf: IAMLeafFacts(), leafResolved: true),
+                            chain: Array(chain[index...]),
+                            leaf: IAMLeafFacts(labels: cache.containerLabels(of: chain[index])),
+                            leafResolved: true),
                         of: chain[index])
                 }
             }
@@ -189,7 +194,13 @@ enum IAMResourceTree {
             var steps: [IAMNode: Step] = [:]
             for type in frontier.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
                 let level = try await step(ids: frontier[type]!, type: type, folders: &folders, on: db)
-                for (id, step) in level { steps[IAMNode(type: type, id: id)] = step }
+                for (id, step) in level {
+                    let node = IAMNode(type: type, id: id)
+                    steps[node] = step
+                    if type == .project || type == .organizationalUnit, let labels = step.leaf.labels {
+                        cache?.store(containerLabels: labels, of: node)
+                    }
+                }
             }
 
             for (start, var path) in paths {
@@ -268,7 +279,7 @@ enum IAMResourceTree {
         let idList = Array(ids)
 
         /// The shape almost every resource shares: contained by its project.
-        func projectParents<M: Model>(
+        func projectParents<M: Model & LabeledResource>(
             _ rows: [M], id: (M) -> UUID?, projectID: (M) -> UUID, environment: (M) -> String? = { _ in nil }
         ) -> [UUID: Step] {
             var steps: [UUID: Step] = [:]
@@ -276,7 +287,7 @@ enum IAMResourceTree {
                 guard let rowID = id(row) else { continue }
                 steps[rowID] = Step(
                     parent: IAMNode(type: .project, id: projectID(row)),
-                    leaf: IAMLeafFacts(environment: environment(row)))
+                    leaf: IAMLeafFacts(environment: environment(row), labels: row.labels))
             }
             return steps
         }
@@ -323,10 +334,12 @@ enum IAMResourceTree {
                 guard let ou = folders.rows[id] else { continue }
                 if let parentOUID = ou.$parentOU.id {
                     steps[id] = Step(
-                        parent: IAMNode(type: .organizationalUnit, id: parentOUID), leaf: IAMLeafFacts())
+                        parent: IAMNode(type: .organizationalUnit, id: parentOUID),
+                        leaf: IAMLeafFacts(labels: ou.labels))
                 } else {
                     steps[id] = Step(
-                        parent: IAMNode(type: .organization, id: ou.$organization.id), leaf: IAMLeafFacts())
+                        parent: IAMNode(type: .organization, id: ou.$organization.id),
+                        leaf: IAMLeafFacts(labels: ou.labels))
                 }
             }
             return steps
@@ -335,13 +348,14 @@ enum IAMResourceTree {
             var steps: [UUID: Step] = [:]
             for project in try await Project.query(on: db).filter(\.$id ~~ idList).all() {
                 guard let id = project.id else { continue }
+                let leaf = IAMLeafFacts(labels: project.labels)
                 if let ouID = project.$organizationalUnit.id {
                     steps[id] = Step(
-                        parent: IAMNode(type: .organizationalUnit, id: ouID), leaf: IAMLeafFacts())
+                        parent: IAMNode(type: .organizationalUnit, id: ouID), leaf: leaf)
                 } else if let orgID = project.$organization.id {
-                    steps[id] = Step(parent: IAMNode(type: .organization, id: orgID), leaf: IAMLeafFacts())
+                    steps[id] = Step(parent: IAMNode(type: .organization, id: orgID), leaf: leaf)
                 } else {
-                    steps[id] = Step(parent: nil, leaf: IAMLeafFacts())
+                    steps[id] = Step(parent: nil, leaf: leaf)
                 }
             }
             return steps
@@ -413,7 +427,7 @@ enum IAMResourceTree {
             for record in try await DNSRecord.query(on: db).filter(\.$id ~~ idList).all() {
                 guard let id = record.id else { continue }
                 steps[id] = Step(
-                    parent: IAMNode(type: .dnsZone, id: record.$zone.id), leaf: IAMLeafFacts())
+                    parent: IAMNode(type: .dnsZone, id: record.$zone.id), leaf: IAMLeafFacts(labels: record.labels))
             }
             return steps
 
@@ -437,7 +451,7 @@ enum IAMResourceTree {
                 guard let id = site.id else { continue }
                 steps[id] = Step(
                     parent: scopeNode(ouID: site.$organizationalUnit.id, orgID: site.$organization.id),
-                    leaf: IAMLeafFacts())
+                    leaf: IAMLeafFacts(labels: site.labels))
             }
             return steps
 
@@ -447,7 +461,7 @@ enum IAMResourceTree {
                 guard let id = agent.id else { continue }
                 steps[id] = Step(
                     parent: scopeNode(ouID: agent.$organizationalUnit.id, orgID: agent.$organization.id),
-                    leaf: IAMLeafFacts())
+                    leaf: IAMLeafFacts(labels: agent.labels))
             }
             return steps
         }

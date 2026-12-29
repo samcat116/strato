@@ -9487,10 +9487,24 @@ paths:
         most used first, to suggest them where a label is typed. At most 1000
         pairs. The labels of deleted resources stay in the list. Takes
         `label:manage` on the organization.
+
+
+        Locked keys and keys that rules read come first, and are there even when
+        no resource has them.
       tags: [IAM]
+      parameters:
+        - name: folder_id
+          in: query
+          description: >-
+            For something in this folder: also the locks and rules set there.
+            Takes `label:manage` on the folder; the labels in use are only listed
+            for a caller who has it on the organization.
+          schema:
+            type: string
+            format: uuid
       responses:
         "200":
-          description: The label keys, the most used first.
+          description: The label keys, locked ones and those that rules read first, then the most used.
           content:
             application/json:
               schema:
@@ -9498,6 +9512,133 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/organizations/{organizationID}/label-locks:
+    parameters:
+      - name: organizationID
+        in: path
+        required: true
+        description: The organization's id.
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: listLabelLocks
+      summary: List locked label keys
+      description: >-
+        The label keys that are locked in the whole organization, and in the
+        folders that the caller can read. On a resource below the place, such a
+        label can only be set, changed or removed with `label:manage` at that
+        place. A copy keeps it.
+      tags: [IAM]
+      responses:
+        "200":
+          description: The locks, sorted by key.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/LabelLock"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      operationId: createLabelLock
+      summary: Lock a label key
+      description: >-
+        Locks a label key in the whole organization or in one folder. Takes
+        `label:manage` there. Labels that resources have already stay as they are.
+      tags: [IAM]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateLabelLockRequest"
+      responses:
+        "201":
+          description: The key is locked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabelLock"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/organizations/{organizationID}/label-locks/{lockID}:
+    parameters:
+      - name: organizationID
+        in: path
+        required: true
+        description: The organization's id.
+        schema:
+          type: string
+          format: uuid
+      - name: lockID
+        in: path
+        required: true
+        description: The lock's id.
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: deleteLabelLock
+      summary: Unlock a label key
+      description: >-
+        Takes `label:manage` at the place where the key is locked. Policies that
+        read the label stay in force, so whoever may change labels on a resource
+        can then change whether they apply to it.
+      tags: [IAM]
+      responses:
+        "204":
+          description: The key is unlocked.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/iam/label-coverage:
+    get:
+      operationId: getLabelCoverage
+      summary: Count the resources without a label
+      description: >-
+        How many resources of each type in a place lack a label key. Labels
+        aren't inherited, so a rule that depends on one says nothing about the
+        resources without it. Takes `label:manage` or `iam:readPolicy` at the place.
+      tags: [IAM]
+      parameters:
+        - name: nodeType
+          in: query
+          required: true
+          description: "`organization`, `organizational_unit` (a folder) or `project`."
+          schema:
+            type: string
+        - name: nodeId
+          in: query
+          required: true
+          description: The place's id.
+          schema:
+            type: string
+            format: uuid
+        - name: key
+          in: query
+          required: true
+          description: The label key.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The counts, for the types that the place has any resources of.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabelCoverage"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/projects/{projectID}/label-keys:
     parameters:
       - name: projectID
@@ -9517,10 +9658,14 @@ paths:
         `label:manage` on the project. A caller who has it on the whole
         organization gets the organization's labels, so that a new project can
         start with the ones others use.
+
+
+        Locked keys and keys that rules read come first, and are there even when
+        no resource has them.
       tags: [IAM]
       responses:
         "200":
-          description: The label keys, the most used first.
+          description: The label keys, locked ones and those that rules read first, then the most used.
           content:
             application/json:
               schema:
@@ -22205,6 +22350,11 @@ components:
             placeholders; a builder UI reads this to choose the editor.
         enabled:
           type: boolean
+        labelKeys:
+          type: array
+          description: The label keys that an authored forbid reads, sorted.
+          items:
+            type: string
         createdBy:
           type: string
           format: uuid
@@ -22233,6 +22383,11 @@ components:
             ceiling is in force either way.
           items:
             $ref: "#/components/schemas/IAMShadowedBinding"
+        lockedLabelKeys:
+          type: array
+          description: The label keys that this write locked at the guardrail's node.
+          items:
+            type: string
 
     IAMShadowedBinding:
       type: object
@@ -22350,6 +22505,16 @@ components:
             shape (forbid-only, contained to the attach node, not self-locking).
             Use lowercase UUIDs in entity references, including in conditions.
             Sent instead of the matchers — the two together are a `400`.
+        lockLabelKeys:
+          type: array
+          description: >-
+            The label keys to lock at the guardrail's node, so that nobody below
+            it can change the label to escape the guardrail. Left out, the keys
+            that the text newly reads are locked, except on a project, where keys
+            can't be locked. Send an empty list to lock none. Takes `label:manage`
+            on the node.
+          items:
+            type: string
         enabled:
           type: boolean
           default: true
@@ -22378,6 +22543,16 @@ components:
           description: >-
             Advanced (#610): edit an authored guardrail's Cedar text. Rejected
             on a matcher-built guardrail.
+        lockLabelKeys:
+          type: array
+          description: >-
+            The label keys to lock at the guardrail's node, so that nobody below
+            it can change the label to escape the guardrail. Left out, the keys
+            that the text newly reads are locked, except on a project, where keys
+            can't be locked. Send an empty list to lock none. Takes `label:manage`
+            on the node.
+          items:
+            type: string
         enabled:
           type: boolean
 
@@ -22654,6 +22829,77 @@ components:
           description: The most used value first.
           items:
             type: string
+        locks:
+          type: array
+          description: >-
+            The locks on this key that apply to something in the place. Changing
+            the label there takes `label:manage` at the place of each.
+          items:
+            $ref: "#/components/schemas/LabelLock"
+        usedInRules:
+          type: boolean
+          description: >-
+            Whether a policy or guardrail that can apply there reads this label.
+            Rules never read annotations.
+    LabelLock:
+      type: object
+      description: A label key that is locked at an organization or folder.
+      required: [id, key, place, canManage]
+      properties:
+        id:
+          type: string
+          format: uuid
+        key:
+          type: string
+        place:
+          type: object
+          required: [type, id, name]
+          properties:
+            type:
+              type: string
+              enum: [organization, organizational_unit]
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+        canManage:
+          type: boolean
+          description: >-
+            Whether the caller has `label:manage` at the place, so may change such
+            a label below it and unlock the key.
+        createdAt:
+          type: string
+          format: date-time
+    CreateLabelLockRequest:
+      type: object
+      required: [key]
+      properties:
+        key:
+          type: string
+        folderId:
+          type: string
+          format: uuid
+          description: The folder to lock it in. Left out, it is locked in the whole organization.
+    LabelCoverage:
+      type: object
+      required: [key, items]
+      properties:
+        key:
+          type: string
+        items:
+          type: array
+          items:
+            type: object
+            required: [resourceType, total, missing]
+            properties:
+              resourceType:
+                $ref: "#/components/schemas/IAMNodeType"
+              total:
+                type: integer
+              missing:
+                type: integer
+                description: How many of them don't have the label.
     LabelChangeListPage:
       type: object
       required: [items, total, limit, offset]

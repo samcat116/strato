@@ -449,6 +449,39 @@ struct StorageLabelsTests {
         }
     }
 
+    @Test("A project admin can't change a locked label by copying", arguments: Copy.allCases)
+    func copyKeepsLockedLabel(copy: Copy) async throws {
+        try await withFixture { fixture in
+            if copy == .volumeFromSnapshot { try await export(fixture) }
+            let db = fixture.app.db
+            let builder = TestDataBuilder(db: db)
+            let organizationID = try #require(fixture.project.$organization.id)
+            let organization = try #require(await Organization.find(organizationID, on: db))
+            let user = try await builder.createUser(username: "labels-project", email: "labels-project@example.com")
+            try await builder.addUserToOrganization(user: user, organization: organization)
+            user.currentOrganizationId = organizationID
+            try await user.save(on: db)
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: user.requireID(), role: .admin, nodeType: .project,
+                nodeID: fixture.project.requireID(), createdBy: nil, on: db)
+            let projectAdmin = try await user.generateAPIKey(on: db)
+            _ = try await LabelKeyLocks.lock(
+                ["data"], at: IAMNode(type: .organization, id: organizationID), createdBy: nil, on: db)
+
+            for labels in [["data": "public"], [:]] {
+                let refused = try await fixture.copy(copy, as: projectAdmin, Body(labels: labels))
+                #expect(refused.status == .forbidden)
+                #expect(refused.copies.isEmpty)
+            }
+            // The locked label goes along, and others can be added.
+            let labels = ["data": "restricted", "team": "web"]
+            let made = try await fixture.copy(copy, as: projectAdmin, Body(labels: labels))
+            #expect(made.status == .accepted)
+            #expect(!made.copies.isEmpty)
+            #expect(made.copies.allSatisfy { $0.labels == labels })
+        }
+    }
+
     /// A volume is made only from a snapshot whose data is in object storage.
     private func export(_ fixture: Fixture) async throws {
         let sql = try #require(fixture.app.db as? any SQLDatabase)

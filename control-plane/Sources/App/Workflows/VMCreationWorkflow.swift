@@ -161,7 +161,7 @@ enum VMCreationWorkflow {
         )
         let projectId = try project.requireID()
         let labels = try await req.authorizedInitialLabels(
-            createRequest.labels, in: IAMNode(type: .project, id: projectId))
+            createRequest.labels, in: IAMNode(type: .project, id: projectId), creatingWith: "vm:create")
         let resourceClass = try await WorkloadResourceClassService.resolve(
             createRequest.resourceClass, project: project, req: req)
         let bootPool = try await StoragePool.resolveForCreate(

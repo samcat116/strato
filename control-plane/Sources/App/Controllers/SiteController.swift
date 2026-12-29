@@ -206,7 +206,8 @@ struct SiteController: RouteCollection {
             longitude: create.longitude,
             locationLabel: Self.normalized(create.locationLabel),
             regionCode: Self.normalized(create.regionCode),
-            labels: try await req.authorizedInitialLabels(create.labels, in: scope.checkNode),
+            labels: try await req.authorizedInitialLabels(
+                create.labels, in: scope.checkNode, creatingWith: "agent:manage"),
             annotations: create.annotations ?? [:],
             organizationScope: scope)
         do {

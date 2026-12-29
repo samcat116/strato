@@ -135,7 +135,7 @@ struct ImageController: RouteCollection {
         }
 
         let labels = try await req.authorizedInitialLabels(
-            createRequest.labels, in: IAMNode(type: .project, id: projectID))
+            createRequest.labels, in: IAMNode(type: .project, id: projectID), creatingWith: "image:create")
 
         // Validate URL. The scheme check is a fast client-error; the SSRF guard
         // rejects hosts that resolve to non-public addresses (metadata endpoint,
@@ -282,7 +282,7 @@ struct ImageController: RouteCollection {
             defaultCmdline: createRequest.defaultCmdline
         )
         image.labels = try await req.authorizedInitialLabels(
-            createRequest.labels, in: IAMNode(type: .project, id: projectID))
+            createRequest.labels, in: IAMNode(type: .project, id: projectID), creatingWith: "image:create")
         image.annotations = createRequest.annotations ?? [:]
         try await Self.save(image, by: req.requireMutationActor(), on: req.db)
 
@@ -382,7 +382,7 @@ struct ImageController: RouteCollection {
             annotations = try Self.jsonField("annotations", of: upload)
             try Validate.labels(requestedLabels, annotations: annotations)
             labels = try await req.authorizedInitialLabels(
-                requestedLabels, in: IAMNode(type: .project, id: projectID))
+                requestedLabels, in: IAMNode(type: .project, id: projectID), creatingWith: "image:create")
         } catch {
             throw await failUpload(error)
         }

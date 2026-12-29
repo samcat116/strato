@@ -13,6 +13,10 @@ import Vapor
 /// (`Request.authorizedCopyLabels`). Without that, copying the data would be a
 /// way around the access decided for it.
 ///
+/// Policies read a resource's own labels as Cedar tags, and never its
+/// annotations. So that nobody relabels a resource to get around a policy, a key
+/// can be locked at an organization or folder (`LabelKeyLock`).
+///
 /// They are control-plane data only: apart from a VM's annotations, no agent is
 /// told, so changing one must not advance a generation.
 ///
@@ -80,7 +84,7 @@ extension Request {
         _ requested: [String: String]?, of resource: some LabeledResource, at node: IAMNode
     ) async throws -> [String: String]? {
         guard let requested, requested != resource.labels else { return nil }
-        try await requireLabelAction(on: node)
+        try await requireLabelChange(from: resource.labels, to: requested, on: node)
         return requested
     }
 
@@ -97,23 +101,33 @@ extension Request {
 
     /// The labels a new resource starts with. Setting any takes the label
     /// action on `container`, because the resource doesn't exist yet.
+    ///
+    /// Asks for `action` on `container` once more, now with the labels, because
+    /// a policy may say which labels a new resource can have. The caller has
+    /// asked without them before, so that nobody without the action gets here.
     func authorizedInitialLabels(
-        _ requested: [String: String]?, in container: IAMNode
+        _ requested: [String: String]?, in container: IAMNode, creatingWith action: String
     ) async throws -> [String: String] {
-        guard let requested, !requested.isEmpty else { return [:] }
-        try await requireLabelAction(on: container)
-        return requested
+        let labels = requested ?? [:]
+        if !labels.isEmpty { try await requireLabelChange(from: [:], to: labels, on: container) }
+        try await requireCreation(action, on: container, labels: labels)
+        return labels
     }
 
     /// The labels a copy of `source` starts with: the source's own, which takes
     /// no permission, or the ones requested. Adding, changing or removing one
     /// takes the label action on `container`, because the copy doesn't exist yet.
+    ///
+    /// Asks for `action` again like `authorizedInitialLabels` does, on `node`
+    /// where that isn't the container but the source.
     func authorizedCopyLabels(
-        _ requested: [String: String]?, of source: some LabeledResource, in container: IAMNode
+        _ requested: [String: String]?, of source: some LabeledResource, in container: IAMNode,
+        creatingWith action: String, on node: IAMNode? = nil
     ) async throws -> [String: String] {
-        guard let requested, requested != source.labels else { return source.labels }
-        try await requireLabelAction(on: container)
-        return requested
+        let labels = requested ?? source.labels
+        if labels != source.labels { try await requireLabelChange(from: source.labels, to: labels, on: container) }
+        try await requireCreation(action, on: node ?? container, labels: labels)
+        return labels
     }
 
     /// Stores what the body changes of a snapshot's labels and annotations. The
@@ -134,11 +148,21 @@ extension Request {
         }
     }
 
-    private func requireLabelAction(on node: IAMNode) async throws {
-        guard try await can(IAMRoleRegistry.labelAction, on: node) else {
+    /// The label action on `node`, and wherever a key that changes is locked.
+    private func requireLabelChange(
+        from old: [String: String], to new: [String: String], on node: IAMNode
+    ) async throws {
+        guard try await can(IAMRoleRegistry.labelAction, on: node, newLabels: new) else {
             throw Abort(
                 .forbidden,
                 reason: "Changing labels requires '\(IAMRoleRegistry.labelAction)'. Nothing was saved.")
+        }
+        try await requireLabelLocksAllow(LabelKeyLocks.changed(from: old, to: new), at: node, "Changing it")
+    }
+
+    private func requireCreation(_ action: String, on node: IAMNode, labels: [String: String]) async throws {
+        guard try await can(action, on: node, newLabels: labels) else {
+            throw Abort(.forbidden, reason: "A policy here doesn't allow '\(action)' with these labels.")
         }
     }
 }

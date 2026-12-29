@@ -287,9 +287,10 @@ struct VolumeController: RouteCollection {
         let container = IAMNode(type: .project, id: projectId)
         let labels: [String: String]
         if let sourceSnapshot {
-            labels = try await req.authorizedCopyLabels(request.labels, of: sourceSnapshot, in: container)
+            labels = try await req.authorizedCopyLabels(
+                request.labels, of: sourceSnapshot, in: container, creatingWith: "volume:create")
         } else {
-            labels = try await req.authorizedInitialLabels(request.labels, in: container)
+            labels = try await req.authorizedInitialLabels(request.labels, in: container, creatingWith: "volume:create")
         }
 
         // Create volume record
@@ -1310,7 +1311,9 @@ struct VolumeController: RouteCollection {
             in: pool, for: "a new snapshot", on: req.db, logger: req.logger)
 
         let labels = try await req.authorizedCopyLabels(
-            request.labels, of: volume, in: IAMNode(type: .project, id: volume.$project.id))
+            request.labels, of: volume, in: IAMNode(type: .project, id: volume.$project.id),
+            creatingWith: "volume:snapshot",
+            on: IAMNode(type: .volume, id: volume.requireID()))
 
         let snapshot = VolumeSnapshot(
             name: request.name,
@@ -1410,7 +1413,9 @@ struct VolumeController: RouteCollection {
             in: sourcePool, for: "a new clone", on: req.db, logger: req.logger)
 
         let labels = try await req.authorizedCopyLabels(
-            request.labels, of: sourceVolume, in: IAMNode(type: .project, id: sourceVolume.$project.id))
+            request.labels, of: sourceVolume, in: IAMNode(type: .project, id: sourceVolume.$project.id),
+            creatingWith: "volume:clone",
+            on: IAMNode(type: .volume, id: sourceVolume.requireID()))
 
         // The clone is materialized on the source's agent — a clone reads the
         // source's file, so the two must be co-located — and therefore lives in
