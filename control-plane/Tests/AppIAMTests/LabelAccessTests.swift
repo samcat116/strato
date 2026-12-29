@@ -194,7 +194,7 @@ struct LabelAccessTests {
             let zone = DNSZone(
                 name: "labels.internal", projectID: try fixture.project.requireID(), createdByID: userID)
             zone.labels = ["class": "scratch"]
-            try await zone.save(on: fixture.app.db)
+            try await zone.save(labelsBy: .user(userID), on: fixture.app.db)
             let record = DNSRecord(
                 zoneID: try zone.requireID(), name: "www", type: .a, value: "10.0.0.5", createdByID: userID)
             try await record.save(on: fixture.app.db)
@@ -301,8 +301,10 @@ struct LabelAccessTests {
                 default: (folderID, "/api/organizations/\(organizationID)/ous/\(folderID)", fixture.admin)
                 }
             try await fixture.lock("class")
+            let somebodyElse = try #require(await User.query(on: fixture.app.db).first()).requireID()
 
             let update = try await fixture.app.db.transaction { db in
+                try await LabelChange.attribute(to: .user(somebodyElse), on: db)
                 let sql = try #require(db as? any SQLDatabase)
                 try await sql.raw(
                     """
