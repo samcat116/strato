@@ -313,15 +313,18 @@ struct PolicyNameLookup {
             found = tree.projects.filter { $0.value.last.map(names.contains) ?? false }.map { candidate($0, $1) }
         case .site, .agent:
             guard let table = type.table else { return [] }
-            let rows = try await sql.select().column("id").column("name").from(table)
+            let rows = try await sql.select().column("id").column("name").column("organizational_unit_id")
+                .from(table)
                 .where("name", .in, Array(names))
                 .where {
                     let own = $0.where("organization_id", .equal, organizationID)
                     guard !tree.folders.isEmpty else { return own }
                     return own.orWhere("organizational_unit_id", .in, Array(tree.folders.keys))
                 }.all()
-            found = try rows.map {
-                candidate(try $0.decode(column: "id"), [try $0.decode(column: "name")])
+            found = try rows.map { row in
+                let folder = try row.decode(column: "organizational_unit_id", as: UUID?.self)
+                let above = folder.flatMap { tree.folders[$0] } ?? []
+                return candidate(try row.decode(column: "id"), above + [try row.decode(column: "name")])
             }
         case _ where type.isInProject:
             guard let table = type.table, !tree.projects.isEmpty else { return [] }

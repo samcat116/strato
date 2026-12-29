@@ -47,7 +47,10 @@ struct AccessPolicyWriter {
         let added = draft.names.places.subtracting(before?.names.places ?? [])
 
         // 1. The author may set policy at every place, old and new.
-        if let current { try await requireControl(of: current) }
+        if let current {
+            try await requireControl(of: current)
+            try await Self.requireWhole(current, on: req.db)
+        }
         guard before == nil || before?.isForInstallation == draft.isForInstallation else {
             throw Abort(
                 .badRequest,
@@ -555,6 +558,7 @@ struct AccessPolicyWriter {
         case .update(let current, let checked):
             draft = checked.draft
             policy = try await locked(current, on: db)
+            try await requireWhole(current, on: db)
             policy.name = draft.name
             policy.description = draft.description
             policy.permissions = draft.permissions
@@ -632,10 +636,20 @@ struct AccessPolicyWriter {
             throw Abort(.notFound, reason: "Policy not found")
         }
         // Names also go without an edit, when somebody leaves or something is deleted.
-        guard policy.revision == current.revision,
+        guard try await AccessPolicyStore.holdNames(of: id, on: sql), policy.revision == current.revision,
             try await AccessPolicyStore.names(of: [id], on: db)[id] == current.names
         else { throw Self.outdated }
         return policy
+    }
+
+    private static func requireWhole(_ current: Current, on db: any Database) async throws {
+        guard try await AccessPolicyStore.isWhole(current.policy, current.names, on: db) else {
+            throw Abort(
+                .conflict,
+                reason:
+                    "A server with an older version of Strato took away part of what this policy gives, and saving it would give that back. Delete the policy and add a new one with what should stay"
+            )
+        }
     }
 
     private static var movedFolder: Abort {

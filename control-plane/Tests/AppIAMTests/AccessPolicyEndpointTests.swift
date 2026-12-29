@@ -724,6 +724,98 @@ struct AccessPolicyEndpointTests {
         }
     }
 
+    @Test("Until a changed condition is compiled, a block blocks and an allow gives nothing")
+    func conditionNotCompiledYet() async throws {
+        try await withFixture { fixture in
+            let db = fixture.app.db
+            let petra = IAMPrincipal.user(try fixture.projectAdmin.user.requireID())
+            let mia = IAMPrincipal.user(try fixture.member.user.requireID())
+            let vm = IAMNode(type: .virtualMachine, id: try fixture.vm.requireID())
+            let when = { "resource has environment && resource.environment == \"\($0)\"" }
+            let place = [Self.ref("project", fixture.project.id)]
+            let block = try await fixture.add([
+                "name": "frozen", "effect": "block", "permissions": ["vm:restart"],
+                "who": [Self.ref("user", petra.id)], "where": place, "when": when("production"),
+            ])
+            let allow = try await fixture.add([
+                "name": "dev-only", "effect": "allow", "permissions": ["vm:restart"],
+                "who": [Self.ref("user", mia.id)], "where": place, "when": when("development"),
+            ])
+            #expect(try await fixture.can(petra, "vm:restart", vm))
+            #expect(try await fixture.can(mia, "vm:restart", vm))
+
+            // Another server saved these, and this one hasn't heard of it.
+            func change(_ id: UUID, _ edit: (AccessPolicy) -> Void) async throws {
+                let policy = try #require(try await AccessPolicy.find(id, on: db))
+                edit(policy)
+                try await policy.save(on: db)
+            }
+            try await change(block.id) { $0.name = "still-frozen" }
+            try await change(allow.id) { $0.name = "still-dev-only" }
+            #expect(try await fixture.can(petra, "vm:restart", vm))
+            #expect(try await fixture.can(mia, "vm:restart", vm))
+
+            try await change(block.id) { $0.permissions = ["vm:restart", "vm:delete"] }
+            #expect(try await fixture.can(petra, "vm:restart", vm))
+            #expect(try await !fixture.can(petra, "vm:delete", vm))
+
+            try await change(block.id) { $0.condition = when("development") }
+            try await change(allow.id) { $0.condition = when("production") }
+            #expect(try await !fixture.can(petra, "vm:restart", vm))
+            #expect(try await !fixture.can(mia, "vm:restart", vm))
+        }
+    }
+
+    @Test("What an older server took out of a policy doesn't come back with an edit")
+    func pairRevokedByOlderServer() async throws {
+        try await withFixture { fixture in
+            let db = fixture.app.db
+            let (mia, group) = (try fixture.member.user.requireID(), try fixture.group.requireID())
+            let policy = try await fixture.add([
+                "name": "viewers", "effect": "allow", "permissions": ["viewer"],
+                "who": [Self.ref("user", mia), Self.ref("group", group)],
+                "where": [Self.ref("project", fixture.project.id), Self.ref("project", fixture.otherProject.id)],
+            ])
+            try await RoleBinding.query(on: db).filter(\.$policyID == policy.id).filter(\.$principalID == mia)
+                .filter(\.$nodeID == fixture.project.requireID()).delete()
+
+            let change: [String: Any] = ["revision": policy.revision, "name": "readers"]
+            let refused = try await fixture.send(.PATCH, "/\(policy.id)", change)
+            #expect(refused.status == .conflict)
+            #expect(refused.body.string.contains("older version of Strato"), "\(refused.body.string)")
+            #expect(try await RoleBinding.query(on: db).filter(\.$policyID == policy.id).count() == 3)
+            #expect(try await fixture.send(.DELETE, "/\(policy.id)").status == .noContent)
+        }
+    }
+
+    @Test("An edit doesn't wait for a deletion that is taking names out of the policy", arguments: ["allow", "block"])
+    func editDuringDeletion(effect: String) async throws {
+        try await withFixture { fixture in
+            let policy = try await fixture.add([
+                "name": "night", "effect": effect, "permissions": ["vm:restart"],
+                "who": [Self.ref("group", fixture.group.id), Self.ref("user", fixture.member.user.id)],
+                "where": [Self.ref("project", fixture.project.id)],
+            ])
+            let (table, column) =
+                effect == "allow" ? ("role_bindings", "principal_id") : ("policy_entries", "entity_id")
+            let memberID = try fixture.member.user.requireID()
+            try await fixture.app.db.transaction { db in
+                let sql = try #require(db as? any SQLDatabase)
+                // As a deletion does, which has the policy's names before it wants the policy.
+                try await sql.raw(
+                    "SELECT id FROM \(ident: table) WHERE \(ident: column) = \(bind: memberID) FOR UPDATE"
+                ).run()
+                let edit = try await fixture.send(
+                    .PATCH, "/\(policy.id)", ["revision": policy.revision, "name": "day"])
+                #expect(edit.status == .conflict, "\(edit.body.string)")
+                #expect(try await fixture.send(.DELETE, "/\(policy.id)").status == .conflict)
+                try await sql.raw("DELETE FROM \(ident: table) WHERE \(ident: column) = \(bind: memberID)").run()
+            }
+            let kept = try await fixture.send(.GET, "/\(policy.id)").content.decode(Policy.self)
+            #expect(kept.name == "night" && kept.who.map(\.id) == [fixture.group.id])
+        }
+    }
+
     @Test("A server from before policies enforces the same blocks")
     func olderServers() async throws {
         try await withFixture { fixture in
@@ -993,15 +1085,19 @@ struct AccessPolicyEndpointTests {
             let folder = try await fixture.builder.createOU(
                 name: "Production", description: "", organization: fixture.organization)
             let project = try await fixture.builder.createProject(name: "Shop", description: "", ou: folder)
+            let site = Site(name: "edge", organizationScope: .organizationalUnit(try folder.requireID()))
+            try await site.save(on: fixture.app.db)
+            let elsewhere = Site(name: "edge", organizationScope: .organization(organization))
+            try await elsewhere.save(on: fixture.app.db)
             let response = try await fixture.send(
                 .POST, "/lookup",
                 [
                     "organizationId": organization.uuidString,
-                    "where": ["project/Production/Shop", "folder/Production"],
+                    "where": ["project/Production/Shop", "folder/Production", "site/Production/edge"],
                 ])
             try #require(response.status == .ok, "\(response.body.string)")
             let found = try response.content.decode(AccessPolicyController.LookupResponse.self)
-            #expect(try found.where.map(\.id) == [project.requireID(), folder.requireID()])
+            #expect(try found.where.map(\.id) == [project.requireID(), folder.requireID(), site.requireID()])
         }
     }
 }

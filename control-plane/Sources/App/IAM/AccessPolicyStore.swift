@@ -124,6 +124,49 @@ enum AccessPolicyStore {
         }
     }
 
+    /// Who a row of an allow names, and where.
+    private struct Pair: Hashable {
+        let principalType: String
+        let principalID: UUID
+        let nodeType: String
+        let nodeID: UUID
+        init(_ row: RoleBinding) {
+            (principalType, principalID) = (row.principalType, row.principalID)
+            (nodeType, nodeID) = (row.nodeType, row.nodeID)
+        }
+    }
+
+    /// Whether an allow gives everyone in it access at all of its places.
+    ///
+    /// A server from before policies revokes one row, so a policy of several
+    /// people and places can lack a pair. Its names don't show that, and saving
+    /// them would give the access back.
+    static func isWhole(_ policy: AccessPolicy, _ names: Names, on db: any Database) async throws -> Bool {
+        guard policy.effect == .allow else { return true }
+        let rows = try await RoleBinding.query(on: db).filter(\.$policyID == policy.requireID()).all()
+        return try Set(bindings(for: policy, names).map(Pair.init)).isSubset(of: rows.map(Pair.init))
+    }
+
+    /// Holds the rows that name who and where, without waiting for them.
+    ///
+    /// Call it with the policy's own row held. A deletion of a person, group or
+    /// place takes these rows first and then the policy's, so waiting here could
+    /// be a deadlock.
+    ///
+    /// - Returns: false when somebody else is changing them.
+    static func holdNames(of id: UUID, on sql: any SQLDatabase) async throws -> Bool {
+        do {
+            for table in ["role_bindings", "policy_entries"] {
+                try await sql.raw(
+                    "SELECT id FROM \(ident: table) WHERE policy_id = \(bind: id) FOR UPDATE NOWAIT"
+                ).run()
+            }
+            return true
+        } catch  where DatabaseTransactionFailure.classify(error) == .lockNotAvailable {
+            return false
+        }
+    }
+
     /// Makes a saved policy name exactly these.
     ///
     /// New rows go in before old ones come out, because a policy with no rows left
@@ -147,29 +190,27 @@ enum AccessPolicyStore {
             if !gone.isEmpty { try await AccessPolicyEntry.query(on: db).filter(\.$id ~~ gone).delete() }
             return
         }
-        struct Key: Hashable {
-            let principalType: String
-            let principalID: UUID
-            let nodeType: String
-            let nodeID: UUID
-            init(_ row: RoleBinding) {
-                (principalType, principalID) = (row.principalType, row.principalID)
-                (nodeType, nodeID) = (row.nodeType, row.nodeID)
-            }
-        }
         let old = try await RoleBinding.query(on: db).filter(\.$policyID == id).all()
         let wanted = try bindings(for: policy, names)
-        let kept = Set(old.map(Key.init)), wantedKeys = Set(wanted.map(Key.init))
-        try await wanted.filter { !kept.contains(Key($0)) }.create(on: db)
-        if let row = wanted.first {
-            try await RoleBinding.query(on: db).filter(\.$policyID == id)
-                .set(\.$roleID, to: row.roleID).set(\.$condition, to: row.condition)
-                .set(\.$expiresAt, to: row.expiresAt)
-                .update()
-        }
-        let gone = old.filter { !wantedKeys.contains(Key($0)) }.compactMap(\.id)
+        let kept = Set(old.map(Pair.init)), pairs = Set(wanted.map(Pair.init))
+        try await wanted.filter { !kept.contains(Pair($0)) }.create(on: db)
+        try await refreshRows(of: policy, on: db)
+        let gone = old.filter { !pairs.contains(Pair($0)) }.compactMap(\.id)
         if !gone.isEmpty { try await RoleBinding.query(on: db).filter(\.$id ~~ gone).delete() }
     }
+
+    /// Makes the rows of an allow say what a server from before policies needs to
+    /// know about it now, without a change to who or where.
+    static func refreshRows(of policy: AccessPolicy, on db: any Database) async throws {
+        let role = policy.roleForOlderServers
+        try await RoleBinding.query(on: db).filter(\.$policyID == policy.requireID())
+            .set(\.$roleID, to: role ?? RoleBinding.noRoleID)
+            .set(\.$condition, to: role == nil ? skippedByOlderServers : nil)
+            .set(\.$expiresAt, to: policy.endsAt)
+            .update()
+    }
+
+    private static let skippedByOlderServers = "see the policy"
 
     /// Who each policy names, and where. A kind of name or place that this build
     /// doesn't know is left out.
@@ -277,7 +318,7 @@ enum AccessPolicyStore {
                     principalType: principal.type, principalID: principal.id, roleID: role ?? RoleBinding.noRoleID,
                     nodeType: place.type, nodeID: place.id, expiresAt: policy.endsAt, createdBy: policy.createdBy,
                     policyID: id)
-                if role == nil { binding.condition = "see the policy" }
+                if role == nil { binding.condition = skippedByOlderServers }
                 return binding
             }
         }

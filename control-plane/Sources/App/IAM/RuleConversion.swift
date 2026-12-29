@@ -355,15 +355,14 @@ enum RuleConversion {
             case .byHand: continue
             case .nothing: break
             case .copied(let ids, let permissions, let condition):
-                let names = try await AccessPolicyStore.names(of: ids, on: db)
                 for policy in try await AccessPolicy.query(on: db).filter(\.$id ~~ ids).all() {
                     policy.permissions = permissions
                     policy.customRoleID = nil
                     policy.condition = condition
                     policy.revision += 1
                     try await policy.save(on: db)
-                    try await AccessPolicyStore.replaceNames(
-                        of: policy, with: names[try policy.requireID()] ?? .init(), on: db)
+                    // Not its names: an older server can have revoked a pair of them.
+                    try await AccessPolicyStore.refreshRows(of: policy, on: db)
                 }
             case .policy(let draft, _, let organizationID, let createdBy):
                 let policy = AccessPolicy(
