@@ -1,5 +1,6 @@
 "use client";
 
+import { AccessAction } from "@/components/policies";
 import { RowAction } from "@/components/ui/row-action";
 import {
   LabelBadges,
@@ -246,6 +247,7 @@ export function NetworkTable({
             </TableCell>
             <TableCell className="text-right">
               <MetadataRowAction target={metadataTargets.network(network)} />
+              <AccessAction type="network" id={network.id} name={network.name} />
               {permissions[`read:${network.id}`] && (
                 <RowAction
                   icon={Shield}

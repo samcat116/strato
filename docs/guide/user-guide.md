@@ -12,7 +12,7 @@ the browser origin. For login failures, see
 
 Workloads belong to a project inside an organization, optionally under
 folders. Select a project in the header switcher before creating a VM or
-sandbox. Your roles and inherited guardrails determine which actions and
+sandbox. The policies that name you determine which actions and
 resources you can see; see [IAM and permissions](../deployment/iam.md).
 
 To find a VM, project, or folder across organizations, open search with
@@ -78,6 +78,29 @@ limit for standard output and standard error. Closing the dialog does not
 cancel a command. If a request loses its connection, check the workload before
 retrying to avoid repeating an action.
 
+## Give access with policies
+
+A policy says what is allowed or blocked, for whom, where, and until when. One
+policy can name several people, groups, VMs, sandboxes and service accounts,
+and several places. You need permission to set policies at each place.
+
+1. Open **Access**, **Policies** and choose **Create Policy**. On a project,
+   folder, VM or other resource, **Create Policy** starts with that place.
+2. Fill in the form, or write the file beside it. They are the same policy.
+3. Read **What this policy does**, then save.
+
+![A policy in the editor, with the form on the left and its file and summary on the right](./images/policy-editor.png)
+
+A policy covers everything inside its places. A block wins over every allow,
+for admins too, unless it names them as exceptions. A policy that ends stops
+by itself, at the end of its last day.
+
+To see who can reach something, open its **Access** tab or section, or choose
+the key in its row. To see what somebody can reach, choose the key in their row
+on **Members** or **Groups**. The [command line](./cli.md) has the same policies.
+
+Policies written in Cedar are on **Custom Policies**.
+
 ## Check usage and access
 
 - On **Quotas**, choose **View usage** to compare reservations with actual
@@ -88,7 +111,7 @@ retrying to avoid repeating an action.
   a principal. You need policy read access on each resource. On **Groups**,
   check multiple people to add or remove them together.
 - System administrators can use **Register identity** on **Workload Identity**
-  to register a standalone SPIFFE identity. Grant project roles separately.
+  to register a standalone SPIFFE identity. Give it access with a policy.
   In **Governance**, use **Older** to browse earlier authorization decisions.
 
 ## What your installation supports

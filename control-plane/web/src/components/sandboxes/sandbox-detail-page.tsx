@@ -17,6 +17,7 @@ import {
   Terminal,
   ScrollText,
   GitFork,
+  KeyRound,
   History,
   Network,
   Pencil,
@@ -32,6 +33,7 @@ import {
   DetailPageShell,
   StatCard,
 } from "@/components/ui/detail-page-shell";
+import { MachineAccess, PlaceAccess } from "@/components/policies";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DetailQueryError } from "@/components/ui/detail-query-error";
 import {
@@ -199,6 +201,10 @@ export function SandboxDetailPage({ id }: { id: string }) {
           >
             <GitFork className="h-4 w-4" />
             Snapshots
+          </TabsTrigger>
+          <TabsTrigger value="access" className="data-[state=active]:bg-muted">
+            <KeyRound className="h-4 w-4" />
+            Access
           </TabsTrigger>
           <TabsTrigger value="activity" className="data-[state=active]:bg-muted">
             <History className="h-4 w-4" />
@@ -415,6 +421,11 @@ export function SandboxDetailPage({ id }: { id: string }) {
 
         <TabsContent value="snapshots" className="mt-6">
           <SandboxSnapshotsCard sandbox={sandbox} />
+        </TabsContent>
+
+        <TabsContent value="access" className="mt-6 space-y-6">
+          <PlaceAccess type="sandbox" id={id} />
+          <MachineAccess type="sandbox" id={id} />
         </TabsContent>
 
         <TabsContent value="activity" className="mt-6">
