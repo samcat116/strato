@@ -51,6 +51,10 @@ final class ObjectStorageGateway: Model, @unchecked Sendable {
     @OptionalField(key: "release")
     var release: String?
 
+    /// The Ceph cluster with the projects' accounts, once an agent saw it.
+    @OptionalField(key: "cluster_id")
+    var clusterID: String?
+
     /// Why the gateway couldn't be used at the last look.
     @OptionalField(key: "last_error")
     var lastError: String?
@@ -70,6 +74,12 @@ final class ObjectStorageGateway: Model, @unchecked Sendable {
         self.$site.id = siteID
         self.$secretKey.id = secretKeyRef
         self.generation = 0
+    }
+
+    /// Whether no project has space on it.
+    func isUnused(on db: any Database) async throws -> Bool {
+        guard let id else { return true }
+        return try await ObjectStorageAccount.query(on: db).filter(\.$gateway.$id == id).count() == 0
     }
 
     func health(at now: Date) -> ObjectStorageGatewayHealth {

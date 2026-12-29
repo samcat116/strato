@@ -227,6 +227,8 @@ struct ProjectsAPIService: APIProtocol {
             )
         }
 
+        try await ObjectStorageAccounts.requireNone(in: projectID, to: "delete", on: req.db)
+
         // IAM dual-write (issue #477): bindings have no FK to the nodes they
         // protect, so drop the project node's bindings with the row — and the
         // roles it owns (issue #605), which would otherwise be bindable
@@ -291,8 +293,8 @@ struct ProjectsAPIService: APIProtocol {
                 throw Abort(
                     .conflict,
                     reason:
-                        "Cannot delete project: a VM, sandbox, or Ceph storage access was created in it. "
-                        + "Delete or move its workloads and remove Ceph project access first."
+                        "Cannot delete project: a VM, sandbox, Ceph storage access or object storage was created in it. "
+                        + "Delete or move its workloads, and remove its Ceph project access and object storage, first."
                 )
             }
             try await QuotaEnforcementService.resyncAndSaveReservations(
@@ -765,6 +767,7 @@ struct ProjectsAPIService: APIProtocol {
         }
         try await QuotaEnforcementService.lockProjectNetworkMutations(
             for: project, on: db)
+        try await ObjectStorageAccounts.requireNone(in: projectID, to: "transfer", on: db)
         try await ProjectTransferIAM.requireSafeMove(project, to: destination.rootOrganizationID, on: db)
         try await authorization.labels.confirm(on: db)
         try await labels?.apply(to: project, on: db)

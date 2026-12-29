@@ -131,6 +131,8 @@ enum DoubleFireDiff {
     private static let checked = try! NSRegularExpression(pattern: #""[a-zA-Z]+At": [\d.]+"#)
     /// Networks without an IPv6 range get a random one.
     private static let privateRange = try! NSRegularExpression(pattern: #""fd[0-9a-f]*:[0-9a-f:]*(/64)?""#)
+    /// Accounts on an S3 gateway.
+    private static let account = try! NSRegularExpression(pattern: #"RGW\d{17}"#)
     /// A Ceph plan lists its clients in the order of their random names.
     private static let clients = try! NSRegularExpression(pattern: #""clients": \[\{[^\[\]]*\}\]"#)
     private static let secretColumns = try! NSRegularExpression(
@@ -163,6 +165,7 @@ enum DoubleFireDiff {
         var text = replace(time, in: row) { _ in "<time>" }
         text = replace(checked, in: text) { _ in "<time>" }
         text = replace(privateRange, in: text) { _ in "<range>" }
+        text = replace(account, in: text) { _ in "<account>" }
         text = replace(uuid, in: text) { known.contains($0.lowercased()) ? $0.lowercased() : "<id>" }
         text = replace(clients, in: text) { list in
             list.dropFirst(#""clients": [{"#.count).dropLast(2).components(separatedBy: "}, {").sorted().joined(

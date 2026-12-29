@@ -1,5 +1,6 @@
 import Fluent
 import Foundation
+import SQLKit
 import StratoShared
 import Vapor
 
@@ -18,24 +19,68 @@ enum ObjectStorageSync {
                 siteID: agent.$site.id, supporting: AgentProtocolCompatibility.objectStorage, on: db
             ).contains(agentID)
         else { return nil }
+        let gatewayID = try gateway.requireID()
+        let accounts = try await ObjectStorageAccount.query(on: db).filter(\.$gateway.$id == gatewayID)
+            .sort(\.$accountID).all()
         return DesiredObjectStorage(
-            gatewayId: try gateway.requireID(), generation: gateway.generation, endpoint: gateway.endpoint,
-            adminEndpoint: gateway.adminEndpoint, caCertificates: gateway.caCertificates, accessKey: gateway.accessKey,
-            secretKey: try secrets.decrypt(gateway.secretKey.encryptedValue))
+            gatewayId: gatewayID, generation: gateway.generation, endpoint: gateway.endpoint,
+            adminEndpoint: gateway.adminEndpoint,
+            caCertificates: gateway.caCertificates, accessKey: gateway.accessKey,
+            secretKey: try secrets.decrypt(gateway.secretKey.encryptedValue), clusterId: gateway.clusterID,
+            accounts: accounts.map {
+                DesiredObjectAccount(
+                    accountId: $0.accountID, tenant: $0.tenant,
+                    // Names are unique within a tenant, and a gateway may serve two sites.
+                    name: "strato-\($0.$project.id.uuidString.lowercased())-\($0.accountID.suffix(6))",
+                    generation: $0.generation, maxBytes: $0.reservedBytes,
+                    isDeleted: $0.deletionRequestedAt != nil)
+            })
     }
 
     static func record(
         _ report: ObservedObjectStorage, from agent: Agent, at instant: ClusterInstant, on db: any Database
     ) async throws {
         guard let id = UUID(uuidString: report.gatewayID) else { return }
-        try await db.transaction { db in
+        let gone: [ObjectStorageAccount] = try await db.transaction { db in
             guard let gateway = try await ObjectStorageAuthority.locked(id, on: db),
                 gateway.$managingAgent.id == agent.id, gateway.generation == report.generation
-            else { return }
+            else { return [] }
             if let release = report.optionalRelease { gateway.release = release }
             gateway.lastError = report.optionalLastError
             gateway.observedAt = instant.date
+            if gateway.clusterID == nil { gateway.clusterID = report.optionalClusterID }
             try await gateway.save(on: db)
+            return try await record(report.accounts.values, on: id, in: db)
         }
+        for account in gone {
+            try await DatabaseTransactionRetry.run(on: db) { db in
+                try await ObjectStorageAccounts.forget(account.requireID(), projectID: account.$project.id, in: db)
+            }
+        }
+    }
+
+    /// Returns the accounts that the gateway no longer has, as wanted.
+    private static func record(
+        _ reports: [ObservedObjectAccount], on gatewayID: UUID, in db: any Database
+    ) async throws -> [ObjectStorageAccount] {
+        let reports = Dictionary(reports.map { ($0.accountID, $0) }) { $1 }
+        guard !reports.isEmpty, let sql = db as? any SQLDatabase else { return [] }
+        try await sql.raw(
+            "SELECT id FROM object_storage_accounts WHERE gateway_id = \(bind: gatewayID) ORDER BY id FOR UPDATE"
+        ).run()
+        var gone: [ObjectStorageAccount] = []
+        for account in try await ObjectStorageAccount.query(on: db).filter(\.$gateway.$id == gatewayID).all() {
+            // One about an earlier wish says nothing about this one.
+            guard let report = reports[account.accountID], report.generation == account.generation else { continue }
+            let problem = report.optionalLastError
+            if problem == nil, account.deletionRequestedAt != nil {
+                gone.append(account)
+            } else if account.lastError != problem || account.observedGeneration != report.generation {
+                account.lastError = problem
+                if problem == nil { account.observedGeneration = report.generation }
+                if account.hasChanges { try await account.save(on: db) }
+            }
+        }
+        return gone
     }
 }

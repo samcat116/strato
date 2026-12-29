@@ -58,6 +58,9 @@ struct ObjectStorageGatewayController: RouteCollection {
             gateway.generation += 1
             // The last look was at the old settings.
             gateway.observedAt = nil
+            // The projects' data stays where it is, so with any the address may
+            // change but not the cluster.
+            if try await gateway.isUnused(on: db) { gateway.clusterID = nil }
             gateway.release = nil
             gateway.lastError = nil
             let last = gateway.$managingAgent.id
@@ -72,10 +75,26 @@ struct ObjectStorageGatewayController: RouteCollection {
 
     func delete(req: Request) async throws -> HTTPStatus {
         let siteID = try await req.authorizedSite(action: "site:manage").requireID()
+        let abandonsAccounts = try req.query.get(Bool?.self, at: "abandonAccounts") ?? false
+        if abandonsAccounts, let id = try await Self.gateway(of: siteID, on: req.db)?.requireID() {
+            // One transaction each, as every project has its own lock.
+            for account in try await ObjectStorageAccount.query(on: req.db).filter(\.$gateway.$id == id).all() {
+                try await DatabaseTransactionRetry.run(on: req.db) { db in
+                    try await ObjectStorageAccounts.forget(
+                        account.requireID(), projectID: account.$project.id, in: db)
+                }
+            }
+        }
         let agent = try await req.db.transaction { db in
             guard let id = try await Self.gateway(of: siteID, on: db)?.requireID(),
                 let gateway = try await ObjectStorageAuthority.locked(id, on: db)
             else { throw Self.missing }
+            guard try await gateway.isUnused(on: db) else {
+                throw Abort(
+                    .conflict,
+                    reason: "Projects have object storage on this gateway. Delete it first, or set 'abandonAccounts' "
+                        + "to leave it on the gateway without Strato")
+            }
             let secretID = gateway.$secretKey.id
             try await gateway.delete(on: db)
             try await StoredSecret.query(on: db).filter(\.$id == secretID).delete()

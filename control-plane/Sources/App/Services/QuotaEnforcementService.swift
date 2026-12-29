@@ -257,6 +257,27 @@ struct QuotaEnforcementService {
         }
     }
 
+    /// Admission for space on an S3 gateway, or for `bytes` more of it. Only
+    /// quotas that span every environment apply. Call before the change is
+    /// saved, holding the project's lock.
+    static func reserveObjectStorage(for project: Project, bytes: Int64, on db: Database) async throws {
+        let quotas = try await applicableProjectWideQuotas(for: project, on: db)
+        try await reserveResource(for: project, quotas: quotas, on: db) { quota in
+            let check = quota.canAccommodateObjectStorage(bytes)
+            guard check.allowed else { return check }
+            try quota.reserveObjectStorage(bytes)
+            return check
+        }
+    }
+
+    /// Recounts after space on an S3 gateway was given up. Holds the project's
+    /// lock already.
+    static func releaseObjectStorage(projectID: UUID, on db: Database) async throws {
+        guard let project = try await Project.find(projectID, on: db) else { return }
+        let quotas = try await applicableProjectWideQuotas(for: project, on: db)
+        try await resyncAndSaveReservations(try await lockedQuotas(quotas, on: db), on: db)
+    }
+
     /// Validates the networks carried by a project moving between hierarchy
     /// paths and returns every project-wide quota whose cached usage must be
     /// refreshed after the move (STR-236).
@@ -575,5 +596,6 @@ struct QuotaEnforcementService {
         quota.volumeCount = usage.volumeCount
         quota.networkCount = usage.networkCount
         quota.loadBalancerCount = usage.loadBalancerCount
+        quota.reservedObjectStorage = usage.objectStorageBytes
     }
 }

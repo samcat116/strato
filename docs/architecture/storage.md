@@ -655,7 +655,7 @@ stops if a pool row has any other mode or backing; resolve such rows by hand.
 
 A site can have one S3 gateway: a Ceph Object Gateway that an operator
 [registered](../deployment/object-storage.md) (`object_storage_gateways`). Strato doesn't create
-buckets on it yet.
+buckets on it yet, only the accounts that will own them.
 
 One agent of the site manages the gateway, over HTTP alone, so it needs no Ceph software.
 `ObjectStorageAuthority` picks it among those that offer `storage/object-storage-v1`. Only this
@@ -668,7 +668,27 @@ it at the same time:
 - The choice is kept while the agent is online. Another one takes over only after the control plane
   has not heard from it for five minutes.
 - An agent stops working on the gateway four minutes after the last sync, or the last poll that
-  brought nothing new.
+  brought nothing new. It checks this before each change.
+
+### Accounts
+
+A project that reserves space at a site gets one RGW account there (`object_storage_accounts`), in
+the Ceph tenant of its organization (`object_storage_tenants`). Strato generates the account's number
+and the tenant's name, and neither ever changes.
+
+- **Desired state.** Each account has a generation, which every change of its size and its deletion
+  raise. The agent makes, resizes or deletes the account and reports the generation it reached. The
+  control plane ignores a report about an earlier generation.
+- **Drift.** An account that is as wanted is checked again every ten minutes.
+- **Deletion.** The row stays until the agent reports the account gone. Only then is the quota
+  released.
+- **Foreign accounts.** The agent only touches an account whose name and tenant are the ones Strato
+  gave it.
+- **The right cluster.** The first report records the Ceph cluster's ID. The agent leaves the
+  gateway's accounts alone if the address ever leads to another cluster.
+- **Quota.** `ResourceQuota` counts the reserved size, not what is stored, and only in quotas without
+  an environment. The gateway enforces the size for each account.
+- **Lock order.** The project's network lock, the gateway's row, then the quotas.
 
 ## Subprocess budgets
 

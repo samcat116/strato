@@ -152,6 +152,16 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
                 {"name":"fresh","subnet":"10.9.0.0/24","projectId":"{emptyProject}","siteId":"{site}"}
                 """)),
         .init(
+            .init("DELETE /api/projects/{emptyProject}"),
+            .init("PUT /api/projects/{emptyProject}/object-storage/{externalSite}", #"{"reservedGB":5}"#)),
+        .init(
+            .init("DELETE /api/sites/{externalSite}/object-storage"),
+            .init("PUT /api/projects/{emptyProject}/object-storage/{externalSite}", #"{"reservedGB":5}"#),
+            before: "DELETE FROM object_storage_accounts"),
+        .init(
+            .init("DELETE /api/projects/{project}/object-storage/{externalSite}"),
+            .init("PUT /api/projects/{project}/object-storage/{externalSite}", #"{"reservedGB":7}"#)),
+        .init(
             .init("DELETE /api/organizations/{org}/ous/{emptyFolder}"),
             .init("POST /api/organizations/{org}/ous/{emptyFolder}/projects", #"{"name":"Late","description":""}"#)),
         .init(

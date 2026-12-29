@@ -306,6 +306,21 @@ struct OrganizationController: RouteCollection {
                 + "project access first.")
     }
 
+    /// Deleting it means deleting an account on a gateway, which takes an agent.
+    private static func requireNoObjectStorage(
+        inProjects projectIDs: [UUID], on db: Database
+    ) async throws {
+        guard !projectIDs.isEmpty else { return }
+        let names = Set(
+            try await ObjectStorageAccount.query(on: db).filter(\.$project.$id ~~ projectIDs).with(\.$project).all()
+                .map(\.project.name))
+        guard !names.isEmpty else { return }
+        throw Abort(
+            .conflict,
+            reason: "Cannot delete organization: \(names.sorted().joined(separator: ", ")) still have object storage. "
+                + "Give up their space first.")
+    }
+
     func delete(req: Request) async throws -> HTTPStatus {
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
@@ -349,6 +364,7 @@ struct OrganizationController: RouteCollection {
         // otherwise persist through a failed delete.
         try await Self.requireNoWorkloads(inProjects: cascadedProjectIDs, on: req.db)
         try await Self.requireNoCephStorageAccess(inProjects: cascadedProjectIDs, on: req.db)
+        try await Self.requireNoObjectStorage(inProjects: cascadedProjectIDs, on: req.db)
 
         // Update users who have this as current organization
         let usersWithCurrentOrg = try await User.query(on: req.db)

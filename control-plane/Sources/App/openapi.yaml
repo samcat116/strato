@@ -6086,6 +6086,98 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+  /api/projects/{projectID}/object-storage:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+    get:
+      operationId: listProjectObjectStorage
+      summary: List a project's object storage
+      description: >-
+        Returns the space that the project has on the S3 gateways of its
+        sites. Requires `objectstorage:read` on the project.
+      tags: [Projects]
+      responses:
+        "200":
+          description: One entry per site.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ObjectStorageAccount"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/projects/{projectID}/object-storage/{siteId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+      - $ref: "#/components/parameters/SiteID"
+    get:
+      operationId: getProjectObjectStorage
+      summary: Get a project's object storage on a site
+      description: Requires `objectstorage:read` on the project.
+      tags: [Projects]
+      responses:
+        "200":
+          description: The project's space.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectStorageAccount"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      operationId: reserveProjectObjectStorage
+      summary: Reserve object storage for a project on a site
+      description: >-
+        Reserves space on the site's S3 gateway, or changes how much the
+        project has. All of it counts against the quotas that govern the
+        project, whether it is used or not. The gateway refuses writes beyond
+        it. `status` is `ready` once the gateway has the change. Requires
+        `objectstorage:reserve` on the project.
+      tags: [Projects]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReserveObjectStorageRequest"
+      responses:
+        "200":
+          description: The project's space.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectStorageAccount"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      operationId: deleteProjectObjectStorage
+      summary: Give up a project's object storage on a site
+      description: >-
+        Asks for the project's account to be deleted from the gateway. The
+        entry disappears, and its quota is free again, once the gateway has
+        done it. Requires `objectstorage:reserve` on the project.
+      tags: [Projects]
+      responses:
+        "202":
+          description: Being deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectStorageAccount"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/projects/{projectID}/stats:
     parameters:
       - $ref: "#/components/parameters/ProjectID"
@@ -7934,14 +8026,24 @@ paths:
       summary: Remove a site's S3 gateway from Strato
       description: >-
         Deletes the registration and the stored key. The gateway itself and
-        everything in it stay as they are. Requires `manage` on the site.
+        everything in it stay as they are. Refused while projects have space
+        on it. Requires `manage` on the site.
       tags: [Sites]
+      parameters:
+        - name: abandonAccounts
+          in: query
+          required: false
+          description: >-
+            Also forgets the projects' space, which stays on the gateway with
+            all its data. For a gateway that won't come back.
+          schema: { type: boolean, default: false }
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
 
   /api/sites/{siteId}/ceph-cluster/managed:
     parameters:
@@ -17688,6 +17790,13 @@ components:
               description: >-
                 Project-wide network count limit. It is not applied when this
                 quota has an environment.
+            maxObjectStorageGB:
+              type: number
+              format: double
+              nullable: true
+              description: >-
+                Project-wide limit on the space that is reserved on S3 gateways.
+                Null means no limit.
         usage:
           type: object
           required:
@@ -17717,6 +17826,9 @@ components:
               type: integer
             networkCount:
               type: integer
+            reservedObjectStorageGB:
+              type: number
+              format: double
         utilization:
           type: object
           required: [cpuPercent, memoryPercent, storagePercent, vmPercent, sandboxPercent]
@@ -18792,6 +18904,13 @@ components:
         maxLoadBalancers:
           type: integer
           description: Project-wide load balancer limit.
+        maxObjectStorageGB:
+          type: number
+          format: double
+          nullable: true
+          description: >-
+            Project-wide limit on the space that is reserved on S3 gateways.
+            Null means no limit.
 
     ResourceQuotaUsage:
       type: object
@@ -18819,6 +18938,12 @@ components:
             environment-scoped quota.
         loadBalancerCount:
           type: integer
+        reservedObjectStorageGB:
+          type: number
+          format: double
+          description: >-
+            Space reserved on S3 gateways. Always zero for an
+            environment-scoped quota.
 
     ResourceQuotaUtilization:
       type: object
@@ -18889,6 +19014,12 @@ components:
         maxLoadBalancers:
           type: integer
           description: Defaults to maxVMs. Omit for an environment quota.
+        maxObjectStorageGB:
+          type: number
+          format: double
+          description: >-
+            Limit on the space that is reserved on S3 gateways. Omit for no
+            limit, and for an environment quota.
 
     UpdateResourceQuotaRequest:
       type: object
@@ -18925,6 +19056,12 @@ components:
         maxLoadBalancers:
           type: integer
           description: Project-wide limit. Omit for an environment quota.
+        maxObjectStorageGB:
+          type: number
+          format: double
+          description: >-
+            Limit on the space that is reserved on S3 gateways. Omit to leave
+            it as it is; send `0` to remove it. Omit for an environment quota.
 
     QuotaUsage:
       type: object
@@ -18982,6 +19119,9 @@ components:
           type: integer
         loadBalancers:
           type: integer
+        objectStorageGB:
+          type: number
+          format: double
 
     NodeDependencyFailureReason:
       type: object
@@ -20347,7 +20487,7 @@ components:
           maxLength: 256
           description: >-
             Access key of a gateway user with the capabilities `accounts=*`,
-            `buckets=*` and `users=*`.
+            `buckets=read`, `info=read` and `users=*`.
         secretKey:
           type: string
           minLength: 1
@@ -20357,6 +20497,59 @@ components:
             Its secret key, which is encrypted at rest and never returned.
             Required to register a gateway and to change `accessKey`; without
             it, the stored one stays.
+
+    ReserveObjectStorageRequest:
+      type: object
+      required: [reservedGB]
+      properties:
+        reservedGB:
+          type: integer
+          minimum: 1
+          maximum: 1048576
+          description: How much the project may store, in GiB.
+
+    ObjectStorageAccount:
+      type: object
+      description: A project's space on the S3 gateway of a site.
+      required: [projectId, siteId, endpoint, reservedGB, status, accountId, tenant]
+      properties:
+        projectId:
+          type: string
+          format: uuid
+        siteId:
+          type: string
+          format: uuid
+        endpoint:
+          type: string
+          description: The URL that S3 clients use.
+        reservedGB:
+          type: integer
+          description: How much the project may store, in GiB.
+        status:
+          type: string
+          enum: [pending, ready, error, deleting]
+          description: >-
+            `ready` when the gateway has the account as shown here. After an
+            `error`, the site's agent tries again every minute.
+        lastError:
+          type: string
+          nullable: true
+        accountId:
+          type: string
+          description: The account's number on the gateway.
+        tenant:
+          type: string
+          description: >-
+            The organization's namespace on the gateway, which bucket names
+            are unique in.
+        createdAt:
+          type: string
+          format: date-time
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          nullable: true
 
     ObjectStorageGateway:
       type: object
