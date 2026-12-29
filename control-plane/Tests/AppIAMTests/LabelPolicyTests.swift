@@ -705,4 +705,38 @@ struct LabelPolicyTests {
             #expect([.forbidden, .notFound].contains(refused.status))
         }
     }
+
+    @Test("More labels than a resource may have are offered, but not filled in")
+    func tooManyOwnLabels() async throws {
+        try await withFixture { fixture in
+            let db = fixture.app.db
+            let person = try #require(fixture.people["payments"])
+            var keys: [[String]] = []
+            for number in 1...2 {
+                let own = (0..<40).map { "key-\(number)-\($0)" }
+                let group = App.Group(
+                    name: "many-\(number)", description: "", organizationID: try fixture.organization.requireID())
+                group.labels = Dictionary(uniqueKeysWithValues: own.map { ($0, "yes") })
+                try await group.save(on: db)
+                try await UserGroup(userID: person.requireID(), groupID: group.requireID()).save(on: db)
+                keys.append(own)
+            }
+            try await fixture.add("read", "allow", ["viewer"], ["who": [Self.payments]])
+            func prefilled() async throws -> Int {
+                let response = try await fixture.send(
+                    .GET, "/api/projects/\(fixture.project.id!)/own-labels", as: person.generateAPIKey(on: db))
+                let items = try response.content.decode(OwnLabelListResponse.self).items
+                #expect(items.count == 81)
+                return items.count(where: \.prefill)
+            }
+            try await fixture.add(
+                "first", "allow", ["vm:viewer"],
+                ["who": [Self.payments], "where": [fixture.shop(["sameLabels": keys[0]])]])
+            #expect(try await prefilled() == 40)
+            try await fixture.add(
+                "second", "allow", ["vm:viewer"],
+                ["who": [Self.payments], "where": [fixture.shop(["sameLabels": keys[1]])]])
+            #expect(try await prefilled() == 0)
+        }
+    }
 }

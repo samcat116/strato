@@ -99,6 +99,8 @@ struct LabelKeyController: RouteCollection {
         // With several values, only the user knows which one is meant. A block can
         // also refuse labels only together, and then the user has to choose too.
         var prefilled = offered.filter { matched.contains($0.key) && $0.value.count == 1 }.compactMapValues(\.first)
+        // Several groups can also give more than a resource may have.
+        if prefilled.count > Validate.maxLabels { prefilled = [:] }
         if prefilled.count > 1, try await isBlocked(prefilled) { prefilled = [:] }
         // Nor may a label that nobody asked for be what stops the user from creating.
         // The caller doesn't say what it creates, so all that can be count.

@@ -24201,9 +24201,9 @@ components:
                 type: boolean
                 description: >-
                   Whether a form can set this label by itself, along with the others
-                  that have this: a policy matches it, it has one value, and no
-                  policy blocks setting them all together or creating something
-                  because of them.
+                  that have this: a policy matches it, it has one value, a
+                  resource can have all of them, and no policy blocks setting them
+                  together or creating something because of them.
     LabelKeyList:
       type: object
       required: [items]

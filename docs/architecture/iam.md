@@ -596,8 +596,8 @@ without `label:manage`:
 policies on the zone count too. `usedInPolicies` marks the
 keys that a policy that allows something in the project matches with one of the
 caller's values, and `prefill` those that the create forms fill in. They ask
-instead when there are several values, or when a block refuses the labels together
-or refuses creating anything because of them.
+instead when there are several values, when a resource can't have that many labels,
+or when a block refuses the labels together or creating anything because of them.
 
 ### Labels in rules
 
