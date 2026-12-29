@@ -6,7 +6,7 @@ register it once, and one of the site's agents looks after it from then on.
 Projects then reserve space on it, which counts against their quota, and make buckets and access keys in it.
 
 ::: warning
-Object storage is being built. There are no pages in the web UI and no commands in the CLI yet.
+Object storage is being built. There are no pages in the web UI yet.
 :::
 
 ## Requirements
@@ -64,6 +64,8 @@ curl -X PUT "$STRATO/api/sites/$SITE/object-storage" \
 
 The same request changes the settings later. Without `secretKey`, the stored one stays.
 
+With the CLI: `strato object-storage gateway set` and `gateway get`.
+
 ## Check that it works
 
 `GET /api/sites/{id}/object-storage` shows `health`:
@@ -101,6 +103,8 @@ gateway has deleted the account. It is refused while there are buckets. A projec
 moved to another organization, while it has object storage. Within the organization
 it takes its space along, if the site serves the new place and the quotas there allow it.
 
+With the CLI: `strato object-storage reserve`, `get`, `list` and `release`.
+
 ## Buckets
 
 A project makes buckets in the space it reserved. This needs `bucket:create`, which the editor role
@@ -137,6 +141,8 @@ differ. Don't change them with S3 tools.
 earlier versions and unfinished uploads. `isEmptying` tells whether that is still going on. Until it
 is false, what you upload may be deleted as well. Versions that object lock protects are kept, and
 `emptyingError` says how many.
+
+With the CLI: `strato bucket create`, `list`, `get`, `update`, `empty`, `delete` and `labels`.
 
 ## Access keys
 
@@ -178,6 +184,8 @@ takes longer while the gateway or its agent can't be reached.
 
 A key keeps working when the person who made it leaves or loses access, so revoke it then. The audit
 log records who created and revoked each key.
+
+With the CLI: `strato bucket key create`, `list`, `get`, `rotate` and `revoke`.
 
 ## Remove it
 
