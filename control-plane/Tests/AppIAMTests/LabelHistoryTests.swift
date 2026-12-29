@@ -118,6 +118,10 @@ struct LabelHistoryTests {
             #expect(all.items.allSatisfy { $0.actorName == "history-admin" && $0.resourceName == "Web" })
             let tier = try #require(await fixture.history("\(resource)&key=tier").page)
             #expect(tier.items.map(\.newValue) == [nil, "prod"])
+
+            // The time a response shows has no fraction, and still includes the change.
+            let newest = try #require(all.items.first).createdAt.formatted(.iso8601)
+            #expect(try #require(await fixture.history("\(resource)&to=\(newest)").page).total == 6)
         }
     }
 
@@ -187,6 +191,47 @@ struct LabelHistoryTests {
             #expect(
                 changes.map { MutationActor(type: $0.actorType, id: $0.actorID) }
                     == [.serviceAccount(accountID), .system])
+        }
+    }
+
+    @Test("Labels that change while the project moves belong to the caller and the new organization")
+    func changeWhileMoving() async throws {
+        try await withFixture { fixture in
+            let builder = TestDataBuilder(db: fixture.app.db)
+            let other = try await builder.createOrganization(name: "Next Org")
+            try await builder.addUserToOrganization(user: fixture.admin, organization: other, role: "admin")
+            struct Move: Content {
+                let organizationId: UUID
+                let labels: [String: String]
+            }
+            let move = Move(organizationId: try other.requireID(), labels: ["team": "web"])
+            try await fixture.app.test(.PUT, "/api/projects/\(try fixture.project.requireID())") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.adminToken)
+                try req.content.encode(move)
+            } afterResponse: { response in
+                #expect(response.status == .ok, "\(response.body.string)")
+            }
+            #expect(try #require(await fixture.history().page).total == 0)
+            let changes = try #require(await fixture.history(of: other).page).items
+            #expect(changes.map(\.newValue) == ["web"])
+            #expect(changes.map(\.actorID) == [fixture.admin.id])
+        }
+    }
+
+    @Test("A change happens when it is committed, not when the row is written")
+    func timeOfCommit() async throws {
+        try await withFixture { fixture in
+            let written = try await fixture.app.db.transaction { db in
+                fixture.project.labels = ["team": "web"]
+                try await fixture.project.save(labelsBy: .user(fixture.admin.requireID()), on: db)
+                #expect(try await LabelChange.query(on: db).count() == 0)
+                let sql = try #require(db as? any SQLDatabase)
+                return try #require(
+                    await sql.raw("SELECT clock_timestamp() AS now").first(decodingColumn: "now", as: Date.self))
+            }
+            let change = try #require(await LabelChange.query(on: fixture.app.db).first())
+            #expect(change.createdAt >= written)
+            #expect(change.actorID == fixture.admin.id)
         }
     }
 

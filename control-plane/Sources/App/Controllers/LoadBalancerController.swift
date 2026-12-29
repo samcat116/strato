@@ -6,7 +6,7 @@ import Vapor
 /// sync is the retryable delivery mechanism, so no ResourceOperation is needed.
 struct LoadBalancerController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
-        let loadBalancers = routes.grouped("api", "load-balancers").grouped(User.guardMiddleware())
+        let loadBalancers = routes.grouped("api", "load-balancers")
         loadBalancers.get(use: list)
         loadBalancers.post(use: create)
         loadBalancers.get(":loadBalancerId", use: get)
@@ -27,7 +27,6 @@ struct LoadBalancerController: RouteCollection {
 
     @Sendable
     func list(req: Request) async throws -> PagedResponse<LoadBalancerResponse> {
-        _ = try req.auth.require(User.self)
         let paging = try ListPaging.decode(from: req)
         let requestedProjectId = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:))
 
@@ -63,7 +62,6 @@ struct LoadBalancerController: RouteCollection {
 
     @Sendable
     func create(req: Request) async throws -> LoadBalancerResponse {
-        _ = try req.auth.require(User.self)
         let request = try req.content.decodeValidated(CreateLoadBalancerRequest.self)
         let name = request.name
         let healthCheck = request.healthCheck ?? .disabled
@@ -82,17 +80,22 @@ struct LoadBalancerController: RouteCollection {
 
         let labels = try await req.authorizedInitialLabels(
             request.labels, in: IAMNode(type: .project, id: projectID))
-
+        let networkID = try network.requireID()
         let creatorID = req.actingUserID
         let loadBalancer: LoadBalancer
         do {
             loadBalancer = try await DatabaseTransactionRetry.run(on: req.db) { db in
                 try await QuotaEnforcementService.reserveLoadBalancer(for: project, on: db)
-                let allocation = try await IPAMService.allocateIP(for: network, on: db)
+                // Admission holds the project lock shared with network
+                // deletion. The request's pre-lock network may be gone.
+                guard let currentNetwork = try await LogicalNetwork.find(networkID, on: db) else {
+                    throw Abort(.notFound, reason: "Network no longer exists")
+                }
+                let allocation = try await IPAMService.allocateIP(for: currentNetwork, on: db)
                 let row = LoadBalancer(
                     name: name,
                     projectID: projectID,
-                    logicalNetworkID: try network.requireID(),
+                    logicalNetworkID: networkID,
                     vip: allocation.ipAddress,
                     protocolName: request.protocol,
                     healthCheck: healthCheck,

@@ -159,7 +159,7 @@ struct GuestExecWebSocketController: RouteCollection {
     /// Authorizes before touching the pending session, so that a session id
     /// cannot outlive a revoked permission and become a standing grant.
     private func attach(req: Request, resource: Resource) async throws -> Response {
-        let userID = try req.auth.require(User.self).requireID()
+        let owner = try req.requireActingPrincipal()
         let resourceID = try req.requireUUIDParameter(
             resource.parameterName, reason: "Invalid \(resource.displayName) ID")
         switch resource {
@@ -170,13 +170,13 @@ struct GuestExecWebSocketController: RouteCollection {
         return try req.upgradeToWebSocket { ws in
             serve(
                 ws, resource: resource, resourceId: resourceID, sessionId: sessionID,
-                userId: userID.uuidString, req: req)
+                ownerID: owner.id, req: req)
         }
     }
 
     // Non-async handler - runs on WebSocket's event loop
     private func serve(
-        _ ws: WebSocket, resource: Resource, resourceId: UUID, sessionId: String, userId: String, req: Request
+        _ ws: WebSocket, resource: Resource, resourceId: UUID, sessionId: String, ownerID: UUID, req: Request
     ) {
         Task {
             let manager = req.guestExecSessionManager
@@ -191,7 +191,7 @@ struct GuestExecWebSocketController: RouteCollection {
                 await manager.adoptPendingSession(sessionId: sessionId)
                 try manager.validatePendingSession(
                     sessionId: sessionId, resourceKind: resource.kind, resourceId: resourceId.uuidString,
-                    userId: userId)
+                    ownerID: ownerID)
                 // Reserve the replica slot before consuming the sandbox's
                 // one-shot activity lease, so a capacity refusal leaves both
                 // the pending session and the lease for a retry (STR-330).
@@ -214,7 +214,7 @@ struct GuestExecWebSocketController: RouteCollection {
                     sessionId: sessionId,
                     resourceKind: resource.kind,
                     resourceId: resourceId.uuidString,
-                    userId: userId,
+                    ownerID: ownerID,
                     websocket: ws,
                     request: req,
                     reservedLease: reserved

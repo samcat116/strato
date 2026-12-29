@@ -82,13 +82,14 @@ public enum SPIFFEWebSocketConnector {
     ///
     /// The returned future completes when the HTTP upgrade finishes (after
     /// TLS verification succeeded), or fails if the connection, handshake, or
-    /// upgrade fails.
+    /// upgrade fails, or if none of that has finished within `timeout`.
     public static func connect(
         to url: String,
         headers: HTTPHeaders,
         tlsConfiguration: TLSConfiguration,
         pinning: SPIFFEPeerPinning,
         maxFrameSize: Int,
+        timeout: TimeAmount = .seconds(15),
         on eventLoopGroup: any EventLoopGroup,
         logger: Logger,
         onUpgrade: @Sendable @escaping (WebSocket) -> Void
@@ -179,9 +180,22 @@ public enum SPIFFEWebSocketConnector {
                 }
             }
 
-        let connect = bootstrap.connect(host: host, port: port)
+        let deadline = NIODeadline.now() + timeout
+        let connect = bootstrap.connectTimeout(timeout).connect(host: host, port: port)
         connect.cascadeFailure(to: upgradePromise)
-        return connect.flatMap { _ in upgradePromise.futureResult }
+        return connect.flatMap { channel in
+            // A peer that accepts the connection and then stays silent raises
+            // no event at all, so only a deadline can end the wait. Without
+            // one, connect() never returns and the reconnect loop, which waits
+            // for it, never tries again (#1879). It runs on the channel's own
+            // loop: once it fired, the upgrade can't complete any more.
+            let expiry = channel.eventLoop.scheduleTask(deadline: deadline) {
+                upgradePromise.fail(SPIFFEWebSocketError.timedOut)
+                channel.close(promise: nil)
+            }
+            upgradePromise.futureResult.whenComplete { _ in expiry.cancel() }
+            return upgradePromise.futureResult
+        }
     }
 }
 
@@ -189,6 +203,7 @@ public enum SPIFFEWebSocketError: Error, CustomStringConvertible, Sendable {
     case invalidURL(String)
     case invalidResponseStatus(HTTPResponseHead)
     case closedBeforeUpgrade
+    case timedOut
 
     public var description: String {
         switch self {
@@ -198,6 +213,8 @@ public enum SPIFFEWebSocketError: Error, CustomStringConvertible, Sendable {
             return "WebSocket upgrade refused: \(head.status)"
         case .closedBeforeUpgrade:
             return "connection closed before the WebSocket upgrade completed"
+        case .timedOut:
+            return "the server accepted the connection but did not complete the WebSocket upgrade in time"
         }
     }
 }

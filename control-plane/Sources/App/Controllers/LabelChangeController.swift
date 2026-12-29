@@ -51,7 +51,16 @@ struct LabelChangeController: RouteCollection {
         if let resourceID = query.resourceID { matching.filter(\.$resourceID == resourceID) }
         if let key = query.key { matching.filter(\.$key == key) }
         if let from = query.from { matching.filter(\.$createdAt >= (try Self.timestamp(from, "from"))) }
-        if let to = query.to { matching.filter(\.$createdAt <= (try Self.timestamp(to, "to"))) }
+        if let to = query.to {
+            // Responses show times in whole seconds, so one of those means all
+            // of its second. Passing a change's own time includes the change.
+            let instant = try Self.timestamp(to, "to")
+            if instant.timeIntervalSince1970.truncatingRemainder(dividingBy: 1) == 0 {
+                matching.filter(\.$createdAt < instant.addingTimeInterval(1))
+            } else {
+                matching.filter(\.$createdAt <= instant)
+            }
+        }
 
         let total = try await matching.copy().count()
         let changes =

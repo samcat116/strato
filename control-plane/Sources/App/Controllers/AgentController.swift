@@ -513,7 +513,6 @@ struct AgentController: RouteCollection {
 
     /// Every enrollment the caller may read, newest first, ready for slicing.
     func visibleEnrollments(req: Request) async throws -> [AgentEnrollmentListItem] {
-        _ = try req.auth.require(User.self)
         let orgFilter = try await OrganizationAccessService.organizationListFilter(on: req)
 
         // Unlike Site and Agent, an enrollment stores its scope as plain columns
@@ -685,7 +684,6 @@ struct AgentController: RouteCollection {
 
     /// Every agent the caller may read, newest first, ready for slicing.
     func visibleAgents(req: Request) async throws -> [AgentResponse] {
-        _ = try req.auth.require(User.self)
         let orgFilter = try await OrganizationAccessService.organizationListFilter(on: req)
 
         var query = Agent.query(on: req.db)

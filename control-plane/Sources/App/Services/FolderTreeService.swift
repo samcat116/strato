@@ -13,6 +13,16 @@ import Vapor
 /// organization's `folder_tree` advisory lock, so a concurrent create or move
 /// cannot invalidate a check before it commits.
 enum FolderTreeService {
+    /// Where a move goes: each end with everything above it, nearest first.
+    struct Route: Equatable, Sendable {
+        let from: [IAMNode]
+        let to: [IAMNode]
+
+        /// The places the folder is below now and won't be after the move. Their
+        /// roles and guardrails stop applying to it.
+        var left: [IAMNode] { from.filter { !to.contains($0) } }
+    }
+
     /// Serializes folder creates and moves within one organization. Taken
     /// first in the transaction, before any folder row is read, so every check
     /// after it sees the moves that committed while this one waited.
@@ -135,11 +145,14 @@ enum FolderTreeService {
     /// beneath the folder is rewritten in the same transaction: a
     /// half-rewritten subtree is drift no reader can detect.
     ///
+    /// - Parameter checked: the places the caller was authorized for. The move is
+    ///   refused if the tree above either end has changed since.
+    ///
     /// Authorization is the caller's: the HTTP route decides it, and the
     /// `reparent-folder` command is the operator's path for a folder whose
     /// stored chain is already corrupt, which authorization refuses outright.
     static func move(
-        folderID: UUID, organizationID: UUID, under newParentID: UUID?, on db: Database
+        folderID: UUID, organizationID: UUID, under newParentID: UUID?, checked: Route? = nil, on db: Database
     ) async throws -> OrganizationalUnit {
         return try await db.transaction { db in
             try await lockFolderTree(organizationID: organizationID, on: db)
@@ -151,6 +164,19 @@ enum FolderTreeService {
             }
             let placement = try await Self.placement(
                 of: folderID, under: newParentID, organizationID: organizationID, on: db)
+            // After the checks that say what is wrong with the move itself.
+            if let checked {
+                func chain(from parentID: UUID?) async throws -> [IAMNode] {
+                    try await IAMResourceTree.ancestors(
+                        of: parentID.map { IAMNode(type: .organizationalUnit, id: $0) }
+                            ?? IAMNode(type: .organization, id: organizationID), on: db)
+                }
+                guard try await chain(from: ou.$parentOU.id) == checked.from,
+                    try await chain(from: newParentID) == checked.to
+                else {
+                    throw Abort(.conflict, reason: "The folders above changed in the meantime. Reload and try again.")
+                }
+            }
 
             // The whole subtree moves with the folder, so its deepest member
             // has to fit too (STR-373). Checked before anything is written.

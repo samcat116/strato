@@ -437,12 +437,12 @@ struct AgentWebSocketIntegrationTests {
 
             let manager = app.guestExecSessionManager
             let resourceId = UUID().uuidString
-            let userId = UUID().uuidString
+            let userId = UUID()
             let attached = manager.createPendingSession(
                 resourceKind: .virtualMachine,
                 resourceId: resourceId,
                 agentKey: agentKey(agentName),
-                userId: userId,
+                ownerID: userId,
                 command: ["/bin/sh"],
                 env: nil,
                 workingDir: nil,
@@ -454,14 +454,14 @@ struct AgentWebSocketIntegrationTests {
                 sessionId: attached.sessionId,
                 resourceKind: attached.resourceKind,
                 resourceId: attached.resourceId,
-                userId: attached.userId,
+                ownerID: attached.ownerID,
                 websocket: nil
             )
             let pending = manager.createPendingSession(
                 resourceKind: .virtualMachine,
                 resourceId: resourceId,
                 agentKey: agentKey(agentName),
-                userId: userId,
+                ownerID: userId,
                 command: ["/bin/true"],
                 env: nil,
                 workingDir: nil,

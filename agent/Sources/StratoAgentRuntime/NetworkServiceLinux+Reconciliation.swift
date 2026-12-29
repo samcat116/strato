@@ -932,12 +932,12 @@ extension NetworkServiceLinux {
                 let failures = try await DNSZoneReconciler.reconcile(
                     zones: dnsZones,
                     networkIDsBySwitchName: Dictionary(
-                        uniqueKeysWithValues: current.map {
+                        current.map {
                             (
                                 OVNNaming.switchName(networkId: validatedProtocolUUID($0.networkID)),
                                 validatedProtocolUUID($0.networkID)
                             )
-                        }),
+                        }, uniquingKeysWith: { first, _ in first }),
                     actuator: self,
                     logger: logger)
                 networkFailures.append(contentsOf: failures)
