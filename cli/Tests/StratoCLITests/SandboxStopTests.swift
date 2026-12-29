@@ -12,7 +12,7 @@ struct SandboxStopTests {
     static let mutationID = "00000000-0000-0000-0000-000000000001"
     static let acceptedJSON = """
         {"resource":{"name":"sandbox-1","environment":"test","image":"alpine",
-        "cpus":1,"memory":268435456,"env":{},"status":"Running",
+        "cpus":1,"memory":268435456,"env":{},"envValuesHidden":false,"status":"Running",
         "conditions":{"converged":false,"targetGeneration":3,"observedGeneration":2}},
         "targetGeneration":3,"mutationId":"\(mutationID)"}
         """
