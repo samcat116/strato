@@ -106,6 +106,21 @@ struct HostFirewallTests {
         #expect(await host.loads == 1)
     }
 
+    @Test("Without knowing the rules wanted now, the agent keeps the ones there are")
+    func keep() async throws {
+        let fresh = FakeHost()
+        let firewall = HostFirewall(host: fresh, logger: Logger(label: "test"))
+        try await firewall.keep(orInstall: "fallback")
+        #expect(await fresh.loaded == "fallback")
+        try await firewall.install("wanted")
+        try await firewall.keep(orInstall: "fallback")
+        #expect(await fresh.loaded == "wanted")
+
+        let restarted = FakeHost(saved: "saved")
+        try await HostFirewall(host: restarted, logger: Logger(label: "test")).keep(orInstall: "fallback")
+        #expect(await restarted.loaded == "saved")
+    }
+
     @Test("The host loads the rules when it starts, and again after nftables does")
     func unit() {
         let unit = HostFirewallHost.unitFile(nft: "/usr/sbin/nft", scriptPath: "/var/lib/strato/rules.nft")
@@ -118,7 +133,6 @@ struct HostFirewallTests {
 }
 
 private actor FakeHost: HostFirewallHosting {
-    nonisolated let table = HostFirewallTable.uplink
     private(set) var saved: String?
     private(set) var loaded: String?
     private(set) var loads = 0

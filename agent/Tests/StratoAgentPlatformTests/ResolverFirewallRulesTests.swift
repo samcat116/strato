@@ -9,13 +9,19 @@ struct ResolverFirewallRulesTests {
     func toHost() throws {
         let lines = ResolverFirewallRules().script.split(separator: "\n")
             .map { $0.trimmingCharacters(in: .whitespaces) }
-        let start = try #require(lines.firstIndex(of: "chain to_host {"))
+        func chain(_ name: String) throws -> [String] {
+            let start = try #require(lines.firstIndex(of: "chain \(name) {"))
+            return Array(lines[start...].prefix { $0 != "}" }.dropFirst())
+        }
         #expect(
-            lines[start...].prefix { $0 != "}" }.dropFirst() == [
+            try chain("to_host").filter { !$0.hasPrefix("#") } == [
                 "type filter hook input priority filter - 10; policy accept;",
-                "iifname != \"rsv*\" accept",
+                "iifname \"rsv*\" meta iifkind \"openvswitch\" jump guest_to_host",
+            ])
+        #expect(
+            try chain("guest_to_host") == [
                 "meta l4proto { tcp, udp } th dport 53 accept",
-                "ct state { established, related } accept",
+                "ct state { established, related } ct direction reply accept",
                 "icmp type echo-request accept",
                 "icmpv6 type { echo-request, nd-neighbor-solicit, nd-neighbor-advert } accept",
                 "counter drop comment \"guest to host\"",
@@ -44,5 +50,13 @@ struct ResolverFirewallRulesTests {
         arguments: [ResolverFirewallRules(), withStorage])
     func syntax(rules: ResolverFirewallRules) async throws {
         try await UplinkFirewallRulesTests.check(rules.script)
+    }
+
+    @Test("An operator's interface isn't taken for a resolver's")
+    func names() {
+        #expect(isResolverHostInterfaceName(resolverHostInterfaceName(networkId: "net-1")))
+        #expect(!isResolverHostInterfaceName("rsv0"))
+        #expect(!isResolverHostInterfaceName("rsvp-uplink-net"))
+        #expect(!isResolverHostInterfaceName(chassisServiceInterfaceName(networkId: "net-1")))
     }
 }

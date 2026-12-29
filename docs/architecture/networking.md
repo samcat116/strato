@@ -429,7 +429,7 @@ One host-wide CoreDNS binds a server block per network address pair. See
   host over these ports except DNS, ping, and neighbor discovery. Without it a
   guest could connect, at its resolver's address, to whatever on the host listens
   on all addresses, such as SSH. The agent loads the table before it creates the
-  first port and keeps it loaded as it does
+  first port, removes it after the last one, and keeps it loaded as it does
   [at routed sites](#keeping-vms-away-from-the-hosts), from
   `/var/lib/strato/resolver-firewall.nft`. A host without `nft` runs its
   resolvers without the table and logs an error.

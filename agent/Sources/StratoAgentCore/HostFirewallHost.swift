@@ -16,12 +16,11 @@ public struct HostFirewallHost: HostFirewallHosting {
     public init(
         _ table: HostFirewallTable,
         executor: any NodeDependencyCommandExecuting = NodeDependencyCommandExecutor(),
-        scriptPath: String? = nil,
         unitDirectory: String = "/etc/systemd/system", systemdMarker: String = "/run/systemd/system"
     ) {
         self.executor = executor
         self.table = table
-        self.scriptPath = scriptPath ?? table.scriptPath
+        self.scriptPath = table.scriptPath
         self.unitDirectory = unitDirectory
         self.systemdMarker = systemdMarker
     }

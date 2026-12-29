@@ -103,6 +103,15 @@ public actor HostFirewall {
         try await inOrder { firewall in try await firewall.apply(script) }
     }
 
+    /// For a caller that can't tell which rules are wanted now: keeps the ones that
+    /// there are, and loads `fallback` when there are none.
+    public func keep(orInstall fallback: String) async throws {
+        try await inOrder { firewall in
+            let saved = try await firewall.host.savedScript()
+            try await firewall.apply(firewall.script ?? saved ?? fallback)
+        }
+    }
+
     /// Called once nothing needs the rules any more.
     public func remove() async throws {
         try await inOrder { firewall in
