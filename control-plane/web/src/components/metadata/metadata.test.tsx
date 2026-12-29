@@ -246,6 +246,13 @@ describe("a labeled list", () => {
     expect(screen.getByLabelText("Select v-2")).toBeInTheDocument();
     cleanup();
 
+    // Labels are saved with an update, so they take that permission as well.
+    mocks.denied.add("volume:update@v-2");
+    show(<List targets={[target("v-2", {}), target("v-3", {})]} />);
+    expect(screen.queryByLabelText("Select v-2")).toBeNull();
+    expect(screen.getByLabelText("Select v-3")).toBeInTheDocument();
+    cleanup();
+
     mocks.denied.add("label:manage");
     show(<List targets={[target("v-1", {}), target("v-2", {})]} />);
     expect(screen.queryByRole("checkbox")).toBeNull();
