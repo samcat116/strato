@@ -44,6 +44,7 @@ export function AddOrganizationMemberDialog({
         const result = await add.mutateAsync({
           userEmail,
           username: account.username,
+          accountID: account.accountID,
           role: roleId || null,
         });
         if (role) {

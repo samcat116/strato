@@ -187,6 +187,38 @@ final class OrganizationMemberRoleTests {
         }
     }
 
+    @Test("Recycling both email and username does not redirect a confirmed invitation")
+    func inviteeIdentityCannotBeRecycled() async throws {
+        try await withApp { app, org, _, token, target in
+            let path = "/api/organizations/\(try org.requireID())"
+            let email = target.email
+            let username = target.username
+            let response = try await app.sendRequest(.GET, "\(path)/invitations/account?email=\(email)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            }
+            #expect(response.status == .ok)
+            let account = try response.content.decode(InvitableAccountResponse.self)
+            #expect(account.accountID == target.id)
+
+            // Both fields are mutable and their unique values may be reused.
+            target.username = "renamed-target"
+            target.email = "renamed@example.com"
+            try await target.save(on: app.db)
+            let replacement = try await TestDataBuilder(db: app.db).createUser(username: username, email: email)
+            #expect(replacement.id != account.accountID)
+
+            try await app.test(.POST, "\(path)/members") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try req.content.encode([
+                    "userEmail": email, "username": username, "accountID": account.accountID.uuidString,
+                ])
+            } afterResponse: { res in
+                #expect(res.status == .conflict)
+            }
+            #expect(try await OrganizationInvitation.query(on: app.db).count() == 0)
+        }
+    }
+
     @Test("Concurrent declines and withdrawals serialize without a second pool connection")
     func concurrentCancellation() async throws {
         try await withApp { app, org, admin, token, target in

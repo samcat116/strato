@@ -476,17 +476,21 @@ struct OrganizationController: RouteCollection {
             /// The account the inviter means. The address alone may lead to
             /// someone else's, because nobody checks who owns it.
             let username: String?
+            /// Immutable identity returned by the account lookup.
+            let accountID: UUID?
             let role: UUID?
         }
 
         let addRequest = try req.content.decode(AddMemberRequest.self)
 
         let targetUser = try await Self.account(withEmail: addRequest.userEmail, on: req.db)
-        guard addRequest.username == nil || addRequest.username == targetUser.username else {
+        let targetID = try targetUser.requireID()
+        guard addRequest.username == nil || addRequest.username == targetUser.username,
+            addRequest.accountID == nil || addRequest.accountID == targetID
+        else {
             throw Abort(.conflict, reason: "This email address belongs to a different account")
         }
 
-        let targetID = try targetUser.requireID()
         let actorID = try currentUser.requireID()
         let node = IAMNode(type: .organization, id: organizationID)
         let resolved: MemberRoleResolver.Resolved?

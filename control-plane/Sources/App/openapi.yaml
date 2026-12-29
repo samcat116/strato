@@ -5041,7 +5041,7 @@ paths:
         Organization admins only. The invitation expires after seven days.
         Membership and the proposed role take effect only when the invitee accepts.
         Existing members, pending invitations, and an address that belongs to
-        another account than `username` return 409.
+        another account than `accountID` or `username` return 409.
         The response previews the guardrail ceilings on the proposed role.
       tags: [Organizations]
       requestBody:
@@ -16336,8 +16336,12 @@ components:
 
     InvitableAccount:
       type: object
-      required: [username, displayName]
+      required: [accountID, username, displayName]
       properties:
+        accountID:
+          type: string
+          format: uuid
+          description: Immutable identity to send when confirming the account.
         username:
           type: string
         displayName:
@@ -16399,11 +16403,15 @@ components:
         userEmail:
           type: string
           description: Email address of an existing user to invite.
+        accountID:
+          type: string
+          format: uuid
+          description: Immutable account identity from the lookup. Require this match to avoid recycled usernames and addresses.
         username:
           type: string
           description: >-
             The username you expect the address to belong to. Strato doesn't
-            check who owns an address, so leave this out only if you trust it.
+            check who owns an address, so confirm the returned accountID as well.
         role:
           $ref: "#/components/schemas/OrganizationMemberRole"
 

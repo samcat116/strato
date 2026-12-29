@@ -64,6 +64,7 @@ describe("OrganizationMembersSection", () => {
     const send = vi.spyOn(organizationsApi, "addMember").mockResolvedValue({ ceilings: [] });
     const cancel = vi.spyOn(organizationsApi, "cancelInvitation").mockResolvedValue(undefined);
     vi.spyOn(organizationsApi, "invitableAccount").mockResolvedValue({
+      accountID: "alice-id",
       username: "alice",
       displayName: "Alice Adams",
     });
@@ -83,7 +84,7 @@ describe("OrganizationMembersSection", () => {
     expect(await screen.findByText("alice (alice@example.com)")).toBeInTheDocument();
     expect(send).toHaveBeenCalledWith(
       "org",
-      { userEmail: invite.userEmail, username: "alice" },
+      { userEmail: invite.userEmail, username: "alice", accountID: "alice-id" },
       "viewer"
     );
     expect(organizationsApi.listMembers).toHaveBeenCalledTimes(1);

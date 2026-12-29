@@ -26,6 +26,7 @@ final class OrganizationInvitation: Model, @unchecked Sendable {
 }
 
 struct InvitableAccountResponse: Content {
+    let accountID: UUID
     let username: String
     let displayName: String
 }

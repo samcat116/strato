@@ -3372,7 +3372,7 @@ export interface paths {
         put?: never;
         /**
          * Invite an existing account to an organization
-         * @description Organization admins only. The invitation expires after seven days. Membership and the proposed role take effect only when the invitee accepts. Existing members, pending invitations, and an address that belongs to another account than `username` return 409. The response previews the guardrail ceilings on the proposed role.
+         * @description Organization admins only. The invitation expires after seven days. Membership and the proposed role take effect only when the invitee accepts. Existing members, pending invitations, and an address that belongs to another account than `accountID` or `username` return 409. The response previews the guardrail ceilings on the proposed role.
          */
         post: operations["addOrganizationMember"];
         delete?: never;
@@ -9239,6 +9239,11 @@ export interface components {
             annotations?: components["schemas"]["ResourceAnnotations"];
         };
         InvitableAccount: {
+            /**
+             * Format: uuid
+             * @description Immutable identity to send when confirming the account.
+             */
+            accountID: string;
             username: string;
             displayName: string;
         };
@@ -9274,7 +9279,12 @@ export interface components {
         AddOrganizationMemberRequest: {
             /** @description Email address of an existing user to invite. */
             userEmail: string;
-            /** @description The username you expect the address to belong to. Strato doesn't check who owns an address, so leave this out only if you trust it. */
+            /**
+             * Format: uuid
+             * @description Immutable account identity from the lookup. Require this match to avoid recycled usernames and addresses.
+             */
+            accountID?: string;
+            /** @description The username you expect the address to belong to. Strato doesn't check who owns an address, so confirm the returned accountID as well. */
             username?: string;
             role: components["schemas"]["OrganizationMemberRole"];
         };

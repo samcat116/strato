@@ -68,7 +68,7 @@ export const organizationsApi = {
   /** Creates a pending invitation. The role applies only after acceptance. */
   addMember(
     orgId: string,
-    invitee: { userEmail: string; username: string },
+    invitee: { userEmail: string; username: string; accountID: string },
     role: string | null
   ): Promise<GrantWriteResponse> {
     return api.post(`/api/organizations/${orgId}/members`, { ...invitee, role });

@@ -104,8 +104,9 @@ From the organization's Members page, invite an existing account by email.
 
 API clients should treat a `201` from
 `POST /api/organizations/{organizationID}/members` as a pending invitation. Send
-the `username` you expect along with `userEmail`, and the request fails if the
-address belongs to another account;
+the confirmed `accountID` and `username` along with `userEmail`. The UUID
+prevents the invitation from going to another account even if the username and
+email have both been reused;
 `GET /api/organizations/{organizationID}/invitations/account?email=` looks it up. The
 invitee lists their invitations with `GET /api/organizations/invitations` and
 accepts one with

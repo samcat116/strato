@@ -27,7 +27,8 @@ extension OrganizationController {
         let orgID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
         try await OrganizationAccessService.requireAdmin(organizationID: orgID, on: req)
         let user = try await Self.account(withEmail: req.query.get(at: "email"), on: req.db)
-        return InvitableAccountResponse(username: user.username, displayName: user.displayName)
+        return InvitableAccountResponse(
+            accountID: try user.requireID(), username: user.username, displayName: user.displayName)
     }
 
     /// Asks for a person: machines aren't invited to organizations, a role is
