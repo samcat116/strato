@@ -79,6 +79,34 @@ struct MachineAPIAccessTests {
         let operationId: UUID?
     }
 
+    @Test("A machine may label what it creates with the labels that its groups have")
+    func ownLabels() async throws {
+        try await withFixture { fixture in
+            let deployer = try await fixture.machine("deployer", role: .editor)
+            let group = App.Group(
+                name: "Payments", description: "", organizationID: try fixture.organization.requireID())
+            group.labels = ["team": "payments"]
+            try await group.save(on: fixture.app.db)
+            func create(team: String) async throws -> (status: HTTPStatus, body: String) {
+                try await fixture.send(
+                    .POST, "/api/volumes", as: deployer,
+                    json: """
+                        {"name":"data","projectId":"\(try fixture.project.requireID())","sizeGB":1,
+                         "labels":{"team":"\(team)"}}
+                        """)
+            }
+            #expect(try await create(team: "payments").status == .forbidden)
+            try await #require(
+                GroupMachine(IAMPrincipal(type: .serviceAccount, id: deployer.id), groupID: group.requireID())
+            ).save(on: fixture.app.db)
+            #expect(try await create(team: "search").status == .forbidden)
+            #expect(try await Volume.query(on: fixture.app.db).count() == 0)
+            let created = try await create(team: "payments")
+            #expect([.ok, .accepted].contains(created.status), "\(created.body)")
+            #expect(try await Volume.query(on: fixture.app.db).first()?.labels == ["team": "payments"])
+        }
+    }
+
     @Test("An editor creates, lists, changes and deletes each kind of project resource, and a viewer only lists")
     func projectResources() async throws {
         try await withFixture { fixture in

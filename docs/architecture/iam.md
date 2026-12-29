@@ -502,6 +502,7 @@ enrolls without any, and gets them through `PATCH /api/agents/:id`.
 - *Labels* are meant for access decisions, so changing them takes
   `label:manage` (`admin`) on the resource, on top of its own update action.
   Setting labels on a new resource takes it on the container it is created in.
+  The caller's own labels are [an exception](#your-own-labels-on-something-new).
   A request that changes labels without it is refused as a whole. Rules can
   [read them](#labels-in-rules), and a key that a rule depends on can be locked.
 - *Annotations* are free-form, and the resource's update action is enough to
@@ -536,6 +537,27 @@ updated or deleted, and outlive the resource. See
 
 `Request.authorizedLabelChange`, `authorizedInitialLabels`, and
 `authorizedCopyLabels` (`ResourceLabels.swift`) make these checks for every type.
+
+### Your own labels on something new
+
+Creating a resource gives no access to it, and only admins may change labels. So
+that somebody can still create what their team's policy covers, they may give a new
+resource a label that they carry with the same key and value (`OwnLabels.swift`),
+without `label:manage`:
+
+- Only labels from groups of the resource's organization count. Machines carry
+  the labels of their groups too.
+- It also works where the key is locked, since an admin gave them that value.
+- It doesn't allow changing or removing the label later, and doesn't apply to
+  copies, which keep the labels of their source.
+- It doesn't apply to groups. Members carry the labels of a group, so whoever may
+  create groups would hand on their own access.
+- A block of `label:manage` still refuses it, and so does a block of the create
+  action that matches the label.
+
+`GET /api/projects/:projectID/own-labels` lists them. `usedInPolicies` marks the
+keys that a policy in the project matches with one of the caller's values. The
+create forms fill those in, or ask when there are several values.
 
 ### Labels in rules
 
