@@ -13,6 +13,9 @@ import Vapor
 /// (`Request.authorizedCopyLabels`). Without that, copying the data would be a
 /// way around the access decided for it.
 ///
+/// They are control-plane data only: apart from a VM's annotations, no agent is
+/// told, so changing one must not advance a generation.
+///
 /// To add a type: two columns in a migration, this conformance, `Validate` on
 /// its create and update bodies, and `Request.authorizedLabelChange` before the
 /// update is saved.
@@ -31,6 +34,15 @@ extension Volume: LabeledResource {}
 extension VolumeSnapshot: LabeledResource {}
 extension SandboxSnapshot: LabeledResource {}
 extension VMSnapshot: LabeledResource {}
+extension LogicalNetwork: LabeledResource {}
+extension FloatingIP: LabeledResource {}
+extension LoadBalancer: LabeledResource {}
+extension SecurityGroup: LabeledResource {}
+extension DNSZone: LabeledResource {}
+extension DNSRecord: LabeledResource {}
+extension ServiceAccount: LabeledResource {}
+extension Site: LabeledResource {}
+extension Agent: LabeledResource {}
 
 extension LabeledResource {
     /// Takes the labels and annotations a copy of `source` was authorized to
@@ -70,6 +82,17 @@ extension Request {
         guard let requested, requested != resource.labels else { return nil }
         try await requireLabelAction(on: node)
         return requested
+    }
+
+    /// Puts what an update changes on `resource`, which the caller then saves.
+    /// Not for a resource that is read again under a lock before it is saved:
+    /// that takes `authorizedLabelChange`.
+    func applyLabels(
+        _ labels: [String: String]?, annotations: [String: String]?, to resource: some LabeledResource,
+        at node: IAMNode
+    ) async throws {
+        if let labels = try await authorizedLabelChange(labels, of: resource, at: node) { resource.labels = labels }
+        if let annotations { resource.annotations = annotations }
     }
 
     /// The labels a new resource starts with. Setting any takes the label

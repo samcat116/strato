@@ -55,6 +55,14 @@ final class DNSZone: Model, @unchecked Sendable {
     @Children(for: \.$zone)
     var records: [DNSRecord]
 
+    /// See `LabeledResource`.
+    @Field(key: "labels")
+    var labels: [String: String]
+
+    /// See `LabeledResource`.
+    @Field(key: "annotations")
+    var annotations: [String: String]
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -76,6 +84,8 @@ final class DNSZone: Model, @unchecked Sendable {
         self.$project.id = projectID
         self.$createdBy.id = createdByID
         self.inboundEnabled = false
+        self.labels = [:]
+        self.annotations = [:]
     }
 }
 
@@ -96,6 +106,8 @@ struct CreateDNSZoneRequest: Content, ValidatedRequestBody {
     /// Required by project resolution; optional at decode time so the API can
     /// return a useful error.
     let projectId: UUID?
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
 
     init(name: String, description: String? = nil, projectId: UUID? = nil) {
         self.name = name
@@ -122,6 +134,7 @@ struct CreateDNSZoneRequest: Content, ValidatedRequestBody {
     /// `description` has no grammar and had no bound at all, which is the actual
     /// hole this closes.
     mutating func validate() throws {
+        try Validate.labels(labels, annotations: annotations)
         name = try Validate.name(name, "name", max: DNSName.maxNameLength)
         try Validate.text(description)
     }
@@ -129,6 +142,8 @@ struct CreateDNSZoneRequest: Content, ValidatedRequestBody {
 
 struct UpdateDNSZoneRequest: Content, ValidatedRequestBody {
     var name: String?
+    var labels: [String: String]? = nil
+    var annotations: [String: String]? = nil
     let description: String?
 
     init(name: String? = nil, description: String? = nil) {
@@ -137,6 +152,7 @@ struct UpdateDNSZoneRequest: Content, ValidatedRequestBody {
     }
 
     mutating func validate() throws {
+        try Validate.labels(labels, annotations: annotations)
         name = try Validate.name(name, "name", max: DNSName.maxNameLength)
         try Validate.text(description)
     }
@@ -194,6 +210,8 @@ struct DNSZoneResponse: Content {
     /// not reach the VMs behind them, or nil when nothing known stands in the
     /// way or the zone is not on for outside clients.
     let inboundWarning: String?
+    let labels: [String: String]
+    let annotations: [String: String]
     let createdAt: Date?
     let updatedAt: Date?
 
@@ -211,6 +229,8 @@ struct DNSZoneResponse: Content {
         self.recordCount = recordCount
         self.inboundEnabled = zone.inboundEnabled
         self.inboundWarning = inboundWarning
+        self.labels = zone.labels
+        self.annotations = zone.annotations
         self.createdAt = zone.createdAt
         self.updatedAt = zone.updatedAt
     }

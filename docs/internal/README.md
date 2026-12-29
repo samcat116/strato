@@ -49,3 +49,4 @@ deleting it.
 | [0020](./adr/0020-ceph-volumes-clone-one-image-base.md) | Ceph volumes are cloned from one stored copy of their image |
 | [0021](./adr/0021-export-volume-snapshots-as-rbd-diffs.md) | Volume snapshots are exported as RBD diffs, through the control plane |
 | [0022](./adr/0022-sandbox-previews-on-their-own-origin.md) | Sandbox previews have their own origin and always need sign-in |
+| [0023](./adr/0023-host-software-catalog-and-ownership.md) | Host software has one catalog and explicit ownership |
