@@ -151,7 +151,9 @@ extension Request {
                 ? "a policy blocks that. The admins of that place can help"
                 : "\(names.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) \(names.count == 1 ? "blocks" : "block") that"
         default:
-            why = "no policy gives you that"
+            why =
+                IAMRoleRegistry.systemAdminOnlyActions.contains(action)
+                ? "no policy gives you that. Only a system administrator can allow it" : "no policy gives you that"
         }
         return PermissionRefusal(
             reason: "This takes \(action)\(place), and \(why).\(hint.map { " \($0)" } ?? "")", explanation: explanation)
