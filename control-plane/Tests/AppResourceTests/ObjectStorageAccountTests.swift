@@ -289,8 +289,12 @@ struct ObjectStorageAccountTests {
 
             let organization = try #require(
                 try await Organization.find(fixture.project.$organization.id, on: fixture.app.db))
-            let other = try await fixture.builder.createProject(name: "B", description: "", organization: organization)
-            _ = try await reserve(fixture, 1, project: other)
+            // Enough of them that locking them in a wrong order shows.
+            for name in ["B", "C", "D", "E", "F"] {
+                let other = try await fixture.builder.createProject(
+                    name: name, description: "", organization: organization)
+                #expect(try await reserve(fixture, 1, project: other).status == .ok)
+            }
             let path = try sitePath(fixture) + "?abandonAccounts=true"
             #expect(try await fixture.send(.DELETE, path).status == .noContent)
             #expect(try await ObjectStorageAccount.query(on: fixture.app.db).count() == 0)

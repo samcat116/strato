@@ -91,9 +91,7 @@ enum ObjectStorageAccounts {
         }
         // The projects' locks come before the gateway's row.
         let projects = Set(try await accounts().map(\.$project.id))
-        for id in projects.sorted(by: { $0.uuidString < $1.uuidString }) {
-            try await QuotaEnforcementService.lockProjectNetworkMutations(projectID: id, on: db)
-        }
+        try await AdvisoryLock.acquireTransactionLocks(.projectNetwork, objectIDs: projects, on: db)
         guard let gateway = try await ObjectStorageAuthority.locked(gatewayID, on: db) else { return nil }
         let abandoned = try await accounts()
         guard projects.isSuperset(of: abandoned.map(\.$project.id)) else {
