@@ -315,7 +315,8 @@ struct LabelHistoryTests {
                 WHERE table_schema = 'public' AND column_name = 'labels' AND data_type = 'jsonb'
                 """
             ).all(decodingColumn: "table_name", as: String.self)
-            #expect(Set(labeled) == Set(RecordLabelChanges.tables.map(\.name)))
+            // The labels of a policy are the ones it matches on. It carries none.
+            #expect(Set(labeled).subtracting([AccessPolicy.schema]) == Set(RecordLabelChanges.tables.map(\.name)))
 
             try await RecordLabelChanges().revert(on: fixture.app.db)
             fixture.project.labels = ["team": "web", "tier": "prod"]

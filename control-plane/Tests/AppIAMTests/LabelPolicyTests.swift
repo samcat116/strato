@@ -358,8 +358,8 @@ struct LabelPolicyTests {
                     "two values of 'team'"
                 ),
                 (["unlabeled": "block"], "Only a block"),
-                (["where": [try fixture.shop(["labels": [["key": ""]]])]], "key"),
-                (["who": [["type": "label", "key": ""]]], "key"),
+                (["where": [try fixture.shop(["labels": [["key": ""]]])]], "must not be empty"),
+                (["who": [["type": "label", "key": ""]]], "must not be empty"),
             ] as [([String: Any], String)] {
                 let body = try fixture.body(
                     "x", "allow", ["vm:restart"], ["who": [Self.payments]].merging(changes) { $1 })
@@ -445,11 +445,13 @@ struct LabelPolicyTests {
     /// What the caller may send to create a VM in the project.
     private func newVM(_ fixture: Fixture, labels: [String: String]) async throws -> [String: Any] {
         let builder = TestDataBuilder(db: fixture.app.db)
-        let network = try await LogicalNetwork.query(on: fixture.app.db).filter(\.$name == "default").first()
-        if network == nil { try await builder.createNetwork(name: "default", project: fixture.project) }
-        let image = try await builder.createImage(project: fixture.project, uploadedBy: fixture.people["admin"]!)
+        var image = try await Image.query(on: fixture.app.db).first()
+        if image == nil {
+            try await builder.createNetwork(name: "default", project: fixture.project)
+            image = try await builder.createImage(project: fixture.project, uploadedBy: fixture.people["admin"]!)
+        }
         return [
-            "name": "new", "imageId": image.id!.uuidString, "projectId": fixture.project.id!.uuidString, "cpu": 1,
+            "name": "new", "imageId": image!.id!.uuidString, "projectId": fixture.project.id!.uuidString, "cpu": 1,
             "memory": 1 << 30, "disk": 10 << 30, "networkName": "default", "labels": labels,
         ]
     }
