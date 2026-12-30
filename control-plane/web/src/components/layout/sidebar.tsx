@@ -1,6 +1,5 @@
 "use client";
 
-import { organizationRoleLabel } from "@/lib/seeded-roles";
 import { errorMessage } from "@/lib/errors";
 
 import { useState } from "react";
@@ -165,9 +164,7 @@ function UserCard({ onNavigate }: { onNavigate?: () => void }) {
   const { currentOrg, organizations, switchOrg, refresh } = useOrganization();
   const [createOrganizationOpen, setCreateOrganizationOpen] = useState(false);
 
-  const role = user?.isSystemAdmin
-    ? "Admin"
-    : organizationRoleLabel(currentOrg?.userRole);
+  const subtitle = user?.isSystemAdmin ? "System admin" : currentOrg?.name;
 
   const handleOrganizationSwitch = async (organizationId: string) => {
     try {
@@ -194,8 +191,8 @@ function UserCard({ onNavigate }: { onNavigate?: () => void }) {
               <div className="truncate text-xs font-semibold">
                 {user?.displayName || user?.username || "—"}
               </div>
-              <div className="truncate text-[10.5px] capitalize text-muted-foreground">
-                {role}
+              <div className="truncate text-[10.5px] text-muted-foreground">
+                {subtitle}
               </div>
             </div>
           </button>

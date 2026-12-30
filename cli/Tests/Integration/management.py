@@ -109,20 +109,9 @@ def check(binary, server, home):
     run(update + ["--replace"], dict(id=SITE, name="test", status="active", labels={}), body={"status": "active"})
     print("PASS: site updates require explicit replacement")
 
-    for verb, args, base, status in [
-        ("POST", ["org", "member-add", ORG], {"userEmail": "sam@example.invalid"}, 201),
-        ("PATCH", ["org", "member-update", ORG, USER], {}, 200),
-    ]:
-        for bad in [{"rol": None}, {"role": None, "rol": None}, {"role": "typo"}]:
-            run(args, body=dict(base, **bad), invalid=True)
-        duplicate = json.dumps(dict(base, role=ROLE))[:-1] + ', "role": null}'
-        run(args, body=duplicate, invalid=True)
-        run(args, {"ceilings": []}, status, body=dict(base, role=ROLE))
-        assert server.calls[0][0] == verb
-    run(args, body={}, invalid=True)
-    run(args, {"ceilings": []}, body={"role": None})
     invite = ["org", "member-add", ORG]
-    run(invite, body=dict(userEmail="sam@example.invalid", access="owner"), invalid=True)
+    for bad in [{"access": "owner"}, {"role": ROLE}]:
+        run(invite, body=dict(userEmail="sam@example.invalid", **bad), invalid=True)
     for access in [{}, {"access": "editor"}]:
         run(invite, {"ceilings": []}, 201, body=dict(userEmail="sam@example.invalid", **access))
     move = ["folder", "move", ORG, USER]
@@ -135,7 +124,7 @@ def check(binary, server, home):
     for verb, field in [("child-create", "parentOuId"), ("project-create", "organizationalUnitId")]:
         run(["folder", verb, ORG, USER], body={"name": "demo", "description": "", field: ROLE}, invalid=True)
     run(["folder", "create", ORG], folder, body=dict(name="child", description="", parentOuId=None))
-    print("PASS: explicit nullable roles and parent folder IDs, omitted keys and typos")
+    print("PASS: access of an invitation, explicit nullable parent folder IDs, omitted keys and typos")
 
     for operation, ipv4, ipv6, extra in [
         ("addresses-update", {"cidr": "192.0.2.16/28"}, {"cidr6": "2001:db8::/112"}, {"addresses": []}),

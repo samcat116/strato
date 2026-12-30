@@ -110,21 +110,6 @@ struct ExplicitNullMiddleware: ClientMiddleware {
     }
 }
 
-/// Notices when the server says that an endpoint is going away (RFC 9745).
-struct DeprecationMiddleware: ClientMiddleware {
-    private static let header = HTTPField.Name("Deprecation")!
-    let onDeprecated: @Sendable () -> Void
-
-    func intercept(
-        _ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String,
-        next: @concurrent @Sendable (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?)
-    ) async throws -> (HTTPResponse, HTTPBody?) {
-        let (response, body) = try await next(request, body, baseURL)
-        if response.headerFields[Self.header] != nil { onDeprecated() }
-        return (response, body)
-    }
-}
-
 /// Authorizes every request with the context's login and replays it after a 401,
 /// with a new proof or after rotating the token pair.
 struct AuthenticationMiddleware: ClientMiddleware {

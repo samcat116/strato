@@ -63,10 +63,6 @@ final class ServiceAccountAPITests {
         var description: String? = nil
     }
 
-    private struct RoleBody: Content {
-        let role: String
-    }
-
     private struct SpiffeBody: Content {
         let spiffeId: String
     }
@@ -96,7 +92,6 @@ final class ServiceAccountAPITests {
                 #expect(account.name == "ci-deployer")
                 #expect(account.description == "deploys")
                 #expect(account.projectId == projectID)
-                #expect(account.projectRoles.isEmpty)
                 accountID = account.id
             }
 
@@ -162,71 +157,6 @@ final class ServiceAccountAPITests {
             } afterResponse: { res in
                 #expect(res.status == .forbidden)
             }
-        }
-    }
-
-    // MARK: - Project role
-
-    @Test("Setting the project role writes a guardrail-checked binding the evaluator honors")
-    func projectRole() async throws {
-        try await withApp { app in
-            let env = try await makeEnv(app, prefix: "role")
-            let projectID = try env.project.requireID()
-            let account = ServiceAccount(name: "roled", projectID: projectID)
-            try await account.save(on: app.db)
-            let accountID = try account.requireID()
-
-            try await app.test(.PUT, "/api/service-accounts/\(accountID)/project-role") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: env.adminToken)
-                try req.content.encode(RoleBody(role: "editor"))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-            }
-
-            let projectNode = IAMNode(type: .project, id: projectID)
-            #expect(
-                try await WhoCanService.can(
-                    principalType: .serviceAccount, principalID: accountID,
-                    action: "vm:create", node: projectNode, app: app, on: app.db))
-
-            // Replacing narrows: editor → viewer leaves exactly one binding.
-            try await app.test(.PUT, "/api/service-accounts/\(accountID)/project-role") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: env.adminToken)
-                try req.content.encode(RoleBody(role: "viewer"))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-            }
-            let bindings = try await RoleBindingService.activeBindings(
-                principalType: .serviceAccount, principalID: accountID, on: app.db)
-            #expect(bindings.count == 1)
-            #expect(
-                try await WhoCanService.can(
-                    principalType: .serviceAccount, principalID: accountID,
-                    action: "vm:create", node: projectNode, app: app, on: app.db) == false)
-
-            // An unknown role is a 400, and a bare member may not grant.
-            try await app.test(.PUT, "/api/service-accounts/\(accountID)/project-role") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: env.adminToken)
-                try req.content.encode(RoleBody(role: "owner"))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-            try await app.test(.PUT, "/api/service-accounts/\(accountID)/project-role") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: env.memberToken)
-                try req.content.encode(RoleBody(role: "viewer"))
-            } afterResponse: { res in
-                #expect(res.status == .forbidden)
-            }
-
-            try await app.test(.DELETE, "/api/service-accounts/\(accountID)/project-role") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: env.adminToken)
-            } afterResponse: { res in
-                #expect(res.status == .noContent)
-            }
-            #expect(
-                try await RoleBindingService.activeBindings(
-                    principalType: .serviceAccount, principalID: accountID, on: app.db
-                ).isEmpty)
         }
     }
 
@@ -506,8 +436,7 @@ final class ServiceAccountAPITests {
             let projectID = try env.project.requireID()
             var accountID: UUID!
 
-            // One binding on the account's node, and a project role so a held
-            // binding exists too.
+            // Someone else's access to the account, and the account's own.
             try await app.test(.POST, "/api/projects/\(projectID)/service-accounts") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: env.adminToken)
                 try req.content.encode(CreateBody(name: "doomed"))
@@ -520,12 +449,9 @@ final class ServiceAccountAPITests {
             try await RoleBindingService.grant(
                 principalType: .user, principalID: UUID(), role: .admin,
                 nodeType: .serviceAccount, nodeID: accountID, createdBy: nil, on: app.db)
-            try await app.test(.PUT, "/api/service-accounts/\(accountID!)/project-role") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: env.adminToken)
-                try req.content.encode(RoleBody(role: "viewer"))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-            }
+            try await RoleBindingService.grant(
+                principalType: .serviceAccount, principalID: accountID, role: .viewer,
+                nodeType: .project, nodeID: projectID, createdBy: nil, on: app.db)
 
             try await app.test(.DELETE, "/api/projects/\(projectID)") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: env.adminToken)
@@ -587,56 +513,18 @@ final class ServiceAccountAPITests {
                 registrationID = registration.id
             }
 
-            // Grant it a custom project role by canonical id (org admin holds
-            // iam:setPolicy). This is the same bindable-role vocabulary the
-            // VM instance-identity UI consumes.
-            var roleID: UUID!
-            app.acceptsOlderRules = true
-            try await app.test(.POST, "/api/iam/roles") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: env.adminToken)
-                try req.content.encode(
-                    RoleController.CreateRoleRequest(
-                        name: "workload-reader",
-                        description: nil,
-                        ownerType: .project,
-                        ownerId: projectID,
-                        actions: ["project:read"],
-                        cedarText: nil,
-                        id: nil))
-            } afterResponse: { res in
-                #expect(res.status == .created)
-                roleID = try res.content.decode(RoleController.RoleDTO.self).id
-            }
-            try await app.test(
-                .PUT, "/api/projects/\(projectID)/workload-grants/\(registrationID!)"
-            ) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: env.adminToken)
-                try req.content.encode(RoleBody(role: roleID.uuidString))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-            }
-            let projectNode = IAMNode(type: .project, id: projectID)
+            let policy = try await app.send(
+                .POST, "/api/policies",
+                json: [
+                    "name": "uploader", "effect": "allow", "permissions": ["project:read"],
+                    "who": [["type": "workload", "id": registrationID.uuidString]],
+                    "where": [["type": "project", "id": projectID.uuidString]],
+                ], token: env.adminToken)
+            #expect(policy.status == .created, "\(policy.body.string)")
             #expect(
                 try await WhoCanService.can(
                     principalType: .workload, principalID: registrationID,
-                    action: "project:read", node: projectNode, app: app, on: app.db))
-
-            // The ordinary project-access listing now includes workload
-            // principals, so a project admin can render and edit the binding
-            // without access to the system-admin registry inventory.
-            try await app.test(.GET, "/api/projects/\(projectID)/members") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: env.adminToken)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let members = try res.content.decode(
-                    ProjectMemberController.ProjectMembersResponse.self)
-                let workload = try #require(
-                    members.workloads.first { $0.registrationId == registrationID })
-                #expect(workload.spiffeId == "spiffe://acme.example/batch/uploader")
-                #expect(workload.displayName == "Uploader")
-                #expect(workload.role == roleID)
-                #expect(workload.roleDisplayName == "workload-reader")
-            }
+                    action: "project:read", node: IAMNode(type: .project, id: projectID), app: app, on: app.db))
 
             // Deleting the registration deletes the principal and its grants.
             try await app.test(.DELETE, "/api/workload-registrations/\(registrationID!)") { req in

@@ -327,7 +327,7 @@ struct RuleConversionTests {
         }
     }
 
-    @Test("Neither an invitation nor a provider can name a role that a conversion is removing")
+    @Test("A provider can't name a role that a conversion is removing")
     func roleRemovedMeanwhile() async throws {
         try await withFixture { fixture in
             let organization = "/api/organizations/\(fixture.organizationID)"
@@ -344,7 +344,6 @@ struct RuleConversionTests {
                 tokenEndpoint: "https://id.example.com/token", jwksURI: "https://id.example.com/keys")
             try await saved.save(on: fixture.app.db)
             let requests: [(HTTPMethod, String, @Sendable (UUID) -> [String: String])] = [
-                (.POST, "\(organization)/members", { ["userEmail": "outsider@example.com", "role": $0.uuidString] }),
                 (.POST, "\(organization)/oidc-providers", provider),
                 (.PUT, "\(organization)/oidc-providers/\(try saved.requireID())", { ["defaultRoleID": $0.uuidString] }),
             ]

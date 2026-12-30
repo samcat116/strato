@@ -549,14 +549,7 @@ final class RoleEndpointTests {
                 })
             #expect(try await IAMRoleDefinition.find(role.id, on: app.db) != nil)
 
-            try await RoleBindingService.revoke(
-                principalType: .user,
-                principalID: fixture.user.id!,
-                roleID: role.id,
-                nodeType: .project,
-                nodeID: fixture.project.id!,
-                on: app.db
-            )
+            try await RoleBinding.query(on: app.db).filter(\.$roleID == role.id).delete()
             let before = try await PolicySetVersionService.current(on: app.db)
 
             try await app.test(
@@ -582,8 +575,7 @@ final class RoleEndpointTests {
             try await RoleBindingService.grant(
                 principalType: .user, principalID: fixture.user.id!, roleID: role.id,
                 nodeType: .project, nodeID: fixture.project.id!, createdBy: nil, on: app.db)
-            try await RoleBindingService.revoke(
-                principalType: .user, principalID: fixture.user.id!, roleID: role.id,
+            try await RoleBindingService.revokeAll(
                 nodeType: .project, nodeID: fixture.project.id!, on: app.db)
 
             #expect(try await PolicySetVersionService.current(on: app.db) == before)

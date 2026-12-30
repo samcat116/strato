@@ -710,29 +710,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /api/vms/{vmID}/project-grant:
-    parameters:
-      - $ref: "#/components/parameters/VMID"
-    get:
-      operationId: getVMProjectGrant
-      deprecated: true
-      summary: Get the project role held by a VM's instance identity
-      description: >-
-        Returns only this VM principal's active role binding on its project.
-        Requires `vm:read` on the VM, matching the VM detail endpoint; it does
-        not require access to or load the project's complete member inventory.
-      tags: [Virtual Machines]
-      responses:
-        "200":
-          description: The VM's project grant, if one exists.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/VMProjectGrantResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
   /api/vms/{vmID}/certificate-issuance:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -5290,7 +5267,7 @@ paths:
     get:
       operationId: listOrganizations
       summary: List the caller's organizations
-      description: Returns every organization the authenticated user is a member of, each annotated with the caller's role.
+      description: Returns every organization the authenticated user is a member of.
       tags: [Organizations]
       parameters:
         - $ref: "#/components/parameters/MetadataFilterQuery"
@@ -5336,7 +5313,7 @@ paths:
       summary: List every organization (system admin)
       description: >-
         System-admin only. Unlike `GET /api/organizations`, results are not
-        scoped to the caller's memberships, and `userRole` is always null.
+        scoped to the caller's memberships.
       tags: [Organizations]
       parameters:
         - $ref: "#/components/parameters/MetadataFilterQuery"
@@ -5450,7 +5427,7 @@ paths:
     get:
       operationId: getOrganization
       summary: Get an organization
-      description: Requires membership. `userRole` is null for a system admin who is not a member.
+      description: Requires membership or a system admin.
       tags: [Organizations]
       responses:
         "200":
@@ -5533,7 +5510,7 @@ paths:
       tags: [Organizations]
       responses:
         "200":
-          description: The organization's members and their roles.
+          description: The organization's members.
           content:
             application/json:
               schema:
@@ -5586,36 +5563,6 @@ paths:
       tags: [Organizations]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    patch:
-      operationId: updateOrganizationMemberRole
-      deprecated: true
-      summary: Change a member's organization role
-      description: >-
-        Requires `org:manageMembers` and `iam:setPolicy` on the organization. Demoting
-        the last remaining admin is rejected with 400.
-        Analyzed against the tier-2 guardrails in force on the node: the
-        grant is never refused over one — ceilings subtract at evaluation —
-        but every ceiling that narrows it comes back in `ceilings`, naming
-        the guardrail, who set it, and which of the role's actions it takes
-        back.
-      tags: [Organizations]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/UpdateOrganizationMemberRoleRequest"
-      responses:
-        "200":
-          description: The role was updated.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -5851,186 +5798,6 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
-  /api/organizations/{organizationID}/ous/{ouID}/members:
-    parameters:
-      - $ref: "#/components/parameters/OrganizationID"
-      - $ref: "#/components/parameters/FolderID"
-    get:
-      operationId: listFolderMembers
-      deprecated: true
-      summary: List a folder's user and group role grants
-      description: >-
-        Requires `iam:readPolicy` on the folder. Folder grants are stored as
-        role bindings and nothing else — there is no membership mirror table —
-        so `role` is always a role id.
-      tags: [Folders]
-      responses:
-        "200":
-          description: The folder's role grants.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/FolderMembers"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    post:
-      operationId: grantFolderMember
-      deprecated: true
-      summary: Grant a user a role on a folder
-      description: >-
-        Requires `iam:setPolicy` on the folder. Identify the user by `userID`
-        or `userEmail`.
-        The grant inherits down every folder, project, and resource beneath
-        the folder, and keeps applying to projects added later.
-        A principal may hold at most one role per folder; use `PATCH` to
-        change it.
-        A user outside the folder's organization can be granted a role, but
-        only by a caller who also holds `iam:grantExternal` on the folder;
-        such cross-org grants are recorded with a distinct
-        `iam.cross_org_grant` audit event.
-        Analyzed against the tier-2 guardrails in force on the node: the
-        grant is never refused over one — ceilings subtract at evaluation —
-        but every ceiling that narrows it comes back in `ceilings`, naming
-        the guardrail, who set it, and which of the role's actions it takes
-        back.
-      tags: [Folders]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/GrantFolderMemberRequest"
-      responses:
-        "201":
-          description: The role was granted.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-  /api/organizations/{organizationID}/ous/{ouID}/members/{userID}:
-    parameters:
-      - $ref: "#/components/parameters/OrganizationID"
-      - $ref: "#/components/parameters/FolderID"
-      - name: userID
-        in: path
-        required: true
-        description: The user's id.
-        schema:
-          type: string
-          format: uuid
-    patch:
-      operationId: updateFolderMemberRole
-      deprecated: true
-      summary: Change a user's role on a folder
-      description: >-
-        Requires `iam:setPolicy` on the folder. Replaces the user's grant on
-        this folder; returns an empty body.
-        Changing an organization-external user's role is a new cross-org
-        grant: it requires `iam:grantExternal` on the folder and is recorded
-        with a distinct `iam.cross_org_grant` audit event.
-        Analyzed against the tier-2 guardrails in force on the node: the
-        grant is never refused over one — ceilings subtract at evaluation —
-        but every ceiling that narrows it comes back in `ceilings`, naming
-        the guardrail, who set it, and which of the role's actions it takes
-        back.
-      tags: [Folders]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/UpdateFolderMemberRoleRequest"
-      responses:
-        "200":
-          description: The role was updated.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    delete:
-      operationId: revokeFolderMember
-      deprecated: true
-      summary: Revoke a user's role on a folder
-      description: >-
-        Requires `iam:setPolicy` on the folder. Revoking an
-        organization-external user's grant is recorded with a distinct
-        `iam.cross_org_revoke` audit event.
-      tags: [Folders]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-  /api/organizations/{organizationID}/ous/{ouID}/groups:
-    parameters:
-      - $ref: "#/components/parameters/OrganizationID"
-      - $ref: "#/components/parameters/FolderID"
-    post:
-      operationId: grantFolderGroup
-      deprecated: true
-      summary: Grant a group a role on a folder
-      description: >-
-        Requires `iam:setPolicy` on the folder.
-        A group from another organization can be granted a role, but only by
-        a caller who also holds `iam:grantExternal` on the folder; such
-        cross-org grants are recorded with a distinct `iam.cross_org_grant`
-        audit event.
-        Analyzed against the tier-2 guardrails in force on the node: the
-        grant is never refused over one — ceilings subtract at evaluation —
-        but every ceiling that narrows it comes back in `ceilings`, naming
-        the guardrail, who set it, and which of the role's actions it takes
-        back.
-      tags: [Folders]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/GrantFolderGroupRequest"
-      responses:
-        "201":
-          description: The role was granted.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-  /api/organizations/{organizationID}/ous/{ouID}/groups/{groupID}:
-    parameters:
-      - $ref: "#/components/parameters/OrganizationID"
-      - $ref: "#/components/parameters/FolderID"
-      - $ref: "#/components/parameters/GroupID"
-    delete:
-      operationId: revokeFolderGroup
-      deprecated: true
-      summary: Revoke a group's role on a folder
-      description: >-
-        Requires `iam:setPolicy` on the folder. Revoking an
-        organization-external group's grant is recorded with a distinct
-        `iam.cross_org_revoke` audit event.
-      tags: [Folders]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
   /api/organizations/{organizationID}/groups:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -6991,113 +6758,6 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
-  /api/projects/{projectID}/members:
-    parameters:
-      - $ref: "#/components/parameters/ProjectID"
-    get:
-      operationId: listProjectMembers
-      deprecated: true
-      summary: List a project's user members and group grants
-      tags: [Projects]
-      responses:
-        "200":
-          description: The project's role grants.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ProjectMembers"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    post:
-      operationId: grantProjectMember
-      deprecated: true
-      summary: Grant a user a role on a project
-      description: >-
-        Requires project admin. Identify the user by `userID` or `userEmail`.
-        A user outside the project's organization can be granted a role, but
-        only by a caller who also holds `iam:grantExternal` on the project;
-        such cross-org grants are recorded with a distinct
-        `iam.cross_org_grant` audit event.
-        Analyzed against the tier-2 guardrails in force on the node: the
-        grant is never refused over one — ceilings subtract at evaluation —
-        but every ceiling that narrows it comes back in `ceilings`, naming
-        the guardrail, who set it, and which of the role's actions it takes
-        back.
-      tags: [Projects]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/GrantProjectMemberRequest"
-      responses:
-        "201":
-          description: The role was granted.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-  /api/projects/{projectID}/resource-bindings:
-    parameters:
-      - $ref: "#/components/parameters/ProjectID"
-    get:
-      operationId: listProjectResourceBindings
-      deprecated: true
-      summary: List active grants on resources in a project
-      description: >-
-        Includes the grants older releases gave a resource's creator. Excludes
-        project membership and inherited grants. Requires `iam:readPolicy` on
-        the project and returns only grants on resources where the caller also
-        has `iam:readPolicy`. Results are ordered by binding ID and paged after
-        authorization.
-      tags: [Projects]
-      parameters:
-        - $ref: "#/components/parameters/ListLimitQuery"
-        - $ref: "#/components/parameters/ListOffsetQuery"
-      responses:
-        "200":
-          description: The caller's visible resource grants.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ProjectResourceBindingListPage"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-  /api/projects/{projectID}/resource-bindings/{bindingID}:
-    parameters:
-      - $ref: "#/components/parameters/ProjectID"
-      - name: bindingID
-        in: path
-        required: true
-        description: The grant ID returned by listProjectResourceBindings.
-        schema:
-          type: string
-          format: uuid
-    delete:
-      operationId: revokeProjectResourceBinding
-      deprecated: true
-      summary: Revoke one direct resource grant without deleting the resource
-      description: >-
-        Requires `iam:setPolicy` on the project and the resource. Only active
-        grants on resources in this project can be revoked here. Revoking an
-        external grant records an `iam.cross_org_revoke` event.
-      tags: [Projects]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
   /api/projects/{projectID}/vm-principals:
     parameters:
       - $ref: "#/components/parameters/ProjectID"
@@ -7119,123 +6779,6 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ProjectVMPrincipal"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-  /api/projects/{projectID}/members/{userID}:
-    parameters:
-      - $ref: "#/components/parameters/ProjectID"
-      - name: userID
-        in: path
-        required: true
-        description: The user's id.
-        schema:
-          type: string
-          format: uuid
-    patch:
-      operationId: updateProjectMemberRole
-      deprecated: true
-      summary: Change a user's role on a project
-      description: >-
-        Requires project admin.
-        Changing an organization-external user's role is a new cross-org
-        grant: it requires `iam:grantExternal` on the project and is recorded
-        with a distinct `iam.cross_org_grant` audit event.
-        Analyzed against the tier-2 guardrails in force on the node: the
-        grant is never refused over one — ceilings subtract at evaluation —
-        but every ceiling that narrows it comes back in `ceilings`, naming
-        the guardrail, who set it, and which of the role's actions it takes
-        back.
-      tags: [Projects]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/UpdateProjectMemberRoleRequest"
-      responses:
-        "200":
-          description: The role was updated.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    delete:
-      operationId: revokeProjectMember
-      deprecated: true
-      summary: Revoke a user's role on a project
-      description: >-
-        Requires project admin. Revoking an organization-external user's grant
-        is recorded with a distinct `iam.cross_org_revoke` audit event.
-      tags: [Projects]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-  /api/projects/{projectID}/groups:
-    parameters:
-      - $ref: "#/components/parameters/ProjectID"
-    post:
-      operationId: grantProjectGroup
-      deprecated: true
-      summary: Grant a group a role on a project
-      description: >-
-        Requires project admin.
-        A group from another organization can be granted a role, but only by
-        a caller who also holds `iam:grantExternal` on the project; such
-        cross-org grants are recorded with a distinct `iam.cross_org_grant`
-        audit event.
-        Analyzed against the tier-2 guardrails in force on the node: the
-        grant is never refused over one — ceilings subtract at evaluation —
-        but every ceiling that narrows it comes back in `ceilings`, naming
-        the guardrail, who set it, and which of the role's actions it takes
-        back.
-      tags: [Projects]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/GrantProjectGroupRequest"
-      responses:
-        "201":
-          description: The role was granted.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-  /api/projects/{projectID}/groups/{groupID}:
-    parameters:
-      - $ref: "#/components/parameters/ProjectID"
-      - name: groupID
-        in: path
-        required: true
-        description: The group's id.
-        schema:
-          type: string
-          format: uuid
-    delete:
-      operationId: revokeProjectGroup
-      deprecated: true
-      summary: Revoke a group's role on a project
-      description: >-
-        Requires project admin. Revoking an organization-external group's
-        grant is recorded with a distinct `iam.cross_org_revoke` audit event.
-      tags: [Projects]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -9294,48 +8837,6 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-  /api/service-accounts/{serviceAccountID}/project-role:
-    parameters:
-      - $ref: "#/components/parameters/ServiceAccountID"
-    put:
-      operationId: setServiceAccountProjectRole
-      deprecated: true
-      summary: Grant the service account a role on its project
-      description: >-
-        Requires `iam:setPolicy` on the project. Replaces any existing project
-        role. Analyzed against the tier-2 guardrails in force on the node: the
-        grant is never refused over one, but every ceiling that narrows it
-        comes back in `ceilings`.
-      tags: [Service Accounts]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/SetSeededRoleRequest"
-      responses:
-        "200":
-          description: The role was granted.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    delete:
-      operationId: clearServiceAccountProjectRole
-      deprecated: true
-      summary: Revoke the service account's role on its project
-      description: Requires `iam:setPolicy` on the project.
-      tags: [Service Accounts]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
   /api/service-accounts/{serviceAccountID}/registrations:
     parameters:
       - $ref: "#/components/parameters/ServiceAccountID"
@@ -9534,8 +9035,7 @@ paths:
       summary: Register a customer workload's SPIFFE identity as a principal
       description: >-
         System administrators only. The registration itself is the principal
-        (`principal_type: workload`); grant it project roles via
-        `/api/projects/{projectID}/workload-grants/{registrationID}`.
+        (`workload` in a policy); a policy decides what it may do.
       tags: [Service Accounts]
       requestBody:
         required: true
@@ -9572,50 +9072,6 @@ paths:
         create and there is no re-enable, so the deletion is **one-way** — the
         VM keeps running and stops being vended an identity, and nothing
         re-creates the row.
-      tags: [Service Accounts]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-  /api/projects/{projectID}/workload-grants/{registrationID}:
-    parameters:
-      - $ref: "#/components/parameters/ProjectID"
-      - $ref: "#/components/parameters/WorkloadRegistrationID"
-    put:
-      operationId: setProjectWorkloadGrant
-      deprecated: true
-      summary: Grant a registered workload a role on a project
-      description: >-
-        Requires `iam:setPolicy` on the project. The registration must be a
-        directly registered workload in the project's organization. Replaces
-        any existing role. Analyzed against the tier-2 guardrails in force on
-        the node: the grant is never refused over one, but every ceiling that
-        narrows it comes back in `ceilings`.
-      tags: [Service Accounts]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/SetWorkloadRoleRequest"
-      responses:
-        "200":
-          description: The role was granted.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    delete:
-      operationId: revokeProjectWorkloadGrant
-      deprecated: true
-      summary: Revoke a registered workload's role on a project
-      description: Requires `iam:setPolicy` on the project.
       tags: [Service Accounts]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
@@ -18597,7 +18053,7 @@ components:
         document.
     OrganizationDetail:
       type: object
-      description: An organization, optionally annotated with the caller's role in it.
+      description: An organization.
       required: [name, description]
       properties:
         id:
@@ -18614,14 +18070,6 @@ components:
         createdAt:
           type: string
           format: date-time
-        userRole:
-          type: string
-          format: uuid
-          nullable: true
-          deprecated: true
-          description: >-
-            The highest role that a policy gives the caller on this organization
-            by name, or null.
 
     CreateOrganizationRequest:
       type: object
@@ -18700,19 +18148,6 @@ components:
           type: string
         email:
           type: string
-        role:
-          type: string
-          format: uuid
-          nullable: true
-          deprecated: true
-          description: >-
-            The highest role that a policy gives this person on the organization by
-            name, or null. `GET /api/policies?who=user/ID` says all they may do.
-        roleDisplayName:
-          type: string
-          nullable: true
-          deprecated: true
-          description: The name of `role`, or null.
         joinedAt:
           type: string
           format: date-time
@@ -18766,26 +18201,6 @@ components:
           description: >-
             What the invitee may do in the organization. A policy gives it to them
             when they accept. Leave it out for a member without any access.
-        role:
-          deprecated: true
-          allOf:
-            - $ref: "#/components/schemas/OrganizationMemberRole"
-
-    OrganizationMemberRole:
-      type: string
-      format: uuid
-      nullable: true
-      description: >-
-        The canonical id of a role returned by
-        `GET /api/iam/roles/bindable` for the organization, or null for bare
-        membership without a role grant.
-
-    UpdateOrganizationMemberRoleRequest:
-      type: object
-      required: [role]
-      properties:
-        role:
-          $ref: "#/components/schemas/OrganizationMemberRole"
 
     FolderDetail:
       type: object
@@ -18888,125 +18303,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/FolderTreeNode"
-
-    FolderMembers:
-      type: object
-      description: >-
-        A folder's user role grants and group role grants. Backed by
-        `role_bindings` directly — there is no membership mirror table for
-        folders — so only users and groups appear; machine principals are
-        managed from their own surfaces.
-      required: [users, groups]
-      properties:
-        users:
-          type: array
-          items:
-            $ref: "#/components/schemas/FolderMember"
-        groups:
-          type: array
-          items:
-            $ref: "#/components/schemas/FolderGroupGrant"
-
-    FolderMember:
-      type: object
-      required: [username, displayName, email, role, roleDisplayName, external]
-      properties:
-        userId:
-          type: string
-          format: uuid
-        username:
-          type: string
-        displayName:
-          type: string
-        email:
-          type: string
-        role:
-          type: string
-          format: uuid
-          description: The granted role's id.
-        roleDisplayName:
-          type: string
-          description: The role's name, or `(deleted role)` if the role no longer exists.
-        grantedAt:
-          type: string
-          format: date-time
-        expiresAt:
-          type: string
-          format: date-time
-          nullable: true
-          description: When the grant expires; absent if it never does.
-        external:
-          type: boolean
-          description: >-
-            The user is not a member of the folder's organization — a
-            cross-org grant, which UIs should render prominently.
-
-    FolderGroupGrant:
-      type: object
-      required: [name, role, roleDisplayName, external]
-      properties:
-        groupId:
-          type: string
-          format: uuid
-        name:
-          type: string
-        role:
-          type: string
-          format: uuid
-          description: The granted role's id.
-        roleDisplayName:
-          type: string
-          description: The role's name, or `(deleted role)` if the role no longer exists.
-        grantedAt:
-          type: string
-          format: date-time
-        expiresAt:
-          type: string
-          format: date-time
-          nullable: true
-        external:
-          type: boolean
-          description: >-
-            The group belongs to another organization — a cross-org grant,
-            which UIs should render prominently.
-
-    FolderRole:
-      type: string
-      format: uuid
-      description: >-
-        The canonical id of a role returned by
-        `GET /api/iam/roles/bindable` for the folder. The role must be owned at
-        or above the folder.
-
-    GrantFolderMemberRequest:
-      type: object
-      description: Identify the user by `userID` or `userEmail`; supply exactly one.
-      required: [role]
-      properties:
-        userEmail:
-          type: string
-        userID:
-          type: string
-          format: uuid
-        role:
-          $ref: "#/components/schemas/FolderRole"
-
-    UpdateFolderMemberRoleRequest:
-      type: object
-      required: [role]
-      properties:
-        role:
-          $ref: "#/components/schemas/FolderRole"
-
-    GrantFolderGroupRequest:
-      type: object
-      required: [groupID, role]
-      properties:
-        groupID:
-          type: string
-          format: uuid
-        role:
-          $ref: "#/components/schemas/FolderRole"
 
     GroupDetail:
       type: object
@@ -19983,156 +19279,12 @@ components:
           type: string
           enum: [organization, organizational_unit, project]
 
-    ProjectResourceBinding:
-      type: object
-      required: [id, node, principal, roleId]
-      properties:
-        id:
-          type: string
-          format: uuid
-        node:
-          $ref: "#/components/schemas/IAMNode"
-        principal:
-          $ref: "#/components/schemas/IAMPrincipalRef"
-        roleId:
-          type: string
-          format: uuid
-        expiresAt:
-          type: string
-          format: date-time
-    ProjectResourceBindingListPage:
-      type: object
-      required: [items, total, limit, offset]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/ProjectResourceBinding"
-        total:
-          type: integer
-          description: Number of visible grants before pagination.
-        limit:
-          type: integer
-        offset:
-          type: integer
-    ProjectMembers:
-      type: object
-      description: A project's direct user, group, and workload role grants.
-      required: [users, groups, workloads]
-      properties:
-        users:
-          type: array
-          items:
-            $ref: "#/components/schemas/ProjectMember"
-        groups:
-          type: array
-          items:
-            $ref: "#/components/schemas/ProjectGroupGrant"
-        workloads:
-          type: array
-          items:
-            $ref: "#/components/schemas/ProjectWorkloadGrant"
-
-    ProjectMember:
-      type: object
-      required: [username, displayName, email, role, roleDisplayName, external]
-      properties:
-        userId:
-          type: string
-          format: uuid
-        username:
-          type: string
-        displayName:
-          type: string
-        email:
-          type: string
-        role:
-          type: string
-          format: uuid
-          description: The role's canonical `iam_roles` id.
-        roleDisplayName:
-          type: string
-          description: The role's display name.
-        joinedAt:
-          type: string
-          format: date-time
-        external:
-          type: boolean
-          description: >-
-            The user is not a member of the project's organization — a
-            cross-org grant, which UIs should render prominently.
-
-    ProjectGroupGrant:
-      type: object
-      required: [name, role, roleDisplayName, external]
-      properties:
-        groupId:
-          type: string
-          format: uuid
-        name:
-          type: string
-        role:
-          type: string
-          format: uuid
-          description: The role's canonical `iam_roles` id.
-        roleDisplayName:
-          type: string
-          description: The role's display name.
-        grantedAt:
-          type: string
-          format: date-time
-        external:
-          type: boolean
-          description: >-
-            The group belongs to another organization — a cross-org grant,
-            which UIs should render prominently.
-
     CertificateIssuanceRequest:
       type: object
       required: [enabled]
       properties:
         enabled:
           type: boolean
-
-    ProjectWorkloadGrant:
-      type: object
-      required:
-        [registrationId, spiffeId, displayName, role, roleDisplayName]
-      properties:
-        registrationId:
-          type: string
-          format: uuid
-          description: The workload registration id and IAM principal id.
-        spiffeId:
-          type: string
-        vmId:
-          type: string
-          format: uuid
-          description: Present when this principal is a VM's instance identity.
-        sandboxId:
-          type: string
-          format: uuid
-          description: Present when this principal is a sandbox's instance identity.
-        displayName:
-          type: string
-        role:
-          type: string
-          format: uuid
-          description: The role's canonical `iam_roles` id.
-        roleDisplayName:
-          type: string
-        grantedAt:
-          type: string
-          format: date-time
-
-    VMProjectGrantResponse:
-      type: object
-      description: >-
-        The active project binding held by this VM's instance identity. The
-        `grant` field is absent when the identity has no project role.
-      properties:
-        grant:
-          $ref: "#/components/schemas/ProjectWorkloadGrant"
 
     InstanceIdentityStatus:
       type: string
@@ -20158,55 +19310,13 @@ components:
         instanceIdentityStatus:
           $ref: "#/components/schemas/InstanceIdentityStatus"
 
-    ProjectMemberRoleInput:
-      type: string
-      format: uuid
-      description: >-
-        The canonical id of a role returned by
-        `GET /api/iam/roles/bindable` for the project.
-
-    GrantProjectMemberRequest:
-      type: object
-      description: Identify the user by `userID` or `userEmail`; supply exactly one.
-      required: [role]
-      properties:
-        userEmail:
-          type: string
-        userID:
-          type: string
-          format: uuid
-        role:
-          $ref: "#/components/schemas/ProjectMemberRoleInput"
-
-    UpdateProjectMemberRoleRequest:
-      type: object
-      required: [role]
-      properties:
-        role:
-          $ref: "#/components/schemas/ProjectMemberRoleInput"
-
-    GrantProjectGroupRequest:
-      type: object
-      required: [groupID, role]
-      properties:
-        groupID:
-          type: string
-          format: uuid
-        role:
-          $ref: "#/components/schemas/ProjectMemberRoleInput"
-
-    SeededRoleName:
-      type: string
-      description: A seeded IAM role. Each role implies the ones below it.
-      enum: [viewer, operator, editor, admin]
-
     ServiceAccount:
       type: object
       description: >-
         A project-scoped machine principal (issue #491). Workloads
         authenticate as it via registered SPIFFE identities; its access is
-        exactly its role bindings.
-      required: [id, name, description, projectId, projectRoles]
+        exactly what policies give it.
+      required: [id, name, description, projectId]
       properties:
         id:
           type: string
@@ -20218,15 +19328,6 @@ components:
         projectId:
           type: string
           format: uuid
-        projectRoles:
-          type: array
-          deprecated: true
-          description: >-
-            The seeded roles the account holds on its project (normally zero
-            or one). Custom-role bindings are omitted here; the who-can API
-            reports them.
-          items:
-            $ref: "#/components/schemas/SeededRoleName"
         labels:
           $ref: "#/components/schemas/ResourceLabels"
         annotations:
@@ -20265,24 +19366,6 @@ components:
           $ref: "#/components/schemas/ResourceLabels"
         annotations:
           $ref: "#/components/schemas/ResourceAnnotations"
-
-    SetSeededRoleRequest:
-      type: object
-      required: [role]
-      properties:
-        role:
-          $ref: "#/components/schemas/SeededRoleName"
-
-    SetWorkloadRoleRequest:
-      type: object
-      required: [role]
-      properties:
-        role:
-          type: string
-          description: >-
-            The canonical id of a role returned by
-            `GET /api/iam/roles/bindable` for the project. Seeded role names
-            remain accepted for compatibility with older clients.
 
     CreateServiceAccountOIDCTrustRequest:
       type: object

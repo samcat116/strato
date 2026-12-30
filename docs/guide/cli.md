@@ -268,7 +268,7 @@ Use the following commands to find the relevant scope and inspect existing setti
 | Identities and events | `strato service-account list "$PROJECT"`, `strato audit org "$ORG" --limit 20`, `strato webhook list "$ORG"` |
 | Infrastructure | `strato agent enrollments`, `strato site uplink "$SITE"`, `strato storage-device list --site "$SITE"`, `strato ceph get "$SITE"` |
 
-`strato org switch` changes the current organization on the server. Use `strato context set` to change local defaults. To invite someone with access to the whole organization, add `"access":"viewer"` (or `operator`, `editor` or `admin`) to the file for `strato org member-add`. Commands that give a single role, such as `strato project member-grant`, are deprecated and print a warning. Use `strato policy` instead. To move a folder to the top level, use `{"newParentOuId":null}`.
+`strato org switch` changes the current organization on the server. Use `strato context set` to change local defaults. To invite someone with access to the whole organization, add `"access":"viewer"` (or `operator`, `editor` or `admin`) to the file for `strato org member-add`. Give all other access with `strato policy`. To move a folder to the top level, use `{"newParentOuId":null}`.
 
 `site update` requires `--replace` because it replaces descriptive fields and the network controller. Omitted values for those settings are cleared. Omitted labels and annotations are kept; an empty object clears them. To change only burstable settings, use [resource class configuration](./getting-started.md#edit-a-resource-class).
 

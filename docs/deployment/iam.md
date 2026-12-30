@@ -227,10 +227,10 @@ Access decisions in the log show the policy (`policy-<id>`, tier `policy`) where
 they showed the role before (`role-<id>`, tier `grant`). Adjust alerts and
 reports that look for those.
 
-You can update one control plane server after another. Servers that aren't
-updated yet keep reading and writing roles.
+Stop every control plane server that runs v0.1.6 or older before you start the
+new version. They can't work on the updated database.
 
-Three things work differently from then on:
+Some things work differently from then on:
 
 - **Login no longer takes away what it didn't give.** With a role mapping, a login
   used to replace whatever role somebody had in the organization. Now it changes
@@ -241,12 +241,10 @@ Three things work differently from then on:
 - **Giving access takes the permission to do so.** A custom role that has
   `org:update` without `iam:setPolicy` can still invite people, but only without
   access.
-- **The endpoints and commands that give one role are deprecated** and stop
-  working after the next release: members and groups of projects and folders,
-  `workload-grants`, `resource-bindings`, `project-role` of service accounts,
-  `project-grant` of VMs, and roles of organization members. They answer with a
-  `Deprecation` header, and `strato` prints a warning. Use
-  [policies](../guide/cli.md#give-access-with-policies) instead.
+- **The endpoints and commands that gave one role are gone**: members and groups
+  of projects and folders, `workload-grants`, `resource-bindings`, `project-role`
+  of service accounts, `project-grant` of VMs, and roles of organization members.
+  Scripts that use them need [policies](../guide/cli.md#give-access-with-policies).
 
 ## After updating: machines in groups
 
@@ -318,13 +316,8 @@ a policy that blocks one blocks the whole wider permission.
 Each system admin gets a [policy](#system-admins) that says so, and stays system
 admin. There is nothing to do.
 
-While some control plane servers aren't updated yet, make system admins without
-an end date only. A server that wasn't updated doesn't know end dates, so someone
-who is system admin until a date isn't one there.
-
-`users.is_system_admin` in the database remains for one more release. Reports that
-read it should use `GET /api/users`, which also knows system admins with an end
-date.
+`users.is_system_admin` is gone from the database. Reports that read it should use
+`GET /api/users`, which also knows system admins with an end date.
 
 ## After updating: turn older rules into policies
 

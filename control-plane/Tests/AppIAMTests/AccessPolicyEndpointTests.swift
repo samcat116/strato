@@ -601,12 +601,18 @@ struct AccessPolicyEndpointTests {
                 #expect(refused.status == .forbidden && !refused.body.string.contains("otto"))
             }
             let policy = try await fixture.add(body("otto", outsider.id))
+            let events = try await AuditEvent.query(on: fixture.app.db)
+                .filter(\.$eventType == AuditEventType.crossOrgGrant.rawValue).all()
+            #expect(events.count == 1 && events.first?.metadata?["principalId"] == outsider.id?.uuidString)
             // Someone without that right still takes the outsider's access away, and gives them no more.
             let more = try await fixture.send(
                 .PATCH, "/\(policy.id)", ["revision": 1, "permissions": ["vm:editor"]], as: fixture.projectAdmin.token)
             #expect(more.status == .forbidden)
             let gone = try await fixture.send(.DELETE, "/\(policy.id)", as: fixture.projectAdmin.token)
             #expect(gone.status == .noContent, "\(gone.body.string)")
+            #expect(
+                try await AuditEvent.query(on: fixture.app.db)
+                    .filter(\.$eventType == AuditEventType.crossOrgRevoke.rawValue).count() == 1)
         }
     }
 

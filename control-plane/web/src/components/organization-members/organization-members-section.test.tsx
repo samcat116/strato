@@ -50,8 +50,8 @@ describe("OrganizationMembersSection", () => {
     permissions.set_policy = true;
     vi.spyOn(organizationsApi, "listInvitations").mockResolvedValue([]);
     vi.spyOn(organizationsApi, "listMembers").mockResolvedValue([
-      { id: "me", username: "me", displayName: "Me", email: "me@example.com", role: "admin", roleDisplayName: "admin" },
-      { id: "ana", username: "ana", displayName: "Ana", email: "ana@example.com", role: "retired", roleDisplayName: "auditor" },
+      { id: "me", username: "me", displayName: "Me", email: "me@example.com" },
+      { id: "ana", username: "ana", displayName: "Ana", email: "ana@example.com" },
     ]);
   });
   afterEach(() => {

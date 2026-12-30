@@ -251,30 +251,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/vms/{vmID}/project-grant": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The virtual machine's id. */
-                vmID: components["parameters"]["VMID"];
-            };
-            cookie?: never;
-        };
-        /**
-         * Get the project role held by a VM's instance identity
-         * @deprecated
-         * @description Returns only this VM principal's active role binding on its project. Requires `vm:read` on the VM, matching the VM detail endpoint; it does not require access to or load the project's complete member inventory.
-         */
-        get: operations["getVMProjectGrant"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/vms/{vmID}/certificate-issuance": {
         parameters: {
             query?: never;
@@ -3403,7 +3379,7 @@ export interface paths {
         };
         /**
          * List the caller's organizations
-         * @description Returns every organization the authenticated user is a member of, each annotated with the caller's role.
+         * @description Returns every organization the authenticated user is a member of.
          */
         get: operations["listOrganizations"];
         put?: never;
@@ -3427,7 +3403,7 @@ export interface paths {
         };
         /**
          * List every organization (system admin)
-         * @description System-admin only. Unlike `GET /api/organizations`, results are not scoped to the caller's memberships, and `userRole` is always null.
+         * @description System-admin only. Unlike `GET /api/organizations`, results are not scoped to the caller's memberships.
          */
         get: operations["listAllOrganizations"];
         put?: never;
@@ -3558,7 +3534,7 @@ export interface paths {
         };
         /**
          * Get an organization
-         * @description Requires membership. `userRole` is null for a system admin who is not a member.
+         * @description Requires membership or a system admin.
          */
         get: operations["getOrganization"];
         /**
@@ -3651,12 +3627,7 @@ export interface paths {
         delete: operations["removeOrganizationMember"];
         options?: never;
         head?: never;
-        /**
-         * Change a member's organization role
-         * @deprecated
-         * @description Requires `org:manageMembers` and `iam:setPolicy` on the organization. Demoting the last remaining admin is rejected with 400. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
-         */
-        patch: operations["updateOrganizationMemberRole"];
+        patch?: never;
         trace?: never;
     };
     "/api/organizations/{organizationID}/ous": {
@@ -3790,124 +3761,6 @@ export interface paths {
          */
         post: operations["createChildFolder"];
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{organizationID}/ous/{ouID}/members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The organization's id. */
-                organizationID: components["parameters"]["OrganizationID"];
-                /** @description The folder's id (an organizational unit on the wire). */
-                ouID: components["parameters"]["FolderID"];
-            };
-            cookie?: never;
-        };
-        /**
-         * List a folder's user and group role grants
-         * @deprecated
-         * @description Requires `iam:readPolicy` on the folder. Folder grants are stored as role bindings and nothing else — there is no membership mirror table — so `role` is always a role id.
-         */
-        get: operations["listFolderMembers"];
-        put?: never;
-        /**
-         * Grant a user a role on a folder
-         * @deprecated
-         * @description Requires `iam:setPolicy` on the folder. Identify the user by `userID` or `userEmail`. The grant inherits down every folder, project, and resource beneath the folder, and keeps applying to projects added later. A principal may hold at most one role per folder; use `PATCH` to change it. A user outside the folder's organization can be granted a role, but only by a caller who also holds `iam:grantExternal` on the folder; such cross-org grants are recorded with a distinct `iam.cross_org_grant` audit event. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
-         */
-        post: operations["grantFolderMember"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{organizationID}/ous/{ouID}/members/{userID}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The organization's id. */
-                organizationID: components["parameters"]["OrganizationID"];
-                /** @description The folder's id (an organizational unit on the wire). */
-                ouID: components["parameters"]["FolderID"];
-                /** @description The user's id. */
-                userID: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Revoke a user's role on a folder
-         * @deprecated
-         * @description Requires `iam:setPolicy` on the folder. Revoking an organization-external user's grant is recorded with a distinct `iam.cross_org_revoke` audit event.
-         */
-        delete: operations["revokeFolderMember"];
-        options?: never;
-        head?: never;
-        /**
-         * Change a user's role on a folder
-         * @deprecated
-         * @description Requires `iam:setPolicy` on the folder. Replaces the user's grant on this folder; returns an empty body. Changing an organization-external user's role is a new cross-org grant: it requires `iam:grantExternal` on the folder and is recorded with a distinct `iam.cross_org_grant` audit event. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
-         */
-        patch: operations["updateFolderMemberRole"];
-        trace?: never;
-    };
-    "/api/organizations/{organizationID}/ous/{ouID}/groups": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The organization's id. */
-                organizationID: components["parameters"]["OrganizationID"];
-                /** @description The folder's id (an organizational unit on the wire). */
-                ouID: components["parameters"]["FolderID"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Grant a group a role on a folder
-         * @deprecated
-         * @description Requires `iam:setPolicy` on the folder. A group from another organization can be granted a role, but only by a caller who also holds `iam:grantExternal` on the folder; such cross-org grants are recorded with a distinct `iam.cross_org_grant` audit event. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
-         */
-        post: operations["grantFolderGroup"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{organizationID}/ous/{ouID}/groups/{groupID}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The organization's id. */
-                organizationID: components["parameters"]["OrganizationID"];
-                /** @description The folder's id (an organizational unit on the wire). */
-                ouID: components["parameters"]["FolderID"];
-                /** @description The group's id. */
-                groupID: components["parameters"]["GroupID"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Revoke a group's role on a folder
-         * @deprecated
-         * @description Requires `iam:setPolicy` on the folder. Revoking an organization-external group's grant is recorded with a distinct `iam.cross_org_revoke` audit event.
-         */
-        delete: operations["revokeFolderGroup"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4637,84 +4490,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/projects/{projectID}/members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The project's id. */
-                projectID: components["parameters"]["ProjectID"];
-            };
-            cookie?: never;
-        };
-        /**
-         * List a project's user members and group grants
-         * @deprecated
-         */
-        get: operations["listProjectMembers"];
-        put?: never;
-        /**
-         * Grant a user a role on a project
-         * @deprecated
-         * @description Requires project admin. Identify the user by `userID` or `userEmail`. A user outside the project's organization can be granted a role, but only by a caller who also holds `iam:grantExternal` on the project; such cross-org grants are recorded with a distinct `iam.cross_org_grant` audit event. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
-         */
-        post: operations["grantProjectMember"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{projectID}/resource-bindings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The project's id. */
-                projectID: components["parameters"]["ProjectID"];
-            };
-            cookie?: never;
-        };
-        /**
-         * List active grants on resources in a project
-         * @deprecated
-         * @description Includes the grants older releases gave a resource's creator. Excludes project membership and inherited grants. Requires `iam:readPolicy` on the project and returns only grants on resources where the caller also has `iam:readPolicy`. Results are ordered by binding ID and paged after authorization.
-         */
-        get: operations["listProjectResourceBindings"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{projectID}/resource-bindings/{bindingID}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The project's id. */
-                projectID: components["parameters"]["ProjectID"];
-                /** @description The grant ID returned by listProjectResourceBindings. */
-                bindingID: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Revoke one direct resource grant without deleting the resource
-         * @deprecated
-         * @description Requires `iam:setPolicy` on the project and the resource. Only active grants on resources in this project can be revoked here. Revoking an external grant records an `iam.cross_org_revoke` event.
-         */
-        delete: operations["revokeProjectResourceBinding"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/projects/{projectID}/vm-principals": {
         parameters: {
             query?: never;
@@ -4733,87 +4508,6 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{projectID}/members/{userID}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The project's id. */
-                projectID: components["parameters"]["ProjectID"];
-                /** @description The user's id. */
-                userID: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Revoke a user's role on a project
-         * @deprecated
-         * @description Requires project admin. Revoking an organization-external user's grant is recorded with a distinct `iam.cross_org_revoke` audit event.
-         */
-        delete: operations["revokeProjectMember"];
-        options?: never;
-        head?: never;
-        /**
-         * Change a user's role on a project
-         * @deprecated
-         * @description Requires project admin. Changing an organization-external user's role is a new cross-org grant: it requires `iam:grantExternal` on the project and is recorded with a distinct `iam.cross_org_grant` audit event. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
-         */
-        patch: operations["updateProjectMemberRole"];
-        trace?: never;
-    };
-    "/api/projects/{projectID}/groups": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The project's id. */
-                projectID: components["parameters"]["ProjectID"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Grant a group a role on a project
-         * @deprecated
-         * @description Requires project admin. A group from another organization can be granted a role, but only by a caller who also holds `iam:grantExternal` on the project; such cross-org grants are recorded with a distinct `iam.cross_org_grant` audit event. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one — ceilings subtract at evaluation — but every ceiling that narrows it comes back in `ceilings`, naming the guardrail, who set it, and which of the role's actions it takes back.
-         */
-        post: operations["grantProjectGroup"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{projectID}/groups/{groupID}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The project's id. */
-                projectID: components["parameters"]["ProjectID"];
-                /** @description The group's id. */
-                groupID: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Revoke a group's role on a project
-         * @deprecated
-         * @description Requires project admin. Revoking an organization-external group's grant is recorded with a distinct `iam.cross_org_revoke` audit event.
-         */
-        delete: operations["revokeProjectGroup"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5968,35 +5662,6 @@ export interface paths {
         patch: operations["updateServiceAccount"];
         trace?: never;
     };
-    "/api/service-accounts/{serviceAccountID}/project-role": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The service account's id. */
-                serviceAccountID: components["parameters"]["ServiceAccountID"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Grant the service account a role on its project
-         * @deprecated
-         * @description Requires `iam:setPolicy` on the project. Replaces any existing project role. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one, but every ceiling that narrows it comes back in `ceilings`.
-         */
-        put: operations["setServiceAccountProjectRole"];
-        post?: never;
-        /**
-         * Revoke the service account's role on its project
-         * @deprecated
-         * @description Requires `iam:setPolicy` on the project.
-         */
-        delete: operations["clearServiceAccountProjectRole"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/service-accounts/{serviceAccountID}/registrations": {
         parameters: {
             query?: never;
@@ -6118,7 +5783,7 @@ export interface paths {
         put?: never;
         /**
          * Register a customer workload's SPIFFE identity as a principal
-         * @description System administrators only. The registration itself is the principal (`principal_type: workload`); grant it project roles via `/api/projects/{projectID}/workload-grants/{registrationID}`.
+         * @description System administrators only. The registration itself is the principal (`workload` in a policy); a policy decides what it may do.
          */
         post: operations["createWorkloadRegistration"];
         delete?: never;
@@ -6147,37 +5812,6 @@ export interface paths {
          *     A VM's instance identity (a row with `vmId`) can be revoked here too, and this is the only way to revoke one: identity is granted at VM create and there is no re-enable, so the deletion is **one-way** — the VM keeps running and stops being vended an identity, and nothing re-creates the row.
          */
         delete: operations["deleteWorkloadRegistration"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{projectID}/workload-grants/{registrationID}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The project's id. */
-                projectID: components["parameters"]["ProjectID"];
-                /** @description The workload registration's id. */
-                registrationID: components["parameters"]["WorkloadRegistrationID"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Grant a registered workload a role on a project
-         * @deprecated
-         * @description Requires `iam:setPolicy` on the project. The registration must be a directly registered workload in the project's organization. Replaces any existing role. Analyzed against the tier-2 guardrails in force on the node: the grant is never refused over one, but every ceiling that narrows it comes back in `ceilings`.
-         */
-        put: operations["setProjectWorkloadGrant"];
-        post?: never;
-        /**
-         * Revoke a registered workload's role on a project
-         * @deprecated
-         * @description Requires `iam:setPolicy` on the project.
-         */
-        delete: operations["revokeProjectWorkloadGrant"];
         options?: never;
         head?: never;
         patch?: never;
@@ -10464,7 +10098,7 @@ export interface components {
         ResourceAnnotations: {
             [key: string]: string;
         };
-        /** @description An organization, optionally annotated with the caller's role in it. */
+        /** @description An organization. */
         OrganizationDetail: {
             /** Format: uuid */
             id?: string;
@@ -10474,12 +10108,6 @@ export interface components {
             annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: date-time */
             createdAt?: string;
-            /**
-             * Format: uuid
-             * @deprecated
-             * @description The highest role that a policy gives the caller on this organization by name, or null.
-             */
-            userRole?: string | null;
         };
         CreateOrganizationRequest: {
             /** @description Globally unique organization name. */
@@ -10524,17 +10152,6 @@ export interface components {
             username: string;
             displayName: string;
             email: string;
-            /**
-             * Format: uuid
-             * @deprecated
-             * @description The highest role that a policy gives this person on the organization by name, or null. `GET /api/policies?who=user/ID` says all they may do.
-             */
-            role?: string | null;
-            /**
-             * @deprecated
-             * @description The name of `role`, or null.
-             */
-            roleDisplayName?: string | null;
             /** Format: date-time */
             joinedAt?: string;
             /** @description The labels this person carries from groups of the organization. Absent without `group:read` there. */
@@ -10566,16 +10183,6 @@ export interface components {
              * @enum {string|null}
              */
             access?: "viewer" | "operator" | "editor" | "admin" | null;
-            /** @deprecated */
-            role?: components["schemas"]["OrganizationMemberRole"];
-        };
-        /**
-         * Format: uuid
-         * @description The canonical id of a role returned by `GET /api/iam/roles/bindable` for the organization, or null for bare membership without a role grant.
-         */
-        OrganizationMemberRole: string | null;
-        UpdateOrganizationMemberRoleRequest: {
-            role: components["schemas"]["OrganizationMemberRole"];
         };
         /** @description A folder (an `OrganizationalUnit` on the wire) within an organization's hierarchy. */
         FolderDetail: {
@@ -10633,72 +10240,6 @@ export interface components {
             depth: number;
             projectCount: number;
             children: components["schemas"]["FolderTreeNode"][];
-        };
-        /** @description A folder's user role grants and group role grants. Backed by `role_bindings` directly — there is no membership mirror table for folders — so only users and groups appear; machine principals are managed from their own surfaces. */
-        FolderMembers: {
-            users: components["schemas"]["FolderMember"][];
-            groups: components["schemas"]["FolderGroupGrant"][];
-        };
-        FolderMember: {
-            /** Format: uuid */
-            userId?: string;
-            username: string;
-            displayName: string;
-            email: string;
-            /**
-             * Format: uuid
-             * @description The granted role's id.
-             */
-            role: string;
-            /** @description The role's name, or `(deleted role)` if the role no longer exists. */
-            roleDisplayName: string;
-            /** Format: date-time */
-            grantedAt?: string;
-            /**
-             * Format: date-time
-             * @description When the grant expires; absent if it never does.
-             */
-            expiresAt?: string | null;
-            /** @description The user is not a member of the folder's organization — a cross-org grant, which UIs should render prominently. */
-            external: boolean;
-        };
-        FolderGroupGrant: {
-            /** Format: uuid */
-            groupId?: string;
-            name: string;
-            /**
-             * Format: uuid
-             * @description The granted role's id.
-             */
-            role: string;
-            /** @description The role's name, or `(deleted role)` if the role no longer exists. */
-            roleDisplayName: string;
-            /** Format: date-time */
-            grantedAt?: string;
-            /** Format: date-time */
-            expiresAt?: string | null;
-            /** @description The group belongs to another organization — a cross-org grant, which UIs should render prominently. */
-            external: boolean;
-        };
-        /**
-         * Format: uuid
-         * @description The canonical id of a role returned by `GET /api/iam/roles/bindable` for the folder. The role must be owned at or above the folder.
-         */
-        FolderRole: string;
-        /** @description Identify the user by `userID` or `userEmail`; supply exactly one. */
-        GrantFolderMemberRequest: {
-            userEmail?: string;
-            /** Format: uuid */
-            userID?: string;
-            role: components["schemas"]["FolderRole"];
-        };
-        UpdateFolderMemberRoleRequest: {
-            role: components["schemas"]["FolderRole"];
-        };
-        GrantFolderGroupRequest: {
-            /** Format: uuid */
-            groupID: string;
-            role: components["schemas"]["FolderRole"];
         };
         GroupDetail: {
             /** Format: uuid */
@@ -11189,96 +10730,8 @@ export interface components {
             /** @enum {string} */
             type: "organization" | "organizational_unit" | "project";
         };
-        ProjectResourceBinding: {
-            /** Format: uuid */
-            id: string;
-            node: components["schemas"]["IAMNode"];
-            principal: components["schemas"]["IAMPrincipalRef"];
-            /** Format: uuid */
-            roleId: string;
-            /** Format: date-time */
-            expiresAt?: string;
-        };
-        ProjectResourceBindingListPage: {
-            items: components["schemas"]["ProjectResourceBinding"][];
-            /** @description Number of visible grants before pagination. */
-            total: number;
-            limit: number;
-            offset: number;
-        };
-        /** @description A project's direct user, group, and workload role grants. */
-        ProjectMembers: {
-            users: components["schemas"]["ProjectMember"][];
-            groups: components["schemas"]["ProjectGroupGrant"][];
-            workloads: components["schemas"]["ProjectWorkloadGrant"][];
-        };
-        ProjectMember: {
-            /** Format: uuid */
-            userId?: string;
-            username: string;
-            displayName: string;
-            email: string;
-            /**
-             * Format: uuid
-             * @description The role's canonical `iam_roles` id.
-             */
-            role: string;
-            /** @description The role's display name. */
-            roleDisplayName: string;
-            /** Format: date-time */
-            joinedAt?: string;
-            /** @description The user is not a member of the project's organization — a cross-org grant, which UIs should render prominently. */
-            external: boolean;
-        };
-        ProjectGroupGrant: {
-            /** Format: uuid */
-            groupId?: string;
-            name: string;
-            /**
-             * Format: uuid
-             * @description The role's canonical `iam_roles` id.
-             */
-            role: string;
-            /** @description The role's display name. */
-            roleDisplayName: string;
-            /** Format: date-time */
-            grantedAt?: string;
-            /** @description The group belongs to another organization — a cross-org grant, which UIs should render prominently. */
-            external: boolean;
-        };
         CertificateIssuanceRequest: {
             enabled: boolean;
-        };
-        ProjectWorkloadGrant: {
-            /**
-             * Format: uuid
-             * @description The workload registration id and IAM principal id.
-             */
-            registrationId: string;
-            spiffeId: string;
-            /**
-             * Format: uuid
-             * @description Present when this principal is a VM's instance identity.
-             */
-            vmId?: string;
-            /**
-             * Format: uuid
-             * @description Present when this principal is a sandbox's instance identity.
-             */
-            sandboxId?: string;
-            displayName: string;
-            /**
-             * Format: uuid
-             * @description The role's canonical `iam_roles` id.
-             */
-            role: string;
-            roleDisplayName: string;
-            /** Format: date-time */
-            grantedAt?: string;
-        };
-        /** @description The active project binding held by this VM's instance identity. The `grant` field is absent when the identity has no project role. */
-        VMProjectGrantResponse: {
-            grant?: components["schemas"]["ProjectWorkloadGrant"];
         };
         /**
          * @description Whether the VM's workload registration exists. Older control planes omit this field; clients must treat absence as unknown, never revoked.
@@ -11294,32 +10747,7 @@ export interface components {
             instanceIdentityPrincipalId?: string;
             instanceIdentityStatus: components["schemas"]["InstanceIdentityStatus"];
         };
-        /**
-         * Format: uuid
-         * @description The canonical id of a role returned by `GET /api/iam/roles/bindable` for the project.
-         */
-        ProjectMemberRoleInput: string;
-        /** @description Identify the user by `userID` or `userEmail`; supply exactly one. */
-        GrantProjectMemberRequest: {
-            userEmail?: string;
-            /** Format: uuid */
-            userID?: string;
-            role: components["schemas"]["ProjectMemberRoleInput"];
-        };
-        UpdateProjectMemberRoleRequest: {
-            role: components["schemas"]["ProjectMemberRoleInput"];
-        };
-        GrantProjectGroupRequest: {
-            /** Format: uuid */
-            groupID: string;
-            role: components["schemas"]["ProjectMemberRoleInput"];
-        };
-        /**
-         * @description A seeded IAM role. Each role implies the ones below it.
-         * @enum {string}
-         */
-        SeededRoleName: "viewer" | "operator" | "editor" | "admin";
-        /** @description A project-scoped machine principal (issue #491). Workloads authenticate as it via registered SPIFFE identities; its access is exactly its role bindings. */
+        /** @description A project-scoped machine principal (issue #491). Workloads authenticate as it via registered SPIFFE identities; its access is exactly what policies give it. */
         ServiceAccount: {
             /** Format: uuid */
             id: string;
@@ -11327,11 +10755,6 @@ export interface components {
             description: string;
             /** Format: uuid */
             projectId: string;
-            /**
-             * @deprecated
-             * @description The seeded roles the account holds on its project (normally zero or one). Custom-role bindings are omitted here; the who-can API reports them.
-             */
-            projectRoles: components["schemas"]["SeededRoleName"][];
             labels?: components["schemas"]["ResourceLabels"];
             annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: date-time */
@@ -11350,13 +10773,6 @@ export interface components {
             description?: string;
             labels?: components["schemas"]["ResourceLabels"];
             annotations?: components["schemas"]["ResourceAnnotations"];
-        };
-        SetSeededRoleRequest: {
-            role: components["schemas"]["SeededRoleName"];
-        };
-        SetWorkloadRoleRequest: {
-            /** @description The canonical id of a role returned by `GET /api/iam/roles/bindable` for the project. Seeded role names remain accepted for compatibility with older clients. */
-            role: string;
         };
         CreateServiceAccountOIDCTrustRequest: {
             name: string;
@@ -16053,33 +15469,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-        };
-    };
-    getVMProjectGrant: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The virtual machine's id. */
-                vmID: components["parameters"]["VMID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The VM's project grant, if one exists. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VMProjectGrantResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
         };
     };
     setVMCertificateIssuance: {
@@ -21940,7 +21329,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The organization's members and their roles. */
+            /** @description The organization's members. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22001,39 +21390,6 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: components["responses"]["NoContent"];
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    updateOrganizationMemberRole: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The organization's id. */
-                organizationID: components["parameters"]["OrganizationID"];
-                /** @description The member user's id. */
-                userID: components["parameters"]["MemberUserID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateOrganizationMemberRoleRequest"];
-            };
-        };
-        responses: {
-            /** @description The role was updated. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMGrantWriteResponse"];
-                };
-            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
@@ -22311,184 +21667,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
-        };
-    };
-    listFolderMembers: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The organization's id. */
-                organizationID: components["parameters"]["OrganizationID"];
-                /** @description The folder's id (an organizational unit on the wire). */
-                ouID: components["parameters"]["FolderID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The folder's role grants. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FolderMembers"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    grantFolderMember: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The organization's id. */
-                organizationID: components["parameters"]["OrganizationID"];
-                /** @description The folder's id (an organizational unit on the wire). */
-                ouID: components["parameters"]["FolderID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GrantFolderMemberRequest"];
-            };
-        };
-        responses: {
-            /** @description The role was granted. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMGrantWriteResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-        };
-    };
-    revokeFolderMember: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The organization's id. */
-                organizationID: components["parameters"]["OrganizationID"];
-                /** @description The folder's id (an organizational unit on the wire). */
-                ouID: components["parameters"]["FolderID"];
-                /** @description The user's id. */
-                userID: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: components["responses"]["NoContent"];
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    updateFolderMemberRole: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The organization's id. */
-                organizationID: components["parameters"]["OrganizationID"];
-                /** @description The folder's id (an organizational unit on the wire). */
-                ouID: components["parameters"]["FolderID"];
-                /** @description The user's id. */
-                userID: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateFolderMemberRoleRequest"];
-            };
-        };
-        responses: {
-            /** @description The role was updated. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMGrantWriteResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    grantFolderGroup: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The organization's id. */
-                organizationID: components["parameters"]["OrganizationID"];
-                /** @description The folder's id (an organizational unit on the wire). */
-                ouID: components["parameters"]["FolderID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GrantFolderGroupRequest"];
-            };
-        };
-        responses: {
-            /** @description The role was granted. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMGrantWriteResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-        };
-    };
-    revokeFolderGroup: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The organization's id. */
-                organizationID: components["parameters"]["OrganizationID"];
-                /** @description The folder's id (an organizational unit on the wire). */
-                ouID: components["parameters"]["FolderID"];
-                /** @description The group's id. */
-                groupID: components["parameters"]["GroupID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: components["responses"]["NoContent"];
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
         };
     };
     listGroups: {
@@ -23720,119 +22898,6 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
-    listProjectMembers: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The project's id. */
-                projectID: components["parameters"]["ProjectID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The project's role grants. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectMembers"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    grantProjectMember: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The project's id. */
-                projectID: components["parameters"]["ProjectID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GrantProjectMemberRequest"];
-            };
-        };
-        responses: {
-            /** @description The role was granted. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMGrantWriteResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-        };
-    };
-    listProjectResourceBindings: {
-        parameters: {
-            query?: {
-                /** @description Maximum number of items to return per page (1–500). */
-                limit?: components["parameters"]["ListLimitQuery"];
-                /** @description Number of items to skip before the page starts. */
-                offset?: components["parameters"]["ListOffsetQuery"];
-            };
-            header?: never;
-            path: {
-                /** @description The project's id. */
-                projectID: components["parameters"]["ProjectID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The caller's visible resource grants. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectResourceBindingListPage"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    revokeProjectResourceBinding: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The project's id. */
-                projectID: components["parameters"]["ProjectID"];
-                /** @description The grant ID returned by listProjectResourceBindings. */
-                bindingID: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: components["responses"]["NoContent"];
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-        };
-    };
     listProjectVMPrincipals: {
         parameters: {
             query?: never;
@@ -23854,113 +22919,6 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectVMPrincipal"][];
                 };
             };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    revokeProjectMember: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The project's id. */
-                projectID: components["parameters"]["ProjectID"];
-                /** @description The user's id. */
-                userID: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: components["responses"]["NoContent"];
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    updateProjectMemberRole: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The project's id. */
-                projectID: components["parameters"]["ProjectID"];
-                /** @description The user's id. */
-                userID: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateProjectMemberRoleRequest"];
-            };
-        };
-        responses: {
-            /** @description The role was updated. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMGrantWriteResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    grantProjectGroup: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The project's id. */
-                projectID: components["parameters"]["ProjectID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GrantProjectGroupRequest"];
-            };
-        };
-        responses: {
-            /** @description The role was granted. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMGrantWriteResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-        };
-    };
-    revokeProjectGroup: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The project's id. */
-                projectID: components["parameters"]["ProjectID"];
-                /** @description The group's id. */
-                groupID: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: components["responses"]["NoContent"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
@@ -26233,56 +25191,6 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    setServiceAccountProjectRole: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The service account's id. */
-                serviceAccountID: components["parameters"]["ServiceAccountID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetSeededRoleRequest"];
-            };
-        };
-        responses: {
-            /** @description The role was granted. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMGrantWriteResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    clearServiceAccountProjectRole: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The service account's id. */
-                serviceAccountID: components["parameters"]["ServiceAccountID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: components["responses"]["NoContent"];
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
     listServiceAccountRegistrations: {
         parameters: {
             query?: never;
@@ -26515,60 +25423,6 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The workload registration's id. */
-                registrationID: components["parameters"]["WorkloadRegistrationID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: components["responses"]["NoContent"];
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    setProjectWorkloadGrant: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The project's id. */
-                projectID: components["parameters"]["ProjectID"];
-                /** @description The workload registration's id. */
-                registrationID: components["parameters"]["WorkloadRegistrationID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetWorkloadRoleRequest"];
-            };
-        };
-        responses: {
-            /** @description The role was granted. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMGrantWriteResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    revokeProjectWorkloadGrant: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The project's id. */
-                projectID: components["parameters"]["ProjectID"];
                 /** @description The workload registration's id. */
                 registrationID: components["parameters"]["WorkloadRegistrationID"];
             };

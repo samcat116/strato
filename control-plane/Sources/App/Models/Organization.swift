@@ -78,9 +78,6 @@ final class UserOrganization: Model, @unchecked Sendable {
     @Parent(key: "organization_id")
     var organization: Organization
 
-    // `role_id` stays in the table for one release, for servers that still show
-    // it. What a member may do is in the policies.
-
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -156,16 +153,14 @@ struct OrganizationResponse: Content {
     let labels: [String: String]
     let annotations: [String: String]
     let createdAt: Date?
-    let userRole: UUID?
 
-    init(from organization: Organization, userRole: UUID? = nil) {
+    init(from organization: Organization) {
         self.id = organization.id
         self.name = organization.name
         self.description = organization.description
         self.labels = organization.labels
         self.annotations = organization.annotations
         self.createdAt = organization.createdAt
-        self.userRole = userRole
     }
 }
 
@@ -174,10 +169,6 @@ struct OrganizationMemberResponse: Content {
     let username: String
     let displayName: String
     let email: String
-    /// The canonical `iam_roles` id, or nil for bare membership.
-    let role: UUID?
-    /// The role's human-readable name, or nil for bare membership.
-    let roleDisplayName: String?
     let joinedAt: Date?
     /// The labels they carry from groups of this organization. Nil when the caller
     /// may not read its groups.

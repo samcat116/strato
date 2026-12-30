@@ -331,8 +331,7 @@ extension DoubleFireRequest {
             before: "DELETE FROM sites WHERE organization_id = '{thirdOrg}'"),
         .init("POST /api/organizations/{secondOrg}/switch"),
         .init(
-            "POST /api/organizations/{org}/members", #"{"userEmail":"outsider@example.com","role":"{viewerRole}"}"#),
-        .init("PATCH /api/organizations/{org}/members/{member}", #"{"role":"{editorRole}"}"#),
+            "POST /api/organizations/{org}/members", #"{"userEmail":"outsider@example.com","access":"viewer"}"#),
         .init("DELETE /api/organizations/{org}/members/{member}"),
         .init("POST /api/organizations/{org}/invitations/{invitation}/accept", token: "{inviteeToken}"),
         .init("DELETE /api/organizations/{org}/invitations/{invitation}"),
@@ -341,13 +340,6 @@ extension DoubleFireRequest {
         .init("DELETE /api/organizations/{org}/ous/{emptyFolder}"),
         .init("POST /api/organizations/{org}/ous/{movingFolder}/move", #"{"newParentOuId":"{folder}"}"#),
         .init("POST /api/organizations/{org}/ous/{folder}/ous", #"{"name":"Child","description":""}"#),
-        .init(
-            "POST /api/organizations/{org}/ous/{folder}/members", #"{"userID":"{member}","role":"{viewerRole}"}"#),
-        .init("PATCH /api/organizations/{org}/ous/{folder}/members/{grouped}", #"{"role":"{editorRole}"}"#),
-        .init("DELETE /api/organizations/{org}/ous/{folder}/members/{grouped}"),
-        .init(
-            "POST /api/organizations/{org}/ous/{folder}/groups", #"{"groupID":"{group}","role":"{viewerRole}"}"#),
-        .init("DELETE /api/organizations/{org}/ous/{folder}/groups/{spareGroup}"),
         .init("POST /api/organizations/{org}/groups", #"{"name":"Fresh","description":""}"#),
         .init("PUT /api/organizations/{org}/groups/{group}", #"{"name":"Renamed"}"#),
         .init("DELETE /api/organizations/{org}/groups/{group}"),
@@ -366,12 +358,6 @@ extension DoubleFireRequest {
         .init("DELETE /api/projects/{project}/environments/spare"),
         .init("POST /api/organizations/{org}/projects", #"{"name":"Fresh","description":""}"#),
         .init("POST /api/organizations/{org}/ous/{folder}/projects", #"{"name":"Fresh","description":""}"#),
-        .init("POST /api/projects/{project}/members", #"{"userID":"{member}","role":"{viewerRole}"}"#),
-        .init("PATCH /api/projects/{project}/members/{grouped}", #"{"role":"{editorRole}"}"#),
-        .init("DELETE /api/projects/{project}/members/{grouped}"),
-        .init("DELETE /api/projects/{project}/resource-bindings/{resourceBinding}"),
-        .init("POST /api/projects/{project}/groups", #"{"groupID":"{group}","role":"{viewerRole}"}"#),
-        .init("DELETE /api/projects/{project}/groups/{spareGroup}"),
     ]
 
     private static let quotaBody =
@@ -668,8 +654,6 @@ extension DoubleFireRequest {
         .init("POST /api/projects/{project}/service-accounts", #"{"name":"fresh"}"#),
         .init("PATCH /api/service-accounts/{serviceAccount}", #"{"description":"changed"}"#),
         .init("DELETE /api/service-accounts/{serviceAccount}"),
-        .init("PUT /api/service-accounts/{serviceAccount}/project-role", #"{"role":"viewer"}"#),
-        .init("DELETE /api/service-accounts/{serviceAccount}/project-role"),
         .init(
             "POST /api/service-accounts/{serviceAccount}/registrations",
             #"{"spiffeId":"spiffe://strato.local/workload/fresh"}"#),
@@ -683,8 +667,6 @@ extension DoubleFireRequest {
             "POST /api/workload-registrations",
             #"{"spiffeId":"spiffe://strato.local/workload/fresh","organizationId":"{org}"}"#),
         .init("DELETE /api/workload-registrations/{registration}"),
-        .init("PUT /api/projects/{emptyProject}/workload-grants/{registration}", #"{"role":"viewer"}"#),
-        .init("DELETE /api/projects/{project}/workload-grants/{registration}"),
         .init(
             "POST /api/projects/{project}/registry-credentials",
             #"{"registry":"quay.io","username":"u","secret":"s"}"#),

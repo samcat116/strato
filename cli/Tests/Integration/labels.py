@@ -54,7 +54,7 @@ RESOURCES = [
     ("dns record", [PARENT, ID], f"/api/dns-zones/{PARENT}/records/{ID}", "PUT",
      dict(zoneId=PARENT, fqdn="www.x", type="A", value="192.0.2.1", ttl=300, view="internal")),
     ("service-account", [ID], f"/api/service-accounts/{ID}", "PATCH",
-     dict(description="", projectId=PARENT, projectRoles=[])),
+     dict(description="", projectId=PARENT)),
     ("project", [ID], f"/api/projects/{ID}", "PUT",
      dict(description="", path="/p", defaultEnvironment="dev", environments=["dev"])),
     ("folder", [PARENT, ID], f"/api/organizations/{PARENT}/ous/{ID}", "PUT",

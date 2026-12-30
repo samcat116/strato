@@ -107,9 +107,9 @@ extension OrganizationController {
             try await UserOrganization(userID: userID, organizationID: orgID).save(on: db)
             if let roleID = invite.roleID {
                 _ = try await MemberRoleResolver.resolve(roleID, scopeNode: node, on: db)
-                try await RoleBindingService.insertExclusiveGrant(
-                    principalType: .user, principalID: userID, roleID: roleID,
-                    node: node, createdBy: invite.invitedBy, origin: .invitation, on: db)
+                try await RoleBindingService.grant(
+                    principalType: .user, principalID: userID, roleID: roleID, nodeType: node.type,
+                    nodeID: node.id, createdBy: invite.invitedBy, origin: .invitation, on: db)
             }
             try await User.query(on: db)
                 .filter(\.$id == userID)

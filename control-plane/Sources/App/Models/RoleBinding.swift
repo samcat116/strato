@@ -44,9 +44,8 @@ final class RoleBinding: Model, @unchecked Sendable {
     var nodeID: UUID
 
     /// The policy whose who and where this row is one pair of (#2002). The policy
-    /// decides what the pair gives. Nil only for a row that a server from before
-    /// policies wrote, until `PolicyLinker` finds it, and for a node that belongs
-    /// to no organization. Such a row gives its role.
+    /// decides what the pair gives. Nil only for a row from before policies, until
+    /// `PolicyLinker` finds it, and for a node that belongs to no organization. Such a row gives its role.
     @OptionalField(key: "policy_id")
     var policyID: UUID?
 

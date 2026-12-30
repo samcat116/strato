@@ -1469,8 +1469,16 @@ package func grantsOnSingleResources(on db: any Database) async throws -> [Strin
 }
 
 extension UserOrganization {
-    /// The role that the member list shows for this person.
+    /// The one role that a policy gives this person on the organization by name.
     package func shownRole(on db: any Database) async throws -> UUID? {
-        try await OrganizationRoles.of($user.id, in: [$organization.id], on: db)[$organization.id]
+        let roles = try await RoleBinding.query(on: db)
+            .filter(\.$principalType == IAMPrincipalType.user.rawValue)
+            .filter(\.$principalID == $user.id)
+            .filter(\.$nodeType == IAMNodeType.organization.rawValue)
+            .filter(\.$nodeID == $organization.id)
+            .filter(\.$roleID != RoleBinding.noRoleID)
+            .active().all().map(\.roleID)
+        try #require(Set(roles).count <= 1, "More than one role: \(roles)")
+        return roles.first
     }
 }
