@@ -64,7 +64,7 @@ struct DeviceSessionMiddleware: AsyncMiddleware {
         let enrolled = request.hasSession && Self.enrolled(request.session)
         // An enrolled session and a bearer must never compete for the
         // request's identity. Leave the browser session intact on rejection.
-        if enrolled, request.headers.bearerAuthorization != nil {
+        if enrolled, request.headers.presentsToken {
             throw Abort(.unauthorized, reason: "Send the bearer credential separately from the browser session.")
         }
         guard request.credential == nil, !request.isWorkloadAuthenticated else {

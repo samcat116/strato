@@ -35,15 +35,18 @@ public struct SandboxPortForwarder: Sendable {
     private let group = MultiThreadedEventLoopGroup.singleton
 
     public init(serverURL: URL, sandboxID: String, credentials: CredentialSession) {
-        self.init(serverURL: serverURL, sandboxID: sandboxID) { try await credentials.accessToken() }
+        self.init(serverURL: serverURL, sandboxID: sandboxID) { try await credentials.authorization() }
     }
 
-    init(serverURL: URL, sandboxID: String, accessToken: @escaping @Sendable () async throws -> String) {
+    init(
+        serverURL: URL, sandboxID: String,
+        authorization: @escaping @Sendable () async throws -> RequestAuthorization
+    ) {
         connect = { [group] port in
             let id = sandboxID.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(["-"])) ?? ""
             return try await SandboxPortConnection.open(
                 url: websocketURL(serverURL: serverURL, path: "/api/sandboxes/\(id)/ports/\(port)/connect"),
-                bearerToken: accessToken(), on: group)
+                authorization: authorization(), on: group)
         }
     }
 

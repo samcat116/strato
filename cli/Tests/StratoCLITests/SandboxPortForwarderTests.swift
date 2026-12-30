@@ -93,7 +93,7 @@ struct SandboxPortForwarderTests {
     // MARK: -
 
     private func forwarder(_ server: FakeControlPlane) -> SandboxPortForwarder {
-        SandboxPortForwarder(serverURL: server.url, sandboxID: "box") { "secret" }
+        SandboxPortForwarder(serverURL: server.url, sandboxID: "box") { .init(accessToken: "secret", signer: nil) }
     }
 
     /// Forwards a free local port to port 3000, which `serve` answers.

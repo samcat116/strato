@@ -40,6 +40,11 @@ public enum ControlPlaneMain {
                 try app.bootstrapFoundation(
                     resolvedConfiguration: controlPlaneConfiguration, preparedObservability: observability)
                 app.asyncCommands.use(DNSExportCommand(), as: DNSExportCommand.name)
+            } else if env.commandInput.arguments.first == UpdateCheckCommand.name {
+                try app.bootstrapFoundation(
+                    resolvedConfiguration: controlPlaneConfiguration, preparedObservability: observability)
+                try await app.bootstrapDatabaseWithoutMigrating()
+                app.asyncCommands.use(UpdateCheckCommand(), as: UpdateCheckCommand.name)
             } else {
                 try await configure(
                     app,
@@ -51,7 +56,13 @@ public enum ControlPlaneMain {
             try? await app.asyncShutdown()
             throw error
         }
-        try await app.execute()
+        do {
+            try await app.execute()
+        } catch is UpdateCheckCommand.Blocked {
+            // It has said why. Thrown on, it would end in a crash report.
+            try await app.asyncShutdown()
+            exit(UpdateCheckCommand.blockedExitCode)
+        }
         try await app.asyncShutdown()
     }
 }

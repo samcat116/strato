@@ -282,10 +282,11 @@ public struct GuestExecSessionClient: Sendable {
         let websocketURL = try websocketURL(serverURL: serverURL, path: session.websocketPath)
 
         while now() < session.expiresAt {
-            let token = try await credentials.accessToken()
+            let headers = try await HTTPHeaders(
+                credentials.authorization().headers(method: "GET", url: websocketURL).map { ($0.name, $0.value) })
             let socket: any GuestExecSocket
             do {
-                socket = try await connector.connect(url: websocketURL, bearerToken: token)
+                socket = try await connector.connect(url: websocketURL, headers: headers)
             } catch is CancellationError {
                 throw CancellationError()
             } catch let error as CLIError {
@@ -489,7 +490,7 @@ protocol GuestExecSocket: Sendable {
 }
 
 protocol GuestExecSocketConnecting: Sendable {
-    func connect(url: URL, bearerToken: String) async throws -> any GuestExecSocket
+    func connect(url: URL, headers: HTTPHeaders) async throws -> any GuestExecSocket
 }
 
 typealias GuestExecWebSocketConnect =
@@ -519,10 +520,8 @@ struct WebSocketKitGuestExecConnector: GuestExecSocketConnecting {
         self.startConnect = startConnect
     }
 
-    func connect(url: URL, bearerToken: String) async throws -> any GuestExecSocket {
+    func connect(url: URL, headers: HTTPHeaders) async throws -> any GuestExecSocket {
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
-        var headers = HTTPHeaders()
-        headers.add(name: "Authorization", value: "Bearer \(bearerToken)")
         var configuration = WebSocketClient.Configuration()
         configuration.maxFrameSize = 1 << 20
 

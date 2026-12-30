@@ -33,6 +33,7 @@ import {
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { CreateOrganizationDialog } from "./create-organization-dialog";
 import { ProjectSwitcher } from "./project-switcher";
+import { ReleaseNotice } from "./release-notice";
 import { isNavActive, isSectionActive, visibleNav, type NavItem } from "./nav";
 import { versionLabel, versionTitle } from "@/lib/version";
 
@@ -315,6 +316,7 @@ export function Sidebar({
 
         <div className="flex-1" />
 
+        <ReleaseNotice />
         <UserCard onNavigate={onNavigate} />
         <div
           title={versionTitle || undefined}

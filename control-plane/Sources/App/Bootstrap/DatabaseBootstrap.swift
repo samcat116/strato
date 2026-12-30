@@ -34,6 +34,14 @@ extension Application {
         }
     }
 
+    /// Connects to a database that an older version may still be using, and
+    /// leaves its schema alone.
+    func bootstrapDatabaseWithoutMigrating() async throws {
+        _ = try configureDatabaseDriver()
+        registerMigrations()
+        try await waitForDatabase()
+    }
+
     private func configureDatabaseDriver() throws -> SchemaMigrator.StatementTimeouts? {
         guard environment != .testing else {
             // Testing is already configured with a per-test Postgres database
@@ -384,6 +392,7 @@ extension Application {
         // After the history that it adds to.
         migrations.add(AddLabelsToGroups())
         migrations.add(AddLabelsToPolicies())
+        migrations.add(BindCLISessionsToKeys())
         migrations.add(MakeNetworkIPv4Optional())
     }
 }

@@ -10,6 +10,7 @@ enum ControlPlaneBoolKey: String, CaseIterable, Sendable {
     case httpTLSEnabled = "HTTP_TLS_ENABLED"
     case runMigrations = "STRATO_RUN_MIGRATIONS"
     case selfRegistrationEnabled = "SELF_REGISTRATION_ENABLED"
+    case releaseCheckEnabled = "RELEASE_CHECK_ENABLED"
     case rateLimitEnabled = "RATE_LIMIT_ENABLED"
     case rateLimitTrustForwardedFor = "RATE_LIMIT_TRUST_FORWARDED_FOR"
     case auditEnabled = "AUDIT_ENABLED"
@@ -38,7 +39,7 @@ enum ControlPlaneBoolKey: String, CaseIterable, Sendable {
             environment == .testing
         case .outboundFetchAllowPrivateHosts, .imageFetchAllowPrivateHosts:
             nil
-        case .runMigrations, .selfRegistrationEnabled, .rateLimitTrustForwardedFor,
+        case .runMigrations, .selfRegistrationEnabled, .releaseCheckEnabled, .rateLimitTrustForwardedFor,
             .auditEnabled, .otelMetricsEnabled, .otelLogsEnabled, .otelTracesEnabled:
             true
         case .sandboxIdleSuspendEnabled, .observedInventoryAllowBulkLoss, .httpTLSEnabled, .auditIncludeReads,

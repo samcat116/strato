@@ -94,6 +94,7 @@ struct CurrentSchemaBaselineTests {
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces, the
             // site of a host's OVN database and the STR-465 labels.
             try await MakeNetworkIPv4Optional().revert(on: app.db)
+            try await BindCLISessionsToKeys().revert(on: app.db)
             try await AddLabelsToPolicies().revert(on: app.db)
             try await AddLabelsToGroups().revert(on: app.db)
             try await MoveSystemAdminsToPolicies().revert(on: app.db)
@@ -249,6 +250,7 @@ struct CurrentSchemaBaselineTests {
             try await MoveSystemAdminsToPolicies().prepare(on: app.db)
             try await AddLabelsToGroups().prepare(on: app.db)
             try await AddLabelsToPolicies().prepare(on: app.db)
+            try await BindCLISessionsToKeys().prepare(on: app.db)
             try await MakeNetworkIPv4Optional().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
@@ -345,10 +347,11 @@ struct CurrentSchemaBaselineTests {
             // Labels on groups add two columns, each with an index, and the two
             // triggers of the history.
             // #2010 adds one policies column.
+            // Keys for CLI logins add two columns and a check to each of two tables.
             // Networks without IPv4 add one logical_networks column with a check.
             #expect(upgradedCounts.tables == 108)
-            #expect(upgradedCounts.columns == 1454)
-            #expect(upgradedCounts.constraints == 556)
+            #expect(upgradedCounts.columns == 1458)
+            #expect(upgradedCounts.constraints == 558)
             #expect(upgradedCounts.indexes == 390)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 56)
@@ -398,6 +401,7 @@ struct CurrentSchemaBaselineTests {
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
             try await MakeNetworkIPv4Optional().revert(on: app.db)
+            try await BindCLISessionsToKeys().revert(on: app.db)
             try await AddLabelsToPolicies().revert(on: app.db)
             try await AddLabelsToGroups().revert(on: app.db)
             try await MoveSystemAdminsToPolicies().revert(on: app.db)
@@ -506,6 +510,7 @@ struct CurrentSchemaBaselineTests {
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
             try await MakeNetworkIPv4Optional().revert(on: app.db)
+            try await BindCLISessionsToKeys().revert(on: app.db)
             try await AddLabelsToPolicies().revert(on: app.db)
             try await AddLabelsToGroups().revert(on: app.db)
             try await MoveSystemAdminsToPolicies().revert(on: app.db)

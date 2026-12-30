@@ -18,13 +18,13 @@ struct BootstrapCommandTests {
         return console
     }
 
-    @Test("Seeds admin user, org, project, IAM bindings, and a working API key")
+    @Test("Seeds a claimable admin, org, project and IAM bindings, and no API key")
     func seedsEverything() async throws {
         try await withTestApp { app in
             let console = try await runBootstrap(
                 app,
                 arguments: [
-                    "--quiet", "--username", "ci-user", "--email", "ci@example.com",
+                    "--quiet", "--username", "ci-user", "--admin-email", "ci@example.com",
                     "--org-name", "CI Org", "--project-name", "E2E",
                 ])
 
@@ -53,53 +53,39 @@ struct BootstrapCommandTests {
                 nodeType: .project, nodeID: project.id!, on: app.db)
             #expect(projectBindings.map(\.roleID) == [IAMRole.admin.seededID])
 
-            // --quiet prints exactly the key, and its hash matches the stored row.
-            let printedKey = try #require(console.lines.first).trimmingCharacters(in: .whitespacesAndNewlines)
+            // --quiet prints exactly the claim link. It carries the one raw
+            // token the stored hash matches, and the invite is live.
             #expect(console.lines.count == 1)
-            #expect(printedKey.hasPrefix("sk_"))
-            let apiKey = try #require(try await APIKey.query(on: app.db).first())
-            #expect(apiKey.keyHash == APIKey.hashAPIKey(printedKey))
-            #expect(apiKey.restriction.isUnrestricted)
-            #expect(apiKey.isActive)
-            #expect(apiKey.expiresAt == nil)
-        }
-    }
-
-    @Test("The headless shape mints no claim invite")
-    func headlessSeedIsNotClaimable() async throws {
-        try await withTestApp { app in
-            try await runBootstrap(app, arguments: ["--quiet"])
-            let claimCount = try await AccountClaimToken.query(on: app.db).count()
-            #expect(claimCount == 0)
-        }
-    }
-
-    /// The STR-178 shape: the seeded admin is a person who can actually sign in.
-    @Test("--admin-email seeds a claimable human and prints the claim link")
-    func adminEmailSeedsClaimableHuman() async throws {
-        try await withTestApp { app in
-            let console = try await runBootstrap(
-                app, arguments: ["--quiet", "--admin-email", "ada.lovelace@example.com"])
-
-            let user = try #require(try await User.query(on: app.db).first())
-            #expect(user.email == "ada.lovelace@example.com")
-            // Derived from the local part rather than left as `bootstrap`.
-            #expect(user.username == "ada.lovelace")
-            #expect(try await user.isSystemAdmin(on: app.db))
-
-            // --quiet stays machine-readable: key first, claim URL second.
-            #expect(console.lines.count == 2)
-            let printedKey = try #require(console.lines.first).trimmingCharacters(in: .whitespacesAndNewlines)
-            #expect(printedKey.hasPrefix("sk_"))
-            let claimURL = try #require(console.lines.last).trimmingCharacters(in: .whitespacesAndNewlines)
-
-            // The printed link carries the one raw token the stored hash matches,
-            // and the invite is live — this is the whole fix, so pin it end to end.
+            let claimURL = try #require(console.lines.first).trimmingCharacters(in: .whitespacesAndNewlines)
             let rawToken = try #require(claimURL.split(separator: "=").last.map(String.init))
             let claim = try #require(try await AccountClaimToken.query(on: app.db).first())
             #expect(claim.tokenHash == AccountClaimToken.hashToken(rawToken))
             #expect(claim.$user.id == user.id)
             #expect(claim.isValid)
+
+            // A permanent key with full access is not part of setting up.
+            let keyCount = try await APIKey.query(on: app.db).count()
+            #expect(keyCount == 0)
+        }
+    }
+
+    @Test("The username comes from the admin's address")
+    func derivesUsername() async throws {
+        try await withTestApp { app in
+            try await runBootstrap(app, arguments: ["--quiet", "--admin-email", "ada.lovelace@example.com"])
+            let user = try #require(try await User.query(on: app.db).first())
+            #expect(user.username == "ada.lovelace")
+        }
+    }
+
+    @Test("Refuses without the address of an administrator")
+    func missingAdminEmailRefuses() async throws {
+        try await withTestApp { app in
+            await #expect(throws: BootstrapCommand.MissingAdminEmailError.self) {
+                try await runBootstrap(app, arguments: ["--quiet"])
+            }
+            let userCount = try await User.query(on: app.db).count()
+            #expect(userCount == 0)
         }
     }
 
@@ -108,7 +94,8 @@ struct BootstrapCommandTests {
     func invalidExplicitUsername() async throws {
         try await withTestApp { app in
             await #expect(throws: Abort.self) {
-                try await runBootstrap(app, arguments: ["--quiet", "--username", "ci"])
+                try await runBootstrap(
+                    app, arguments: ["--quiet", "--admin-email", "ada@example.com", "--username", "ci"])
             }
             let userCount = try await User.query(on: app.db).count()
             #expect(userCount == 0)
@@ -138,19 +125,6 @@ struct BootstrapCommandTests {
             #expect(output.contains(Self.expiryText(claim.expiresAt)))
             #expect(output.contains("WEBAUTHN_RELYING_PARTY_ORIGIN"))
             #expect(output.contains("register your passkey"))
-            // The headless warning belongs to the other shape only.
-            #expect(!output.contains("cannot log in to the UI"))
-        }
-    }
-
-    @Test("The headless human output still warns that nobody can sign in")
-    func headlessHumanOutputWarns() async throws {
-        try await withTestApp { app in
-            let console = try await runBootstrap(app)
-            let output = console.lines.joined(separator: "\n")
-            #expect(output.contains("cannot log in to the UI"))
-            #expect(output.contains("--admin-email"))
-            #expect(!output.contains("/claim?token="))
         }
     }
 
@@ -167,65 +141,11 @@ struct BootstrapCommandTests {
         }
     }
 
-    @Test("--no-api-key seeds a passkey-only administrator")
-    func noAPIKeySkipsTheKey() async throws {
-        try await withTestApp { app in
-            let console = try await runBootstrap(
-                app, arguments: ["--quiet", "--no-api-key", "--admin-email", "ada@example.com"])
-
-            let keyCount = try await APIKey.query(on: app.db).count()
-            #expect(keyCount == 0)
-            // Quiet output is one secret per line, so only the claim URL remains.
-            #expect(console.lines.count == 1)
-            #expect(try #require(console.lines.first).contains("/claim?token="))
-        }
-    }
-
-    /// Neither passkey nor key would leave the seeded admin unreachable — the
-    /// STR-178 failure, made worse.
-    @Test("--no-api-key without --admin-email is refused")
-    func noAPIKeyWithoutHumanRefuses() async throws {
-        try await withTestApp { app in
-            await #expect(throws: BootstrapCommand.UnreachableSeedError.self) {
-                try await runBootstrap(app, arguments: ["--quiet", "--no-api-key"])
-            }
-            let userCount = try await User.query(on: app.db).count()
-            #expect(userCount == 0)
-        }
-    }
-
-    @Test("--admin-email refuses on a populated deployment too")
-    func adminEmailRefusesWhenUsersExist() async throws {
-        try await withTestApp { app in
-            let existing = User(username: "someone", email: "someone@example.com", displayName: "Someone")
-            try await existing.save(on: app.db)
-
-            await #expect(throws: BootstrapCommand.RefusedError.self) {
-                try await runBootstrap(app, arguments: ["--quiet", "--admin-email", "ada@example.com"])
-            }
-            let claimCount = try await AccountClaimToken.query(on: app.db).count()
-            #expect(claimCount == 0)
-        }
-    }
-
     private static func expiryText(_ date: Date?) -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH:mm 'UTC'"
         formatter.timeZone = TimeZone(identifier: "UTC")
         return formatter.string(from: date ?? Date())
-    }
-
-    @Test("--admin-email and --email are mutually exclusive")
-    func conflictingEmailFlagsRefuse() async throws {
-        try await withTestApp { app in
-            await #expect(throws: BootstrapCommand.ConflictingEmailError.self) {
-                try await runBootstrap(
-                    app,
-                    arguments: ["--quiet", "--admin-email", "ada@example.com", "--email", "ci@example.com"])
-            }
-            let userCount = try await User.query(on: app.db).count()
-            #expect(userCount == 0)
-        }
     }
 
     @Test("An address whose local part cannot make a username asks for --username")
@@ -246,10 +166,16 @@ struct BootstrapCommandTests {
             try await existing.save(on: app.db)
 
             await #expect(throws: BootstrapCommand.RefusedError.self) {
+                try await runBootstrap(app, arguments: ["--quiet", "--admin-email", "ada@example.com"])
+            }
+            // Without the address too: e2e-up.sh tells the two refusals apart.
+            await #expect(throws: BootstrapCommand.RefusedError.self) {
                 try await runBootstrap(app, arguments: ["--quiet"])
             }
             let userCount = try await User.query(on: app.db).count()
             #expect(userCount == 1)
+            let claimCount = try await AccountClaimToken.query(on: app.db).count()
+            #expect(claimCount == 0)
             let orgCount = try await Organization.query(on: app.db).count()
             #expect(orgCount == 0)
         }
@@ -258,12 +184,13 @@ struct BootstrapCommandTests {
     @Test("A second run refuses instead of duplicating seed data")
     func secondRunRefuses() async throws {
         try await withTestApp { app in
-            try await runBootstrap(app, arguments: ["--quiet"])
+            let arguments = ["--quiet", "--admin-email", "ada@example.com"]
+            try await runBootstrap(app, arguments: arguments)
             await #expect(throws: BootstrapCommand.RefusedError.self) {
-                try await runBootstrap(app, arguments: ["--quiet"])
+                try await runBootstrap(app, arguments: arguments)
             }
-            let keyCount = try await APIKey.query(on: app.db).count()
-            #expect(keyCount == 1)
+            let claimCount = try await AccountClaimToken.query(on: app.db).count()
+            #expect(claimCount == 1)
         }
     }
 }

@@ -63,6 +63,14 @@ final class DeviceAuthorization: Model, @unchecked Sendable {
     @OptionalField(key: "last_polled_at")
     var lastPolledAt: Date?
 
+    /// The key of the client that asked, which has to be the one that gets the
+    /// tokens too.
+    @OptionalField(key: "dpop_key_thumbprint")
+    var dpopKeyThumbprint: String?
+
+    @OptionalField(key: "dpop_server")
+    var dpopServer: String?
+
     @Field(key: "poll_interval")
     var interval: Int
 
@@ -79,7 +87,8 @@ final class DeviceAuthorization: Model, @unchecked Sendable {
         restriction: CredentialRestriction = .unrestricted,
         requestIP: String?,
         expiresAt: Date,
-        interval: Int
+        interval: Int,
+        dpopBinding: DPoPBinding? = nil
     ) {
         self.id = id
         self.deviceCodeHash = deviceCodeHash
@@ -92,6 +101,12 @@ final class DeviceAuthorization: Model, @unchecked Sendable {
         self.requestIP = requestIP
         self.expiresAt = expiresAt
         self.interval = interval
+        self.dpopKeyThumbprint = dpopBinding?.keyThumbprint
+        self.dpopServer = dpopBinding?.server
+    }
+
+    var dpopBinding: DPoPBinding? {
+        DPoPBinding(keyThumbprint: dpopKeyThumbprint, server: dpopServer)
     }
 
     // MARK: - Code generation

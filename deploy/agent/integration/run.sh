@@ -65,16 +65,25 @@ export SPIRE_SERVER_PUBLIC_ADDRESS=spire-server:8085
 "${compose[@]}" up -d --wait --wait-timeout 420 \
   control-plane envoy spire-api-bridge spire-bundle-refresher key-service
 
-# Only source of the admin key is the disposable database's bootstrap command.
-# Mask both short-lived fixture credentials before they can appear in logs.
-bootstrap="$("${compose[@]}" run --rm -T bootstrap 2>&1)"
-admin_key="$(grep -oE 'sk_[A-Za-z0-9_]+' <<<"$bootstrap" | head -1)"
-[[ -n "$admin_key" ]] || { echo 'Fixture bootstrap returned no key' >&2; exit 1; }
-printf '::add-mask::%s\n' "$admin_key"
-unset bootstrap
+# Bootstrap seeds an administrator who still has to register a passkey, and no
+# browser runs here. The database is disposable, so write that person's CLI login
+# into it: one hour, longer than this job may run. Mask it before it can appear
+# in logs.
+"${compose[@]}" run --rm -T bootstrap bootstrap --env production \
+  --admin-email installer@example.com --username installer >/dev/null
+access_token="st_$(openssl rand -hex 32)"
+printf '::add-mask::%s\n' "$access_token"
+"${compose[@]}" exec -T db psql -qX -v ON_ERROR_STOP=1 -U vapor_username -d vapor_database <<SQL
+INSERT INTO cli_sessions (id, user_id, client_name, restriction_actions, access_token_hash,
+    access_token_prefix, access_token_expires_at, refresh_token_hash, refresh_token_expires_at)
+SELECT gen_random_uuid(), id, 'installer fixture', '{*}',
+    '$(printf %s "$access_token" | sha256sum | cut -d' ' -f1)', 'st_fixture', now() + interval '1 hour',
+    '$(openssl rand -hex 32)', now() + interval '1 hour'
+FROM users WHERE username = 'installer';
+SQL
 api() {
   local method="$1" path="$2" body="${3:-}"
-  local args=(-fsS --max-time 30 -X "$method" -H "Authorization: Bearer $admin_key")
+  local args=(-fsS --max-time 30 -X "$method" -H "Authorization: Bearer $access_token")
   [[ -z "$body" ]] || args+=(-H 'Content-Type: application/json' -d "$body")
   "${compose[@]}" exec -T control-plane curl "${args[@]}" "http://localhost:8080$path"
 }

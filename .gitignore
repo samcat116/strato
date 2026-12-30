@@ -61,3 +61,7 @@ docs/.vitepress/cache
 # Sandbox guest build outputs
 /sandbox-guest/init/target/
 /sandbox-guest/build/
+
+# What deploy/compose/update.sh keeps: backups, and the new files while it runs
+/deploy/compose/backups/
+/deploy/compose/.update/

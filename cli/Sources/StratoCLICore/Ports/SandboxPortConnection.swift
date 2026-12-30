@@ -23,12 +23,13 @@ struct SandboxPortConnection: Sendable {
     }
 
     /// Returns once something in the sandbox has accepted the connection.
-    static func open(url: URL, bearerToken: String, on group: any EventLoopGroup) async throws -> SandboxPortConnection
-    {
+    static func open(
+        url: URL, authorization: RequestAuthorization, on group: any EventLoopGroup
+    ) async throws -> SandboxPortConnection {
         // Filled on the event loop and emptied by one task, which keeps the
         // frames in order. The window bounds what can wait in between.
         let (frames, queue) = AsyncStream.makeStream(of: Received.self)
-        let websocket = try await connect(url: url, bearerToken: bearerToken, on: group) { websocket in
+        let websocket = try await connect(url: url, authorization: authorization, on: group) { websocket in
             websocket.onBinary { _, buffer in queue.yield(.binary(Data(buffer.readableBytesView))) }
             websocket.onText { _, text in queue.yield(.text(text)) }
             websocket.onClose.whenComplete { _ in queue.finish() }
@@ -85,13 +86,15 @@ struct SandboxPortConnection: Sendable {
     }
 
     private static func connect(
-        url: URL, bearerToken: String, on group: any EventLoopGroup,
+        url: URL, authorization: RequestAuthorization, isRepeat: Bool = false, on group: any EventLoopGroup,
         prepare: @escaping @Sendable (WebSocket) -> Void
     ) async throws -> WebSocket {
+        let headers = HTTPHeaders(
+            try authorization.headers(method: "GET", url: url).map { ($0.name, $0.value) })
         do {
             return try await withCheckedThrowingContinuation { continuation in
                 WebSocket.connect(
-                    to: url, headers: ["Authorization": "Bearer \(bearerToken)"],
+                    to: url, headers: headers,
                     configuration: .init(maxFrameSize: 1 << 20), on: group
                 ) { websocket in
                     // Here, on the event loop, no frame can have been missed.
@@ -100,6 +103,13 @@ struct SandboxPortConnection: Sendable {
                 }.whenFailure { continuation.resume(throwing: $0) }
             }
         } catch WebSocketClient.Error.invalidResponseStatus(let head) {
+            if !isRepeat,
+                authorization.proofWasRefused(
+                    status: Int(head.status.code), header: { head.headers.first(name: $0) })
+            {
+                return try await connect(
+                    url: url, authorization: authorization, isRepeat: true, on: group, prepare: prepare)
+            }
             throw CLIError.api(status: Int(head.status.code), message: refusal(head.status))
         } catch {
             throw CLIError.network("Could not connect to the control plane: \(error)")

@@ -157,7 +157,7 @@ func withStagedUpload<Result>(
     return try await send(upload)
 }
 
-private func stagingFile(in parent: URL) throws -> URL {
+func stagingFile(in parent: URL) throws -> URL {
     let dir = parent.appendingPathComponent(".strato-\(UUID().uuidString)", isDirectory: true)
     let files = FileManager.default
     try files.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -194,10 +194,9 @@ private struct ArtifactTransport: ClientTransport {
 
     private func transfer(_ request: URLRequest, upload: URL?) async throws -> (HTTPResponse, HTTPBody?) {
         var req = request
-        var token = try await credentials.accessToken()
-        var refreshed = false
+        var attempts = try await AuthorizationAttempts(session: credentials)
         while true {
-            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            try req.authorize(with: attempts.current)
             let (data, response): (Data, URLResponse)
             if let upload {
                 (data, response) = try await StartedTransfer.run { finish in
@@ -216,9 +215,9 @@ private struct ArtifactTransport: ClientTransport {
                 throw CLIError.config("Missing transfer file.")
             }
             guard let http = response as? HTTPURLResponse else { throw CLIError.network("Expected HTTP response.") }
-            if http.statusCode == 401 && !refreshed {
-                token = try await credentials.refreshedAccessToken(replacing: token)
-                refreshed = true
+            if try await attempts.shouldRepeat(
+                status: http.statusCode, header: { http.value(forHTTPHeaderField: $0) })
+            {
                 continue
             }
             guard http.statusCode == 200 else {
