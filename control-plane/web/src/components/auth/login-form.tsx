@@ -38,7 +38,7 @@ export function LoginForm() {
   // An organization's sign-in link names it, so nobody has to type it. After a
   // failed attempt the person stays here instead of being sent straight back.
   const linkedOrgName = searchParams.get(SSO_ORGANIZATION_PARAM)?.trim() ?? "";
-  const followsLink = linkedOrgName !== "" && !ssoFailed;
+  const followsLink = linkedOrgName !== "" && !searchParams.has("error");
 
   // Operators can close self-registration; a deployment with no users yet
   // always allows it, since that first account is how anyone gets in. The
