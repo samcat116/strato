@@ -158,6 +158,7 @@ public enum SecurityGroupACLBuilder {
     /// originate Queries. 4: instance metadata egress (STR-54). 5: per-network
     /// resolver egress (STR-40). 6: the resolver carve-out widened from one
     /// address to the link-local space, once each network got its own.
+    /// 7: ICMP replies that the logical router makes itself (#2217).
     ///
     /// "On upgrade" means the *authority's* upgrade: this group's ACLs are
     /// authored only by the site's network-controller agent, so a mixed-version
@@ -170,7 +171,7 @@ public enum SecurityGroupACLBuilder {
     /// `needsACLRewrite` returns false when the planned generation is older
     /// than the observed one, so a lagging authority leaves a revision-5 group
     /// alone instead of stripping the carve-out back off.
-    public static let dropGroupRevision: Int64 = 6
+    public static let dropGroupRevision: Int64 = 7
 
     /// Bumped whenever this builder's ACL *construction* changes — a fixed
     /// match syntax, a newly expressible rule shape — so upgraded agents
@@ -465,6 +466,37 @@ public enum SecurityGroupACLBuilder {
         return acls
     }
 
+    /// Lets a guest receive the echo replies and TTL-exceeded errors that its
+    /// logical router makes itself (#2217).
+    ///
+    /// These should return on the conntrack state of the guest's own packet, but
+    /// OVS loses that state. The kernel datapath can't rewrite an ICMP type, so
+    /// `ovs-vswitchd` runs the remaining actions one at a time, and the result
+    /// of `ct()` is gone by the time `recirc()` runs. An echo reply then still
+    /// carries its request's state (`+trk`, and none of `inv`, `rel`, `rpl`),
+    /// and a TTL-exceeded error carries none (`-trk`). Both fall through to the
+    /// default drop. Seen with OVS 3.7.1 and OVN 26.03.0.
+    ///
+    /// The state clause is what keeps this from being an inbound hole. When
+    /// conntrack does look at one of these messages, the message always comes
+    /// out as `rpl`, `rel` or `inv`, because none of them can open a connection.
+    /// So an unsolicited one from the network never matches.
+    ///
+    /// `!ct.trk` needs its own clause: OVN expands `!ct.inv` to "tracked and not
+    /// invalid", which an untracked packet doesn't match.
+    ///
+    /// In the security-group tier, so a network ACL can still deny these.
+    static func routerReplyACL() -> ACLSpec {
+        ACLSpec(
+            direction: "to-lport", priority: allowPriority,
+            tier: StratoACLTier.securityGroup,
+            match:
+                "outport == @\(OVNNaming.dropPortGroupName) "
+                + "&& (icmp4.type == {0, 11} || icmp6.type == {3, 129}) "
+                + "&& (!ct.trk || (!ct.inv && !ct.rel && !ct.rpl))",
+            action: "allow", externalIDs: [managedKey: managedValue])
+    }
+
     /// The drop group's ACL set: default-deny both directions for all IP
     /// traffic (ARP is not `ip`, so address resolution keeps working), with
     /// carve-outs for DHCP, IPv6 neighbor discovery / router advertisements,
@@ -476,7 +508,8 @@ public enum SecurityGroupACLBuilder {
     /// unconditional reach — see `metadataEgressACLs`. So does DNS to the
     /// network's own resolver, which needs it more than any of them: a guest
     /// that cannot resolve has no working network at all, however permissive
-    /// the rest of its policy — see `resolverEgressACLs`.
+    /// the rest of its policy — see `resolverEgressACLs`. The router's own ICMP
+    /// replies are let back in for a different reason — see `routerReplyACL`.
     public static func dropGroupACLs() -> [ACLSpec] {
         let pg = OVNNaming.dropPortGroupName
         let ids = [managedKey: managedValue]
@@ -529,6 +562,7 @@ public enum SecurityGroupACLBuilder {
                 tier: StratoACLTier.system,
                 match: "outport == @\(pg) && \(mldIngressMatch)", action: "allow",
                 externalIDs: ids),
+            routerReplyACL(),
             // The default deny that makes membership meaningful.
             ACLSpec(
                 direction: "from-lport", priority: dropPriority,
