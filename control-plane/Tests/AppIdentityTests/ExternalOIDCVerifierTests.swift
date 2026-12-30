@@ -355,6 +355,7 @@ struct ExternalOIDCVerifierTests {
                 req.headers.replaceOrAdd(name: "DPoP", value: try client.proof(.POST, "/oauth/revoke"))
             } afterResponse: { response in
                 #expect(response.status == .ok)
+                #expect(response.headers.first(name: "X-Strato-Service-Account-Revoke") == "supported")
             }
             let revoked = try await ServiceAccountAccessToken.query(on: f.app.db)
                 .filter(\.$tokenHash == ServiceAccountAccessToken.hash(issued.accessToken)).first()

@@ -11,6 +11,22 @@ public enum OutsideTokenSource: Codable, Sendable, Equatable {
     case file(path: String)
     case environment(name: String)
 
+    public static func defaultAudience(for serverURL: URL) throws -> String {
+        guard var components = URLComponents(url: serverURL, resolvingAgainstBaseURL: false),
+            let scheme = components.scheme?.lowercased(), components.host != nil
+        else { throw CLIError.config("The server URL has no origin for the OIDC audience.") }
+        components.path = ""
+        components.query = nil
+        components.fragment = nil
+        if (scheme == "https" && components.port == 443) || (scheme == "http" && components.port == 80) {
+            components.port = nil
+        }
+        guard let origin = components.url?.absoluteString else {
+            throw CLIError.config("The server URL has no origin for the OIDC audience.")
+        }
+        return origin
+    }
+
     public func token() async throws -> String {
         try await token(environment: ProcessInfo.processInfo.environment, fetch: Self.fetch)
     }
@@ -129,6 +145,8 @@ public struct OutsideTokenFlow: Sendable {
                 "The outside token was refused. Provide a fresh token that matches this service account's trust.")
         case .tooManyRequests:
             throw CLIError.api(status: 429, message: "Too many outside token exchange attempts. Try again later.")
+        case .unsupportedMediaType:
+            throw CLIError.api(status: 415, message: "Could not exchange the outside token.")
         case .undocumented(let status, _):
             throw CLIError.api(status: status, message: "Could not exchange the outside token.")
         }

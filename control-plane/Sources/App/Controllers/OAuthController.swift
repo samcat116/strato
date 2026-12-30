@@ -520,9 +520,9 @@ struct OAuthController: RouteCollection {
     /// tokens, so callers can't probe which tokens exist. The token of a login
     /// that is bound to a key takes a proof here too, or a leaked one would
     /// still be good for ending the login.
-    func revoke(req: Request) async throws -> HTTPStatus {
+    func revoke(req: Request) async throws -> Response {
         guard let request = try? req.content.decode(RevokeRequest.self) else {
-            return .ok
+            return Response(status: .ok)
         }
 
         if request.token.hasPrefix("sat_") {
@@ -534,7 +534,9 @@ struct OAuthController: RouteCollection {
             }
             try await ServiceAccountAccessToken.query(on: req.db)
                 .filter(\.$tokenHash == hash).delete()
-            return .ok
+            let response = Response(status: .ok)
+            response.headers.replaceOrAdd(name: "X-Strato-Service-Account-Revoke", value: "supported")
+            return response
         }
 
         let hash = CLISession.hashToken(request.token)
@@ -559,7 +561,7 @@ struct OAuthController: RouteCollection {
             .set(\.$revokedAt, to: Date())
             .update()
 
-        return .ok
+        return Response(status: .ok)
     }
 
     private static func match(_ tokenHash: String, in group: QueryBuilder<CLISession>) {

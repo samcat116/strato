@@ -118,13 +118,20 @@ public struct DeviceFlow: Sendable {
     }
 
     /// Server-side revocation (RFC 7009) used by `strato logout`.
-    public func revoke(token: String) async throws {
+    public func revoke(token: String, requireServiceAccountSupport: Bool = false) async throws {
         let output = try await client.oauthRevoke(body: .urlEncodedForm(.init(token: token)))
         switch output {
-        case .ok:
+        case .ok(let response):
+            if requireServiceAccountSupport,
+                response.headers.xStratoServiceAccountRevoke != "supported"
+            {
+                throw CLIError.unexpectedResponse("The server did not confirm service account token revocation.")
+            }
             return
         case .badRequest:
             throw CLIError.api(status: 400, message: "The server refused to revoke this token.")
+        case .unsupportedMediaType:
+            throw CLIError.api(status: 415, message: "The server refused to revoke this token.")
         case .undocumented(let status, _):
             throw CLIError.api(status: status, message: "Could not revoke this token.")
         }

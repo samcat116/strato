@@ -23,6 +23,58 @@ struct OutsideTokenFlowTests {
                 """)
     }
 
+    @Test("The default GitHub audience removes standard ports and URL paths")
+    func defaultAudience() throws {
+        #expect(
+            try OutsideTokenSource.defaultAudience(for: URL(string: "https://strato.example.com:443/api")!)
+                == "https://strato.example.com")
+        #expect(
+            try OutsideTokenSource.defaultAudience(for: URL(string: "https://strato.example.com:8443/api")!)
+                == "https://strato.example.com:8443")
+    }
+
+    @Test("Service account logout requires a revocation capability response")
+    func revocationSupport() async throws {
+        let oldServer = DeviceFlow(
+            serverURL: server, transport: MockTransport(responses: [.empty(statusCode: 200)]))
+        await #expect(throws: CLIError.self) {
+            try await oldServer.revoke(token: "sat_old", requireServiceAccountSupport: true)
+        }
+        var headers: HTTPFields = [:]
+        headers[HTTPField.Name("X-Strato-Service-Account-Revoke")!] = "supported"
+        let currentServer = DeviceFlow(
+            serverURL: server,
+            transport: MockTransport(responses: [.init(statusCode: 200, json: "", headers: headers)]))
+        try await currentServer.revoke(token: "sat_current", requireServiceAccountSupport: true)
+    }
+
+    @Test("Sign-out and renewal share a lock so renewal cannot restore deleted credentials")
+    func logoutRefreshRace() async throws {
+        try await withTemporaryDirectoryAsync { directory in
+            let file = directory.appendingPathComponent("outside.jwt")
+            try Data("fresh.jwt".utf8).write(to: file)
+            let store = CredentialStore(directory: directory)
+            try store.store(
+                StoredCredentials(
+                    accessToken: "sat_expired", expiresAt: Date().addingTimeInterval(-5),
+                    deviceKey: .create(),
+                    serviceAccount: ServiceAccountLogin(accountID: accountID, source: .file(path: file.path))),
+                for: "ci")
+            let transport = MockTransport(responses: [Self.token("sat_renewed")])
+            let session = StratoClient.authenticatedSession(
+                serverURL: server, contextName: "ci", credentialStore: store, transport: transport)
+            let renewal = try await store.withRefreshLock {
+                let task = Task { try await session.credentials.authorization() }
+                try await Task.sleep(for: .milliseconds(100))
+                try store.delete(for: "ci")
+                return task
+            }
+            await #expect(throws: CLIError.self) { try await renewal.value }
+            #expect(try store.credentials(for: "ci") == nil)
+            #expect(transport.recordedRequests.isEmpty)
+        }
+    }
+
     @Test("GitHub Actions requests the selected audience and explains missing permission")
     func githubActions() async throws {
         let source = OutsideTokenSource.githubActions(audience: "https://strato.example.com")

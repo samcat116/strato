@@ -20479,6 +20479,8 @@ export interface operations {
             /** @description The request was accepted (no body). */
             200: {
                 headers: {
+                    /** @description Present on servers that support revoking service account access tokens. */
+                    "X-Strato-Service-Account-Revoke"?: string;
                     [name: string]: unknown;
                 };
                 content?: never;

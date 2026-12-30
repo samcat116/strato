@@ -142,16 +142,7 @@ struct Login: AsyncParsableCommand {
             guard oidcAudience == nil else { throw CLIError.config("--oidc-audience is only for GitHub Actions.") }
             return .environment(name: oidcTokenEnv)
         }
-        guard var components = URLComponents(url: serverURL, resolvingAgainstBaseURL: false),
-            components.scheme != nil, components.host != nil
-        else { throw CLIError.config("The server URL has no origin for the OIDC audience.") }
-        components.path = ""
-        components.query = nil
-        components.fragment = nil
-        guard let origin = components.url?.absoluteString else {
-            throw CLIError.config("The server URL has no origin for the OIDC audience.")
-        }
-        return .githubActions(audience: oidcAudience ?? origin)
+        return .githubActions(audience: try oidcAudience ?? OutsideTokenSource.defaultAudience(for: serverURL))
     }
 
     /// The restriction to ask for, or nil when none of the narrowing flags were
@@ -209,27 +200,35 @@ struct Logout: AsyncParsableCommand {
                 throw CLIError.config("No context to sign out of.")
             }
 
-            guard let credentials = try credentialStore.credentials(for: contextName) else {
-                print("Not signed in for context '\(contextName)'.")
-                return
-            }
-
-            // Revoke server-side, then delete locally either way.
-            if let contextConfig = config.contexts[contextName],
-                let serverURL = URL(string: contextConfig.server)
-            {
-                let flow = DeviceFlow(
-                    serverURL: serverURL, signer: try? credentials.deviceKey.map { try ProofSigner($0) })
-                if credentials.serviceAccount != nil {
-                    try await flow.revoke(token: credentials.accessToken)
-                } else {
-                    try? await flow.revoke(token: credentials.refreshToken ?? credentials.accessToken)
+            try await credentialStore.withRefreshLock {
+                guard let credentials = try credentialStore.credentials(for: contextName) else {
+                    print("Not signed in for context '\(contextName)'.")
+                    return
                 }
-            } else if credentials.serviceAccount != nil {
-                throw CLIError.config("The service account context has no server for token revocation.")
+
+                var revocationError: (any Error)?
+                if let contextConfig = config.contexts[contextName],
+                    let serverURL = URL(string: contextConfig.server)
+                {
+                    do {
+                        let flow = DeviceFlow(
+                            serverURL: serverURL, signer: try credentials.deviceKey.map { try ProofSigner($0) })
+                        try await flow.revoke(
+                            token: credentials.serviceAccount == nil
+                                ? credentials.refreshToken ?? credentials.accessToken : credentials.accessToken,
+                            requireServiceAccountSupport: credentials.serviceAccount != nil)
+                    } catch { revocationError = error }
+                } else if credentials.serviceAccount != nil {
+                    revocationError = CLIError.config("The service account context has no server for token revocation.")
+                }
+                try credentialStore.delete(for: contextName)
+                if credentials.serviceAccount != nil, let revocationError {
+                    throw CLIError.network(
+                        "Local credentials were removed, but remote token revocation could not be confirmed: \(revocationError)"
+                    )
+                }
+                print("Signed out of context '\(contextName)'.")
             }
-            try credentialStore.delete(for: contextName)
-            print("Signed out of context '\(contextName)'.")
         }
     }
 }

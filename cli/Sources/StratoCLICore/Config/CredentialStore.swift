@@ -68,6 +68,11 @@ public struct CredentialStore: Sendable {
         try saveAll(all)
     }
 
+    /// Serialize sign-out with refreshes in this and other CLI processes.
+    public func withRefreshLock<T: Sendable>(_ body: () async throws -> T) async throws -> T {
+        try await RefreshLock.withLock(in: directory, body)
+    }
+
     private func loadAll() throws -> [String: StoredCredentials] {
         guard FileManager.default.fileExists(atPath: credentialsFile.path) else {
             return [:]
