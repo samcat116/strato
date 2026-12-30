@@ -182,8 +182,9 @@ struct VMMigrationService {
                 throw VMMoveRefusal.stays("its current state is not known.")
             }
             guard vm.status == .running, vm.desiredStatus == .running else {
-                let isStarting = vm.desiredStatus == .running && vm.status == .starting
-                throw VMMoveRefusal(isStarting ? .passing : .vm, "it is not running.")
+                // One that was asked to start keeps its old status until its host reports it.
+                guard vm.desiredStatus == .running else { throw VMMoveRefusal.stays("it is not running.") }
+                throw VMMoveRefusal(.passing, "it is not running yet.")
             }
             guard vm.isConverged else {
                 throw VMMoveRefusal(.passing, "an earlier change to it has not been applied yet.")

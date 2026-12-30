@@ -110,6 +110,9 @@ struct AgentDrainTests {
             off.setStatus(.shutdown)
             off.desiredStatus = .shutdown
             try await off.save(on: lab.app.db)
+            let booting = try await lab.addVM("booting")
+            booting.setStatus(.shutdown)
+            try await booting.save(on: lab.app.db)
             for (name, status) in [("worker", SandboxStatus.running), ("asleep", .suspended)] {
                 let sandbox = try await lab.builder.createSandbox(name: name, project: lab.fixture.project)
                 sandbox.hypervisorId = lab.source
@@ -123,12 +126,13 @@ struct AgentDrainTests {
             #expect(!plan.cordoned)
             #expect(
                 outcomes(plan) == [
-                    "traveller": .moves, "with-tpm": .stays, "busy": .waits, "off": .off, "worker": .stays,
-                    "asleep": .off,
+                    "traveller": .moves, "with-tpm": .stays, "busy": .waits, "booting": .waits, "off": .off,
+                    "worker": .stays, "asleep": .off,
                 ])
             let reasons = Dictionary(uniqueKeysWithValues: plan.workloads.map { ($0.name, $0.reason) })
             #expect(reasons["with-tpm"] == "Its TPM state is kept on its current host.")
             #expect(reasons["busy"] == "An earlier change to it has not been applied yet.")
+            #expect(reasons["booting"] == "It is not running yet.")
             #expect(reasons["worker"] == "Sandboxes cannot move to another host.")
             #expect(reasons["traveller"] == .some(nil))
             #expect(try await activeMoves(lab).isEmpty)
