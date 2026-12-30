@@ -72,16 +72,8 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
         /// such as anything outside this organization.
         let nodeId: UUID?
         let nodeName: String?
-        let roleId: UUID
+        /// What it gives: a built-in role, or else the name of the policy.
         let roleName: String
-    }
-
-    /// An authored policy that names the identity as who it permits something.
-    struct IdentityPolicy: Content, Equatable {
-        /// Nil, like the name, for a policy that the caller can't read, such as
-        /// one of another organization.
-        let id: UUID?
-        let name: String?
     }
 
     struct IdentitySPIFFEID: Content, Equatable {
@@ -105,8 +97,6 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
         let hostId: UUID?
         let hostName: String?
         let roles: [IdentityRole]
-        /// What it may do without a role.
-        let policies: [IdentityPolicy]
         /// The names it signs in to Strato with. Only a service account can have
         /// several, or none.
         let spiffeIds: [IdentitySPIFFEID]
@@ -135,11 +125,6 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
         /// How many identities match the filters, idle ones included even where
         /// `items` leaves them out.
         let counts: IdentityCounts
-        /// Names of the policies here that permit something without naming who, so
-        /// that any of the identities may have more access than its roles say.
-        /// Only those the caller can read. Another organization's are left out:
-        /// that it lets everyone in is its own business.
-        let openPolicies: [String]
     }
 
     struct IssuerResponse: Content {
@@ -198,9 +183,8 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
 
         let bindings = try await bindings(of: candidates, on: req.db)
         // What is granted on a node takes `iam:readPolicy` there to read. The
-        // organization's reaches everything in it, unless a guardrail stops it.
+        // organization's reaches everything in it, unless a policy blocks it.
         let readable = try await req.canFilter("iam:readPolicy", on: Array(nodes.names.keys))
-        let policies = try await PermitPolicies(readable: readable, on: req.db)
         if let projectFilter {
             let isReadable = readable.contains(IAMNode(type: .project, id: projectFilter))
             // Those that live in the project, and those that can act on it.
@@ -216,8 +200,7 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
         var counts = IdentityCounts()
         var ranked: [(group: IdentityGroup, key: String, candidate: Candidate)] = []
         for candidate in candidates {
-            let group = candidate.group(
-                hasAccess: bindings[candidate.id] != nil || policies.byPrincipal[candidate.id] != nil)
+            let group = candidate.group(hasAccess: bindings[candidate.id] != nil)
             switch group {
             case .access: counts.access += 1
             case .certificate: counts.certificate += 1
@@ -232,8 +215,8 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
         }
 
         let page = paging.slice(ranked)
-        let roleNames = try await RoleDisplayNames.forRoleIDs(
-            page.flatMap { bindings[$0.candidate.id, default: []].map(\.roleID) }, on: req.db)
+        let policyNames = try await AccessPolicy.names(
+            of: page.flatMap { bindings[$0.candidate.id, default: []].compactMap(\.policyID) }, on: req.db)
         let hostNames = try await readableHostNames(page.compactMap(\.candidate.hostID), on: req)
         let trustDomain = try await OrgTrustDomain.query(on: req.db)
             .filter(\.$organizationID == organizationID).filter(\.$phase == .active).first()?.trustDomain
@@ -252,11 +235,12 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
                         let isReadable = readable.contains(node)
                         return IdentityRole(
                             nodeType: type, nodeId: isReadable ? node.id : nil,
-                            nodeName: isReadable ? nodes.names[node] : nil, roleId: binding.roleID,
-                            roleName: roleNames.displayName(forRoleID: binding.roleID))
+                            nodeName: isReadable ? nodes.names[node] : nil,
+                            roleName: IAMRole(seededID: binding.roleID)?.rawValue
+                                ?? (isReadable ? binding.policyID.flatMap { policyNames[$0] } : nil)
+                                ?? "policy")
                     }
                     .sorted { ($0.nodeName ?? "~", $0.roleName) < ($1.nodeName ?? "~", $1.roleName) },
-                policies: policies.byPrincipal[candidate.id] ?? [],
                 spiffeIds: candidate.spiffeIDs,
                 certificateSpiffeId: candidate.certificateSPIFFEID,
                 certificateNameOutdated: candidate.certificateSPIFFEID.map {
@@ -266,8 +250,7 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
                 guestIdentityObservation: candidate.guestIdentityObservation, createdAt: candidate.createdAt)
         }
         return IdentityListResponse(
-            items: items, total: ranked.count, limit: paging.limit, offset: paging.offset, counts: counts,
-            openPolicies: policies.open)
+            items: items, total: ranked.count, limit: paging.limit, offset: paging.offset, counts: counts)
     }
 
     /// One identity before anything is known about its roles.
@@ -321,41 +304,6 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
             }
             for project in projects {
                 if let id = project.id { names[IAMNode(type: .project, id: id)] = project.name }
-            }
-        }
-    }
-
-    /// What authored policies permit machines, as far as their text says. A
-    /// condition may still rule an identity out, so this errs toward access.
-    private struct PermitPolicies {
-        private(set) var byPrincipal: [UUID: [IdentityPolicy]] = [:]
-        private(set) var open: [String] = []
-
-        init(readable: Set<IAMNode>, on db: any Database) async throws {
-            let policies = try await IAMPolicy.query(on: db)
-                .filter(\.$enabled == true)
-                .filter(\.$effect == IAMPolicyEffect.permit.rawValue)
-                .sort(\.$name)
-                .all()
-            for policy in policies {
-                // Text that can't be parsed isn't in the compiled set either.
-                guard let id = policy.id,
-                    let shape = try? CedarAuthoredPolicyInspector.describe(
-                        cedarText: policy.cedarText, policyID: PolicyDescriptor.policyID(id))
-                else { continue }
-                let isReadable = policy.ownerNode.map(readable.contains) ?? false
-                switch shape.principalEntityType {
-                case CedarEntityType.user.rawValue, CedarEntityType.group.rawValue:
-                    // Machines can't be in a group.
-                    continue
-                default:
-                    if let principal = shape.principalScope {
-                        byPrincipal[principal.id, default: []].append(
-                            IdentityPolicy(id: isReadable ? id : nil, name: isReadable ? policy.name : nil))
-                    } else if isReadable {
-                        open.append(policy.name)
-                    }
-                }
             }
         }
     }

@@ -117,7 +117,7 @@ enum IAMNodeType: String, Codable, Sendable, CaseIterable {
     case site
     case agent
     /// A service account is both a resource (it can be read, deleted, and
-    /// impersonated — bindings and guardrails attach to it under its project)
+    /// impersonated — policies apply to it under its project)
     /// and a principal (`IAMPrincipalType.serviceAccount`).
     case serviceAccount = "service_account"
     /// A user record, as the *target* of a `user:*` action. Like
@@ -141,7 +141,7 @@ enum IAMNodeType: String, Codable, Sendable, CaseIterable {
 
     /// The node type a request names, or nil when it names none a caller may
     /// use. `platform` is held back: it is where the platform's own checks
-    /// land, never a place to put a binding, a guardrail, or a credential.
+    /// land, never a place for a policy or a credential.
     init?(wireName: String) {
         guard let type = IAMNodeType(rawValue: wireName), type != .platform else { return nil }
         self = type
@@ -226,6 +226,22 @@ enum IAMRole: String, Codable, Sendable, CaseIterable {
         case .admin: return .editor
         }
     }
+
+    /// What `role_bindings.role_id` holds for a policy that gives this role, whole
+    /// and alone. The same everywhere.
+    var seededID: UUID {
+        switch self {
+        case .viewer: return UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+        case .operator: return UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+        case .editor: return UUID(uuidString: "00000000-0000-0000-0000-000000000003")!
+        case .admin: return UUID(uuidString: "00000000-0000-0000-0000-000000000004")!
+        }
+    }
+
+    init?(seededID: UUID) {
+        guard let role = IAMRole.allCases.first(where: { $0.seededID == seededID }) else { return nil }
+        self = role
+    }
 }
 
 /// The curated action-group registry. Membership is a reviewable schema change:
@@ -303,8 +319,8 @@ enum IAMRoleRegistry {
         .admin: [
             // `iam:grantExternal` gates writing a binding whose principal is
             // outside the resource's organization (issue #485). It is a
-            // *distinct* action rather than part of `iam:setPolicy` so custom
-            // roles can withhold it and guardrails can ceiling it on its own.
+            // *distinct* action rather than part of `iam:setPolicy` so
+            // a policy can give or block it on its own.
             "iam:setPolicy", "iam:readPolicy", "iam:grantExternal",
             "project:transfer", "project:delete",
             "quota:manage",
@@ -313,7 +329,7 @@ enum IAMRoleRegistry {
             // Their reads sit here rather than in viewer: a webhook delivery
             // URL often embeds the receiver's token, delivery history carries
             // payloads from every project, and SCIM tokens and SSF streams
-            // describe how accounts are provisioned and revoked. A custom role
+            // describe how accounts are provisioned and revoked. A policy
             // can grant a read on its own.
             "webhook:read", "webhook:manage",
             "ssf:read", "ssf:manage",
@@ -339,7 +355,7 @@ enum IAMRoleRegistry {
     /// Jobs that used to be part of a wider permission, each with that permission
     /// (#2004). Somebody can now be given such a job alone.
     ///
-    /// The wider permission still includes them. So a policy, role, guardrail,
+    /// The wider permission still includes them. So a policy,
     /// policy file or API key that says `org:update` allows or blocks the same
     /// requests as before, whenever it was written: `covers` for data, and
     /// `SwiftCedarEngine` for Cedar text. A block on the job alone takes it out
@@ -387,9 +403,8 @@ enum IAMRoleRegistry {
     /// `platform-user-self` policy, and reaching anyone else's is the
     /// `platform-system-admin` policy's business. They are in the vocabulary
     /// so the schema declares them and the decision log can name them. Note
-    /// that a guardrail cannot currently ceiling them: guardrails compile to
-    /// `resource in <node>` and a user record is parentless, so nothing is
-    /// ever `in` one (docs/architecture/iam.md).
+    /// that a block cannot reach them: it applies at a place and
+    /// beneath, and a user record is in none (docs/architecture/iam.md).
     ///
     /// There is deliberately no `user:list` or `user:create`. Listing filters
     /// per row on `user:read` like every other list endpoint, and creating an
@@ -416,8 +431,8 @@ enum IAMRoleRegistry {
     /// `admin`. Both are root-on-VM, and a seeded role is inherited down the
     /// whole subtree it is bound on, so a default role carrying them would
     /// confer a shell on every VM beneath every binding written for any other
-    /// reason. They are reachable through a custom role somebody authored on
-    /// purpose (the binding row being the audit trail), or through the tier-1
+    /// reason. They are reachable through a policy somebody wrote on
+    /// purpose, or through the tier-1
     /// `platform-system-admin` policy, which reaches everything.
     ///
     /// The two are equal in privilege — a one-shot `sh -c` is a shell — and
@@ -436,7 +451,7 @@ enum IAMRoleRegistry {
     /// the agent's update artifact with an arbitrary URL — that binary is
     /// installed and run as the agent on the hypervisor host, so it is a
     /// strictly larger power than `agent:manage` and gets a name of its own
-    /// rather than riding along inside it. A custom role can grant it
+    /// rather than riding along inside it. A policy can grant it
     /// deliberately; nothing grants it by accident.
     ///
     /// `agent:renewCredentials` issues a credential for the node's identity,
@@ -472,8 +487,8 @@ enum IAMRoleRegistry {
     ///
     /// Unlike `systemAdminOnlyActions`, no role or policy can list one: it applies
     /// at its place and beneath, and nothing is above the organizations except the
-    /// one policy that lists `system-admin` (`SystemAdmins`). Roles and guardrails
-    /// that name one are refused, because the action would look granted or
+    /// one policy that lists `system-admin` (`SystemAdmins`). Others that name
+    /// one are refused, because the action would look granted or
     /// protected and be neither. A credential restriction can name them.
     static let platformActions: Set<String> = platformReadActions.union([
         "platform:inviteUser", "platform:manageWorkloadIdentities", "platform:repairHierarchy",
@@ -486,7 +501,7 @@ enum IAMRoleRegistry {
         // Which zones outside clients may resolve. They share one namespace
         // across every organization, so no zone's owner can decide it alone.
         "platform:manageInboundDNS",
-        // Removing a guardrail or authored policy that keeps an organization's
+        // Removing a policy that keeps an organization's
         // own admins from doing it (`requireRuleAdministration`).
         "platform:manageRules",
         // Making someone a system admin, and undoing it.
@@ -496,10 +511,9 @@ enum IAMRoleRegistry {
     /// The service of `platformActions`, as a `service:*` pattern names it.
     static let platformService = "platform"
 
-    /// Why a role, guardrail or authored policy that names a platform action is
-    /// refused.
+    /// Why a policy that names a platform action is refused.
     static let platformActionReason =
-        "Platform actions ('platform:*') belong to system administrators only: no role or policy can grant one, and no guardrail or policy can forbid one. To make someone a system administrator, use a policy that lists 'system-admin'."
+        "Platform actions ('platform:*') belong to system administrators only: no other policy can allow or block one. To make someone a system administrator, use a policy that lists 'system-admin'."
 
     /// Every action whose name says it reads — the symbolic `read` credential
     /// restriction (STR-115).
@@ -530,8 +544,8 @@ enum IAMRoleRegistry {
     static let agentForeignWorkloadGuardedActions: Set<String> = ["agent:manage", "agent:renewCredentials"]
 
     /// Every action the registry knows, including the membership-derived ones
-    /// that no role carries. This is the action *vocabulary*: guardrails
-    /// validate exact action names against it so a typo can't create a ceiling
+    /// that no role carries. This is the action *vocabulary*: policies
+    /// validate exact action names against it so a typo can't create a block
     /// that silently protects nothing.
     static let allActions: Set<String> =
         IAMRole.allCases.reduce(
@@ -542,7 +556,7 @@ enum IAMRoleRegistry {
         }
 
     /// Actions the vocabulary used to offer although no check ever asked them
-    /// (STR-410). Naming one in a guardrail or withholding it from a role
+    /// (STR-410). Naming one in a block or leaving it out of an allow
     /// looked like protection and did nothing.
     ///
     /// - The `:list` actions: every one of these lists decides `:read` per row,
@@ -552,11 +566,9 @@ enum IAMRoleRegistry {
     ///   exist. Whoever builds it adds the action back as a reviewed change,
     ///   which is better than waking a grant that old roles already carry.
     ///
-    /// They stay declared in the Cedar schema for good. A stored role,
-    /// guardrail, or authored policy may still name one, and text that names an
-    /// undeclared action fails validation: `CedarPolicySetCache` would then
-    /// drop the *whole* row, losing every other action in a role and lifting
-    /// every other action in a guardrail.
+    /// They stay declared in the Cedar schema for good. A stored condition may
+    /// still name one, and text that names an undeclared action fails
+    /// validation: `CedarPolicySetCache` would then drop the *whole* policy.
     static let retiredActions: Set<String> = [
         "vm:list", "sandbox:list", "volume:list", "image:list", "network:list",
         "loadbalancer:list", "securitygroup:list", "dns:list",
@@ -573,7 +585,7 @@ enum IAMRoleRegistry {
     }
 
     /// The service prefixes appearing in `allActions` (`vm`, `volume`, `iam`,
-    /// …) — the valid left-hand sides of a `service:*` guardrail pattern.
+    /// …) — the valid left-hand sides of a `service:*` pattern.
     static let actionServices: Set<String> = Set(
         allActions.compactMap { action in
             action.split(separator: ":", maxSplits: 1).first.map(String.init)

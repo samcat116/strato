@@ -47,8 +47,7 @@ struct AccessPolicyWriter {
             throw Abort(.badRequest, reason: "The date in 'until' has passed")
         }
         let before = current.map { AccessPolicyDraft($0.policy, names: $0.names) }
-        let draft = try draft.validated(
-            nameChanged: draft.name != before?.name, permissionsChanged: draft.permissions != before?.permissions)
+        let draft = try draft.validated(nameChanged: draft.name != before?.name)
         let added = draft.names.places.subtracting(before?.names.places ?? [])
 
         // 1. The author may set policy at every place, old and new.
@@ -79,17 +78,7 @@ struct AccessPolicyWriter {
         guard roots.count == 1, current == nil || current?.policy.organizationID == root.id else {
             throw Abort(.badRequest, reason: "Every place of a policy must be in the same organization")
         }
-        if draft.customRoleID == nil {
-            try requireReach(of: draft)
-        } else if !added.isEmpty || draft.condition != nil || !draft.names.labelKeys.isEmpty {
-            // A condition compiles from the listed permissions, and there are none.
-            // Labels narrow the listed permissions too.
-            let addition = !added.isEmpty ? "places" : draft.condition != nil ? "a condition" : "labels"
-            throw Abort(
-                .conflict,
-                reason:
-                    "This policy takes its permissions from a role. List its permissions before adding \(addition)")
-        }
+        try requireReach(of: draft)
 
         let (external, newMembers) = try await requireNames(of: draft, replacing: before, organizationID: root.id)
         try await requireAdministratorOnlyActions(of: draft, replacing: before, added: added)
@@ -316,7 +305,7 @@ struct AccessPolicyWriter {
     /// block doesn't reach there. A condition doesn't count as a way out: whether
     /// it holds can change.
     private func requireWayBack(from draft: AccessPolicyDraft, chains: [IAMNode: [IAMNode]]) async throws {
-        guard draft.entries.covers(GuardrailStore.policyWriteAction) else { return }
+        guard draft.entries.covers("iam:setPolicy") else { return }
         let author = try req.requireActingPrincipal()
         let identities = try await GroupMembers.identities(of: author, on: req.db)
         guard draft.everyone || !identities.isDisjoint(with: draft.names.who),
@@ -326,7 +315,7 @@ struct AccessPolicyWriter {
         for place in draft.names.places {
             // From the top down to the first place that the block covers.
             let above = (chains[place] ?? []).reversed().prefix { !draft.names.places.contains($0) }
-            if try await !req.canFilter(GuardrailStore.policyWriteAction, on: Array(above)).isEmpty { continue }
+            if try await !req.canFilter("iam:setPolicy", on: Array(above)).isEmpty { continue }
             guard try await req.can("platform:manageRules", on: .platform) else {
                 throw Abort(
                     .conflict,
@@ -347,13 +336,13 @@ struct AccessPolicyWriter {
         ).source
         do {
             // Refuses text that closes the expression and starts another policy.
-            _ = try CedarAuthoredPolicyInspector.describe(
-                cedarText: source.text, policyID: source.id, forWrite: true)
-        } catch let error as CedarAuthoredPolicyTextError {
+            try CedarConditionInspector.validate(source)
+        } catch let error as CedarConditionError {
             throw Abort(.badRequest, reason: "The condition in 'when' isn't valid Cedar. \(error.reason)")
         }
-        let schemaText = CedarSchemaBuilder.schemaText(roles: try await RoleStore.allDescriptors(on: req.db))
-        if let issue = req.application.cedarEngine.policyIssue(schemaText: schemaText, policy: source) {
+        if let issue = req.application.cedarEngine.policyIssue(
+            schemaText: CedarSchemaBuilder.schemaText(), policy: source)
+        {
             throw Abort(.badRequest, reason: "The condition in 'when' doesn't fit this policy: \(issue)")
         }
     }
@@ -398,7 +387,6 @@ struct AccessPolicyWriter {
         case delete(Current)
 
         fileprivate var isCompiled: Bool {
-            // An older server compiles every block. This one compiles only conditions.
             switch self {
             case .create(_, let checked): checked.draft.isCompiled
             case .update(let current, let checked):
@@ -476,7 +464,7 @@ struct AccessPolicyWriter {
     ) async throws {
         let isCompiled = changes.contains(where: \.isCompiled)
         let author = req.actingUserID
-        let (engine, set) = (req.application.cedarEngine, set)
+        let set = set
         // A new policy may take the name of one that goes.
         let deletions = changes.filter { if case .delete = $0 { true } else { false } }
         let writes = changes.filter { if case .delete = $0 { false } else { true } }
@@ -533,7 +521,7 @@ struct AccessPolicyWriter {
             }
             let hadAdmin = try await Self.hasAdministrator(organizationID, on: db)
             for change in deletions + writes {
-                try await Self.write(change, set: set, author: author, engine: engine, on: db)
+                try await Self.write(change, set: set, author: author, on: db)
             }
             if hadAdmin, try await !Self.hasAdministrator(organizationID, on: db) {
                 throw organizationID == nil ? SystemAdmins.noneLeft : Self.noAdministratorLeft
@@ -584,7 +572,7 @@ struct AccessPolicyWriter {
     }
 
     private static func write(
-        _ change: Change, set: String?, author: UUID?, engine: any CedarEngine, on db: any Database
+        _ change: Change, set: String?, author: UUID?, on db: any Database
     ) async throws {
         let policy: AccessPolicy
         let draft: AccessPolicyDraft
@@ -611,7 +599,6 @@ struct AccessPolicyWriter {
             policy.name = draft.name
             policy.description = draft.description
             policy.permissions = draft.permissions
-            policy.customRoleID = draft.customRoleID
             policy.everyone = draft.everyone
             policy.condition = draft.condition
             policy.labels = StoredPolicyLabels(draft.names)
@@ -627,9 +614,6 @@ struct AccessPolicyWriter {
             }
             try await namingConflicts(draft.name) { try await policy.save(on: db) }
             try await AccessPolicyStore.replaceNames(of: policy, with: draft.names, on: db)
-        }
-        if policy.effect == .block {
-            try await PolicyBlockMirror.write(policy, names: draft.names, engine: engine, on: db)
         }
     }
 
@@ -684,7 +668,7 @@ struct AccessPolicyWriter {
             throw Abort(
                 .conflict,
                 reason:
-                    "A server with an older version of Strato took away part of what this policy gives, and saving it would give that back. Delete the policy and add a new one with what should stay"
+                    "An older version of Strato took away part of what this policy gives, and saving it would give that back. Delete the policy and add a new one with what should stay"
             )
         }
     }

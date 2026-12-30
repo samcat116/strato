@@ -93,6 +93,7 @@ struct CurrentSchemaBaselineTests {
             // sweep predicate indexes, the certificate health of hosts, the size of a
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces, the
             // site of a host's OVN database and the STR-465 labels.
+            try await DropOlderRules().revert(on: app.db)
             try await DropColumnsOfOlderAccess().revert(on: app.db)
             try await CreateServiceAccountOIDCTrusts().revert(on: app.db)
             try await AddAgentUpdatePreview().revert(on: app.db)
@@ -262,6 +263,7 @@ struct CurrentSchemaBaselineTests {
             try await AddAgentUpdatePreview().prepare(on: app.db)
             try await CreateServiceAccountOIDCTrusts().prepare(on: app.db)
             try await DropColumnsOfOlderAccess().prepare(on: app.db)
+            try await DropOlderRules().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -366,10 +368,11 @@ struct CurrentSchemaBaselineTests {
             // four checks).
             // #2141 drops one column each of users and user_organizations, and the
             // four triggers and two functions of the first.
-            #expect(upgradedCounts.tables == 110)
-            #expect(upgradedCounts.columns == 1482)
-            #expect(upgradedCounts.constraints == 573)
-            #expect(upgradedCounts.indexes == 395)
+            // #2011 drops the custom roles, the guardrails and the custom policies.
+            #expect(upgradedCounts.tables == 107)
+            #expect(upgradedCounts.columns == 1439)
+            #expect(upgradedCounts.constraints == 555)
+            #expect(upgradedCounts.indexes == 385)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 52)
             #expect(upgradedCounts.functions == baselineCounts.functions + 10)
@@ -401,8 +404,10 @@ struct CurrentSchemaBaselineTests {
                 try await builder.addUserToOrganization(user: user, organization: org)
             }
             let migration = AddIdentityOwnershipAndInvitations()
+            try await DropOlderRules().revert(on: app.db)
             try await migration.revert(on: app.db)
             try await migration.prepare(on: app.db)
+            try await DropOlderRules().prepare(on: app.db)
 
             let users = try await User.query(on: app.db).filter(\.$oidcProvider.$id == provider.id).all()
             #expect(users.count == UserSource.allCases.count)
@@ -417,6 +422,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await DropOlderRules().revert(on: app.db)
             try await DropColumnsOfOlderAccess().revert(on: app.db)
             try await CreateServiceAccountOIDCTrusts().revert(on: app.db)
             try await AddAgentUpdatePreview().revert(on: app.db)
@@ -531,6 +537,7 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await DropOlderRules().revert(on: app.db)
             try await DropColumnsOfOlderAccess().revert(on: app.db)
             try await CreateServiceAccountOIDCTrusts().revert(on: app.db)
             try await AddAgentUpdatePreview().revert(on: app.db)

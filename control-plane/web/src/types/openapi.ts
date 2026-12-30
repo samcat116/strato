@@ -3596,7 +3596,7 @@ export interface paths {
         put?: never;
         /**
          * Invite an existing account to an organization
-         * @description Requires `org:manageMembers` on the organization, and `iam:setPolicy` when `access` is given. The invitation expires after seven days. Membership and the access take effect only when the invitee accepts. Existing members, pending invitations, and an address that belongs to another account than `accountID` or `username` return 409. The response previews what blocks take from the access.
+         * @description Requires `org:manageMembers` on the organization, and `iam:setPolicy` when `access` is given. The invitation expires after seven days. Membership and the access take effect only when the invitee accepts. Existing members, pending invitations, and an address that belongs to another account than `accountID` or `username` return 409.
          */
         post: operations["addOrganizationMember"];
         delete?: never;
@@ -4383,7 +4383,7 @@ export interface paths {
         put?: never;
         /**
          * Move a project to another organization or folder
-         * @description Requires `project:transfer` on the project and on every folder it leaves, plus admin on the destination organization. A move refused because the hierarchy changed concurrently returns `409`. Exactly one destination must resolve: `organizationalUnitId` (a folder) or `organizationId`. Project-wide network quotas on the destination hierarchy are enforced before the move commits. A cross-organization move returns `409` while the project or its resources have active role bindings, the project owns policies, roles or guardrails, or the source organization's policies, roles or guardrails reference the subtree.
+         * @description Requires `project:transfer` on the project and on every folder it leaves, plus admin on the destination organization. A move refused because the hierarchy changed concurrently returns `409`. Exactly one destination must resolve: `organizationalUnitId` (a folder) or `organizationId`. Project-wide network quotas on the destination hierarchy are enforced before the move commits. A cross-organization move returns `409` while a policy applies at the project or a resource in it, or the condition of one of the source organization's policies names something there.
          */
         post: operations["transferProject"];
         delete?: never;
@@ -5059,7 +5059,7 @@ export interface paths {
          * Renew an agent's node credentials
          * @description Lets a registered node attest to SPIRE again. A node that was offline for longer than its SPIRE certificate lasts cannot rejoin by itself, because its join token works only once. Returns a `bootstrapCommand` to run on that node within an hour. It replaces the node's SPIRE identity and restarts its agents, and changes nothing else on the host.
          *
-         *     The agent record and its workload placements are kept. Nothing changes in SPIRE until the command runs, at which point the node's previous identity stops working. Calling this again invalidates a command that has not been run. Requires `agent:renewCredentials`, which only system admins have unless a custom role grants it, and system admin while the agent hosts foreign-organization workloads.
+         *     The agent record and its workload placements are kept. Nothing changes in SPIRE until the command runs, at which point the node's previous identity stops working. Calling this again invalidates a command that has not been run. Requires `agent:renewCredentials`, which only system admins have unless a policy gives it, and system admin while the agent hosts foreign-organization workloads.
          */
         post: operations["renewAgentCredentials"];
         delete?: never;
@@ -5918,7 +5918,7 @@ export interface paths {
         put?: never;
         /**
          * Check a batch of canonical actions
-         * @description Answers up to 50 action/node questions in one call, keyed by an opaque client-chosen `key` so the caller can correlate each answer with the UI element it gates. Every item names a registry action such as `vm:start` and an IAM node. Without `principal` the caller asks about themselves; with `principal` the same evaluator checks that principal. The latter form additionally requires admin on each named node or a container above it. Guardrails still apply to system administrators.
+         * @description Answers up to 50 action/node questions in one call, keyed by an opaque client-chosen `key` so the caller can correlate each answer with the UI element it gates. Every item names a registry action such as `vm:start` and an IAM node. Without `principal` the caller asks about themselves; with `principal` the same evaluator checks that principal. The latter form additionally requires admin on each named node or a container above it. Policies that block apply to system administrators too.
          */
         post: operations["checkActions"];
         delete?: never;
@@ -5945,158 +5945,6 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
-        trace?: never;
-    };
-    "/api/iam/guardrails": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List guardrails on a node
-         * @description By default the guardrails attached directly to the node. With `effective=true`, every enabled guardrail in force there — the node's own plus everything inherited from above — together with the ancestor chain the set was assembled from. Guardrails intersect: the effective set is the whole list, not the nearest entry. Admin-gated on the node, or on one above it.
-         */
-        get: operations["listGuardrails"];
-        put?: never;
-        /**
-         * Create a guardrail
-         * @deprecated
-         * @description Guardrails are replaced by policies, so this refuses to add one (`410`). Add a policy instead, with `POST /api/policies`. The ones that exist keep working, and can still be changed and deleted.
-         */
-        post: operations["createGuardrail"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/iam/guardrails/{guardrailID}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The guardrail's id. */
-                guardrailID: components["parameters"]["GuardrailID"];
-            };
-            cookie?: never;
-        };
-        /**
-         * Get a guardrail
-         * @description Admin-gated on the node the guardrail attaches to, or on one above it.
-         */
-        get: operations["getGuardrail"];
-        put?: never;
-        post?: never;
-        /**
-         * Delete a guardrail
-         * @description The delete and the policy-set version bump commit together.
-         */
-        delete: operations["deleteGuardrail"];
-        options?: never;
-        head?: never;
-        /**
-         * Update a guardrail
-         * @description Partial update; omitted fields are left unchanged. The node the guardrail attaches to, its name, and its `forbid` effect are immutable. The update and the policy-set version bump commit together.
-         */
-        patch: operations["updateGuardrail"];
-        trace?: never;
-    };
-    "/api/iam/roles": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List the roles an owner defines
-         * @description The roles owned by one organization or project. This is not the set bindable at a node — that includes the platform defaults and everything inherited from above, and is served by `/api/iam/roles/bindable`. Admin-gated on the owner.
-         */
-        get: operations["listRoles"];
-        put?: never;
-        /**
-         * Create a role
-         * @deprecated
-         * @description Custom roles are replaced by policies, so this refuses to add one (`410`). Add a policy instead, with `POST /api/policies`. The ones that exist keep working, and can still be changed and deleted.
-         */
-        post: operations["createRole"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/iam/roles/validate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Compile a role without saving it
-         * @description Runs the same preparation a write does — generate or accept the Cedar text, enforce the role shape, compile against the schema the store would have — and returns the result instead of storing it. Authenticated rather than admin-gated: it touches no stored policy, and it validates against the vocabulary `/api/iam/actions` already publishes.
-         */
-        post: operations["validateRole"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/iam/roles/bindable": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List the roles bindable on a node
-         * @description The platform-owned defaults plus every role owned by an organization or project on the node's ancestor chain — ownership is what scopes a role, so a project's role is bindable on that project and below it and nowhere else. The ancestor chain the answer was assembled from is returned with it. Gated on read access to the node, not on admin: choosing a role to grant is part of the grant flow. Because that gate is weaker than the rest of the role API's, entries carry names and action sets but not `cedarText` — reading a role's policy text stays an `iam:readPolicy` act.
-         */
-        get: operations["listBindableRoles"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/iam/roles/{roleID}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The role definition's id. */
-                roleID: components["parameters"]["RoleID"];
-            };
-            cookie?: never;
-        };
-        /**
-         * Get a role
-         * @description Admin-gated on the role's owner. Platform-owned (seeded) roles are readable by any authenticated user — they are the same defaults the bindable listing and the action catalog already publish.
-         */
-        get: operations["getRole"];
-        put?: never;
-        post?: never;
-        /**
-         * Delete a role
-         * @description Refused with `409` while active bindings still name the role: dropping it out from under them would silently revoke whatever they grant, with nothing in the bindings list to show it happened. Seeded roles are immutable (`403`). The delete and the policy-set version bump commit together.
-         */
-        delete: operations["deleteRole"];
-        options?: never;
-        head?: never;
-        /**
-         * Update a role
-         * @description Partial update; omitted fields are left unchanged. Sending `actions` or `cedarText` rewrites the permit under the same shape rules a create applies. The role's owner is immutable — moving a role changes where it is bindable, which is a different role. Seeded roles are immutable (`403`).
-         */
-        patch: operations["updateRole"];
         trace?: never;
     };
     "/api/policies": {
@@ -6134,7 +5982,7 @@ export interface paths {
         put?: never;
         /**
          * See what a policy would do
-         * @description Runs every check that saving runs, with the same refusals, and saves nothing. The answer compares who, where and permissions with the policies and guardrails that exist. It doesn't evaluate conditions, and it leaves out custom policies written in Cedar.
+         * @description Runs every check that saving runs, with the same refusals, and saves nothing. The answer compares who, where and permissions with the policies that exist. It doesn't evaluate conditions.
          */
         post: operations["previewAccessPolicy"];
         delete?: never;
@@ -6298,82 +6146,6 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
-        trace?: never;
-    };
-    "/api/iam/policies": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List the authored policies an owner defines
-         * @description The authored Cedar policies owned by one organization or project. Admin-gated on the owner (`iam:readPolicy`).
-         */
-        get: operations["listPolicies"];
-        put?: never;
-        /**
-         * Create an authored policy
-         * @deprecated
-         * @description Policies with fields replace the ones written in Cedar, so this refuses to add one (`410`). Add a policy instead, with `POST /api/policies`. The ones that exist keep working, and can still be changed and deleted.
-         */
-        post: operations["createPolicy"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/iam/policies/validate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Compile an authored policy without saving it
-         * @description Runs the same preparation a write does — derive the effect, check containment against the owner's subtree, compile against the live schema — and returns the result instead of storing it. Authenticated rather than admin-gated: it touches no stored policy.
-         */
-        post: operations["validatePolicy"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/iam/policies/{policyID}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The policy's id. */
-                policyID: components["parameters"]["PolicyID"];
-            };
-            cookie?: never;
-        };
-        /**
-         * Get an authored policy
-         * @description Admin-gated on the policy's owner, or on a node above it (`iam:readPolicy`).
-         */
-        get: operations["getPolicy"];
-        put?: never;
-        post?: never;
-        /**
-         * Delete an authored policy
-         * @description Removes the policy. The delete and the policy-set version bump commit together.
-         */
-        delete: operations["deletePolicy"];
-        options?: never;
-        head?: never;
-        /**
-         * Update an authored policy
-         * @description Sending `cedarText` or enabling a disabled policy runs the same checks as creation. The owner is immutable. Every update bumps the policy-set version.
-         */
-        patch: operations["updatePolicy"];
         trace?: never;
     };
     "/api/iam/actions": {
@@ -6699,7 +6471,7 @@ export interface paths {
         };
         /**
          * List an organization's OIDC providers
-         * @description Members see the provider list; claim-mapping fields (`groupsClaim`, `groupMappings`, `adminClaimValues`, `roleMappings`, `defaultRoleID`) are redacted for callers without `org:manageSignIn`. Client secrets are never returned.
+         * @description Members see the provider list; claim-mapping fields (`groupsClaim`, `groupMappings`, `adminClaimValues`, `roleMappings`, `defaultRole`) are redacted for callers without `org:manageSignIn`. Client secrets are never returned.
          */
         get: operations["listOIDCProviders"];
         put?: never;
@@ -9818,11 +9590,8 @@ export interface components {
              * @description Optional organization to provision the invitee into up front.
              */
             organizationId?: string;
-            /**
-             * Format: uuid
-             * @description Canonical organization role id for `organizationId`. Omit or use null to create bare organization membership without a role grant.
-             */
-            role?: string | null;
+            /** @description What the new account may do in `organizationId`. Omit or use null to create bare organization membership. */
+            role?: components["schemas"]["IAMRole"] | null;
         };
         /** @description The created account plus its one-time claim invitation. The token is shown exactly once so the admin can hand the link to the invitee. */
         AdminCreateUserResponse: {
@@ -9973,11 +9742,8 @@ export interface components {
          *     On a response this is the credential's canonical restriction. On a device-authorization request it is what the client is asking for — a request, not a grant: the approving user sees it and may narrow it further.
          */
         CredentialRestriction: {
-            /**
-             * Format: uuid
-             * @description Request only. Sugar for the role's action list, expanded at write time so a later edit to the role cannot widen an issued credential. Mutually exclusive with `actions`.
-             */
-            role?: string;
+            /** @description Request only. Sugar for the role's action list, expanded at write time so that a later version of the role cannot widen an issued credential. Mutually exclusive with `actions`. */
+            role?: components["schemas"]["IAMRole"];
             /** @description Action patterns — an exact action (`vm:read`), a service wildcard (`vm:*`, which covers actions shipped after the credential was minted), `read` (every action whose name says it reads, resolved on every check so it stays current), or `*` for every action. An empty list is rejected; write `["*"]` for an unrestricted credential. */
             actions?: string[];
             /** @description The subtree the credential may act in. Both `nodeType` and `nodeId` or neither. Identity-plane actions (`user:read` and friends) are exempt, since a user record is parentless and would otherwise be unreachable from any scoped credential. */
@@ -10142,7 +9908,7 @@ export interface components {
             /** @description The invited account. Its email address isn't verified. */
             username: string;
             userEmail: string;
-            roleDisplayName?: string;
+            role?: components["schemas"]["IAMRole"];
             /** Format: date-time */
             expiresAt: string;
         };
@@ -12555,9 +12321,9 @@ export interface components {
          * @enum {string}
          */
         WorkloadIdentityKind: "service_account" | "vm" | "sandbox" | "workload";
-        /** @description One role that an identity holds. */
+        /** @description One place where an identity has access. */
         WorkloadIdentityRole: {
-            /** @description What it holds the role on, such as `project`. */
+            /** @description What it has access to, such as `project`. */
             nodeType: string;
             /**
              * Format: uuid
@@ -12566,8 +12332,7 @@ export interface components {
             nodeId?: string;
             /** @description Absent when the caller can't read who has access to that, such as when it isn't in this organization. */
             nodeName?: string;
-            /** Format: uuid */
-            roleId: string;
+            /** @description The built-in role that it has there, or else the name of the policy. `policy` when that can't be read. */
             roleName: string;
         };
         WorkloadIdentitySPIFFEID: {
@@ -12584,7 +12349,7 @@ export interface components {
             id: string;
             kind: components["schemas"]["WorkloadIdentityKind"];
             /**
-             * @description `access` has a role, or a policy that names it. `certificate` has neither but gets certificates. `unused` is a service account or outside workload without access, and `idle` a VM or sandbox with nothing.
+             * @description `access` has some through a policy. `certificate` has none but gets certificates. `unused` is a service account or outside workload without access, and `idle` a VM or sandbox with nothing.
              * @enum {string}
              */
             group: "access" | "certificate" | "unused" | "idle";
@@ -12605,12 +12370,6 @@ export interface components {
             /** @description Absent when the caller can't read the host. */
             hostName?: string;
             roles: components["schemas"]["WorkloadIdentityRole"][];
-            /** @description Enabled policies that permit it something by naming it, which takes no role. A condition in the policy can still rule it out. */
-            policies: {
-                /** Format: uuid */
-                id?: string;
-                name?: string;
-            }[];
             /** @description The names it signs in to Strato with. A service account can have several, or none, in which case nothing can use it. */
             spiffeIds: components["schemas"]["WorkloadIdentitySPIFFEID"][];
             /** @description The name in its certificates. Absent while they are off. */
@@ -12636,8 +12395,6 @@ export interface components {
                 unused: number;
                 idle: number;
             };
-            /** @description Names of the enabled policies here that permit something without naming who, as far as the caller can read them. Any identity may have more access through them than `roles` and `policies` say. Policies of other organizations that let everyone in are not reported. */
-            openPolicies: string[];
         };
         WorkloadIdentityIssuer: {
             /** @description Whether this installation has the key service that signs certificates. */
@@ -12879,16 +12636,11 @@ export interface components {
             policies: components["schemas"]["AccessExplanationPolicy"][];
         };
         /**
-         * @description `policy`: a policy allows it. `membership`: everyone in the organization may. `system_administrator`: allowed for a system administrator, or refused to anyone else. `no_policy`: no policy allows it. `blocked`: a policy or guardrail blocks it. `credential`: the API key or CLI session doesn't cover it. `inactive`: the account is disabled or doesn't exist.
+         * @description `policy`: a policy allows it. `membership`: everyone in the organization may. `system_administrator`: allowed for a system administrator, or refused to anyone else. `no_policy`: no policy allows it. `blocked`: a policy blocks it. `credential`: the API key or CLI session doesn't cover it. `inactive`: the account is disabled or doesn't exist.
          * @enum {string}
          */
         AccessExplanationCause: "policy" | "membership" | "system_administrator" | "no_policy" | "blocked" | "credential" | "inactive";
         AccessExplanationPolicy: {
-            /**
-             * @description `custom_policy` is Cedar text from the custom policies page.
-             * @enum {string}
-             */
-            kind: "policy" | "guardrail" | "custom_policy";
             /** Format: uuid */
             id: string;
             name: string;
@@ -12907,11 +12659,8 @@ export interface components {
         IAMWhoCanEntry: {
             principal: components["schemas"]["IAMPrincipalRef"];
             source: components["schemas"]["IAMWhoCanSource"];
-            /**
-             * Format: uuid
-             * @description The canonical role id that carries the action; absent for non-binding sources and for a policy that no single role describes.
-             */
-            role?: string;
+            /** @description The built-in role that the policy gives, whole and alone; absent for any other policy and for the sources that aren't one. */
+            role?: components["schemas"]["IAMRole"];
             /**
              * Format: uuid
              * @description The policy behind the binding; absent for the other sources.
@@ -12930,19 +12679,17 @@ export interface components {
             principalDisabled: boolean;
             /** @description The principal lives outside the resource's organization — a user with no membership there, or a group owned by another org. Cross-org access is reported and marked, never filtered; it is exactly what most needs to be visible. */
             principalExternalToOrg: boolean;
-            /** @description The grant is real but a ceiling (a guardrail or authored forbid) denies it, so this principal cannot actually act here and the enforcer agrees (#610). Marked, not filtered — a neutralised grant is exactly what an audit needs to see. Absent/false when no ceiling applies. */
+            /** @description The grant is real but a policy that blocks denies it, so this principal cannot actually act here and the enforcer agrees (#610). Marked, not filtered — a neutralised grant is exactly what an audit needs to see. Absent/false when nothing blocks it. */
             ceilinged?: boolean;
-            /** @description The ceiling policy ids that deny this grant (`guardrail-<id>` / `policy-<id>`), when `ceilinged`. May be empty even when `ceilinged` is true if the denial is structural — a fail-closed on an inconsistent/truncated ancestor chain — rather than a named ceiling. */
+            /** @description The IDs of the policies that deny this grant (`policy-<id>`), when `ceilinged`. May be empty even when `ceilinged` is true if the denial is structural — a fail-closed on an inconsistent/truncated ancestor chain — rather than a policy. */
             ceilingPolicyIDs?: string[];
         };
-        /** @description A ceiling in force on the queried resource — a guardrail inherited down the tree, a policy that blocks, or an authored forbid policy scoped to it (#610). Which grants it neutralises is on the entries (`ceilinged`); this is the summary of what constrains the resource. */
+        /** @description A policy that blocks the action on the queried resource (#610). Which grants it neutralises is on the entries (`ceilinged`); this is the summary of what constrains the resource. */
         IAMWhoCanCeiling: {
-            /** @enum {string} */
-            kind: "guardrail" | "policy";
             /** Format: uuid */
             id: string;
             name: string;
-            /** @description The container a guardrail hangs on, the place a policy blocks, or the owner of an authored policy. */
+            /** @description The place it is set for. */
             node: components["schemas"]["IAMNode"];
         };
         IAMWhoCanResponse: {
@@ -12953,173 +12700,8 @@ export interface components {
             principals: components["schemas"]["IAMWhoCanEntry"][];
             /** @description When true, `principals` is not the whole answer: every authenticated user can perform this action here. */
             openToAllAuthenticatedUsers: boolean;
-            /** @description Authored **permit** policies (issue #606) in force on this resource that may bear on the action, matched best-effort on action scope and containment. Their principals are not in `principals`. Authored forbids are reflected exactly in `ceilings` instead (#610). */
-            authoredPolicies: components["schemas"]["IAMWhoCanPolicyMatch"][];
-            /** @description When true, an authored permit above bears on this query and its principals could not be enumerated — `principals` is again partial. */
-            authoredPolicyCaveat: boolean;
-            /** @description The ceilings in force on this resource — guardrails inherited down the tree plus authored forbid policies scoped to it (#610). Which grants each neutralises is on the entries (`ceilinged`). */
+            /** @description The policies that block the action on this resource (#610). Which grants each neutralises is on the entries (`ceilinged`). */
             ceilings: components["schemas"]["IAMWhoCanCeiling"][];
-        };
-        /** @description An authored policy that may bear on the queried action and resource. Best-effort: which principals it permits or forbids, and any conditions, cannot be enumerated from a reverse lookup. */
-        IAMWhoCanPolicyMatch: {
-            /** Format: uuid */
-            policyID: string;
-            name: string;
-            effect: components["schemas"]["IAMPolicyEffect"];
-            owner: components["schemas"]["IAMNode"];
-            /**
-             * @description Whether the policy's action scope covers the queried action, as far as its text can be read. `unknown` when the scope cannot be enumerated (an action-group reference).
-             * @enum {string}
-             */
-            actionMatch: "matches" | "unknown";
-        };
-        /**
-         * @description Which principals a guardrail constrains.
-         * @enum {string}
-         */
-        IAMGuardrailPrincipalMatchKind: "any" | "user" | "group" | "external_to_organization";
-        IAMGuardrailPrincipalMatch: {
-            kind: components["schemas"]["IAMGuardrailPrincipalMatchKind"];
-            /**
-             * Format: uuid
-             * @description The user or group id; required for `user` and `group`, absent otherwise.
-             */
-            id?: string;
-        };
-        /**
-         * @description Which resources a guardrail constrains.
-         * @enum {string}
-         */
-        IAMGuardrailResourceMatchKind: "any" | "environment";
-        IAMGuardrailResourceMatch: {
-            kind: components["schemas"]["IAMGuardrailResourceMatchKind"];
-            /** @description The environment name; required for `environment`, absent otherwise. */
-            value?: string;
-        };
-        /**
-         * @description Who owns a role definition. `platform` rows are the seeded defaults, reconciled from the code registry and immutable through the API; organization- and project-owned rows are user-created and bindable at or below their owner.
-         * @enum {string}
-         */
-        IAMRoleOwnerType: "platform" | "organization" | "project";
-        /** @description A role definition: a named Cedar permit whose action scope is an explicit, enumerable action list. The four defaults are seeded rows, not a separate kind of thing. */
-        IAMRole: {
-            /** Format: uuid */
-            id: string;
-            name: string;
-            description?: string;
-            ownerType: components["schemas"]["IAMRoleOwnerType"];
-            /**
-             * Format: uuid
-             * @description The owning organization or project. Platform rows carry the all-zero sentinel.
-             */
-            ownerId: string;
-            /** @description The role's permit, in Cedar policy language, compiled into the policy set verbatim. Round-trips: this value is accepted as `cedarText` on a later write. */
-            cedarText: string;
-            /** @description Derived from `cedarText`'s action scope on every write, never sent by the client. */
-            actions: string[];
-            /** @description A seeded default, reconciled from the code registry at boot and immutable through this API. */
-            managed: boolean;
-            /** Format: uuid */
-            createdBy?: string;
-            /** Format: date-time */
-            createdAt?: string;
-            /** Format: date-time */
-            updatedAt?: string;
-        };
-        IAMRoleListResponse: {
-            roles: components["schemas"]["IAMRole"][];
-        };
-        IAMBindableRolesResponse: {
-            node: components["schemas"]["IAMNode"];
-            /** @description The chain the answer was assembled from, resource first, so an inherited role is explicable without a second round trip. */
-            ancestors: components["schemas"]["IAMNode"][];
-            roles: components["schemas"]["IAMBindableRole"][];
-        };
-        /** @description A role as the grant flow needs it: enough to choose one and know what it confers, without the policy text. This listing is gated on read of the node rather than on `iam:readPolicy`, and a role's `cedarText` can describe the organization's security posture — which environments are fenced off, where MFA is demanded — so reading it stays an `iam:readPolicy` act. */
-        IAMBindableRole: {
-            /** Format: uuid */
-            id: string;
-            name: string;
-            description?: string;
-            ownerType: components["schemas"]["IAMRoleOwnerType"];
-            /** Format: uuid */
-            ownerId: string;
-            actions: string[];
-            managed: boolean;
-        };
-        IAMRoleCreateRequest: {
-            name: string;
-            description?: string;
-            ownerType: components["schemas"]["IAMRoleOwnerType"];
-            /** Format: uuid */
-            ownerId: string;
-            /** @description Pick actions and the server writes the canonical permit. Mutually exclusive with `cedarText`; exactly one is required. */
-            actions?: string[];
-            /** @description Write the permit yourself. Use lowercase UUIDs in entity references. Mutually exclusive with `actions`. Because the permit is conditioned on grants fields whose names embed the role id, a client supplying its own text supplies `id` too — `/api/iam/roles/validate` hands out one to build against. */
-            cedarText?: string;
-            /**
-             * Format: uuid
-             * @description The id to create the role under. Optional; the server allocates one when it is omitted, in which case only the `actions` mode can be used.
-             */
-            id?: string;
-        };
-        /** @description Partial update. Sending `actions` or `cedarText` rewrites the permit; sending neither leaves it as it is. The two remain mutually exclusive. */
-        IAMRoleUpdateRequest: {
-            name?: string;
-            description?: string;
-            actions?: string[];
-            cedarText?: string;
-        };
-        /** @description Exactly one of `actions` or `cedarText`, as on a write. */
-        IAMRoleValidateRequest: {
-            actions?: string[];
-            cedarText?: string;
-            /**
-             * Format: uuid
-             * @description The role being edited, so its own grants fields are the accepted ones. Omit for a role that does not exist yet and the response carries a freshly allocated id to build against.
-             */
-            id?: string;
-        };
-        IAMRoleValidateResponse: {
-            /**
-             * Format: uuid
-             * @description The id the text was checked against — the one being edited, or a freshly allocated one to write `cedarText` against and then send back as the create request's `id`.
-             */
-            id: string;
-            cedarText: string;
-            actions: string[];
-        };
-        /**
-         * @description A policy's effect, derived from its Cedar text. Unlike a role (permit-only) or a guardrail (forbid-only), an authored policy may be either.
-         * @enum {string}
-         */
-        IAMPolicyEffect: "permit" | "forbid";
-        /** @description An authored Cedar policy: a permit or forbid written directly in Cedar policy language, owned by an organization or project and compiled into the policy set under the id `policy-<uuid>`. */
-        IAMPolicy: {
-            /** Format: uuid */
-            id: string;
-            name: string;
-            description?: string;
-            ownerType: components["schemas"]["IAMRoleOwnerType"];
-            /**
-             * Format: uuid
-             * @description The owning organization or project.
-             */
-            ownerId: string;
-            /** @description The policy in Cedar policy language, compiled verbatim. Older rows may need editing to meet current validation rules. */
-            cedarText: string;
-            effect: components["schemas"]["IAMPolicyEffect"];
-            /** @description Disabled policies stay in the table but are left out of the compiled set. */
-            enabled: boolean;
-            /** Format: uuid */
-            createdBy?: string;
-            /** Format: date-time */
-            createdAt?: string;
-            /** Format: date-time */
-            updatedAt?: string;
-        };
-        IAMPolicyListResponse: {
-            policies: components["schemas"]["IAMPolicy"][];
         };
         /**
          * @description Any block wins. Without one, a single allow is enough.
@@ -13210,14 +12792,7 @@ export interface components {
             name: string;
             description?: string;
             effect: components["schemas"]["AccessPolicyEffect"];
-            /** @description Empty when a custom role decides them. */
             permissions: string[];
-            /**
-             * Format: uuid
-             * @description The custom role that decides the permissions, on a policy made from a role that somebody held.
-             */
-            customRoleId?: string;
-            customRoleName?: string;
             everyone: boolean;
             who: components["schemas"]["AccessPolicyNamedPrincipal"][];
             except: components["schemas"]["AccessPolicyNamedPrincipal"][];
@@ -13253,7 +12828,7 @@ export interface components {
             lastUsed?: string;
             /**
              * Format: date-time
-             * @description From when on its uses count: when recording began, or the last change of it or its custom role if that was later.
+             * @description From when on its uses count: when recording began, or the last change of it if that was later.
              */
             usageSince?: string;
             /** @description Goes up with every change. */
@@ -13270,7 +12845,7 @@ export interface components {
         AccessPolicyUsage: {
             /**
              * Format: date-time
-             * @description From when on the uses of the policy as it is now are recorded. Starts again when the policy or its custom role is changed.
+             * @description From when on the uses of the policy as it is now are recorded. Starts again when the policy is changed.
              */
             since?: string;
             /** @description Whether that is at least 90 days ago. Until then nothing is called unused. */
@@ -13520,61 +13095,19 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
-            /** @enum {string} */
-            kind: "policy" | "guardrail";
             /** @description The permissions that both name. */
             actions: string[];
-            /** @description It has a condition, is narrowed by labels, or is a guardrail that may be for other people, so it may not count. */
+            /** @description It has a condition or is narrowed by labels, so it may not count. */
             conditional: boolean;
-        };
-        IAMPolicyCreateRequest: {
-            name: string;
-            description?: string;
-            ownerType: components["schemas"]["IAMRoleOwnerType"];
-            /** Format: uuid */
-            ownerId: string;
-            /** @description A Cedar permit or forbid. Entity UUIDs must be lowercase throughout the policy, including in conditions. */
-            cedarText: string;
-            /** @description Defaults to true when omitted. */
-            enabled?: boolean;
-            /**
-             * Format: uuid
-             * @description Optional pre-allocated id (a `validate` round-trip hands one out). The server allocates one when it is omitted.
-             */
-            id?: string;
-        };
-        /** @description Partial update. Sending `cedarText` re-derives the effect and re-checks containment; omitted fields are left unchanged. */
-        IAMPolicyUpdateRequest: {
-            name?: string;
-            description?: string;
-            cedarText?: string;
-            enabled?: boolean;
-        };
-        IAMPolicyValidateRequest: {
-            ownerType: components["schemas"]["IAMRoleOwnerType"];
-            /** Format: uuid */
-            ownerId: string;
-            cedarText: string;
-            /**
-             * Format: uuid
-             * @description The policy being edited, so the id its compiled form uses is stable. Omit for a policy that does not exist yet.
-             */
-            id?: string;
-        };
-        IAMPolicyValidateResponse: {
-            /** Format: uuid */
-            id: string;
-            cedarText: string;
-            effect: components["schemas"]["IAMPolicyEffect"];
         };
         IAMActionCatalogEntry: {
             action: string;
             service: string;
             /** @description The tree-node types this action can be requested against. Container types appear because `create`/`list` checks target the container. */
             resourceTypes: components["schemas"]["IAMNodeType"][];
-            /** @description The seeded roles carrying this action. Empty for an action no default role grants — which is a fine thing for a custom role to grant. */
+            /** @description The built-in roles that include this action. Empty for one that a policy has to name itself. */
             roles: string[];
-            /** @description Granted by bare organization membership, with no binding behind it. Including such an action in a custom role is legal but buys nothing inside the org. */
+            /** @description Granted by bare organization membership, with no policy behind it. */
             membershipDerived: boolean;
         };
         IAMActionCatalogService: {
@@ -13583,116 +13116,6 @@ export interface components {
         };
         IAMActionCatalogResponse: {
             services: components["schemas"]["IAMActionCatalogService"][];
-        };
-        /** @description A tier-2 ceiling on what grants beneath a node can reach. Guardrails only ever forbid; they intersect rather than override one another. */
-        IAMGuardrail: {
-            /** Format: uuid */
-            id: string;
-            name: string;
-            description?: string;
-            node: components["schemas"]["IAMNode"];
-            /**
-             * @description Always `forbid`. Stated rather than left to be inferred.
-             * @enum {string}
-             */
-            effect: "forbid";
-            /** @description Exact actions, `service:*` wildcards, or `*`. An empty list means every action. Placeholder (`["*"]`) on an authored guardrail. */
-            actions: string[];
-            principalMatch: components["schemas"]["IAMGuardrailPrincipalMatch"];
-            resourceMatch: components["schemas"]["IAMGuardrailResourceMatch"];
-            /** @description Which side carries the constraint; derived from the two matches. */
-            shape: string;
-            /** @description The Cedar `forbid` this guardrail compiles to — the stored source of truth since #610 (matcher-generated or hand-authored). Absent only when the row cannot be rendered (an unknown node type, or an external-principal ceiling whose attach node resolves to no organization). */
-            cedarText?: string;
-            /** @description Whether the forbid was hand-authored (`true`) or assembled from the matchers (`false`, #610). On an authored row the matcher fields are placeholders; a builder UI reads this to choose the editor. */
-            authored: boolean;
-            enabled: boolean;
-            /** @description The label keys that an authored forbid reads, sorted. */
-            labelKeys?: string[];
-            /** Format: uuid */
-            createdBy?: string;
-            /** Format: date-time */
-            createdAt?: string;
-            /** Format: date-time */
-            updatedAt?: string;
-        };
-        /** @description A written guardrail, plus the grants it now narrows. The write is never refused over these — subtracting from existing grants is what a ceiling is for — but the author sees what they just took away. */
-        IAMGuardrailWriteResponse: {
-            guardrail: components["schemas"]["IAMGuardrail"];
-            /** @description Active role bindings beneath the attach node that this ceiling now constrains. Empty when the symbolic analysis could not run; the ceiling is in force either way. */
-            shadowedBindings: components["schemas"]["IAMShadowedBinding"][];
-            /** @description The label keys that this write locked at the guardrail's node. */
-            lockedLabelKeys?: string[];
-        };
-        IAMShadowedBinding: {
-            /** @enum {string} */
-            principalType: "user" | "group" | "service_account" | "workload";
-            /** Format: uuid */
-            principalID: string;
-            /** @enum {string} */
-            role: "viewer" | "operator" | "editor" | "admin";
-            node: components["schemas"]["IAMNode"];
-        };
-        /** @description What a role grant returns: the tier-2 ceilings in force that narrow it. The mirror of `shadowedBindings` on a guardrail write — there the ceiling's author sees the grants it narrows, here the grant's author sees the ceilings that narrow it. */
-        IAMGrantWriteResponse: {
-            /** @description Empty in the ordinary case. A non-empty list is not a failure — the binding confers everything the listed ceilings do not take back. Also empty when `analysisUnavailable` is set, which is the only thing distinguishing "nothing narrows this grant" from "nobody could say". */
-            ceilings: components["schemas"]["IAMGrantCeiling"][];
-            /** @description Present only when the symbolic analysis could not run — no solver, a solver failure, or the analysis exceeding its wall-clock budget — naming which. The grant is written and the ceilings are enforced at evaluation either way; what is missing is the explanation. */
-            analysisUnavailable?: string;
-        };
-        IAMGrantCeiling: {
-            /** @description `organization/Acme/no-prod-for-contractors` — the attach node and the guardrail's name, so the reader knows where to go to change it. */
-            guardrail: string;
-            /** @description `alice@acme (organization admin)`, when the author is still resolvable. */
-            setBy?: string;
-            /** @description What the grant does that the ceiling forbids, in the vocabulary the ceiling was written in. */
-            explanation: string;
-            /** @description The role's actions this ceiling takes back: covered by its action scope *and* able to reach a resource type it can match. Everything else in the role is unaffected. */
-            ceilingedActions: string[];
-            /** @description A concrete request the grant allows and the ceiling forbids, as the solver found it. */
-            counterexample?: string;
-        };
-        IAMGuardrailCreateRequest: {
-            name: string;
-            description?: string;
-            /**
-             * @description Optional, and only ever `forbid`. A request naming anything else is rejected rather than silently coerced.
-             * @enum {string}
-             */
-            effect?: "forbid";
-            nodeType: components["schemas"]["IAMNodeType"];
-            /** Format: uuid */
-            nodeId: string;
-            /** @description Defaults to empty, which means every action. */
-            actions?: string[];
-            /** @description Defaults to `any`. */
-            principalMatch?: components["schemas"]["IAMGuardrailPrincipalMatch"];
-            /** @description Defaults to `any`. */
-            resourceMatch?: components["schemas"]["IAMGuardrailResourceMatch"];
-            /** @description Advanced (#610): a hand-written Cedar `forbid`, held to the guardrail shape (forbid-only, contained to the attach node, not self-locking). Use lowercase UUIDs in entity references, including in conditions. Sent instead of the matchers — the two together are a `400`. */
-            cedarText?: string;
-            /** @description The label keys to lock at the guardrail's node, so that nobody below it can change the label to escape the guardrail. Left out, the keys that the text newly reads are locked, except on a project, where keys can't be locked. Send an empty list to lock none. Takes `label:manage` on the node. */
-            lockLabelKeys?: string[];
-            /** @default true */
-            enabled: boolean;
-        };
-        /** @description Partial update; omitted fields are left unchanged. A guardrail's input mode is fixed at creation: send matcher fields for a matcher-built guardrail, `cedarText` for an authored one — the wrong mode's fields are a `400`. */
-        IAMGuardrailUpdateRequest: {
-            description?: string;
-            actions?: string[];
-            principalMatch?: components["schemas"]["IAMGuardrailPrincipalMatch"];
-            resourceMatch?: components["schemas"]["IAMGuardrailResourceMatch"];
-            /** @description Advanced (#610): edit an authored guardrail's Cedar text. Rejected on a matcher-built guardrail. */
-            cedarText?: string;
-            /** @description The label keys to lock at the guardrail's node, so that nobody below it can change the label to escape the guardrail. Left out, the keys that the text newly reads are locked, except on a project, where keys can't be locked. Send an empty list to lock none. Takes `label:manage` on the node. */
-            lockLabelKeys?: string[];
-            enabled?: boolean;
-        };
-        IAMGuardrailListResponse: {
-            node: components["schemas"]["IAMNode"];
-            /** @description Present only when the effective set was requested: the chain the answer was assembled from, resource first. */
-            ancestors?: components["schemas"]["IAMNode"][];
-            guardrails: components["schemas"]["IAMGuardrail"][];
         };
         /** @description One entry in the append-only policy-set version log. `reason` and `changedBy` make "why did the policy set change?" answerable. */
         IAMPolicySetVersion: {
@@ -13744,12 +13167,11 @@ export interface components {
             /** @description `allow`, `deny`, or `credential_restricted` for current rows. Older retained rows can contain a historical decision value. */
             decision: string;
             determiningPolicies: string[];
-            /** @description Which policy tier decided — platform policy, guardrail, or binding. */
+            /** @description What decided: `platform`, `policy`, `credential` or `default-deny`. Older rows can say `guardrail` or `grant`. */
             tier?: string;
             cedarErrors?: string;
             /** @description The policy-set version in force when the decision was made. */
             policyVersion?: number;
-            skippedConditionedBindings?: number;
             /** Format: date-time */
             createdAt?: string;
         };
@@ -13850,7 +13272,7 @@ export interface components {
             values: string[];
             /** @description The locks on this key that apply to something in the place. Changing the label there takes `label:manage` at the place of each. */
             locks?: components["schemas"]["LabelLock"][];
-            /** @description Whether a policy or guardrail that can apply there reads this label. Rules never read annotations. */
+            /** @description Whether a policy that can apply there reads this label. Policies never read annotations. */
             usedInRules?: boolean;
         };
         /** @description A label key that is locked at an organization or folder. */
@@ -14046,16 +13468,17 @@ export interface components {
              */
             groupID: string;
         };
-        /** @description Maps one value of the provider's groups claim to a Strato role bound on the organization node. When a login token carries the claim value, the user's org role is reconciled to this role. The role must be bindable at the org (platform-owned, or owned by the org or one of its ancestors). */
+        /** @description Maps one value of the provider's groups claim to a built-in role on the organization. When a login token carries the claim value, a policy gives the person this role. */
         OIDCRoleMapping: {
             /** @description The claim value as emitted by the IdP. */
             claimValue: string;
-            /**
-             * Format: uuid
-             * @description The role to bind on the organization node.
-             */
-            roleID: string;
+            role: components["schemas"]["IAMRole"];
         };
+        /**
+         * @description One of the built-in roles, as in the permissions of a policy.
+         * @enum {string}
+         */
+        IAMRole: "viewer" | "operator" | "editor" | "admin";
         /** @description A configured OIDC identity provider. The client secret is never returned. Claim-mapping fields are omitted for non-admin readers. */
         OIDCProviderConfig: {
             /** Format: uuid */
@@ -14082,11 +13505,8 @@ export interface components {
             adminClaimValues?: string[];
             /** @description Admin-only. Claim values mapped to org-scoped roles bound on login. */
             roleMappings?: components["schemas"]["OIDCRoleMapping"][];
-            /**
-             * Format: uuid
-             * @description Admin-only. Canonical organization role id for newly provisioned users when no claim matches. Null or omission creates bare membership.
-             */
-            defaultRoleID?: string | null;
+            /** @description Admin-only. What newly provisioned users get when no claim matches. Null or omission creates bare membership. */
+            defaultRole?: components["schemas"]["IAMRole"] | null;
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -14115,11 +13535,8 @@ export interface components {
             groupMappings?: components["schemas"]["OIDCGroupMapping"][];
             adminClaimValues?: string[];
             roleMappings?: components["schemas"]["OIDCRoleMapping"][];
-            /**
-             * Format: uuid
-             * @description Canonical role id returned by `GET /api/iam/roles/bindable` for the organization. Null or omission creates bare membership.
-             */
-            defaultRoleID?: string | null;
+            /** @description What newly provisioned users get when no claim matches. Null or omission creates bare membership. */
+            defaultRole?: components["schemas"]["IAMRole"] | null;
         };
         /** @description Every field is optional. Omitted URL fields keep their stored value; an empty string clears them. */
         UpdateOIDCProviderRequest: {
@@ -14139,11 +13556,8 @@ export interface components {
             groupMappings?: components["schemas"]["OIDCGroupMapping"][];
             adminClaimValues?: string[];
             roleMappings?: components["schemas"]["OIDCRoleMapping"][];
-            /**
-             * Format: uuid
-             * @description Canonical role id returned by `GET /api/iam/roles/bindable` for the organization. Null selects bare membership.
-             */
-            defaultRoleID?: string | null;
+            /** @description What newly provisioned users get when no claim matches. Null selects bare membership. */
+            defaultRole?: components["schemas"]["IAMRole"] | null;
         };
         /** @description The outcome of a provider configuration test. */
         OIDCProviderTestResult: {
@@ -14682,15 +14096,6 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description This was replaced. The reason says what to use instead. */
-        Gone: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": components["schemas"]["Error"];
-            };
-        };
         /** @description The placed agent cannot currently accept guest commands. */
         ServiceUnavailable: {
             headers: {
@@ -14903,30 +14308,8 @@ export interface components {
         EnrollmentID: string;
         /** @description Proceed even though the SPIRE server API is not configured and the SPIRE entries cannot be revoked from here. Only for deployments that manage SPIRE entries out of band. */
         SkipSpireDeprovisionQuery: boolean;
-        /** @description The guardrail's id. */
-        GuardrailID: string;
-        /** @description The type of the tree node whose guardrails are being listed. */
-        GuardrailNodeTypeQuery: components["schemas"]["IAMNodeType"];
-        /** @description The id of the tree node whose guardrails are being listed. */
-        GuardrailNodeIdQuery: string;
-        /** @description When true, return every enabled guardrail in force at the node — its own plus everything inherited from ancestors — with the ancestor chain. When false or absent, only the guardrails attached directly. */
-        GuardrailEffectiveQuery: boolean;
-        /** @description The role definition's id. */
-        RoleID: string;
-        /** @description Which kind of owner defines the roles being listed. */
-        RoleOwnerTypeQuery: components["schemas"]["IAMRoleOwnerType"];
-        /** @description The id of the organization or project defining the roles. */
-        RoleOwnerIdQuery: string;
         /** @description The policy's id. */
         PolicyID: string;
-        /** @description Which kind of owner defines the policies being listed. Authored policies are owned by an organization or project only. */
-        PolicyOwnerTypeQuery: components["schemas"]["IAMRoleOwnerType"];
-        /** @description The id of the organization or project defining the policies. */
-        PolicyOwnerIdQuery: string;
-        /** @description The type of the tree node a role would be bound on. */
-        RoleBindableNodeTypeQuery: components["schemas"]["IAMNodeType"];
-        /** @description The id of the tree node a role would be bound on. */
-        RoleBindableNodeIdQuery: string;
         /** @description Maximum number of decision-log entries to return (1–500). */
         DecisionLogLimitQuery: number;
         /** @description Return entries created strictly before this ISO8601 timestamp. Preserve fractional seconds. For exact pagination use beforeId instead. */
@@ -21364,9 +20747,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["IAMGrantWriteResponse"];
-                };
+                content?: never;
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
@@ -25603,332 +24984,6 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
-    listGuardrails: {
-        parameters: {
-            query: {
-                /** @description The type of the tree node whose guardrails are being listed. */
-                nodeType: components["parameters"]["GuardrailNodeTypeQuery"];
-                /** @description The id of the tree node whose guardrails are being listed. */
-                nodeId: components["parameters"]["GuardrailNodeIdQuery"];
-                /** @description When true, return every enabled guardrail in force at the node — its own plus everything inherited from ancestors — with the ancestor chain. When false or absent, only the guardrails attached directly. */
-                effective?: components["parameters"]["GuardrailEffectiveQuery"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The guardrails in scope for the node. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMGuardrailListResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-        };
-    };
-    createGuardrail: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IAMGuardrailCreateRequest"];
-            };
-        };
-        responses: {
-            /** @description The created guardrail, and the bindings it now narrows. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMGuardrailWriteResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            410: components["responses"]["Gone"];
-        };
-    };
-    getGuardrail: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The guardrail's id. */
-                guardrailID: components["parameters"]["GuardrailID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The guardrail. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMGuardrail"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    deleteGuardrail: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The guardrail's id. */
-                guardrailID: components["parameters"]["GuardrailID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: components["responses"]["NoContent"];
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    updateGuardrail: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The guardrail's id. */
-                guardrailID: components["parameters"]["GuardrailID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IAMGuardrailUpdateRequest"];
-            };
-        };
-        responses: {
-            /** @description The updated guardrail, and the bindings it now narrows. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMGuardrailWriteResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    listRoles: {
-        parameters: {
-            query: {
-                /** @description Which kind of owner defines the roles being listed. */
-                ownerType: components["parameters"]["RoleOwnerTypeQuery"];
-                /** @description The id of the organization or project defining the roles. */
-                ownerId: components["parameters"]["RoleOwnerIdQuery"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The roles the owner defines. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMRoleListResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-        };
-    };
-    createRole: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IAMRoleCreateRequest"];
-            };
-        };
-        responses: {
-            /** @description The created role. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMRole"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-            410: components["responses"]["Gone"];
-        };
-    };
-    validateRole: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IAMRoleValidateRequest"];
-            };
-        };
-        responses: {
-            /** @description The accepted Cedar text and the actions derived from it. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMRoleValidateResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-        };
-    };
-    listBindableRoles: {
-        parameters: {
-            query: {
-                /** @description The type of the tree node a role would be bound on. */
-                nodeType: components["parameters"]["RoleBindableNodeTypeQuery"];
-                /** @description The id of the tree node a role would be bound on. */
-                nodeId: components["parameters"]["RoleBindableNodeIdQuery"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The bindable roles and the chain they were gathered from. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMBindableRolesResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-        };
-    };
-    getRole: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The role definition's id. */
-                roleID: components["parameters"]["RoleID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The role. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMRole"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    deleteRole: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The role definition's id. */
-                roleID: components["parameters"]["RoleID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: components["responses"]["NoContent"];
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-        };
-    };
-    updateRole: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The role definition's id. */
-                roleID: components["parameters"]["RoleID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IAMRoleUpdateRequest"];
-            };
-        };
-        responses: {
-            /** @description The updated role. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMRole"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-        };
-    };
     listAccessPolicies: {
         parameters: {
             query?: {
@@ -26263,168 +25318,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccessPolicy"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-        };
-    };
-    listPolicies: {
-        parameters: {
-            query: {
-                /** @description Which kind of owner defines the policies being listed. Authored policies are owned by an organization or project only. */
-                ownerType: components["parameters"]["PolicyOwnerTypeQuery"];
-                /** @description The id of the organization or project defining the policies. */
-                ownerId: components["parameters"]["PolicyOwnerIdQuery"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The policies the owner defines. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMPolicyListResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-        };
-    };
-    createPolicy: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IAMPolicyCreateRequest"];
-            };
-        };
-        responses: {
-            /** @description The created policy. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMPolicy"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-            410: components["responses"]["Gone"];
-        };
-    };
-    validatePolicy: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IAMPolicyValidateRequest"];
-            };
-        };
-        responses: {
-            /** @description The accepted Cedar text and the effect derived from it. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMPolicyValidateResponse"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-        };
-    };
-    getPolicy: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The policy's id. */
-                policyID: components["parameters"]["PolicyID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The policy. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMPolicy"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    deletePolicy: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The policy's id. */
-                policyID: components["parameters"]["PolicyID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: components["responses"]["NoContent"];
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    updatePolicy: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The policy's id. */
-                policyID: components["parameters"]["PolicyID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IAMPolicyUpdateRequest"];
-            };
-        };
-        responses: {
-            /** @description The updated policy. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IAMPolicy"];
                 };
             };
             400: components["responses"]["BadRequest"];

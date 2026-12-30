@@ -13,13 +13,12 @@ enum RoleBindingService {
     /// row. Organization callers also use this boundary to make last-admin
     /// checks atomic with the membership and binding writes.
     ///
-    /// A grant also names its role and principal, which then can't be deleted
+    /// A grant also names its principal, which then can't be deleted
     /// before the grant commits. Every caller that changes a user's membership
     /// has to name the user: deleting a user locks the user first and then the
     /// memberships, so the other order can end in a deadlock.
     static func withMembershipNodeLocked<T: Sendable>(
         _ node: IAMNode,
-        granting roleID: UUID? = nil,
         to principal: (type: IAMPrincipalType, id: UUID)? = nil,
         on db: Database,
         _ body: @Sendable @escaping (any Database) async throws -> T
@@ -41,9 +40,6 @@ enum RoleBindingService {
                 "SELECT id FROM \(ident: table) WHERE id = \(bind: node.id) FOR UPDATE"
             ).all()
             guard !rows.isEmpty else { throw Abort(.notFound, reason: "Grant target not found") }
-            if let roleID, try await !IAMRoleDefinition.keepRow(roleID, on: transaction) {
-                throw Abort(.notFound, reason: "Role not found")
-            }
             return try await body(transaction)
         }
     }
@@ -62,47 +58,16 @@ enum RoleBindingService {
         guard kept else { throw Abort(.notFound, reason: "The principal of this grant no longer exists") }
     }
 
-    /// Idempotently grant the seeded role `role` to a principal on a node —
-    /// the form nearly every code path uses.
-    static func grant(
-        principalType: IAMPrincipalType,
-        principalID: UUID,
-        role: IAMRole,
-        nodeType: IAMNodeType,
-        nodeID: UUID,
-        createdBy: UUID?,
-        origin: AccessPolicyOrigin = .manual,
-        expiresAt: Date? = nil,
-        on db: Database
-    ) async throws {
-        try await grant(
-            principalType: principalType,
-            principalID: principalID,
-            roleID: role.seededID,
-            nodeType: nodeType,
-            nodeID: nodeID,
-            createdBy: createdBy,
-            origin: origin,
-            expiresAt: expiresAt,
-            on: db
-        )
-    }
-
-    /// Idempotently grant the role with definition-row id `roleID` to a
-    /// principal on a node. A policy that gives exactly this is refreshed (it
+    /// Idempotently grant a built-in role to a principal on a node. A policy that gives exactly this is refreshed (it
     /// ends at `expiresAt` from now on) rather than duplicated. One that gives
     /// it to others too is left as it is, unless it already ends then.
-    ///
-    /// Callers validate the id names a live, in-scope role *before* granting
-    /// (`MemberRoleResolver`); the binding row itself
-    /// stores it blind — a dangling id is dropped by every read path.
     ///
     /// The database doesn't refuse a second policy for the same role. Callers
     /// lock the principal or the node first when two of them can meet.
     static func grant(
         principalType: IAMPrincipalType,
         principalID: UUID,
-        roleID: UUID,
+        role: IAMRole,
         nodeType: IAMNodeType,
         nodeID: UUID,
         createdBy: UUID?,
@@ -114,7 +79,7 @@ enum RoleBindingService {
         let existing = try await RoleBinding.query(on: db)
             .filter(\.$principalType == principalType.rawValue)
             .filter(\.$principalID == principalID)
-            .filter(\.$roleID == roleID)
+            .filter(\.$roleID == role.seededID)
             .filter(\.$nodeType == nodeType.rawValue)
             .filter(\.$nodeID == nodeID)
             .all()
@@ -137,7 +102,7 @@ enum RoleBindingService {
                 return
             }
             try await insert(
-                principalType: principalType, principalID: principalID, roleID: roleID,
+                principalType: principalType, principalID: principalID, role: role,
                 nodeType: nodeType, nodeID: nodeID, createdBy: createdBy, origin: origin, originRef: originRef,
                 expiresAt: expiresAt, on: db)
         }
@@ -148,7 +113,7 @@ enum RoleBindingService {
     static func insert(
         principalType: IAMPrincipalType,
         principalID: UUID,
-        roleID: UUID,
+        role: IAMRole,
         nodeType: IAMNodeType,
         nodeID: UUID,
         createdBy: UUID?,
@@ -159,13 +124,13 @@ enum RoleBindingService {
     ) async throws {
         try await db.transaction { db in
             let policyID = try await AccessPolicyStore.insertRolePolicy(
-                principal: IAMPrincipal(type: principalType, id: principalID), roleID: roleID,
+                principal: IAMPrincipal(type: principalType, id: principalID), role: role,
                 node: IAMNode(type: nodeType, id: nodeID), endsAt: expiresAt, origin: origin, originRef: originRef,
                 createdBy: createdBy, on: db)
             try await RoleBinding(
                 principalType: principalType,
                 principalID: principalID,
-                roleID: roleID,
+                roleID: role.seededID,
                 nodeType: nodeType,
                 nodeID: nodeID,
                 expiresAt: expiresAt,

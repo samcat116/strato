@@ -67,7 +67,6 @@ struct OIDCController: RouteCollection {
 
         // Validate claim-mapping configuration
         try await validateClaimMappingConfig(
-            defaultRoleID: createRequest.defaultRoleID,
             groupMappings: createRequest.groupMappings,
             adminClaimValues: createRequest.adminClaimValues,
             roleMappings: createRequest.roleMappings,
@@ -93,7 +92,7 @@ struct OIDCController: RouteCollection {
             groupMappings: createRequest.groupMappings ?? [],
             adminClaimValues: createRequest.adminClaimValues ?? [],
             roleMappings: createRequest.roleMappings ?? [],
-            defaultRoleID: createRequest.defaultRoleID
+            defaultRole: createRequest.defaultRole
         )
 
         try await requireRoleAdministration(for: provider, req: req)
@@ -105,7 +104,6 @@ struct OIDCController: RouteCollection {
                 throw Abort(.notFound, reason: "Organization not found")
             }
             try await requireUnusedName(createRequest.name, organizationID: organizationID, on: db)
-            try await keepRoles(createRequest.defaultRoleID, createRequest.roleMappings, on: db)
             try await GroupManager.requirePeopleOnly(in: provider.managedGroupIDs, on: db)
             try await provider.save(on: db)
         }
@@ -207,7 +205,6 @@ struct OIDCController: RouteCollection {
         if let useNonce = updateRequest.useNonce { provider.useNonce = useNonce }
 
         try await validateClaimMappingConfig(
-            defaultRoleID: updateRequest.defaultRoleID,
             groupMappings: updateRequest.groupMappings,
             adminClaimValues: updateRequest.adminClaimValues,
             roleMappings: updateRequest.roleMappings,
@@ -223,7 +220,7 @@ struct OIDCController: RouteCollection {
             provider.setAdminClaimValuesArray(adminClaimValues)
         }
         if let roleMappings = updateRequest.roleMappings { provider.setRoleMappingsArray(roleMappings) }
-        if updateRequest.updatesDefaultRoleID { provider.defaultRoleID = updateRequest.defaultRoleID }
+        if updateRequest.updatesDefaultRole { provider.defaultRole = updateRequest.defaultRole }
 
         // Same HTTPS validation the create path applies — the login flow posts
         // the client secret to the stored token endpoint, so an edit must not
@@ -244,7 +241,6 @@ struct OIDCController: RouteCollection {
         try await requireRoleAdministration(for: provider, req: req)
 
         try await req.db.transaction { db in
-            try await keepRoles(updateRequest.defaultRoleID, updateRequest.roleMappings, on: db)
             try await GroupManager.requirePeopleOnly(in: provider.managedGroupIDs, on: db)
             try await provider.save(on: db)
         }
@@ -644,7 +640,7 @@ struct OIDCController: RouteCollection {
     /// pointing it at another identity service decides who gets that access.
     private func requireRoleAdministration(for provider: OIDCProvider, req: Request) async throws {
         guard
-            provider.defaultRoleID != nil || !provider.roleMappingsArray.isEmpty
+            provider.defaultRole != nil || !provider.roleMappingsArray.isEmpty
                 || !provider.adminClaimValuesArray.isEmpty || !provider.groupMappingsArray.isEmpty
         else { return }
         try await OrganizationAccessService.requireOrganizationAction(
@@ -1113,32 +1109,16 @@ struct OIDCController: RouteCollection {
         return claim
     }
 
-    /// Validate the claim-mapping fields of a create/update request: the
-    /// default role and every role mapping must name a role bindable at the
-    /// organization, admin claim values must not be blank, and every group
+    /// Validate the claim-mapping fields of a create/update request: claim
+    /// values must not be blank, and every group
     /// mapping must reference a group in the provider's organization.
     private func validateClaimMappingConfig(
-        defaultRoleID: UUID?,
         groupMappings: [OIDCGroupMapping]?,
         adminClaimValues: [String]?,
         roleMappings: [OIDCRoleMapping]?,
         organizationID: UUID,
         on db: Database
     ) async throws {
-        if let defaultRoleID {
-            do {
-                _ = try await MemberRoleResolver.resolve(
-                    defaultRoleID,
-                    scopeNode: IAMNode(type: .organization, id: organizationID),
-                    on: db)
-            } catch {
-                throw Abort(
-                    .badRequest,
-                    reason:
-                        "Default role '\(defaultRoleID)' is not bindable in this organization: \(abortReason(error))")
-            }
-        }
-
         // A blank value would flip role reconciliation into authoritative
         // mode ("adminClaimValues is non-empty") while matching no real
         // token, silently demoting every admin on their next login.
@@ -1150,25 +1130,9 @@ struct OIDCController: RouteCollection {
             }
         }
 
-        // Role mappings: a non-blank claim value bound to a role the org can
-        // grant. Same scope check as the member endpoints (issue #608/#611).
-        if let roleMappings = roleMappings {
-            for mapping in roleMappings {
-                guard !mapping.claimValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    throw Abort(.badRequest, reason: "Role mapping claim values must not be empty")
-                }
-                do {
-                    _ = try await MemberRoleResolver.resolve(
-                        mapping.roleID,
-                        scopeNode: IAMNode(type: .organization, id: organizationID),
-                        on: db)
-                } catch {
-                    throw Abort(
-                        .badRequest,
-                        reason:
-                            "Role mapping for claim value '\(mapping.claimValue)' references a role not bindable in this organization: \(abortReason(error))"
-                    )
-                }
+        for mapping in roleMappings ?? [] {
+            guard !mapping.claimValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw Abort(.badRequest, reason: "Role mapping claim values must not be empty")
             }
         }
 
@@ -1189,23 +1153,4 @@ struct OIDCController: RouteCollection {
             throw Abort(.badRequest, reason: "Group mappings must reference groups in this organization")
         }
     }
-
-    /// Keeps the roles that a request names until they are saved. One that was
-    /// removed since it was checked would leave people without access when they
-    /// sign in.
-    private func keepRoles(_ defaultRoleID: UUID?, _ mappings: [OIDCRoleMapping]?, on db: any Database) async throws {
-        let roleIDs = Set((mappings ?? []).map(\.roleID) + [defaultRoleID].compactMap(\.self))
-        for id in roleIDs.sorted(by: { $0.uuidString < $1.uuidString }) {
-            guard try await IAMRoleDefinition.keepRow(id, on: db) else {
-                throw Abort(.conflict, reason: "A role that this names was just removed. Load the roles again")
-            }
-        }
-    }
-
-    /// The human-readable reason from an error, preferring an `AbortError`'s
-    /// own reason so a resolver rejection surfaces its explanation.
-    private func abortReason(_ error: any Error) -> String {
-        (error as? any AbortError)?.reason ?? String(describing: error)
-    }
-
 }

@@ -46,7 +46,7 @@ struct OrganizationController: RouteCollection {
         let filters = try req.metadataFilters()
         // Membership bounds the list; `org:read` decides each row, exactly as
         // `show` does. Membership grants that action, so a member loses a row
-        // only to a guardrail or a restricted credential.
+        // only to a block or a restricted credential.
         let readable = try await req.canFilter(
             "org:read", on: try await req.callerOrganizationIDs().map { IAMNode(type: .organization, id: $0) }
         ).map(\.id)
@@ -303,7 +303,7 @@ struct OrganizationController: RouteCollection {
         }
 
         // Ask the evaluator about the delete itself, not `org:update`: a
-        // credential or guardrail that withholds `org:delete` alone has to be
+        // credential or block that withholds `org:delete` alone has to be
         // consulted before any side effect below (STR-370).
         try await OrganizationAccessService.requireOrganizationAction(
             "org:delete", organizationID: organizationID, on: req)
@@ -349,13 +349,7 @@ struct OrganizationController: RouteCollection {
             user.currentOrganizationId = nil
             try await user.save(on: req.db)
         }
-        // Roles owned by the org (or by a project cascading away with it) go
-        // too — a role outliving its owner is bindable nowhere and listed
-        // nowhere, while still contributing a grants-field pair to the Cedar
-        // schema. That makes this a policy-set change, so it runs inside
-        // `withPolicySetChange` and bumps the version when roles actually went.
-        let (removed, retiredSigner) = try await PolicySetVersionService.withPolicySetChange(on: req.db) {
-            db -> (Int, GuestSigner?) in
+        let retiredSigner = try await req.db.transaction { db -> GuestSigner? in
             let retiredSigner: GuestSigner?
             let projectIDs = try await Self.lockProjects(ofOrganization: organizationID, on: db)
             // Bindings first: the sweep reads the rows the delete cascades
@@ -385,32 +379,13 @@ struct OrganizationController: RouteCollection {
                         + "VMs, sandboxes, or external Ceph storage access. Delete the sites, delete or move "
                         + "the workloads and revoke Ceph project access first.")
             }
-            var removedRoles = try await RoleStore.deleteOwned(
-                by: .organization, ownerID: organizationID, on: db)
-            var removedPolicies = try await PolicyStore.deleteOwned(
-                by: .organization, ownerID: organizationID, on: db)
-            for projectID in projectIDs {
-                removedRoles += try await RoleStore.deleteOwned(by: .project, ownerID: projectID, on: db)
-                removedPolicies += try await PolicyStore.deleteOwned(by: .project, ownerID: projectID, on: db)
-            }
-            let removed = removedRoles + removedPolicies
-            if removed > 0 {
-                try await PolicySetVersionService.bump(
-                    reason:
-                        "organization deleted: \(removedRoles) owned role(s), \(removedPolicies) owned policy(ies) removed",
-                    on: db)
-            }
-            return (removed, retiredSigner)
+            return retiredSigner
         }
         if let retiredSigner {
             await GuestIdentityAudit.signerChanged(
                 .retired, organizationID: organizationID, trustDomain: retiredSigner.trustDomain,
                 bundleSequence: retiredSigner.bundleSequence, req: req)
         }
-        if removed > 0 {
-            await req.application.announcePolicySetChange()
-        }
-
         return .noContent
     }
 
@@ -482,7 +457,7 @@ struct OrganizationController: RouteCollection {
         }
     }
 
-    func addMember(req: Request) async throws -> Response {
+    func addMember(req: Request) async throws -> HTTPStatus {
         // A person only: the invitation says who sent it.
         let currentUser = try req.requireActingUser("Inviting a member")
 
@@ -519,7 +494,7 @@ struct OrganizationController: RouteCollection {
         let actorID = try currentUser.requireID()
         let node = IAMNode(type: .organization, id: organizationID)
         try await RoleBindingService.withMembershipNodeLocked(
-            node, granting: addRequest.access?.seededID, to: (.user, targetID), on: req.db
+            node, to: (.user, targetID), on: req.db
         ) { db in
             try await Self.requireNonMember(targetID, organizationID: organizationID, on: db)
             if let pending = try await OrganizationInvitation.query(on: db)
@@ -534,19 +509,11 @@ struct OrganizationController: RouteCollection {
             }
             try await OrganizationInvitation(
                 userID: targetID, organizationID: organizationID, invitedBy: actorID,
-                roleID: addRequest.access?.seededID
+                role: addRequest.access
             ).save(on: db)
         }
 
-        // Show the inviter what blocks take out of it as they are now.
-        let report: GrantWriteResponse
-        if let access = addRequest.access {
-            report = await GuardrailWriteReport.report(
-                for: ProposedBinding(principalType: .user, principalID: targetID, role: access, node: node), req: req)
-        } else {
-            report = .noBinding
-        }
-        return try await report.encodeResponse(status: .created, for: req)
+        return .created
     }
 
     func removeMember(req: Request) async throws -> HTTPStatus {

@@ -4,12 +4,11 @@ import Vapor
 
 /// One entry in the policy-set version log (docs/architecture/iam.md).
 ///
-/// The *policy set* is everything the evaluator compiles: the platform policy
-/// (tier 1), the guardrails (tier 2), and the role/action registry that tier-3
-/// bindings are written against. Every change to any of those bumps the
-/// version. Role **bindings** deliberately do not: they are read per-request
-/// from Postgres, so a grant or revoke is effective on the next request on
-/// every replica with nothing to invalidate.
+/// The *policy set* is everything the evaluator compiles: Strato's own policies
+/// and the policies that have a condition. A change to one of the latter bumps the
+/// version. Every other policy deliberately does not: it is read per-request
+/// from Postgres, so a change is effective on the next request on every replica
+/// with nothing to invalidate.
 ///
 /// The version does two jobs:
 ///
@@ -39,7 +38,7 @@ final class PolicySetVersion: Model, @unchecked Sendable {
     @Field(key: "version")
     var version: Int
 
-    /// What changed, in prose: `guardrail created: no-prod-for-contractors`.
+    /// What changed, in prose: `policy created: no-prod-for-contractors`.
     @Field(key: "reason")
     var reason: String
 

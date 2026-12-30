@@ -50,7 +50,6 @@ struct DoubleFireWorld: Sendable {
     private static func build() async throws -> DoubleFireWorld {
         let database = try await PostgresTestDatabases.shared.createSharedDatabase()
         let app = try await Application.makeForTesting(database: database, owningDatabase: false)
-        app.acceptsOlderRules = true
         try await DoubleFireOutside().connect(app)
         let builder = DoubleFireWorldBuilder(app: app)
         do {
@@ -91,7 +90,6 @@ final class DoubleFireOutside: Sendable {
         app.cedarPolicySet = CedarPolicySetCache(engine: DoubleFireCedarEngine.shared, logger: app.logger)
         try await configure(
             app, environmentVariables: ProcessInfo.processInfo.environment.merging(Self.settings) { $1 })
-        app.guardrailAnalyzer = PermissiveGuardrailAnalyzer()
         app.coordination = CoordinationService(
             store: reachingValkey ? coordination : InMemoryCoordinationStore(), logger: app.logger)
         app.imageObjectStore = FilesystemImageObjectStore(rootPath: images.path)
@@ -243,7 +241,7 @@ final class DoubleFireWorldBuilder {
             .POST, "/api/organizations/{org}/groups", #"{"name":"Spare","description":""}"#, as: "spareGroup")
         let invitation = OrganizationInvitation(
             userID: UUID(uuidString: values["invitee"]!)!, organizationID: UUID(uuidString: values["org"]!)!,
-            invitedBy: UUID(uuidString: values["admin"]!)!, roleID: IAMRole.viewer.seededID)
+            invitedBy: UUID(uuidString: values["admin"]!)!, role: .viewer)
         try await invitation.save(on: db)
         set("invitation", invitation.id)
     }
@@ -570,25 +568,7 @@ final class DoubleFireWorldBuilder {
         try await api(.POST, "/api/projects/{project}/quotas", quota, as: "quota")
         try await api(.POST, "/api/projects/{emptyProject}/quotas", quota, as: "emptyQuota")
         try await api(
-            .POST, "/api/iam/roles",
-            #"{"name":"starter","ownerType":"organization","ownerId":"{org}","actions":["vm:read","vm:start"]}"#,
-            as: "role")
-        try await api(
-            .POST, "/api/iam/guardrails",
-            """
-            {"name":"no-deletes","effect":"forbid","nodeType":"organization","nodeId":"{org}",
-             "actions":["vm:delete"],"principalMatch":{"kind":"group","id":"{spareGroup}"},
-             "resourceMatch":{"kind":"any"}}
-            """, as: "guardrail")
-        try await api(
             .POST, "/api/organizations/{org}/label-locks", #"{"key":"class"}"#, as: "labelLock")
-        try await api(
-            .POST, "/api/iam/policies",
-            """
-            {"name":"starter","ownerType":"organization","ownerId":"{org}",
-             "cedarText":"forbid (principal == User::\\"{lowerOutsider}\\", action == Action::\\"image:delete\\",\
-             resource in Organization::\\"{lowerOrg}\\");"}
-            """, as: "policy")
         try await api(
             .POST, "/api/policies",
             """

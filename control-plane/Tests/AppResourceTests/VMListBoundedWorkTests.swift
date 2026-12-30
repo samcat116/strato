@@ -134,7 +134,7 @@ final class VMListBoundedWorkTests {
             let fixture = try await makeFixture(app, prefix: "vmcur-sparse")
             let builder = TestDataBuilder(db: app.db)
             // The member is a viewer on the whole organization, so every VM is
-            // a candidate, but a guardrail takes `vm:read` back on the busy
+            // a candidate, but a block takes `vm:read` back on the busy
             // project. The one VM they can read is the oldest.
             try await RoleBindingService.grant(
                 principalType: .user, principalID: try fixture.member.requireID(), role: .viewer,
@@ -144,10 +144,8 @@ final class VMListBoundedWorkTests {
             for index in 0..<(budget * 2 + 1) {
                 _ = try await builder.createVM(name: "busy-\(index)", project: fixture.hidden)
             }
-            _ = try await GuardrailStore.create(
-                name: "hide-busy", description: nil, effect: nil,
-                node: IAMNode(type: .project, id: try fixture.hidden.requireID()),
-                actions: ["vm:read"], principalMatch: .any, resourceMatch: .any, createdBy: nil, on: app.db)
+            try await saveBlock(
+                ["vm:read"], at: IAMNode(type: .project, id: try fixture.hidden.requireID()), on: app.db)
             let version = try await PolicySetVersionService.current(on: app.db)
             await app.cedarPolicySet.rebuild(version: version, on: app.db)
 

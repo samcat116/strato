@@ -2,13 +2,11 @@ import Fluent
 import Foundation
 import Vapor
 
-/// A role grant: `principal` holds `roleID` on `node` (an org-tree node or an
-/// individual resource), optionally expiring. Each belongs to a policy, which
-/// says what it gives — see `policyID`.
+/// One pair of who and where of a policy that allows: `principal` may do on
+/// `node` (an org-tree node or an individual resource) what the policy says. See
+/// `policyID`.
 ///
-/// This table is the policy store for the Cedar-based evaluator (see
-/// docs/architecture/iam.md) — what grants evaluate from since the cutover
-/// (issue #482). Rows are written in the same database transaction as the
+/// Rows are written in the same database transaction as the
 /// mutation they accompany wherever one exists.
 ///
 /// There is deliberately no foreign key on `node_id`: the column points at
@@ -17,10 +15,8 @@ import Vapor
 /// receive IDs or immutable snapshots and reload their own instance.
 final class RoleBinding: Model, @unchecked Sendable {
     static let schema = "role_bindings"
-    static let conditionConstraintName = "ck_role_bindings_condition_unsupported"
 
-    /// The role of a pair whose policy no single role expresses. No role has
-    /// this id, so an older server finds nothing behind it.
+    /// The role of a pair whose policy is no single role.
     static let noRoleID = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
 
     @ID(key: .id)
@@ -32,8 +28,9 @@ final class RoleBinding: Model, @unchecked Sendable {
     @Field(key: "principal_id")
     var principalID: UUID
 
-    /// The granted `iam_roles` row id. The UUID column rejects role names and
-    /// legacy membership literals at the persistence boundary.
+    /// The built-in role that the policy is the whole of (`AccessPolicy.wholeRole`),
+    /// as its fixed ID, or `noRoleID`. It says at a glance who administers a place,
+    /// and decides nothing: the policy does.
     @Field(key: "role_id")
     var roleID: UUID
 
@@ -45,19 +42,10 @@ final class RoleBinding: Model, @unchecked Sendable {
 
     /// The policy whose who and where this row is one pair of (#2002). The policy
     /// decides what the pair gives. Nil only for a row from before policies, until
-    /// `PolicyLinker` finds it, and for a node that belongs to no organization. Such a row gives its role.
+    /// `PolicyLinker` finds it, and for a node that belongs to no organization. Such
+    /// a row gives its role.
     @OptionalField(key: "policy_id")
     var policyID: UUID?
-
-    /// Set when a server from before policies can't express what the policy
-    /// gives (`AccessPolicy.roleForOlderServers`). It skips a row with a
-    /// condition, so it gives less there and never more. The text is only for
-    /// people who read the table: the policy holds the real condition.
-    ///
-    /// The database refuses one on a row without a policy
-    /// (`conditionConstraintName`), and the loader skips it (STR-108).
-    @OptionalField(key: "condition")
-    var condition: String?
 
     /// TTL of the grant. A nil value never expires. Every read path must
     /// exclude expired rows (`.active()`).

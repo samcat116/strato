@@ -229,7 +229,7 @@ struct HierarchyMaintenanceService {
                 // takes its children with it rather than severing them, and the
                 // scan loads every folder. Kept as defense against that
                 // constraint being dropped — a severed chain is fail-open for
-                // guardrails (see `iam.md`), so it should be reported loudly
+                // blocks (see `iam.md`), so it should be reported loudly
                 // rather than discovered later.
                 //
                 // Only the folder whose own parent is missing is reported: every

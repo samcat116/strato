@@ -59,7 +59,7 @@ final class IAMDecisionLogEndpointTests {
         action: String? = "vm:read",
         nodeType: IAMNodeType? = .virtualMachine,
         decision: String = "allow",
-        tier: String? = "grant",
+        tier: String? = "policy",
         age: TimeInterval = 0
     ) async throws -> IAMDecisionLog {
         let entry = IAMDecisionLog()
@@ -248,7 +248,7 @@ final class IAMDecisionLogEndpointTests {
             try await insert(app, action: "vm:read")
             try await insert(app, action: "vm:read")
             try await insert(
-                app, action: "vm:start", decision: "deny", tier: "guardrail")
+                app, action: "vm:start", decision: "deny", tier: "policy")
 
             try await app.test(
                 .GET, "/api/iam/decision-logs/summary",
@@ -263,10 +263,10 @@ final class IAMDecisionLogEndpointTests {
                     // Largest bucket first.
                     #expect(buckets.first?.action == "vm:read")
                     #expect(buckets.first?.count == 2)
-                    let guardrail = buckets.first { $0.action == "vm:start" }
-                    #expect(guardrail?.count == 1)
-                    #expect(guardrail?.decision == "deny")
-                    #expect(guardrail?.tier == "guardrail")
+                    let blocked = buckets.first { $0.action == "vm:start" }
+                    #expect(blocked?.count == 1)
+                    #expect(blocked?.decision == "deny")
+                    #expect(blocked?.tier == "policy")
                 })
         }
     }

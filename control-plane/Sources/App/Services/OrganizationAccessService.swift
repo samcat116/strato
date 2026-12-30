@@ -54,7 +54,7 @@ struct OrganizationAccessService {
     ///
     /// `requireAdmin` is `org:update`, which is not a stand-in for every
     /// administrative act on an organization: a credential restricted to
-    /// `org:update`, or a guardrail forbidding `org:delete`, has to be asked
+    /// `org:update`, or a block forbidding `org:delete`, has to be asked
     /// about the act it actually restricts (STR-370). The refusal names the
     /// action for the same reason: "admin access required" sends a caller whose
     /// role or credential lacks one action looking for the wrong grant.
@@ -68,7 +68,7 @@ struct OrganizationAccessService {
     ///
     /// Decided there and nowhere above, so a role on one folder lets its holder
     /// change that folder and what is in it. Organization admins hold the
-    /// action by inheritance, and a guardrail on any folder above still counts.
+    /// action by inheritance, and a block on any folder above still counts.
     static func requireFolderAction(_ action: String, on place: IAMNode, req: Request) async throws {
         let noun = place.type == .organization ? "organization" : "folder"
         try await req.authorize(action, on: place, "Requires '\(action)' on this \(noun)")

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -22,7 +21,6 @@ import {
   identityPlace,
   identityProblem,
   kindIcons,
-  policyText,
   roleText,
 } from "./identity";
 
@@ -81,7 +79,6 @@ export function IdentityList({
   });
   const identities = list.data?.pages.flatMap((page) => page.items) ?? [];
   const counts = list.data?.pages[0]?.counts;
-  const openPolicies = list.data?.pages[0]?.openPolicies ?? [];
   const filtered = !!(search || kind || projectId);
 
   const listed = pickedId
@@ -150,19 +147,6 @@ export function IdentityList({
             hasData={!!list.data}
             onRetry={() => void list.refetch()}
           />
-          {openPolicies.length > 0 && (
-            <p className="mb-5 text-sm text-muted-foreground">
-              {openPolicies.length === 1 ? "A custom policy" : `${openPolicies.length} custom policies`}{" "}
-              can give any of these more access than is shown here:{" "}
-              <Link
-                href="/access/custom-policies"
-                className="text-foreground underline underline-offset-4"
-              >
-                {openPolicies.slice(0, 3).join(", ")}
-                {openPolicies.length > 3 && ` and ${openPolicies.length - 3} more`}
-              </Link>
-            </p>
-          )}
           {list.isLoading && <Skeleton className="h-64 w-full bg-muted" />}
 
           {identities.length > 0 && (
@@ -340,11 +324,11 @@ function CertificateState({ identity }: { identity: WorkloadIdentity }) {
 }
 
 function RoleSummary({
-  identity: { roles, policies },
+  identity: { roles },
 }: {
   identity: WorkloadIdentity;
 }) {
-  const access = [...roles.map(roleText), ...policies.map(policyText)];
+  const access = roles.map(roleText);
   if (access.length === 0) return <span className="text-muted-foreground">No access</span>;
   return (
     <span title={access.join("\n")}>

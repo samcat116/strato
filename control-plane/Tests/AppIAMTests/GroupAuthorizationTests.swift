@@ -13,7 +13,7 @@ import AppTestSupport
 ///
 /// Both actions were in the vocabulary with nothing asking about them, so
 /// membership alone listed every group and its members' emails, and a
-/// guardrail or credential naming either action restricted nothing.
+/// block or credential naming either action restricted nothing.
 @Suite("Group Authorization", .serialized, .postgresFixture)
 final class GroupAuthorizationTests {
 
@@ -149,16 +149,14 @@ final class GroupAuthorizationTests {
         }
     }
 
-    @Test("A guardrail forbidding group:manage stops an admin who may still read groups and update the organization")
+    @Test("A block of group:manage stops an admin who may still read groups and update the organization")
     func manageForbidIsHonored() async throws {
         try await withApp { app in
             let fixture = try await makeFixture(app, prefix: "grp-guarded")
             let token = try await fixture.admin.generateAPIKey(on: app.db)
-            _ = try await GuardrailStore.create(
-                name: "groups-are-synced", description: nil, effect: nil,
-                node: IAMNode(type: .organization, id: try fixture.organization.requireID()),
-                actions: ["group:manage"], principalMatch: .any, resourceMatch: .any,
-                createdBy: nil, on: app.db)
+            try await saveBlock(
+                ["group:manage"], at: IAMNode(type: .organization, id: try fixture.organization.requireID()), on: app.db
+            )
             try await rebuildPolicySet(app)
             let group = "\(try base(fixture))/\(try fixture.group.requireID())"
 

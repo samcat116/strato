@@ -7,15 +7,11 @@ import VaporTesting
 
 @testable import App
 
-/// A rule can shut its own node's policy administration to everyone but its
-/// author. The admins above that node must still be able to see and remove it
+/// A block can shut its own place's policy administration to everyone but its
+/// author. The admins above that place must still be able to see and remove it
 /// (#1946), and nobody else.
-@Suite("Rules that lock admins out", .serialized, .postgresFixture)
+@Suite("Blocks that lock admins out", .serialized, .postgresFixture)
 struct RuleAdministrationTests {
-
-    private enum Kind: String, CaseIterable {
-        case guardrails, policies
-    }
 
     private struct Fixture {
         let app: Application
@@ -30,60 +26,40 @@ struct RuleAdministrationTests {
         let neighborToken: String
 
         func send(
-            _ method: HTTPMethod, _ path: String, token: String, body: (some Content)? = String?.none
+            _ method: HTTPMethod, _ path: String = "", _ body: [String: Any]? = nil, token: String
         ) async throws -> TestingHTTPResponse {
-            var response: TestingHTTPResponse?
-            try await app.test(method, "/api/iam/\(path)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                if let body { try req.content.encode(body) }
-            } afterResponse: {
-                response = $0
-            }
-            return try #require(response)
+            try await app.send(method, "/api/policies\(path)", json: body, token: token)
         }
 
-        /// Forbids everything beneath the node to everyone but `author`.
-        func lockOut(_ kind: Kind, at node: IAMNode, author: User, token: String) async throws -> UUID {
-            let type = node.type == .project ? "Project" : "Organization"
-            let text = """
-                forbid (principal, action, resource in \(type)::"\(node.id.uuidString.lowercased())")
-                unless { principal == User::"\(try author.requireID().uuidString.lowercased())" };
-                """
-            let response: TestingHTTPResponse
-            switch kind {
-            case .guardrails:
-                response = try await send(
-                    .POST, "guardrails", token: token,
-                    body: GuardrailController.CreateGuardrailRequest(
-                        name: "mine", description: nil, effect: nil, nodeType: node.type.rawValue,
-                        nodeId: node.id.uuidString, actions: nil, principalMatch: nil, resourceMatch: nil,
-                        cedarText: text, enabled: true))
-                try #require(response.status == .created, "\(response.body.string)")
-                return try response.content.decode(GuardrailController.GuardrailWriteResponse.self).guardrail.id
-            case .policies:
-                response = try await send(
-                    .POST, "policies", token: token,
-                    body: PolicyController.CreatePolicyRequest(
-                        name: "mine", description: nil,
-                        ownerType: node.type == .project ? .project : .organization, ownerId: node.id,
-                        cedarText: text, enabled: true, id: nil))
-                try #require(response.status == .created, "\(response.body.string)")
-                return try response.content.decode(PolicyController.PolicyDTO.self).id
-            }
+        func status(
+            _ method: HTTPMethod, _ id: UUID, _ body: [String: Any]? = nil, token: String
+        ) async throws -> HTTPStatus {
+            try await send(method, "/\(id)", body, token: token).status
         }
 
-        func list(_ kind: Kind, at node: IAMNode, token: String) async throws -> HTTPStatus {
-            let query =
-                kind == .guardrails
-                ? "nodeType=\(node.type.rawValue)&nodeId=\(node.id)"
-                : "ownerType=\(node.type.rawValue)&ownerId=\(node.id)"
-            return try await send(.GET, "\(kind.rawValue)?\(query)", token: token).status
+        /// Blocks everything beneath the node to everyone but `author`.
+        func lockOut(at node: IAMNode, author: User, token: String) async throws -> UUID {
+            let response = try await send(
+                .POST, "",
+                [
+                    "name": "mine", "effect": "block", "permissions": ["*"], "everyone": true,
+                    "except": [["type": "user", "id": author.requireID().uuidString]],
+                    "where": [["type": node.type.rawValue, "id": node.id.uuidString]],
+                ], token: token)
+            try #require(response.status == .created, "\(response.body.string)")
+            return try response.content.decode(AccessPolicyController.Policy.self).id
+        }
+
+        /// The policies of the node that this credential gets to see.
+        func listed(at node: IAMNode, token: String) async throws -> [UUID] {
+            let response = try await send(.GET, "?where=\(node.type.rawValue)/\(node.id)", token: token)
+            guard response.status == .ok else { return [] }
+            return try response.content.decode(PagedResponse<AccessPolicyController.Policy>.self).items.map(\.id)
         }
     }
 
     private func withFixture(_ test: (Fixture) async throws -> Void) async throws {
         try await withTestApp { app in
-            app.acceptsOlderRules = true
             let builder = TestDataBuilder(db: app.db)
             let organization = try await builder.createOrganization(name: "Lockout")
             let project = try await builder.createProject(name: "A", description: "", organization: organization)
@@ -112,115 +88,91 @@ struct RuleAdministrationTests {
         }
     }
 
-    @Test("An organization admin removes a project's rule that shuts them out", arguments: Kind.allCases)
-    private func organizationAdminRecovers(kind: Kind) async throws {
+    @Test("An organization admin changes and removes a project's block that shuts them out")
+    func organizationAdminRecovers() async throws {
         try await withFixture { fixture in
             let node = IAMNode(type: .project, id: try fixture.project.requireID())
-            let id = try await fixture.lockOut(
-                kind, at: node, author: fixture.author, token: fixture.authorToken)
+            let id = try await fixture.lockOut(at: node, author: fixture.author, token: fixture.authorToken)
+            let admin = fixture.organizationAdminToken
 
-            // The rule works: a new one is out of the organization admin's reach.
+            // The block works: a new policy there is out of the organization admin's reach.
             let blocked = try await fixture.send(
-                .POST, "guardrails", token: fixture.organizationAdminToken,
-                body: GuardrailController.CreateGuardrailRequest(
-                    name: "other", description: nil, effect: nil, nodeType: "project",
-                    nodeId: node.id.uuidString, actions: ["vm:delete"], principalMatch: nil, resourceMatch: nil,
-                    cedarText: nil, enabled: true))
-            #expect(blocked.status == .forbidden)
+                .POST, "",
+                [
+                    "name": "other", "effect": "block", "permissions": ["vm:delete"], "everyone": true,
+                    "where": [["type": "project", "id": node.id.uuidString]],
+                ], token: admin)
+            #expect(blocked.status == .forbidden, "\(blocked.body.string)")
 
-            #expect(try await fixture.list(kind, at: node, token: fixture.neighborToken) == .forbidden)
-            #expect(
-                try await fixture.send(.DELETE, "\(kind.rawValue)/\(id)", token: fixture.neighborToken).status
-                    == .forbidden)
+            #expect(try await fixture.listed(at: node, token: fixture.neighborToken).isEmpty)
+            #expect(try await fixture.status(.DELETE, id, token: fixture.neighborToken) == .notFound)
 
-            #expect(try await fixture.list(kind, at: node, token: fixture.organizationAdminToken) == .ok)
+            #expect(try await fixture.listed(at: node, token: admin).contains(id))
             #expect(
-                try await fixture.send(
-                    .PATCH, "\(kind.rawValue)/\(id)", token: fixture.organizationAdminToken,
-                    body: ["enabled": false]
-                ).status == .ok)
+                try await fixture.status(
+                    .PATCH, id, ["revision": 1, "permissions": ["vm:*", "iam:*"]], token: admin) == .ok)
             #expect(
-                try await fixture.send(
-                    .PATCH, "\(kind.rawValue)/\(id)", token: fixture.authorToken, body: ["enabled": true]
-                ).status == .ok)
-            #expect(
-                try await fixture.send(.DELETE, "\(kind.rawValue)/\(id)", token: fixture.organizationAdminToken)
-                    .status == .noContent)
+                try await fixture.status(
+                    .PATCH, id, ["revision": 2, "permissions": ["*"]], token: fixture.authorToken) == .ok)
+            #expect(try await fixture.status(.DELETE, id, token: admin) == .noContent)
         }
     }
 
-    @Test(
-        "Scoped ancestor credentials recover only authorized rules and actions",
-        arguments: Kind.allCases)
-    private func scopedOrganizationAdminRecovers(kind: Kind) async throws {
+    @Test("A limited credential of an admin above recovers only what it covers")
+    func scopedOrganizationAdminRecovers() async throws {
         try await withFixture { fixture in
             let node = IAMNode(type: .project, id: try fixture.project.requireID())
-            let id = try await fixture.lockOut(
-                kind, at: node, author: fixture.author, token: fixture.authorToken)
-            let admin = try #require(
-                await User.query(on: fixture.app.db).filter(\.$username == "org-admin").first())
-            let neighbor = try #require(
-                await User.query(on: fixture.app.db).filter(\.$username == "neighbor").first())
-            let sibling = try #require(
-                await Project.query(on: fixture.app.db).filter(\.$name == "B").first())
-            func token(_ user: User, name: String, actions: [String], scope: IAMNode) async throws
-                -> String
-            {
+            let id = try await fixture.lockOut(at: node, author: fixture.author, token: fixture.authorToken)
+            let db = fixture.app.db
+            func user(_ name: String) async throws -> User {
+                try #require(await User.query(on: db).filter(\.$username == name).first())
+            }
+            let admin = try await user("org-admin")
+            let sibling = try #require(await Project.query(on: db).filter(\.$name == "B").first())
+            func token(_ user: User, name: String, actions: [String], scope: IAMNode) async throws -> String {
                 try await user.generateAPIKey(
-                    on: fixture.app.db, name: name,
+                    on: db, name: name,
                     restriction: CredentialRestriction.validated(
                         actions: actions, nodeType: scope.type.rawValue, nodeID: scope.id))
             }
+            let both = ["iam:setPolicy", "iam:readPolicy"]
             let reader = try await token(admin, name: "read", actions: ["iam:readPolicy"], scope: node)
-            let writer = try await token(admin, name: "write", actions: ["iam:setPolicy"], scope: node)
+            let writer = try await token(admin, name: "write", actions: both, scope: node)
             let wrongScope = try await token(
-                admin, name: "sibling", actions: ["iam:setPolicy", "iam:readPolicy"],
-                scope: IAMNode(type: .project, id: sibling.requireID()))
+                admin, name: "sibling", actions: both, scope: IAMNode(type: .project, id: sibling.requireID()))
             let wrongPrincipal = try await token(
-                neighbor, name: "no-authority", actions: ["iam:setPolicy", "iam:readPolicy"], scope: node)
-            let path = "\(kind.rawValue)/\(id)"
+                user("neighbor"), name: "no-authority", actions: both, scope: node)
 
-            #expect(try await fixture.list(kind, at: node, token: reader) == .ok)
-            #expect(try await fixture.send(.GET, path, token: reader).status == .ok)
-            #expect(try await fixture.send(.DELETE, path, token: reader).status == .forbidden)
+            #expect(try await fixture.listed(at: node, token: reader).contains(id))
+            #expect(try await fixture.status(.GET, id, token: reader) == .ok)
+            #expect(try await fixture.status(.DELETE, id, token: reader) == .forbidden)
             for refused in [wrongScope, wrongPrincipal] {
-                #expect(try await fixture.list(kind, at: node, token: refused) == .forbidden)
-                #expect(try await fixture.send(.DELETE, path, token: refused).status == .forbidden)
+                #expect(try await !fixture.listed(at: node, token: refused).contains(id))
+                #expect(try await fixture.status(.DELETE, id, token: refused) == .notFound)
             }
-            #expect(try await fixture.list(kind, at: node, token: writer) == .forbidden)
-            #expect(
-                try await fixture.send(.PATCH, path, token: writer, body: ["enabled": false]).status == .ok)
-            #expect(
-                try await fixture.send(.PATCH, path, token: fixture.authorToken, body: ["enabled": true]).status
-                    == .ok)
-            #expect(try await fixture.send(.DELETE, path, token: writer).status == .noContent)
+            #expect(try await fixture.status(.DELETE, id, token: writer) == .noContent)
         }
     }
 
-    @Test("A system admin removes an organization's rule that shuts them out", arguments: Kind.allCases)
-    private func systemAdminRecovers(kind: Kind) async throws {
+    @Test("A system admin removes an organization's block that shuts them out")
+    func systemAdminRecovers() async throws {
         try await withFixture { fixture in
             let node = IAMNode(type: .organization, id: try fixture.organization.requireID())
             let owner = try #require(
                 await User.query(on: fixture.app.db).filter(\.$username == "org-admin").first())
-            let id = try await fixture.lockOut(
-                kind, at: node, author: owner, token: fixture.organizationAdminToken)
+            let id = try await fixture.lockOut(at: node, author: owner, token: fixture.organizationAdminToken)
 
-            #expect(try await fixture.list(kind, at: node, token: fixture.authorToken) == .forbidden)
-            #expect(
-                try await fixture.send(.DELETE, "\(kind.rawValue)/\(id)", token: fixture.authorToken).status
-                    == .forbidden)
-            #expect(try await fixture.list(kind, at: node, token: fixture.systemAdminToken) == .ok)
+            #expect(try await fixture.listed(at: node, token: fixture.authorToken).isEmpty)
+            #expect(try await fixture.status(.DELETE, id, token: fixture.authorToken) == .notFound)
+            #expect(try await fixture.listed(at: node, token: fixture.systemAdminToken).contains(id))
             let system = try #require(
                 await User.query(on: fixture.app.db).filter(\.$username == "system").first())
             let platformToken = try await system.generateAPIKey(
                 on: fixture.app.db, name: "platform-recovery",
                 restriction: CredentialRestriction.validated(
                     actions: ["platform:manageRules"], nodeType: nil, nodeID: nil))
-            #expect(try await fixture.list(kind, at: node, token: platformToken) == .ok)
-            #expect(
-                try await fixture.send(.DELETE, "\(kind.rawValue)/\(id)", token: platformToken)
-                    .status == .noContent)
+            #expect(try await fixture.listed(at: node, token: platformToken).contains(id))
+            #expect(try await fixture.status(.DELETE, id, token: platformToken) == .noContent)
         }
     }
 }

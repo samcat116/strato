@@ -12,7 +12,7 @@ import AppTestSupport
 /// not `org:read` on the organization.
 ///
 /// Membership grants both, so the two questions had the same answer until
-/// something told them apart: a guardrail forbidding `project:create`, or a
+/// something told them apart: a block of `project:create`, or a
 /// credential that carries only reads.
 @Suite("Project Create Authorization", .serialized, .postgresFixture)
 final class ProjectCreateAuthorizationTests {
@@ -128,16 +128,14 @@ final class ProjectCreateAuthorizationTests {
         }
     }
 
-    @Test("A guardrail forbidding project:create on a folder closes that folder and nothing else")
+    @Test("A block of project:create on a folder closes that folder and nothing else")
     func folderScopedForbidIsHonored() async throws {
         try await withApp { app in
             let fixture = try await makeFixture(app, prefix: "pc-guarded")
             let token = try await fixture.member.generateAPIKey(on: app.db)
-            _ = try await GuardrailStore.create(
-                name: "no-projects-in-platform", description: nil, effect: nil,
-                node: IAMNode(type: .organizationalUnit, id: try fixture.folder.requireID()),
-                actions: ["project:create"], principalMatch: .any, resourceMatch: .any,
-                createdBy: nil, on: app.db)
+            try await saveBlock(
+                ["project:create"], at: IAMNode(type: .organizationalUnit, id: try fixture.folder.requireID()),
+                on: app.db)
             try await rebuildPolicySet(app)
 
             #expect(

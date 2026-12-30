@@ -61,9 +61,6 @@ struct HandlerEvaluationAssertionTests {
                 name: "Assertion Scan Project", description: "Scan", organization: organization)
             let folder = try await builder.createOU(
                 name: "Assertion Scan Folder", description: "Scan", organization: organization)
-            let platformRole = try #require(
-                try await IAMRoleDefinition.query(on: app.db)
-                    .filter(\.$ownerType == IAMRoleOwnerType.platform.rawValue).first())
 
             let outsider = try await builder.createUser(
                 username: "scan-outsider", email: "scan-outsider@example.com")
@@ -76,7 +73,6 @@ struct HandlerEvaluationAssertionTests {
                 "organizationID": try organization.requireID(),
                 "projectID": try project.requireID(),
                 "ouID": try folder.requireID(),
-                "roleID": try platformRole.requireID(),
             ]
             var paths: [String] = []
             for route in app.routes.all where route.method == .GET && route.path.first?.description == "api" {
@@ -89,7 +85,7 @@ struct HandlerEvaluationAssertionTests {
                 paths.append(path)
             }
             #expect(paths.count > 100)
-            #expect(paths.contains("/api/iam/roles/\(try platformRole.requireID().uuidString)"))
+            #expect(paths.contains("/api/projects/\(try project.requireID().uuidString)"))
 
             for caller in [outsider, member, admin] {
                 let token = try await caller.generateAPIKey(on: app.db)

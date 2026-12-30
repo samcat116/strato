@@ -34,11 +34,11 @@ import type { AdminCreateUserRequest, AdminCreateUserResponse } from "@/types/ap
 // Sentinel because a Radix Select item can't have an empty-string value.
 const NO_ORG = "__none__";
 const BARE_MEMBERSHIP = "__bare__";
-const ADMIN_ROLE_ID = "00000000-0000-0000-0000-000000000004";
 const ORG_ROLES = [
   { value: BARE_MEMBERSHIP, label: "Member" },
-  { value: ADMIN_ROLE_ID, label: "Admin" },
+  { value: "admin", label: "Admin" },
 ] as const;
+type OrgRole = (typeof ORG_ROLES)[number]["value"];
 
 interface CreateUserDialogProps {
   open: boolean;
@@ -66,7 +66,7 @@ function CreateUserForm({ onClose }: { onClose: () => void }) {
   const [displayName, setDisplayName] = useState("");
   const [isSystemAdmin, setIsSystemAdmin] = useState(false);
   const [organizationId, setOrganizationId] = useState(NO_ORG);
-  const [role, setRole] = useState(BARE_MEMBERSHIP);
+  const [role, setRole] = useState<OrgRole>(BARE_MEMBERSHIP);
   const [created, setCreated] = useState<AdminCreateUserResponse | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -215,7 +215,7 @@ function CreateUserForm({ onClose }: { onClose: () => void }) {
               </Label>
               <Select
                 value={role}
-                onValueChange={setRole}
+                onValueChange={(value) => setRole(value as OrgRole)}
                 disabled={createUser.isPending}
               >
                 <SelectTrigger

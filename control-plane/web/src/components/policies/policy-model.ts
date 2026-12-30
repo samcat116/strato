@@ -343,10 +343,6 @@ export function sourceLabel(policy: AccessPolicy): string | null {
   }
 }
 
-/** The person's own words for a permission entry of a policy made from a custom role. */
 export function permissionsOf(policy: AccessPolicy): string[] {
-  if (policy.customRoleId) {
-    return [`Custom role ${policy.customRoleName ?? policy.customRoleId}`];
-  }
   return policy.permissions.map(permissionLabel);
 }

@@ -138,9 +138,7 @@ export function PolicyEditor({
     }));
   };
 
-  // A policy made from a custom role keeps the role until permissions replace it.
-  const keepsRole = !!policy?.customRoleId && draft.permissions.length === 0;
-  const missing = keepsRole ? null : missingPart(draft);
+  const missing = missingPart(draft);
   const pending = create.isPending || update.isPending;
   const source = policy && sourceLabel(policy);
 
@@ -256,7 +254,6 @@ export function PolicyEditor({
                   draft={draft}
                   isNew={!policy}
                   readOnly={readOnly}
-                  customRole={keepsRole ? (policy.customRoleName ?? policy.customRoleId) : undefined}
                   hiddenPlaces={policy?.hiddenPlaces ?? 0}
                   forInstallation={!organizationId}
                   organizationId={organizationId}
@@ -304,11 +301,9 @@ export function PolicyEditor({
               locksLabels={locksLabels}
               onLocksLabelsChange={setLocksLabels}
               missing={
-                keepsRole
-                  ? "A policy with a custom role has no preview."
-                  : policy && policy.hiddenPlaces > 0
-                    ? "This policy also applies to places you can't see, so there is no preview."
-                    : missing
+                policy && policy.hiddenPlaces > 0
+                  ? "This policy also applies to places you can't see, so there is no preview."
+                  : missing
               }
             />
             {policy && (
@@ -485,7 +480,6 @@ function PolicyFields({
   draft,
   isNew,
   readOnly,
-  customRole,
   hiddenPlaces,
   forInstallation,
   organizationId,
@@ -496,8 +490,6 @@ function PolicyFields({
   draft: PolicyDraft;
   isNew: boolean;
   readOnly: boolean;
-  /** The custom role that decides the permissions, as long as none replace it. */
-  customRole?: string;
   hiddenPlaces: number;
   /** Such a policy says who and until when. The rest of it can't be different. */
   forInstallation: boolean;
@@ -556,11 +548,6 @@ function PolicyFields({
         {blocks && (
           <p className="text-xs text-muted-foreground">
             Blocks win over everything that allows, for admins too.
-          </p>
-        )}
-        {customRole && (
-          <p className="text-sm text-muted-foreground">
-            The custom role {customRole} decides. Permissions you add here replace it.
           </p>
         )}
         <ChipList>

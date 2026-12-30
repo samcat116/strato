@@ -224,7 +224,7 @@ struct LabelKeyResponse: Content {
     /// The locks on it that apply to something in the place asked about. The
     /// label can be changed there by whoever can manage all of them.
     var locks: [LabelLockResponse] = []
-    /// Whether a policy or guardrail that applies there reads the label.
+    /// Whether a policy that applies there reads the label.
     var usedInRules = false
 
     fileprivate var isMarked: Bool { usedInRules || !locks.isEmpty }

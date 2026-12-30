@@ -109,7 +109,7 @@ struct FloatingIPController: RouteCollection {
 
         // One filter for everyone: a scoped pool is an evaluator check on its
         // org/OU, which the tier-1 `platform-system-admin` policy answers for
-        // admins — so an admin's full view is a logged, guardrail-bound
+        // admins — so an admin's full view is a logged, block-bound
         // decision rather than a skipped check. A scopeless pool is decided on
         // the platform node, as in `requirePoolPermission`.
         //
@@ -347,7 +347,7 @@ struct FloatingIPController: RouteCollection {
         // bindings, but every project their rows land in is still put to the
         // evaluator and the tier-1 `platform-system-admin` policy answers yes —
         // so an admin still sees every project's floating IPs, by a decision
-        // that is logged and that a guardrail can narrow.
+        // that is logged and that a block can narrow.
         var visibility: ProjectVisibility?
         if let requestedProjectId {
             try await req.authorize(

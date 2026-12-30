@@ -442,10 +442,7 @@ struct VMController: RouteCollection {
             if projectIDs.isEmpty { return .none }
             orgProjects = Set(projectIDs)
         }
-        guard
-            let candidates = try await ProjectVisibility.leafCandidates(
-                action: "vm:read", leafType: .virtualMachine, on: req)
-        else {
+        guard let candidates = try await ProjectVisibility.leafCandidates(leafType: .virtualMachine, on: req) else {
             return orgProjects.map { .bounded(projectIDs: Array($0), vmIDs: []) } ?? .unbounded
         }
         if candidates.isEmpty { return .none }

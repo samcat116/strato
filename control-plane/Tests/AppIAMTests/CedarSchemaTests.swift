@@ -3,14 +3,8 @@ import Testing
 
 @testable import App
 
-/// IAM phase 3 (issue #480), rebuilt for the unified role store (issue #604):
-/// the generated Cedar schema.
-///
-/// Role permits now carry explicit action lists (no role action-groups in the
-/// schema), so the load-bearing checks are: the seeded roles' expanded action
-/// sets keep the `viewer ⊂ operator ⊂ editor ⊂ admin` chain, the canonical
-/// permit text enumerates exactly those sets, and the `Grants` record
-/// declares one field pair per role row.
+/// IAM phase 3 (issue #480): the generated Cedar schema, and the built-in roles
+/// over its actions.
 @Suite("Cedar Schema Tests")
 struct CedarSchemaTests {
 
@@ -26,18 +20,6 @@ struct CedarSchemaTests {
         }
         return result
     }
-
-    private func descriptor(for role: IAMRole) -> RoleDescriptor {
-        let actions = IAMRoleRegistry.actions(for: role).sorted()
-        return RoleDescriptor(
-            id: role.seededID,
-            name: role.rawValue,
-            cedarText: RoleDescriptor.canonicalPermitText(id: role.seededID, actions: actions),
-            actions: actions
-        )
-    }
-
-    private var seededDescriptors: [RoleDescriptor] { IAMRole.allCases.map(descriptor(for:)) }
 
     // MARK: - Seeded role action sets
 
@@ -61,7 +43,7 @@ struct CedarSchemaTests {
         // system-admin-only actions, the platform's own, and the in-guest
         // execution pair. The first three reach principals through the tier-1
         // policies, never through a binding;
-        // in-guest execution reaches them only through a custom role somebody
+        // in-guest execution reaches them only through a policy that somebody
         // wrote on purpose.
         let roleless = IAMRoleRegistry.identityActions
             .union(IAMRoleRegistry.systemAdminOnlyActions)
@@ -76,50 +58,21 @@ struct CedarSchemaTests {
         // The security decision behind issue #804, pinned where a future
         // registry edit has to look at it. `vm:exec` and `vm:runCommand` are
         // root-on-VM; a seeded role would carry them down every subtree it is
-        // bound on, so they are reachable only through a deliberately authored
-        // custom role (or the tier-1 system-admin policy).
+        // given on, so they are reachable only through a policy that names them
+        // (or the tier-1 system-admin policy).
         for action in IAMRoleRegistry.guestExecutionActions.union(IAMRoleRegistry.guestConfigurationActions) {
             #expect(
                 IAMRoleRegistry.roles(granting: action).isEmpty,
                 "\(action) must not be carried by a seeded role")
             // Roleless is not the same as absent: the action has to be in the
-            // vocabulary for a custom role to name it, for a guardrail to
-            // ceiling it, and for the decision log to record it.
+            // vocabulary for a policy to name it, and for the decision log to
+            // record it.
             #expect(IAMRoleRegistry.allActions.contains(action))
             let types = CedarSchemaBuilder.resourceTypes(for: action)
             #expect(types.contains(.vm), "\(action) must be requestable against a VM")
-            // It rides the `vm` service group, so a `vm:*` ceiling covers it
+            // It rides the `vm` service group, so a `vm:*` block covers it
             // without anyone having to remember it exists.
             #expect(IAMRoleRegistry.actionServices.contains("vm"))
-        }
-    }
-
-    @Test("Canonical permit text enumerates exactly the role's expanded actions")
-    func canonicalPermitEnumeratesActions() {
-        for role in IAMRole.allCases {
-            let text = descriptor(for: role).cedarText
-            for action in IAMRoleRegistry.actions(for: role) {
-                #expect(text.contains("Action::\"\(action)\""), "\(role.rawValue) permit misses \(action)")
-            }
-            // Nothing beyond the role's own set — the editor permit granting
-            // an admin action is the failure mode explicit lists must avoid.
-            for action in IAMRoleRegistry.allActions.subtracting(IAMRoleRegistry.actions(for: role)) {
-                #expect(!text.contains("Action::\"\(action)\""), "\(role.rawValue) permit leaks \(action)")
-            }
-        }
-    }
-
-    @Test("Canonical permit matches only the role's own grants fields")
-    func canonicalPermitUsesOwnGrantsFields() {
-        for role in IAMRole.allCases {
-            let text = descriptor(for: role).cedarText
-            #expect(text.contains("context.grants[\"\(RoleDescriptor.grantsUsersField(role.seededID))\"]"))
-            #expect(text.contains("context.grants[\"\(RoleDescriptor.grantsGroupsField(role.seededID))\"]"))
-            for other in IAMRole.allCases where other != role {
-                #expect(
-                    !text.contains(RoleDescriptor.grantsUsersField(other.seededID)),
-                    "\(role.rawValue) permit reads \(other.rawValue)'s grants")
-            }
         }
     }
 
@@ -140,7 +93,7 @@ struct CedarSchemaTests {
             let groups = closure(of: action, in: decls)
             #expect(
                 groups.contains(CedarSchemaBuilder.serviceGroupName(service)),
-                "\(action) is not in \(CedarSchemaBuilder.serviceGroupName(service)) — a '\(service):*' ceiling would not cover it"
+                "\(action) is not in \(CedarSchemaBuilder.serviceGroupName(service)) — a '\(service):*' block would not cover it"
             )
         }
     }
@@ -185,7 +138,7 @@ struct CedarSchemaTests {
 
     @Test("Schema text declares the tree, the grants vocabulary, and the context")
     func schemaTextStructure() {
-        let text = CedarSchemaBuilder.schemaText(roles: seededDescriptors)
+        let text = CedarSchemaBuilder.schemaText()
 
         // Entity tree, with the OU → Folder rename in the Cedar vocabulary.
         #expect(text.contains("entity Folder in [Organization, Folder]"))
@@ -194,45 +147,18 @@ struct CedarSchemaTests {
         #expect(text.contains("entity User in [Group]"))
         #expect(!text.contains("OrganizationalUnit"))
 
-        // Grants and context vocabulary: one field pair per role row.
-        for role in seededDescriptors {
-            #expect(text.contains("\"\(role.grantsUsersField)\": Set<User>"))
-            #expect(text.contains("\"\(role.grantsGroupsField)\": Set<Group>"))
-        }
+        #expect(!text.contains("grants"))
         #expect(text.contains("\"mfa\"?: Bool"))
         #expect(text.contains("\"sourceIP\"?: ipaddr"))
 
         #expect(text.contains("action \"vm:start\" in [\"svc:vm\"]"))
 
-        // Every node type declares an optional environment, so compiled
-        // environment ceilings validate under strict mode on every type an
-        // action can apply to.
         for entity in CedarEntityType.nodeTypes {
             #expect(text.contains("entity \(entity.rawValue) "), "missing entity declaration for \(entity.rawValue)")
         }
         // No entity is world-readable: `openToAllUsers` went away with global
         // networks themselves (issue #765).
         #expect(!text.contains("openToAllUsers"))
-    }
-
-    @Test("Grants fields for user-created roles ride alongside the seeded ones")
-    func grantsFieldsForUserRoles() {
-        let custom = RoleDescriptor(
-            id: UUID(),
-            name: "auditor",
-            cedarText: RoleDescriptor.canonicalPermitText(id: UUID(), actions: ["vm:read"]),
-            actions: ["vm:read"]
-        )
-        let text = CedarSchemaBuilder.schemaText(roles: seededDescriptors + [custom])
-        #expect(text.contains("\"\(custom.grantsUsersField)\": Set<User>"))
-        #expect(text.contains("\"\(custom.grantsGroupsField)\": Set<Group>"))
-    }
-
-    @Test("Schema text is deterministic and order-independent")
-    func schemaTextDeterministic() {
-        let forward = CedarSchemaBuilder.schemaText(roles: seededDescriptors)
-        let reversed = CedarSchemaBuilder.schemaText(roles: seededDescriptors.reversed())
-        #expect(forward == reversed)
     }
 
     @Test("Every IAM node type maps to a distinct Cedar entity type")

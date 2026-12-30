@@ -183,34 +183,30 @@ final class ProjectListVisibilityTests {
         }
     }
 
-    @Test("A guardrail that takes back project:read removes the project from the list")
-    func guardrailNarrowsTheProjectList() async throws {
+    @Test("A block that takes back project:read removes the project from the list")
+    func blockNarrowsTheProjectList() async throws {
         try await withApp { app in
             let builder = TestDataBuilder(db: app.db)
-            let organization = try await builder.createOrganization(name: "Guardrail List Org")
+            let organization = try await builder.createOrganization(name: "Block List Org")
             _ = try await builder.createProject(
-                name: "Guardrail Visible", description: "d", organization: organization)
+                name: "Block Visible", description: "d", organization: organization)
             let hidden = try await builder.createProject(
-                name: "Guardrail Hidden", description: "d", organization: organization)
+                name: "Block Hidden", description: "d", organization: organization)
             let admin = try await builder.createUser(
-                username: "guardrail-lister", email: "guardrail-lister@example.com")
+                username: "block-lister", email: "block-lister@example.com")
             try await builder.addUserToOrganization(user: admin, organization: organization, role: "admin")
             let token = try await admin.generateAPIKey(on: app.db)
 
             #expect(
                 try await projectNames(app, "/api/projects", token: token)
-                    == ["Guardrail Hidden", "Guardrail Visible"])
+                    == ["Block Hidden", "Block Visible"])
 
-            _ = try await GuardrailStore.create(
-                name: "list-no-project-read", description: nil, effect: nil,
-                node: IAMNode(type: .project, id: hidden.id!),
-                actions: ["project:read"], principalMatch: .any, resourceMatch: .any,
-                createdBy: nil, on: app.db)
+            try await saveBlock(["project:read"], at: IAMNode(type: .project, id: hidden.id!), on: app.db)
             let version = try await PolicySetVersionService.current(on: app.db)
             await app.cedarPolicySet.rebuild(version: version, on: app.db)
 
             try await expectItemReadForbidden(app, project: hidden, token: token)
-            #expect(try await projectNames(app, "/api/projects", token: token) == ["Guardrail Visible"])
+            #expect(try await projectNames(app, "/api/projects", token: token) == ["Block Visible"])
         }
     }
 

@@ -1,28 +1,26 @@
 import Foundation
 import Testing
 
+import AppTestSupport
 @testable import App
 
 /// STR-115: the `credential-restriction` forbid, evaluated by the real engine.
 ///
 /// The first test here is load-bearing beyond its own assertion. The platform
 /// policies are the only ones the policy-set cache does *not* pre-screen
-/// individually — role, guardrail and authored rows are screened and skipped,
-/// but a platform policy that fails strict validation fails the whole compile,
-/// which leaves `CedarPolicySetCache.current` nil and answers every request in
+/// individually: a condition that doesn't validate is skipped, but a platform
+/// policy that doesn't fails the whole compile, which leaves `CedarPolicySetCache.current` nil and answers every request in
 /// the fleet with a 503. So "does this policy validate against the generated
 /// schema" is a thing to assert directly, not to discover from an outage.
 @Suite("Credential Restriction Policy")
 struct CredentialRestrictionPolicyTests {
 
-    private static let roles = RoleDescriptor.seededDefaults()
-    private static let schemaText = CedarSchemaBuilder.schemaText(roles: roles)
-    private static let seededRoleIDs = Set(IAMRole.allCases.map(\.seededID))
+    private static let schemaText = CedarSchemaBuilder.schemaText()
 
     private static let compiled: any CedarCompiledPolicySet = {
         do {
             return try SwiftCedarEngine().compile(
-                schemaText: schemaText, policies: CedarPolicyAssembler.staticPolicies(roles: roles))
+                schemaText: schemaText, policies: CedarPolicyAssembler.staticPolicies)
         } catch {
             fatalError("static Cedar set failed to compile: \(error)")
         }
@@ -30,7 +28,7 @@ struct CredentialRestrictionPolicyTests {
 
     @Test("The forbid passes strict validation on its own")
     func policyValidates() throws {
-        let policy = CedarPolicyAssembler.staticPolicies(roles: Self.roles)
+        let policy = CedarPolicyAssembler.staticPolicies
             .first { $0.id == CedarCheckDecision.credentialRestrictionPolicyID }
         let unwrapped = try #require(policy, "the assembler no longer emits the credential-restriction forbid")
         #expect(SwiftCedarEngine().policyIssue(schemaText: Self.schemaText, policy: unwrapped) == nil)
@@ -70,10 +68,10 @@ struct CredentialRestrictionPolicyTests {
             CedarEntity(uid: resource, attrs: attrs, parents: []),
         ]
 
-        var grants = CedarRoleGrants()
-        if let role { grants.addUser(userID, roleID: role.seededID) }
-
-        var context: [String: CedarValue] = ["grants": grants.contextValue(roleIDs: Self.seededRoleIDs)]
+        var context: [String: CedarValue] = [:]
+        if let role, PolicyPermission(role.rawValue).covers(action) {
+            context["policies"] = policiesContext(allow: [principal])
+        }
         if credentialRestricted { context["credentialRestricted"] = .bool(true) }
 
         return try Self.compiled.authorize(
@@ -129,20 +127,13 @@ struct CredentialRestrictionPolicyTests {
 
     // MARK: - Tier attribution
 
-    @Test("A guardrail outranks the credential in tier attribution")
-    func guardrailOutranksCredential() {
+    @Test("What a credential doesn't cover is its fault, also where a policy blocks")
+    func credentialComesFirst() {
         let both = CedarCheckDecision(
             allowed: false,
-            determiningPolicyIDs: [
-                CedarCheckDecision.credentialRestrictionPolicyID, "guardrail-\(UUID().uuidString.lowercased())",
-            ],
+            determiningPolicyIDs: [CedarCheckDecision.credentialRestrictionPolicyID, AccessPolicy.decisionID(UUID())],
             evaluationErrors: [])
-        #expect(both.tier == "guardrail")
-
-        let credentialOnly = CedarCheckDecision(
-            allowed: false,
-            determiningPolicyIDs: [CedarCheckDecision.credentialRestrictionPolicyID],
-            evaluationErrors: [])
-        #expect(credentialOnly.tier == CedarCheckDecision.credentialTier)
+        #expect(both.tier == CedarCheckDecision.credentialTier)
+        #expect(both.isBlocked)
     }
 }

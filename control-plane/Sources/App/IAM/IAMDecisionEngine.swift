@@ -24,7 +24,7 @@ enum IAMDecisionEngine {
     /// (`truncatedChain`) or impossible (`inapplicableAction`).
     enum StructuralDenial: Sendable {
         /// The ancestor chain never reached an organization — denied without
-        /// evaluation, because a guardrail anchored above the break could not
+        /// evaluation, because a block anchored above the break could not
         /// have applied (see `CedarEntitySlice.chainComplete`).
         case truncatedChain
         /// The schema does not apply this action to the resource's type, so
@@ -36,9 +36,8 @@ enum IAMDecisionEngine {
     }
 
     /// A decided check: the Cedar verdict plus the entity slice it was decided
-    /// over. The slice carries what reporting and recording callers need — the
-    /// ancestor chain (for the decision log's organization) and the
-    /// skipped-conditioned-bindings count.
+    /// over. The slice carries what reporting and recording callers need: the
+    /// ancestor chain, for the decision log's organization.
     struct Decision: Sendable {
         let verdict: CedarCheckDecision
         let slice: CedarEntitySlice
@@ -48,29 +47,25 @@ enum IAMDecisionEngine {
 
         var deniedForTruncatedChain: Bool { structuralDenial == .truncatedChain }
 
-        /// The ceiling policy ids (`guardrail-<id>` / `policy-<id>`) that deny
-        /// this check, or nil when no ceiling is in the way — the
-        /// interpretation who-can uses to mark a granted-but-neutralised
-        /// principal (#610).
+        /// The IDs (`policy-<id>`) of the blocks that deny this check, or nil
+        /// when none is in the way — the interpretation who-can uses to mark a
+        /// granted-but-neutralised principal (#610).
         ///
         /// Nil covers three shapes: allowed; denied for an inapplicable action
         /// (nothing forbids — the question does not exist in the schema); and
         /// denied *but not by a forbid* — the slice did not see the grant the
-        /// bindings table shows (a conditioned binding it skips, or a role
-        /// this replica's set has not caught up to), which is a divergence to
-        /// report as absence, not a ceiling. Empty (non-nil) is the
+        /// bindings table shows, which is a divergence to
+        /// report as absence, not a block. Empty (non-nil) is the
         /// truncated-chain denial: the check is denied and stays denied, but
         /// no policy names it.
-        var denyingCeilingIDs: [String]? {
+        var denyingBlockIDs: [String]? {
             switch structuralDenial {
             case .truncatedChain: return []
             case .inapplicableAction: return nil
             case nil: break
             }
             guard !verdict.allowed else { return nil }
-            let forbids = verdict.determiningPolicyIDs.filter {
-                $0.hasPrefix("guardrail-") || $0.hasPrefix("policy-")
-            }
+            let forbids = verdict.determiningPolicyIDs.filter { $0.hasPrefix(AccessPolicy.decisionIDPrefix) }
             return forbids.isEmpty ? nil : forbids
         }
     }
@@ -106,11 +101,11 @@ enum IAMDecisionEngine {
     ///   request-validation error — but the query surfaces (who-can, the
     ///   arbitrary-principal check) accept caller-supplied pairs, and their
     ///   answer is the fail-closed "no", not a 500.
-    /// - A truncated ancestor chain, which is fail-*open* for tier-2
-    ///   guardrails — a forbid anchored above the break silently stops
-    ///   matching while an in-chain binding still permits — so a loud
+    /// - A truncated ancestor chain, which is fail-*open* for blocks — one
+    ///   anchored above the break silently stops
+    ///   matching while an allow below it still counts — so a loud
     ///   structural denial is diagnosis, not disruption. It binds system
-    ///   admins too (letting them through would evade the very ceilings the
+    ///   admins too (letting them through would evade the very blocks the
     ///   guard protects); repair goes through the admin-only hierarchy
     ///   validate/repair surface, which is decided on the platform node
     ///   rather than on the broken object.
@@ -146,13 +141,13 @@ enum IAMDecisionEngine {
     /// batch of one, so both forms decide identically by construction.
     ///
     /// The batch shares one action, which is what lets it share one slice per
-    /// (principal, node): it holds every role and policy that names the caller, so
+    /// (principal, node): it holds every policy that names the caller, so
     /// it serves any action. Which policies cover this one is decided here.
     ///
     /// - Parameter restriction: the enforcing caller's credential restriction
     ///   (STR-115), or nil for the reporting callers. `WhoCanService` passes
     ///   nil on purpose: who-can answers "who has been granted this", a
-    ///   property of bindings and ceilings, not of whatever token happens to be
+    ///   property of policies, not of whatever token happens to be
     ///   asking.
     /// - Parameter newLabels: the labels the request wants the resource to have,
     ///   or something it creates there.
@@ -223,14 +218,11 @@ enum IAMDecisionEngine {
                 principal: slice.principal,
                 action: action,
                 resource: slice.resource,
-                context: slice.baseContextValue(
-                    roleIDs: built.roleIDs, credentialRestricted: credentialRestricted, policies: policies),
+                context: slice.baseContextValue(credentialRestricted: credentialRestricted, policies: policies),
                 entitiesJSON: slice.entitiesJSON())
         } catch {
             throw EvaluationFailure(underlying: error)
         }
-        return Decision(
-            verdict: policies.naming(verdict, policiesByRole: slice.policiesByRole), slice: slice,
-            structuralDenial: nil)
+        return Decision(verdict: policies.naming(verdict), slice: slice, structuralDenial: nil)
     }
 }

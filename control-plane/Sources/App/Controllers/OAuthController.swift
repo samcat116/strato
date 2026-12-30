@@ -111,8 +111,7 @@ struct OAuthController: RouteCollection {
         let restriction: CredentialRestriction
         if let payload = request.restriction {
             do {
-                restriction = try await CredentialRestriction.resolve(
-                    payload, issuedUnder: .unrestricted, on: req.db)
+                restriction = try CredentialRestriction.resolve(payload, issuedUnder: .unrestricted)
             } catch let abort as AbortError {
                 throw OAuthError.invalidScope(abort.reason)
             }
@@ -509,8 +508,7 @@ struct OAuthController: RouteCollection {
         // is refused at the write boundary below.
         let narrowed: CredentialRestriction?
         if let payload = approval.restriction {
-            narrowed = try await CredentialRestriction.resolve(
-                payload, issuedUnder: authorization.restriction, on: req.db)
+            narrowed = try CredentialRestriction.resolve(payload, issuedUnder: authorization.restriction)
         } else {
             narrowed = nil
         }

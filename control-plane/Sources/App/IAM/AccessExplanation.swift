@@ -14,7 +14,7 @@ struct AccessExplanation: Content, Equatable {
         /// because only one of those may do it.
         case systemAdministrator = "system_administrator"
         case noPolicy = "no_policy"
-        /// A policy or guardrail forbids it, whatever others allow.
+        /// A policy forbids it, whatever others allow.
         case blocked
         /// The API key or CLI session doesn't cover it.
         case credential
@@ -23,14 +23,6 @@ struct AccessExplanation: Content, Equatable {
     }
 
     struct Rule: Content, Hashable {
-        enum Kind: String, Codable, Sendable {
-            case policy
-            case guardrail
-            /// Cedar text from the custom policies page.
-            case customPolicy = "custom_policy"
-        }
-
-        let kind: Kind
         let id: UUID
         let name: String
     }
@@ -69,23 +61,11 @@ struct AccessExplanation: Content, Equatable {
 
     /// The rows behind the IDs a decision names.
     private static func rules(_ ids: [String], on db: any Database) async throws -> [Rule] {
-        func named(_ prefix: String) -> [UUID] {
-            ids.filter { $0.hasPrefix(prefix) }.compactMap { UUID(uuidString: String($0.dropFirst(prefix.count))) }
-        }
-        let policies = named("policy-")
-        let guardrails = named("guardrail-")
-        var rules: [Rule] = []
-        if !policies.isEmpty {
-            rules += try await AccessPolicy.query(on: db).filter(\.$id ~~ policies).all()
-                .map { Rule(kind: .policy, id: try $0.requireID(), name: $0.name) }
-            rules += try await IAMPolicy.query(on: db).filter(\.$id ~~ policies).all()
-                .map { Rule(kind: .customPolicy, id: try $0.requireID(), name: $0.name) }
-        }
-        if !guardrails.isEmpty {
-            rules += try await Guardrail.query(on: db).filter(\.$id ~~ guardrails).all()
-                .map { Rule(kind: .guardrail, id: try $0.requireID(), name: $0.name) }
-        }
-        return rules.sorted { ($0.name, $0.id.uuidString) < ($1.name, $1.id.uuidString) }
+        let policies = ids.compactMap(AccessPolicy.id(ofDecision:))
+        guard !policies.isEmpty else { return [] }
+        return try await AccessPolicy.query(on: db).filter(\.$id ~~ policies).all()
+            .map { Rule(id: try $0.requireID(), name: $0.name) }
+            .sorted { ($0.name, $0.id.uuidString) < ($1.name, $1.id.uuidString) }
     }
 }
 
@@ -144,7 +124,7 @@ extension Request {
             why = "your \(credential) doesn't cover that\(here)"
         case .blocked:
             let names = explanation.policies.map { rule in
-                "the \(rule.kind == .guardrail ? "guardrail" : "policy") '\(rule.name)'"
+                "the policy '\(rule.name)'"
             }
             why =
                 names.isEmpty

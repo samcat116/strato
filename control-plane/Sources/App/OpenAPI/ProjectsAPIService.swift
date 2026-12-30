@@ -230,11 +230,8 @@ struct ProjectsAPIService: APIProtocol {
         try await ObjectStorageAccounts.requireNone(in: projectID, to: "delete", on: req.db)
 
         // IAM dual-write (issue #477): bindings have no FK to the nodes they
-        // protect, so drop the project node's bindings with the row — and the
-        // roles it owns (issue #605), which would otherwise be bindable
-        // nowhere while still shaping the Cedar schema. Removing roles is a
-        // policy-set change and bumps the version.
-        let removed = try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
+        // protect, so drop the project node's bindings with the row.
+        try await req.db.transaction { db in
             // Global organization/OU quotas survive this project and must be
             // refreshed after its networks cascade away. Resolve and lock them
             // while the project still exists; project-scoped quotas are part of
@@ -299,19 +296,6 @@ struct ProjectsAPIService: APIProtocol {
             }
             try await QuotaEnforcementService.resyncAndSaveReservations(
                 projectWideAncestorQuotas, on: db)
-            let removedRoles = try await RoleStore.deleteOwned(by: .project, ownerID: projectID, on: db)
-            let removedPolicies = try await PolicyStore.deleteOwned(by: .project, ownerID: projectID, on: db)
-            let removed = removedRoles + removedPolicies
-            if removed > 0 {
-                try await PolicySetVersionService.bump(
-                    reason:
-                        "project deleted: \(removedRoles) owned role(s), \(removedPolicies) owned policy(ies) removed",
-                    on: db)
-            }
-            return removed
-        }
-        if removed > 0 {
-            await req.application.announcePolicySetChange()
         }
         return .noContent(.init())
     }
@@ -925,7 +909,7 @@ struct ProjectsAPIService: APIProtocol {
     ///
     /// Both create routes used to ask `org:read`. Membership grants that and
     /// `project:create` together, so the answer was the same until something
-    /// told them apart: a guardrail forbidding `project:create`, or a
+    /// told them apart: a block forbidding `project:create`, or a
     /// credential restricted to reads, was never asked about the create.
     private static func requireProjectCreate(in container: IAMNode, on req: Request) async throws {
         try await req.authorize("project:create", on: container, "Not permitted to create projects here")

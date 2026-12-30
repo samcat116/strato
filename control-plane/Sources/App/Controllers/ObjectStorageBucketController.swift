@@ -23,16 +23,14 @@ struct ObjectStorageBucketController: RouteCollection {
             try await req.authorize(
                 "project:read", on: IAMNode(type: .project, id: projectID), "You don't have access to this project")
             query = query.filter(\.$project.$id == projectID)
-        } else if let candidates = try await ProjectVisibility.leafCandidates(
-            action: "bucket:read", leafType: .bucket, on: req)
-        {
+        } else if let candidates = try await ProjectVisibility.leafCandidates(leafType: .bucket, on: req) {
             // A role may be on a single bucket.
             query = query.group(.or) {
                 $0.filter(\.$project.$id ~~ candidates.projectIDs).filter(\.$id ~~ candidates.leafIDs)
             }
         }
         let rows = try await query.all()
-        // Asked of each bucket, as a guardrail may hide some of a project's.
+        // Asked of each bucket, as a block may hide some of a project's.
         let readable = try await req.canFilter(
             "bucket:read", on: rows.map { IAMNode(type: .bucket, id: try $0.requireID()) })
         return paging.page(

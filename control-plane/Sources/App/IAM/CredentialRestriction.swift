@@ -19,19 +19,11 @@ import Vapor
 /// decision-log row and a tier — not the parallel gate `APIKeyScopeMiddleware`
 /// used to be.
 ///
-/// Pattern matching deliberately reuses `GuardrailRendering.patternsCover`: a
-/// restriction and a ceiling are both "which actions does this pattern set
-/// name", and two implementations of that question would be two chances to
-/// disagree.
 struct CredentialRestriction: Hashable, Sendable {
-    /// Action patterns, in the guardrail vocabulary: exact actions
-    /// (`vm:read`), service wildcards (`vm:*`), or the universal `*` — plus one
-    /// pattern of this vocabulary's own, `read`.
+    /// `ActionPatterns`: exact actions (`vm:read`), service wildcards (`vm:*`),
+    /// or the universal `*` — plus one pattern of this type's own, `read`.
     ///
-    /// `["*"]` permits every action; **`[]` permits none**. That asymmetry with
-    /// `GuardrailActions.canonicalize` — where an empty pattern list means the
-    /// broadest *ceiling*, i.e. everything — is the whole reason `validated`
-    /// below rejects empty input before canonicalizing rather than after.
+    /// `["*"]` permits every action; **`[]` permits none**.
     let actions: [String]
 
     /// "Every action whose name says it reads", resolved against
@@ -54,7 +46,7 @@ struct CredentialRestriction: Hashable, Sendable {
 
     /// Every action, anywhere — what an unrestricted bearer credential, a
     /// session cookie, or an agent SVID carries.
-    static let unrestricted = CredentialRestriction(actions: [GuardrailActions.wildcard], node: nil)
+    static let unrestricted = CredentialRestriction(actions: [ActionPatterns.wildcard], node: nil)
 
     /// Nothing, anywhere. Empty restrictions cannot be created through the
     /// public API, but the STR-227 data cutover uses this value for malformed or
@@ -92,7 +84,7 @@ struct CredentialRestriction: Hashable, Sendable {
     /// The action half on its own.
     func permits(action: String) -> Bool {
         if actions.contains(Self.readPattern), IAMRoleRegistry.readActions.contains(action) { return true }
-        return GuardrailRendering.patternsCover(actions, action: action)
+        return ActionPatterns.cover(actions, action: action)
     }
 
     private init(actions: [String], node: IAMNode?) {
@@ -121,7 +113,7 @@ struct CredentialRestriction: Hashable, Sendable {
     /// Validate a caller-supplied restriction for storage.
     ///
     /// - Throws: a `400` for an empty action list, an unknown action or service
-    ///   prefix (via `GuardrailActions.canonicalize`), an unknown node type, or
+    ///   prefix (via `ActionPatterns.canonicalize`), an unknown node type, or
     ///   a half-specified node.
     static func validated(actions: [String], nodeType: String?, nodeID: UUID?) throws -> Self {
         let trimmed = actions.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -132,11 +124,9 @@ struct CredentialRestriction: Hashable, Sendable {
                     "A credential restriction must name at least one action; use \"*\" for an unrestricted credential"
             )
         }
-        // `read` is this vocabulary's, not the guardrail vocabulary's, so it is
-        // held back from `canonicalize` — which would reject it as an unknown
-        // action — and merged after. Canonicalizing an empty remainder would
-        // hand back `["*"]` (the broadest *ceiling*), so a `read`-only list
-        // skips the call entirely.
+        // `read` isn't one of `ActionPatterns`, so it is held back from
+        // `canonicalize`, which would reject it as an unknown action, and merged
+        // after.
         let symbolic = trimmed.contains(readPattern) ? [readPattern] : []
         // A retired action permits nothing, so it is dropped rather than
         // refused: automation that mints `["vm:read", "vm:list"]` keeps
@@ -145,10 +135,10 @@ struct CredentialRestriction: Hashable, Sendable {
         let named = trimmed.filter { $0 != readPattern }
         let live = named.filter { !IAMRoleRegistry.retiredActions.contains($0) }
         let concrete = live.isEmpty && symbolic.isEmpty ? named : live
-        let canonicalConcrete = concrete.isEmpty ? [] : try GuardrailActions.canonicalize(concrete)
+        let canonicalConcrete = try ActionPatterns.canonicalize(concrete)
         let canonical =
-            canonicalConcrete.contains(GuardrailActions.wildcard)
-            ? [GuardrailActions.wildcard]
+            canonicalConcrete.contains(ActionPatterns.wildcard)
+            ? [ActionPatterns.wildcard]
             : (canonicalConcrete + symbolic).sorted()
 
         var node: IAMNode?
@@ -188,8 +178,8 @@ struct CredentialRestriction: Hashable, Sendable {
     /// itself: enumerating today's members would silently stop covering the
     /// ones shipped next.
     private func coversPattern(_ pattern: String) -> Bool {
-        if actions.contains(GuardrailActions.wildcard) { return true }
-        if pattern == GuardrailActions.wildcard { return false }
+        if actions.contains(ActionPatterns.wildcard) { return true }
+        if pattern == ActionPatterns.wildcard { return false }
         if pattern == Self.readPattern { return actions.contains(Self.readPattern) }
         if pattern.hasSuffix(":*") { return actions.contains(pattern) }
         return permits(action: pattern)
@@ -203,12 +193,12 @@ struct CredentialRestriction: Hashable, Sendable {
 ///
 /// `role` is sugar for the role's action list, and it is **expanded at write
 /// time** rather than stored as a reference: a credential must not widen
-/// because somebody later edited the role it was minted from. What the caller
+/// because a later version adds to the role it was minted from. What the caller
 /// approved is what the credential keeps.
 struct CredentialRestrictionPayload: Content, Equatable {
     /// A role whose actions the credential is limited to. Mutually exclusive
     /// with `actions`.
-    var role: UUID?
+    var role: IAMRole?
     /// Action patterns (`vm:read`, `vm:*`, `*`). Mutually exclusive with
     /// `role`.
     var actions: [String]?
@@ -223,7 +213,7 @@ struct CredentialRestrictionPayload: Content, Equatable {
         case nodeID = "nodeId"
     }
 
-    init(role: UUID? = nil, actions: [String]? = nil, nodeType: String? = nil, nodeID: UUID? = nil) {
+    init(role: IAMRole? = nil, actions: [String]? = nil, nodeType: String? = nil, nodeID: UUID? = nil) {
         self.role = role
         self.actions = actions
         self.nodeType = nodeType
@@ -238,7 +228,7 @@ struct CredentialRestrictionPayload: Content, Equatable {
             throwing: DecodingError.dataCorrupted(
                 .init(codingPath: decoder.codingPath, debugDescription: "nodeID is not supported; use nodeId")))
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        role = try values.decodeIfPresent(UUID.self, forKey: .role)
+        role = try values.decodeIfPresent(IAMRole.self, forKey: .role)
         actions = try values.decodeIfPresent([String].self, forKey: .actions)
         nodeType = try values.decodeIfPresent(String.self, forKey: .nodeType)
         nodeID = try values.decodeIfPresent(UUID.self, forKey: .nodeID)
@@ -262,9 +252,8 @@ extension CredentialRestriction {
     ///   an unrestricted successor.
     static func resolve(
         _ payload: CredentialRestrictionPayload,
-        issuedUnder issuer: CredentialRestriction,
-        on db: any Database
-    ) async throws -> CredentialRestriction {
+        issuedUnder issuer: CredentialRestriction
+    ) throws -> CredentialRestriction {
         guard payload.role == nil || payload.actions == nil else {
             throw Abort(
                 .badRequest,
@@ -272,16 +261,8 @@ extension CredentialRestriction {
         }
 
         let actions: [String]
-        if let roleID = payload.role {
-            guard let role = try await IAMRoleDefinition.find(roleID, on: db) else {
-                throw Abort(.badRequest, reason: "Unknown role '\(roleID)' in credential restriction")
-            }
-            guard !role.actions.isEmpty else {
-                throw Abort(
-                    .badRequest,
-                    reason: "Role '\(role.name)' grants no actions, so a credential restricted to it could do nothing")
-            }
-            actions = role.actions
+        if let role = payload.role {
+            actions = IAMRoleRegistry.actions(for: role).sorted()
         } else {
             actions = payload.actions ?? []
         }

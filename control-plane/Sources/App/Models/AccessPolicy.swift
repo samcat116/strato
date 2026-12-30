@@ -61,14 +61,9 @@ final class AccessPolicy: Model, @unchecked Sendable {
     @Enum(key: "effect")
     var effect: AccessPolicyEffect
 
-    /// See `PolicyPermission`. Empty when `customRoleID` decides instead.
+    /// See `PolicyPermission`.
     @Field(key: "permissions")
     var permissions: [String]
-
-    /// The custom role that decides the permissions, for a policy made from a
-    /// binding of one. #2011 copies the role's permissions in and drops this.
-    @OptionalField(key: "custom_role_id")
-    var customRoleID: UUID?
 
     /// A block for every caller. Kept apart from the list of names, so that a
     /// block that loses its last name can't turn into one for everybody.
@@ -111,17 +106,31 @@ final class AccessPolicy: Model, @unchecked Sendable {
     var updatedAt: Date?
 
     /// From when on not being used says something. A permission that was added
-    /// yesterday isn't one that nobody needs, and a custom role decides which ones
-    /// the policy has.
-    func countsUsage(with role: IAMRoleDefinition?) -> Date? {
-        [usageSince, updatedAt, role?.updatedAt].compactMap(\.self).max()
+    /// yesterday isn't one that nobody needs.
+    var countsUsage: Date? { [usageSince, updatedAt].compactMap(\.self).max() }
+
+    /// The ID under which the policy is compiled and which the decision log names.
+    static func decisionID(_ id: UUID) -> String { "\(decisionIDPrefix)\(id.uuidString.lowercased())" }
+    static let decisionIDPrefix = "policy-"
+
+    /// The policy behind an ID from the decision log, or nil for one of Strato's own.
+    static func id(ofDecision id: String) -> UUID? {
+        guard id.hasPrefix(decisionIDPrefix) else { return nil }
+        return UUID(uuidString: String(id.dropFirst(decisionIDPrefix.count)))
+    }
+
+    static func names(of ids: some Sequence<UUID>, on db: any Database) async throws -> [UUID: String] {
+        let ids = Set(ids)
+        guard !ids.isEmpty else { return [:] }
+        return try await query(on: db).filter(\.$id ~~ ids).field(\.$id).field(\.$name).all()
+            .reduce(into: [:]) { names, policy in names[try policy.requireID()] = policy.name }
     }
 
     init() {}
 
     init(
         id: UUID = UUID(), organizationID: UUID?, name: String, description: String? = nil,
-        effect: AccessPolicyEffect, permissions: [String], customRoleID: UUID? = nil, everyone: Bool = false,
+        effect: AccessPolicyEffect, permissions: [String], everyone: Bool = false,
         condition: String? = nil, labels: StoredPolicyLabels? = nil, endsAt: Date? = nil,
         origin: AccessPolicyOrigin = .manual,
         originRef: String? = nil, createdBy: UUID? = nil
@@ -132,7 +141,6 @@ final class AccessPolicy: Model, @unchecked Sendable {
         self.description = description
         self.effect = effect
         self.permissions = permissions
-        self.customRoleID = customRoleID
         self.everyone = everyone
         self.condition = condition
         self.labels = labels
@@ -143,13 +151,11 @@ final class AccessPolicy: Model, @unchecked Sendable {
         self.createdBy = createdBy
     }
 
-    /// The role a server from before policies can read this as: one whole role
-    /// and nothing else that narrows or widens it.
-    var roleForOlderServers: UUID? {
-        guard effect == .allow, condition == nil, labels == nil else { return nil }
-        if let customRoleID { return customRoleID }
-        guard permissions.count == 1 else { return nil }
-        return PolicyPermission(permissions[0]).wholeRole?.seededID
+    /// The built-in role this policy is the whole of: one role, and nothing else
+    /// that narrows or widens it.
+    var wholeRole: IAMRole? {
+        guard effect == .allow, condition == nil, labels == nil, permissions.count == 1 else { return nil }
+        return PolicyPermission(permissions[0]).wholeRole
     }
 }
 

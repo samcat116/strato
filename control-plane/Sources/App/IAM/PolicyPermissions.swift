@@ -64,8 +64,7 @@ enum PolicyPermission: Hashable, Sendable {
     /// The actions this covers today.
     var actions: Set<String> { IAMRoleRegistry.allActions.filter(covers) }
 
-    /// The seeded role this is the whole of, if any. Only such an entry means
-    /// something to a server from before policies.
+    /// The built-in role this is the whole of, if any.
     var wholeRole: IAMRole? {
         if case .set(let role, nil) = self { return role }
         return nil

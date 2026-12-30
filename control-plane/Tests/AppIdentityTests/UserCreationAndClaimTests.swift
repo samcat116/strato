@@ -134,7 +134,7 @@ final class UserCreationAndClaimTests: BaseTestCase {
                 try req.content.encode(
                     AdminCreateUserRequest(
                         username: "neo", email: "neo@example.com", displayName: "Neo",
-                        isSystemAdmin: false, organizationId: orgID, role: IAMRole.admin.seededID))
+                        isSystemAdmin: false, organizationId: orgID, role: .admin))
             } afterResponse: { res in
                 #expect(res.status == .ok)
                 let body = try res.content.decode(AdminCreateUserResponse.self)
@@ -208,10 +208,10 @@ final class UserCreationAndClaimTests: BaseTestCase {
 
             try await app.test(.POST, "/api/users") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: adminToken)
-                try req.content.encode(
-                    AdminCreateUserRequest(
-                        username: "neo", email: "neo@example.com", displayName: "Neo",
-                        isSystemAdmin: false, organizationId: orgID, role: UUID()))
+                try req.content.encode([
+                    "username": "neo", "email": "neo@example.com", "displayName": "Neo",
+                    "organizationId": orgID.uuidString, "role": "owner",
+                ])
             } afterResponse: { res in
                 #expect(res.status == .badRequest)
             }

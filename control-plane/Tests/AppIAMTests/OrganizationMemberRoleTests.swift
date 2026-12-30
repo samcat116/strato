@@ -107,7 +107,7 @@ final class OrganizationMemberRoleTests {
                     #expect(res.status == .ok)
                     let sent = try res.content.decode([OrganizationInvitationResponse].self)
                     #expect(sent.first?.id == invite.id)
-                    #expect(sent.first?.roleDisplayName == "admin")
+                    #expect(sent.first?.role == .admin)
                 }
                 let invitationPath = "\(path)/invitations/\(try invite.requireID())"
                 try await app.test(.POST, "\(invitationPath)/accept") { req in
@@ -202,7 +202,7 @@ final class OrganizationMemberRoleTests {
         try await withApp { app, org, admin, token, target in
             let orgID = try org.requireID()
             let invite = OrganizationInvitation(
-                userID: target.id!, organizationID: orgID, invitedBy: admin.id!, roleID: nil)
+                userID: target.id!, organizationID: orgID, invitedBy: admin.id!, role: nil)
             try await invite.save(on: app.db)
             let path = "/api/organizations/\(orgID)/invitations/\(try invite.requireID())"
             let outsider = try await TestDataBuilder(db: app.db).createUser()
@@ -235,11 +235,11 @@ final class OrganizationMemberRoleTests {
         try await withApp { app, org, admin, _, target in
             let other = try await TestDataBuilder(db: app.db).createOrganization(name: "Other")
             let expired = OrganizationInvitation(
-                userID: target.id!, organizationID: org.id!, invitedBy: admin.id!, roleID: nil)
+                userID: target.id!, organizationID: org.id!, invitedBy: admin.id!, role: nil)
             expired.expiresAt = Date().addingTimeInterval(-60)
             try await expired.save(on: app.db)
             let pending = OrganizationInvitation(
-                userID: target.id!, organizationID: other.id!, invitedBy: admin.id!, roleID: nil)
+                userID: target.id!, organizationID: other.id!, invitedBy: admin.id!, role: nil)
             try await pending.save(on: app.db)
 
             try await app.agentMaintenance.runTick(number: 120)
@@ -254,7 +254,7 @@ final class OrganizationMemberRoleTests {
             let orgID = try org.requireID()
             let token = try await target.generateAPIKey(on: app.db)
             let invite = OrganizationInvitation(
-                userID: target.id!, organizationID: orgID, invitedBy: admin.id!, roleID: IAMRole.admin.seededID)
+                userID: target.id!, organizationID: orgID, invitedBy: admin.id!, role: .admin)
             invite.expiresAt = Date().addingTimeInterval(-60)
             try await invite.save(on: app.db)
             let path = "/api/organizations/\(orgID)/invitations/\(try invite.requireID())/accept"

@@ -19,7 +19,7 @@ enum FolderTreeService {
         let to: [IAMNode]
 
         /// The places the folder is below now and won't be after the move. Their
-        /// roles and guardrails stop applying to it.
+        /// roles and blocks stop applying to it.
         var left: [IAMNode] { from.filter { !to.contains($0) } }
     }
 

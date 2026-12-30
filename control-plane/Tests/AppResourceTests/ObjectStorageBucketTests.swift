@@ -195,9 +195,7 @@ struct ObjectStorageBucketTests {
             }
             for list in lists { #expect(try await names(list) == ["assets"]) }
 
-            _ = try await GuardrailStore.create(
-                name: "hide-buckets", description: nil, effect: nil, node: IAMNode(type: .project, id: project),
-                actions: ["bucket:read"], principalMatch: .any, resourceMatch: .any, createdBy: nil, on: app.db)
+            try await saveBlock(["bucket:read"], at: IAMNode(type: .project, id: project), on: app.db)
             await app.cedarPolicySet.rebuild(
                 version: try await PolicySetVersionService.current(on: app.db), on: app.db)
             for list in lists { #expect(try await names(list).isEmpty) }

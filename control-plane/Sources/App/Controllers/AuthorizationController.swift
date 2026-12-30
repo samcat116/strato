@@ -58,8 +58,7 @@ struct AuthorizationController: RouteCollection {
     ///
     /// Both forms are decided by the same evaluator (`IAMDecisionEngine`) over
     /// the same compiled policy set, so every answer is the answer enforcement
-    /// would give — guardrails, authored policies, and platform permits
-    /// included:
+    /// would give:
     ///
     /// - **No `principal`** (the caller asks about themselves): the
     ///   authoritative enforcement path (`req.can`), which records a decision
@@ -71,7 +70,7 @@ struct AuthorizationController: RouteCollection {
     ///   principal is answered from its bindings — a group never reaches the
     ///   evaluator itself.
     ///
-    /// There is no admin fast path: guardrail forbids bind system admins, so
+    /// There is no admin fast path: policies that block bind system admins, so
     /// short-circuiting to "true" could report an allow the evaluator would
     /// refuse.
     func check(req: Request) async throws -> CheckResponse {
@@ -218,17 +217,9 @@ struct AuthorizationController: RouteCollection {
         /// authenticated user can perform this action here. See
         /// `WhoCanResult`.
         let openToAllAuthenticatedUsers: Bool
-        /// Authored policies (issue #606) that may bear on this action, matched
-        /// best-effort. Their principals are not in `principals`.
-        let authoredPolicies: [WhoCanPolicyMatch]
-        /// When true, an authored permit policy above bears on this query and
-        /// its principals could not be enumerated — `principals` is again
-        /// partial.
-        let authoredPolicyCaveat: Bool
-        /// The ceilings in force on this resource (guardrails + authored
-        /// forbids). Which grants each neutralises is on the entries
-        /// (`ceilinged`); this is the "what constrains this resource" summary
-        /// (#610).
+        /// The policies that block the action on this resource. Which grants each
+        /// neutralises is on the entries (`ceilinged`); this is the "what
+        /// constrains this resource" summary (#610).
         let ceilings: [WhoCanCeiling]
     }
 
@@ -255,8 +246,6 @@ struct AuthorizationController: RouteCollection {
             ancestors: ancestors,
             principals: result.principals,
             openToAllAuthenticatedUsers: result.openToAllAuthenticatedUsers,
-            authoredPolicies: result.authoredPolicies,
-            authoredPolicyCaveat: result.authoredPolicyCaveat,
             ceilings: result.ceilings
         )
     }
@@ -279,7 +268,7 @@ struct AuthorizationController: RouteCollection {
 
     /// Reading who holds access is itself an administrative act — the answer
     /// lists other people's grants: `iam:readPolicy`, the same gate the
-    /// policy, role, and guardrail APIs use.
+    /// policy API uses.
     private static func requirePolicyRead(on node: IAMNode, req: Request) async throws {
         try await req.authorize(
             "iam:readPolicy", on: node, "Reading access policy requires admin on the resource or a container above it")

@@ -60,11 +60,9 @@ export type OrganizationInvitation = OpenAPISchemas["OrganizationInvitation"];
 export type InvitableAccount = OpenAPISchemas["InvitableAccount"];
 export type OrganizationMember = WithRequired<OpenAPISchemas["OrganizationMember"], "id">;
 
-export type GrantCeiling = OpenAPISchemas["IAMGrantCeiling"];
 export type AddOrganizationMemberRequest = OpenAPISchemas["AddOrganizationMemberRequest"];
 /** What an invitee may do in the organization from the start. */
 export type OrganizationAccess = NonNullable<AddOrganizationMemberRequest["access"]>;
-export type GrantWriteResponse = OpenAPISchemas["IAMGrantWriteResponse"];
 
 export type Folder = WithRequired<OpenAPISchemas["FolderDetail"], "id">;
 export type CreateFolderRequest = OpenAPISchemas["CreateFolderRequest"];
@@ -82,24 +80,9 @@ export type GroupManager = OpenAPISchemas["GroupManager"];
 export type GroupMachine = OpenAPISchemas["GroupMachine"];
 export type CreateGroupRequest = OpenAPISchemas["CreateGroupRequest"];
 export type UpdateGroupRequest = OpenAPISchemas["UpdateGroupRequest"];
-export type IAMRoleOwnerType = OpenAPISchemas["IAMRoleOwnerType"];
 export type IAMNodeType = OpenAPISchemas["IAMNodeType"];
 export type IAMNode = OpenAPISchemas["IAMNode"];
 export type IAMRole = OpenAPISchemas["IAMRole"];
-export type IAMRoleListResponse = OpenAPISchemas["IAMRoleListResponse"];
-export type IAMBindableRole = OpenAPISchemas["IAMBindableRole"];
-export type IAMBindableRolesResponse = OpenAPISchemas["IAMBindableRolesResponse"];
-export type IAMRoleCreateRequest = OpenAPISchemas["IAMRoleCreateRequest"];
-export type IAMRoleUpdateRequest = OpenAPISchemas["IAMRoleUpdateRequest"];
-export type IAMRoleValidateRequest = OpenAPISchemas["IAMRoleValidateRequest"];
-export type IAMRoleValidateResponse = OpenAPISchemas["IAMRoleValidateResponse"];
-export type IAMPolicyEffect = OpenAPISchemas["IAMPolicyEffect"];
-export type IAMPolicy = OpenAPISchemas["IAMPolicy"];
-export type IAMPolicyListResponse = OpenAPISchemas["IAMPolicyListResponse"];
-export type IAMPolicyCreateRequest = OpenAPISchemas["IAMPolicyCreateRequest"];
-export type IAMPolicyUpdateRequest = OpenAPISchemas["IAMPolicyUpdateRequest"];
-export type IAMPolicyValidateRequest = OpenAPISchemas["IAMPolicyValidateRequest"];
-export type IAMPolicyValidateResponse = OpenAPISchemas["IAMPolicyValidateResponse"];
 export type IAMActionCatalogEntry = OpenAPISchemas["IAMActionCatalogEntry"];
 export type IAMActionCatalogService = OpenAPISchemas["IAMActionCatalogService"];
 export type IAMActionCatalogResponse = OpenAPISchemas["IAMActionCatalogResponse"];

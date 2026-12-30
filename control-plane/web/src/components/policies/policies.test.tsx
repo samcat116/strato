@@ -276,7 +276,7 @@ describe("the policy editor", () => {
   it("shows whom a block takes permissions from before it is saved", async () => {
     api.preview.mockResolvedValue({
       actions: ["vm:delete"], affected: [
-        { id: "2", name: "billing-admins", kind: "policy", actions: ["vm:delete"], conditional: false },
+        { id: "2", name: "billing-admins", actions: ["vm:delete"], conditional: false },
       ], hiddenAffected: 1,
     });
     show(<PolicyEditor organizationId="org" policy={policy({ effect: "block", everyone: true, who: [] })} />);
@@ -471,7 +471,7 @@ describe("the access of a place", () => {
     explain.mockResolvedValue({
       allowed: false,
       explanation: {
-        permission: "vm:restart", cause: "blocked", policies: [{ kind: "policy", id: "2", name: "freeze" }],
+        permission: "vm:restart", cause: "blocked", policies: [{ id: "2", name: "freeze" }],
       },
     });
     show(<PlaceAccess type="virtual_machine" id="vm-1" />);

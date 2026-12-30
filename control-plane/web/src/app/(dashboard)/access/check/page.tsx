@@ -1,14 +1,13 @@
 "use client";
 
-import { GuardrailsSection, WhoCanSection } from "@/components/governance";
+import { WhoCanSection } from "@/components/governance";
 import { PrincipalChecks } from "@/components/governance/principal-checks";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { NoOrganizationSelected, PageLoading } from "@/components/ui/page-states";
-import { useOrganization, useProjectContext } from "@/providers";
+import { useOrganization } from "@/providers";
 
 export default function CheckAccessPage() {
   const { currentOrg, isLoading } = useOrganization();
-  const { currentProject } = useProjectContext();
 
   if (isLoading) return <PageLoading />;
   if (!currentOrg) return <NoOrganizationSelected />;
@@ -21,13 +20,6 @@ export default function CheckAccessPage() {
       />
       <WhoCanSection />
       <PrincipalChecks />
-      {currentProject && (
-        <GuardrailsSection
-          key={currentProject.id}
-          projectId={currentProject.id}
-          projectName={currentProject.name}
-        />
-      )}
     </PageShell>
   );
 }

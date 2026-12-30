@@ -94,7 +94,6 @@ struct NetworkAnnouncementTests {
     /// A BGP site with a range of uplink addresses for both families.
     private func withFixture(_ test: (Fixture) async throws -> Void) async throws {
         try await withTestApp { app in
-            app.acceptsOlderRules = true
             let builder = TestDataBuilder(db: app.db)
             let admin = try await builder.createUser(
                 username: "announce-admin", email: "announce@example.com", isSystemAdmin: true)
@@ -346,39 +345,16 @@ struct NetworkAnnouncementTests {
             #expect(try await fixture.announce(UUID()).status == .notFound)
 
             // A policy of the project's own reaches its networks, not the site.
-            let project = try fixture.project.requireID().uuidString.lowercased()
-            let person = try fixture.owner.requireID().uuidString.lowercased()
-            let policy = try await fixture.send(
-                .POST, "iam/policies",
-                body: PolicyController.CreatePolicyRequest(
-                    name: "self-service", description: nil, ownerType: .project,
-                    ownerId: fixture.project.requireID(),
-                    cedarText: """
-                        permit (principal == User::"\(person)", action == Action::"network:announce",
-                            resource in Project::"\(project)");
-                        """,
-                    enabled: true, id: nil))
-            try #require(policy.status == .created, "\(policy.body.string)")
+            let owner = IAMPrincipal.user(try fixture.owner.requireID())
+            let project = IAMNode(type: .project, id: try fixture.project.requireID())
+            try await saveAllow(["network:announce"], to: owner, at: project, on: fixture.app.db)
             let refused = try await fixture.announce(network, token: fixture.ownerToken)
             #expect(refused.status == .forbidden)
             #expect(refused.body.string.contains("site"))
 
-            let role = try await fixture.send(
-                .POST, "iam/roles",
-                body: RoleController.CreateRoleRequest(
-                    name: "announcer", description: "", ownerType: .organization,
-                    ownerId: fixture.organization.requireID(), actions: ["network:read", "network:announce"],
-                    cedarText: nil, id: nil))
-            try #require(role.status == .created, "\(role.body.string)")
-            try await RoleBindingService.grant(
-                principalType: .user, principalID: fixture.owner.requireID(),
-                roleID: role.content.decode(RoleController.RoleDTO.self).id, nodeType: .project,
-                nodeID: fixture.project.requireID(), createdBy: nil, on: fixture.app.db)
-            #expect(try await fixture.announce(network, token: fixture.ownerToken).status == .forbidden)
-            try await RoleBindingService.grant(
-                principalType: .user, principalID: fixture.owner.requireID(),
-                roleID: role.content.decode(RoleController.RoleDTO.self).id, nodeType: .site,
-                nodeID: fixture.site.requireID(), createdBy: nil, on: fixture.app.db)
+            try await saveAllow(
+                ["network:read", "network:announce"], to: owner,
+                at: IAMNode(type: .site, id: fixture.site.requireID()), on: fixture.app.db)
             #expect(try await fixture.announce(network, token: fixture.ownerToken).status == .ok)
         }
     }

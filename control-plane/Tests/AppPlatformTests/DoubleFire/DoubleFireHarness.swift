@@ -100,7 +100,6 @@ enum DoubleFire {
         var replicas: [Application] = []
         for _ in 0..<(shape == .simultaneous && placement != .oneReplica ? 2 : 1) {
             let replica = try await Application.makeForTesting(database: database, owningDatabase: false)
-            replica.acceptsOlderRules = true
             replicas.append(replica)
             try await outside.connect(replica, reachingValkey: placement != .replicasWithoutValkey)
             try await prepare(replica)

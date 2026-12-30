@@ -46,7 +46,7 @@ enum CreatorGrantAudit {
     private static let batchSize = 500
 
     /// Ask the evaluator every question twice, with the grants and without
-    /// them, so roles held through groups and folders, guardrails and system
+    /// them, so roles held through groups and folders, blocks and system
     /// administrators count exactly as they do for a request.
     static func report(built: CedarPolicySetCache.Built, on db: any Database) async throws -> Report {
         // Creating a resource gave a role and no more, so a policy that says more
@@ -90,8 +90,8 @@ enum CreatorGrantAudit {
             let key = IAMRequestCache.BindingKey(principal: target.principal, node: target.node)
             without.store(
                 bindings: (today.bindings(at: key) ?? []).filter {
-                    $0.subject != target.principal || $0.roleID != IAMRole.admin.seededID
-                        || $0.policy.map { shared.contains($0.id) } ?? false
+                    $0.subject != target.principal || shared.contains($0.policy.id)
+                        || $0.policy.permissions != [.set(.admin, service: nil)]
                 }, at: key)
         }
 

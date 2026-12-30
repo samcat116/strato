@@ -128,7 +128,7 @@ struct AccessRefusalTests {
             let named = try await fixture.restart(as: fixture.admin)
             let expected = AccessExplanation(
                 permission: "vm:restart", cause: .blocked,
-                policies: [.init(kind: .policy, id: id, name: "freeze")])
+                policies: [.init(id: id, name: "freeze")])
             #expect(named.refusal == expected)
             #expect(named.reason == "This takes vm:restart on the VM web, and the policy 'freeze' blocks that.")
 
