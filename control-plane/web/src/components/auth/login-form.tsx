@@ -2,7 +2,7 @@
 
 import { errorMessage } from "@/lib/errors";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Building2, KeyRound, Loader2 } from "lucide-react";
@@ -24,6 +24,7 @@ import {
   rememberPostLoginPath,
   resolvePostLoginPath,
 } from "@/lib/post-login-route";
+import { SSO_ORGANIZATION_PARAM } from "@/lib/sso-link";
 import type { PublicOIDCProvider } from "@/types/api";
 import { toast } from "sonner";
 
@@ -34,6 +35,10 @@ export function LoginForm() {
   const searchParams = useSearchParams();
   const ssoFailed = searchParams.get("error") === "oidc_failed";
   const requestedDestination = searchParams.get("next");
+  // An organization's sign-in link names it, so nobody has to type it. After a
+  // failed attempt the person stays here instead of being sent straight back.
+  const linkedOrgName = searchParams.get(SSO_ORGANIZATION_PARAM)?.trim() ?? "";
+  const followsLink = linkedOrgName !== "" && !ssoFailed;
 
   // Operators can close self-registration; a deployment with no users yet
   // always allows it, since that first account is how anyone gets in. The
@@ -42,11 +47,13 @@ export function LoginForm() {
   const { data: registration } = useRegistrationPolicy();
 
   // SSO discovery state: hidden → org-name input → provider buttons
-  const [ssoOpen, setSsoOpen] = useState(false);
-  const [ssoOrgName, setSsoOrgName] = useState("");
+  const [ssoOpen, setSsoOpen] = useState(linkedOrgName !== "");
+  const [ssoOrgName, setSsoOrgName] = useState(linkedOrgName);
   const [ssoLoading, setSsoLoading] = useState(false);
   const [ssoProviders, setSsoProviders] = useState<PublicOIDCProvider[]>([]);
   const [ssoOrgId, setSsoOrgId] = useState<string | null>(null);
+  // Stays true until the browser leaves, so the form doesn't flash on the way.
+  const [openingLink, setOpeningLink] = useState(followsLink);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,15 +91,11 @@ export function LoginForm() {
     }
   };
 
-  const handleSsoLookup = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    const orgName = ssoOrgName.trim();
-    if (!orgName) {
-      toast.error("Please enter your organization name");
-      return;
-    }
-
+  /** Returns whether the browser is on its way to the identity provider. */
+  const startSso = async (
+    orgName: string,
+    leave: (url: string) => void
+  ): Promise<boolean> => {
     setSsoLoading(true);
     try {
       const result = await oidcProvidersApi.ssoLookup(orgName);
@@ -102,7 +105,7 @@ export function LoginForm() {
         toast.error(
           `No SSO providers are configured for "${orgName}". Check the organization name or contact your administrator.`
         );
-        return;
+        return false;
       }
       setSsoOrgId(result.organizationID);
       setSsoProviders(result.providers);
@@ -111,12 +114,13 @@ export function LoginForm() {
         rememberPostLoginPath(
           resolvePostLoginPath(requestedDestination)
         );
-        window.location.assign(
+        leave(
           oidcProvidersApi.authorizeUrl(
             result.organizationID,
             result.providers[0].id
           )
         );
+        return true;
       }
     } catch (error) {
       toast.error(
@@ -125,13 +129,50 @@ export function LoginForm() {
     } finally {
       setSsoLoading(false);
     }
+    return false;
   };
+
+  const handleSsoLookup = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    const orgName = ssoOrgName.trim();
+    if (!orgName) {
+      toast.error("Please enter your organization name");
+      return;
+    }
+    await startSso(orgName, (url) => window.location.assign(url));
+  };
+
+  const linkOpened = useRef(false);
+  useEffect(() => {
+    if (!followsLink || linkOpened.current) return;
+    linkOpened.current = true;
+    // Replaces this page, so Back from the identity provider doesn't return to
+    // the link and bounce the person forward again.
+    void startSso(linkedOrgName, (url) => window.location.replace(url)).then(
+      (leaving) => {
+        if (!leaving) setOpeningLink(false);
+      }
+    );
+  });
 
   const handleSsoContinue = (provider: PublicOIDCProvider) => {
     if (!ssoOrgId) return;
     rememberPostLoginPath(resolvePostLoginPath(requestedDestination));
     window.location.assign(oidcProvidersApi.authorizeUrl(ssoOrgId, provider.id));
   };
+
+  if (openingLink) {
+    return (
+      <div
+        role="status"
+        className="flex items-center gap-2 text-muted-foreground"
+      >
+        <Loader2 className="h-4 w-4 animate-spin" />
+        Opening your organization&apos;s sign-in page...
+      </div>
+    );
+  }
 
   return (
     <Card className="w-full max-w-md bg-card border-border">

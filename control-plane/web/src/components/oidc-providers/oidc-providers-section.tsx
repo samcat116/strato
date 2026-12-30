@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { CopyButton } from "@/components/ui/copy-button";
+import { CopyableCode } from "@/components/ui/copyable-code";
 import { oidcGivesAccess } from "./oidc-access-fields";
 import { OIDCProviderDialog } from "./oidc-provider-dialog";
 import {
@@ -19,6 +20,7 @@ import {
   oidcProviderErrorMessage,
 } from "@/lib/hooks/use-oidc-providers";
 import { usePermissions } from "@/lib/hooks/use-permissions";
+import { ssoLinkFor } from "@/lib/sso-link";
 import { confirmAction } from "@/providers/confirmation-provider";
 import { toast } from "sonner";
 import type { OIDCProvider } from "@/types/api";
@@ -28,11 +30,14 @@ const LOCKED =
 
 interface OIDCProvidersSectionProps {
   orgId: string;
+  /** The saved name, which the sign-in link carries. */
+  orgName?: string;
   canManage: boolean;
 }
 
 export function OIDCProvidersSection({
   orgId,
+  orgName,
   canManage,
 }: OIDCProvidersSectionProps) {
   // Choosing who gets a role or a group at sign-in is a permission of its own,
@@ -48,6 +53,7 @@ export function OIDCProvidersSection({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<OIDCProvider | null>(null);
   const { data: providers = [], isLoading } = useOIDCProviders(orgId);
+  const enabledCount = providers.filter((provider) => provider.enabled).length;
   const updateProvider = useUpdateOIDCProvider(orgId);
   const deleteProvider = useDeleteOIDCProvider(orgId);
   const testProvider = useTestOIDCProvider(orgId);
@@ -120,7 +126,7 @@ export function OIDCProvidersSection({
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
         <CardTitle
           className="text-lg font-semibold text-foreground"
-          info="OpenID Connect providers that members can sign in with. To use one, they choose “Sign in with SSO” and enter this organization's name."
+          info="OpenID Connect providers that members can sign in with. To use one, they open the sign-in link, or choose “Sign in with SSO” and enter this organization's name."
         >
           SSO Providers (OIDC)
         </CardTitle>
@@ -135,7 +141,21 @@ export function OIDCProvidersSection({
           </Button>
         )}
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-4">
+        {orgName && enabledCount > 0 && (
+          <CopyableCode
+            label="Sign-in link"
+            info={
+              enabledCount === 1
+                ? "Takes people straight to the identity provider, without typing the organization's name."
+                : "Shows the enabled providers to choose from, without typing the organization's name."
+            }
+            value={ssoLinkFor(window.location.origin, orgName)}
+            copyLabel="Copy sign-in link"
+            toastMessage="Sign-in link copied to clipboard"
+            hint="Renaming the organization changes this link."
+          />
+        )}
         <ResourceTable
           columns={[
             "Name",
