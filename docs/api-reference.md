@@ -28,6 +28,12 @@ Both are reachable without authentication. Point any OpenAPI-aware client
 Every operation requires authentication unless the spec marks it public. These
 schemes are accepted:
 
+- **CLI login** — `strato login` signs in through a browser, and
+  [`strato api <path>`](./guide/cli.md#call-any-api-path) sends any request with
+  it. The best choice for scripts that a person runs. Other clients can use the
+  same [device login](./architecture/iam.md#cli-logins-bound-to-a-key). Its token
+  goes with a signature (`Authorization: DPoP <token>` and a `DPoP` header) if the
+  client showed a key, and otherwise as a bearer token.
 - **API key** (`Authorization: Bearer <key>`) — mint one with
   `POST /api/api-keys`. A key acts on behalf of its owner and may carry a
   **restriction**: an action list (`vm:read`, `vm:*`, `*`) and optionally one
@@ -35,10 +41,6 @@ schemes are accepted:
   bindings intersected with the restriction, so a restriction can only
   subtract. Deployments with `SPIFFE_JWT_SVID_AUTH_ENABLED` also accept a
   SPIFFE JWT-SVID on this header.
-- **CLI login** (`Authorization: DPoP <token>` and a `DPoP` header) — the token of
-  a [device login](./architecture/iam.md#cli-logins-bound-to-a-key), with a
-  signature for each request. Clients that show no key at login get a bearer token
-  instead.
 - **Session cookie** (`vapor-session`, over HTTPS `__Host-vapor-session`) — set after a WebAuthn/passkey login.
 
 Per-object access is enforced by the built-in [IAM system](./architecture/iam.md),

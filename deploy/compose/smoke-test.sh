@@ -20,30 +20,25 @@
 # delete it afterwards.
 #
 # Usage:
-#   ./smoke-test.sh --api-key sk_...            # origin/agent endpoint from .env
-#   ./smoke-test.sh --origin http://host --api-key sk_... [--project <uuid>]
-#   STRATO_API_KEY=sk_... ./smoke-test.sh
+#   ./smoke-test.sh [--context <name>] [--project <uuid>] [--agent-endpoint <host:port>]
 #
-# An admin/write API key is required (see `docker compose run --rm bootstrap`
-# for a fresh deployment). --project defaults to the first project visible to
-# the key. Exits non-zero if any check fails.
+# It tests the server of a strato CLI context (default: the current one) with
+# that context's login, so run `strato login` first. --project defaults to the
+# first project visible to that login. Exits non-zero if any check fails.
 set -uo pipefail
 
 cd "$(dirname "$0")" || { echo "cannot cd to $(dirname "$0")" >&2; exit 1; }
 
-ORIGIN=""
-API_KEY="${STRATO_API_KEY:-}"
 PROJECT_ID=""
 AGENT_ENDPOINT=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --origin) ORIGIN="$2"; shift 2 ;;
-    --api-key) API_KEY="$2"; shift 2 ;;
+    --context) export STRATO_CONTEXT="$2"; shift 2 ;;
     --project) PROJECT_ID="$2"; shift 2 ;;
     --agent-endpoint) AGENT_ENDPOINT="$2"; shift 2 ;;
     -h|--help)
-      sed -n '3,29p' "$0" | sed 's/^# \{0,1\}//'
+      awk 'NR>1 && /^#/ {sub(/^# ?/,""); print; next} NR>1 {exit}' "$(basename "$0")"
       exit 0
       ;;
     *)
@@ -53,28 +48,30 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Fill defaults from the deployment's .env when run next to it.
+# shellcheck source=lib/api.sh
+. lib/api.sh
+ORIGIN="$(context_server)"
+ORIGIN="${ORIGIN%/}"
+
+# Next to a deployment's .env, make sure that deployment is the one being tested.
 if [[ -f .env ]]; then
-  [[ -z "$ORIGIN" ]] && ORIGIN="$(sed -n 's/^CONTROL_PLANE_URL=//p' .env)"
+  deployed="$(sed -n 's/^CONTROL_PLANE_URL=//p' .env)"
+  if [[ -z "${STRATO_CONTEXT:-}" && -n "$ORIGIN" && -n "$deployed" && "${deployed%/}" != "$ORIGIN" ]]; then
+    echo "Error: the current strato context points at $ORIGIN, but this deployment is $deployed." >&2
+    echo "Pass --context to choose the one to test." >&2
+    exit 1
+  fi
   [[ -z "$AGENT_ENDPOINT" ]] && AGENT_ENDPOINT="$(sed -n 's/^EXTERNAL_HOSTNAME=//p' .env)"
 fi
-ORIGIN="${ORIGIN:-http://localhost}"
 AGENT_ENDPOINT="${AGENT_ENDPOINT:-localhost:8443}"
+require_login || exit 1
 
-if [[ -z "$API_KEY" ]]; then
-  echo "Error: an API key is required (--api-key or STRATO_API_KEY)." >&2
-  echo "On a fresh deployment: docker compose run --rm bootstrap" >&2
-  exit 1
-fi
-
-AUTH=(-H "Authorization: Bearer ${API_KEY}")
 TMP="$(mktemp -d)"
 IMAGE_ID=""
 
 cleanup() {
   if [[ -n "$IMAGE_ID" && -n "$PROJECT_ID" ]]; then
-    curl -sS -o /dev/null -X DELETE "${AUTH[@]}" \
-      "${ORIGIN}/api/projects/${PROJECT_ID}/images/${IMAGE_ID}" || true
+    request DELETE "/api/projects/${PROJECT_ID}/images/${IMAGE_ID}" /dev/null >/dev/null || true
   fi
   rm -rf "$TMP"
 }
@@ -94,10 +91,6 @@ expect_eq() {
   fi
 }
 
-json_get() { # json_get <python-expr-on-d> ; JSON on stdin
-  python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"
-}
-
 # sha256 that works on both Linux (sha256sum) and macOS (shasum)
 sha256() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -107,10 +100,16 @@ sha256() {
   fi
 }
 
-# header_count <headers-file> <header-name>
-header_count() { grep -ci "^$2:" "$1" || true; }
-# header_value <headers-file> <header-name> — first occurrence, trimmed
-header_value() { grep -i "^$2:" "$1" | head -1 | cut -d' ' -f2- | tr -d '\r'; }
+# download <headers-file> <body-file> [strato api options] — the status is the
+# first line of the headers file. A failed status is for expect_eq to report.
+download() {
+  local headers="$1" body="$2"; shift 2
+  strato_api "$DOWNLOAD" --include --file "$body" "$@" > "$headers" || true
+}
+status_of() { head -1 "$1" | cut -d' ' -f2; }
+# header_value <headers-file> <header-name> — a header that was sent twice
+# comes out as "a, b".
+header_value() { grep -i "^$2:" "$1" | head -1 | cut -d' ' -f2-; }
 
 echo "Smoke-testing ${ORIGIN} (agent endpoint ${AGENT_ENDPOINT})"
 
@@ -127,59 +126,52 @@ else
 fi
 
 # --- 3. Authenticated API access ---------------------------------------------
-code=$(curl -sS -o "$TMP/projects.json" -w '%{http_code}' "${AUTH[@]}" "${ORIGIN}/api/projects")
+code=$(request GET /api/projects "$TMP/projects.json")
 expect_eq "authenticated GET /api/projects -> 200" "$code" "200"
 
 if [[ -z "$PROJECT_ID" && "$code" == "200" ]]; then
-  PROJECT_ID=$(json_get "d[0]['id']" < "$TMP/projects.json" 2>/dev/null || true)
+  PROJECT_ID=$(json_get "d[0]['id']" "$TMP/projects.json" 2>/dev/null || true)
 fi
 if [[ -z "$PROJECT_ID" ]]; then
   fail "no project available (pass --project); skipping image download checks"
 else
   # --- 4. Upload a throwaway image artifact -----------------------------------
   BLOB_SIZE=1048576
-  head -c "$BLOB_SIZE" /dev/urandom > "$TMP/blob"
+  head -c "$BLOB_SIZE" /dev/urandom > "$TMP/smoke.raw"
 
-  IMAGE_ID=$(
-    curl -sS "${AUTH[@]}" -H 'Content-Type: application/json' \
-      -d "{\"name\": \"smoke-test-$$\", \"description\": \"deploy/compose smoke test (safe to delete)\"}" \
-      "${ORIGIN}/api/projects/${PROJECT_ID}/images" | json_get "d['id']" 2>/dev/null || true
-  )
+  request POST "/api/projects/${PROJECT_ID}/images" "$TMP/image.json" \
+    "{\"name\": \"smoke-test-$$\", \"description\": \"deploy/compose smoke test (safe to delete)\"}" >/dev/null
+  IMAGE_ID=$(json_get "d['id']" "$TMP/image.json" 2>/dev/null || true)
   if [[ -z "$IMAGE_ID" ]]; then
     fail "create image shell"
   else
     pass "create image shell"
-    code=$(curl -sS -o /dev/null -w '%{http_code}' "${AUTH[@]}" \
-      -F "kind=disk-image" -F "file=@$TMP/blob;filename=smoke.raw" \
-      "${ORIGIN}/api/projects/${PROJECT_ID}/images/${IMAGE_ID}/artifacts")
+    code=$(strato_api "/api/projects/${PROJECT_ID}/images/${IMAGE_ID}/artifacts" \
+      -F kind=disk-image -F "file=@$TMP/smoke.raw" --status --file /dev/null)
     expect_eq "upload ${BLOB_SIZE}-byte disk artifact -> 200" "$code" "200"
 
-    DOWNLOAD="${ORIGIN}/api/projects/${PROJECT_ID}/images/${IMAGE_ID}/download?artifact=disk-image"
+    DOWNLOAD="/api/projects/${PROJECT_ID}/images/${IMAGE_ID}/download?artifact=disk-image"
 
     # --- 5. Full download through the proxy -----------------------------------
-    code=$(curl -sS -D "$TMP/h_full" -o "$TMP/out_full" -w '%{http_code}' "${AUTH[@]}" "$DOWNLOAD")
-    expect_eq "full download -> 200" "$code" "200"
-    expect_eq "full download: exactly one Content-Length" "$(header_count "$TMP/h_full" Content-Length)" "1"
-    expect_eq "full download: Content-Length == file size" "$(header_value "$TMP/h_full" Content-Length)" "$BLOB_SIZE"
-    expect_eq "full download: body matches upload" "$(sha256 "$TMP/out_full")" "$(sha256 "$TMP/blob")"
+    download "$TMP/h_full" "$TMP/out_full"
+    expect_eq "full download -> 200" "$(status_of "$TMP/h_full")" "200"
+    expect_eq "full download: one Content-Length == file size" "$(header_value "$TMP/h_full" Content-Length)" "$BLOB_SIZE"
+    expect_eq "full download: body matches upload" "$(sha256 "$TMP/out_full")" "$(sha256 "$TMP/smoke.raw")"
 
     # --- 6. Ranged download (resumable agent fetches) -------------------------
-    code=$(curl -sS -D "$TMP/h_range" -o "$TMP/out_range" -w '%{http_code}' "${AUTH[@]}" \
-      -H 'Range: bytes=0-1023' "$DOWNLOAD")
-    expect_eq "ranged download -> 206" "$code" "206"
-    expect_eq "ranged download: exactly one Content-Length" "$(header_count "$TMP/h_range" Content-Length)" "1"
-    expect_eq "ranged download: Content-Length == 1024" "$(header_value "$TMP/h_range" Content-Length)" "1024"
+    download "$TMP/h_range" "$TMP/out_range" -H 'Range: bytes=0-1023'
+    expect_eq "ranged download -> 206" "$(status_of "$TMP/h_range")" "206"
+    expect_eq "ranged download: one Content-Length == 1024" "$(header_value "$TMP/h_range" Content-Length)" "1024"
     if [[ "$(header_value "$TMP/h_range" Content-Range)" == "bytes 0-1023/${BLOB_SIZE}" ]]; then
       pass "ranged download: Content-Range correct"
     else
       fail "ranged download: Content-Range (got '$(header_value "$TMP/h_range" Content-Range)', want 'bytes 0-1023/${BLOB_SIZE}')"
     fi
-    head -c 1024 "$TMP/blob" > "$TMP/blob_head"
+    head -c 1024 "$TMP/smoke.raw" > "$TMP/blob_head"
     expect_eq "ranged download: bytes match" "$(sha256 "$TMP/out_range")" "$(sha256 "$TMP/blob_head")"
 
     # --- 7. Cleanup (also exercises DELETE through the proxy) -----------------
-    code=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE "${AUTH[@]}" \
-      "${ORIGIN}/api/projects/${PROJECT_ID}/images/${IMAGE_ID}")
+    code=$(request DELETE "/api/projects/${PROJECT_ID}/images/${IMAGE_ID}" /dev/null)
     if [[ "$code" == "200" || "$code" == "204" ]]; then
       pass "delete image -> $code"
       IMAGE_ID=""
