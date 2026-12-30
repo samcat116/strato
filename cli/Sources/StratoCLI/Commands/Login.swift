@@ -7,7 +7,7 @@ extension Components.Schemas.IAMRole: @retroactive ExpressibleByArgument {}
 
 struct Login: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Sign in to a Strato control plane via your browser."
+        abstract: "Sign in through a browser or as a service account in CI."
     )
 
     @Option(name: .long, help: "Control plane URL (required the first time).")
@@ -30,6 +30,18 @@ struct Login: AsyncParsableCommand {
     @Option(name: .long, help: "The id of the node named by --node-type.")
     var nodeId: String?
 
+    @Option(name: .long, help: "Service account UUID for browserless OIDC sign-in.")
+    var serviceAccount: String?
+
+    @Option(name: .long, help: "Read the outside OIDC token from this file, including on renewal.")
+    var oidcTokenFile: String?
+
+    @Option(name: .long, help: "Read the outside OIDC token from this environment variable.")
+    var oidcTokenEnv: String?
+
+    @Option(name: .long, help: "Audience requested from GitHub Actions (defaults to the server origin).")
+    var oidcAudience: String?
+
     func run() async throws {
         try await runHandlingCLIErrors {
             let directory = ConfigStore.defaultDirectory()
@@ -51,6 +63,33 @@ struct Login: AsyncParsableCommand {
             }
             guard let serverURL = URL(string: contextConfig.server), serverURL.scheme != nil else {
                 throw CLIError.config("Invalid server URL '\(contextConfig.server)'.")
+            }
+
+            if let serviceAccount {
+                guard let accountID = UUID(uuidString: serviceAccount) else {
+                    throw CLIError.config("--service-account must be a UUID.")
+                }
+                guard actions == nil, role == nil, nodeType == nil, nodeId == nil else {
+                    throw CLIError.config("Service account sign-in does not accept user session restrictions.")
+                }
+                let login = ServiceAccountLogin(
+                    accountID: accountID, source: try outsideTokenSource(serverURL: serverURL))
+                let key = DeviceKey.create()
+                let token = try await OutsideTokenFlow(serverURL: serverURL, signer: ProofSigner(key)).exchange(login)
+                try credentialStore.store(
+                    StoredCredentials(
+                        accessToken: token.accessToken,
+                        expiresAt: Date().addingTimeInterval(TimeInterval(token.expiresIn)),
+                        deviceKey: key, serviceAccount: login),
+                    for: contextName)
+                config.contexts[contextName] = contextConfig
+                if config.currentContext == nil { config.currentContext = contextName }
+                try configStore.save(config)
+                print("Signed in as a service account. Context '\(contextName)' -> \(contextConfig.server)")
+                return
+            }
+            guard oidcTokenFile == nil, oidcTokenEnv == nil, oidcAudience == nil else {
+                throw CLIError.config("Outside token options require --service-account.")
             }
 
             let clientName = "strato CLI on \(hostname())"
@@ -88,6 +127,31 @@ struct Login: AsyncParsableCommand {
 
             print("Signed in. Context '\(contextName)' -> \(contextConfig.server)")
         }
+    }
+
+    private func outsideTokenSource(serverURL: URL) throws -> OutsideTokenSource {
+        guard oidcTokenFile == nil || oidcTokenEnv == nil else {
+            throw CLIError.config("Pass either --oidc-token-file or --oidc-token-env, not both.")
+        }
+        if let oidcTokenFile {
+            guard oidcAudience == nil else { throw CLIError.config("--oidc-audience is only for GitHub Actions.") }
+            let path = URL(fileURLWithPath: (oidcTokenFile as NSString).expandingTildeInPath).standardizedFileURL.path
+            return .file(path: path)
+        }
+        if let oidcTokenEnv {
+            guard oidcAudience == nil else { throw CLIError.config("--oidc-audience is only for GitHub Actions.") }
+            return .environment(name: oidcTokenEnv)
+        }
+        guard var components = URLComponents(url: serverURL, resolvingAgainstBaseURL: false),
+            components.scheme != nil, components.host != nil
+        else { throw CLIError.config("The server URL has no origin for the OIDC audience.") }
+        components.path = ""
+        components.query = nil
+        components.fragment = nil
+        guard let origin = components.url?.absoluteString else {
+            throw CLIError.config("The server URL has no origin for the OIDC audience.")
+        }
+        return .githubActions(audience: oidcAudience ?? origin)
     }
 
     /// The restriction to ask for, or nil when none of the narrowing flags were
@@ -156,7 +220,13 @@ struct Logout: AsyncParsableCommand {
             {
                 let flow = DeviceFlow(
                     serverURL: serverURL, signer: try? credentials.deviceKey.map { try ProofSigner($0) })
-                try? await flow.revoke(token: credentials.refreshToken)
+                if credentials.serviceAccount != nil {
+                    try await flow.revoke(token: credentials.accessToken)
+                } else {
+                    try? await flow.revoke(token: credentials.refreshToken ?? credentials.accessToken)
+                }
+            } else if credentials.serviceAccount != nil {
+                throw CLIError.config("The service account context has no server for token revocation.")
             }
             try credentialStore.delete(for: contextName)
             print("Signed out of context '\(contextName)'.")

@@ -525,6 +525,18 @@ struct OAuthController: RouteCollection {
             return .ok
         }
 
+        if request.token.hasPrefix("sat_") {
+            let hash = ServiceAccountAccessToken.hash(request.token)
+            let row = try await ServiceAccountAccessToken.query(on: req.db)
+                .filter(\.$tokenHash == hash).first()
+            if let binding = row?.dpopBinding {
+                try requireKey(of: binding, proof: try await DPoPProof.verifyIfPresent(req), req: req)
+            }
+            try await ServiceAccountAccessToken.query(on: req.db)
+                .filter(\.$tokenHash == hash).delete()
+            return .ok
+        }
+
         let hash = CLISession.hashToken(request.token)
         let session = try await CLISession.query(on: req.db)
             .group(.or) { Self.match(hash, in: $0) }

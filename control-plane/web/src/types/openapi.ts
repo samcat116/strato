@@ -3255,7 +3255,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke a CLI token (RFC 7009)
-         * @description Public. Revokes the CLI session identified by an access or refresh token. Returns `200` even for unknown or malformed input, so callers cannot probe which tokens exist. A token with `token_type: DPoP` takes a proof of its key.
+         * @description Public. Revokes the CLI session identified by an access or refresh token, or a service account access token issued by outside OIDC exchange. Returns `200` even for unknown or malformed input, so callers cannot probe which tokens exist. A token with `token_type: DPoP` takes a proof of its key.
          */
         post: operations["oauthRevoke"];
         delete?: never;
