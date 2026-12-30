@@ -1,5 +1,5 @@
 {
-  "originHash" : "481f1e546fd8a1ca0cd3d6d3c43a366784f7c45ad8c09f8fde8cf998638a9e44",
+  "originHash" : "4db13bb36f0c6e8a634e44b093d05058b63712f4a8f08899363506cc093982d0",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -240,8 +240,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-certificates.git",
       "state" : {
-        "revision" : "64101f4859486cba9480e325a1faeac9343a1300",
-        "version" : "1.22.0"
+        "revision" : "a102c24bf341dccda049ee9123036bd6331c30c4",
+        "version" : "1.23.1"
       }
     },
     {
