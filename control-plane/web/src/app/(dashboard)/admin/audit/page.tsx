@@ -16,7 +16,7 @@ export default function InstallationAuditLogPage() {
   const { user, isLoading } = useAuth();
 
   if (isLoading) return <PageLoading />;
-  // An organization's own trail was at this address too.
+  // Whoever can't read this log may still be able to read their organization's.
   if (!user?.isSystemAdmin) redirect("/access/audit");
   return <InstallationAudit />;
 }
