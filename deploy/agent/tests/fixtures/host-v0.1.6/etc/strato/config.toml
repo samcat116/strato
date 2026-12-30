@@ -1,0 +1,13 @@
+control_plane_url = "wss://agents.example.com:8443/agent/ws"
+network_mode = "ovn"
+
+# The agent presents its SVID from the Workload API as the mTLS client
+# certificate; the control plane maps it back to this node's identity. The
+# agent in turn pins the control plane's SPIFFE ID on every connection
+# (control_plane_spiffe_id; defaults to spiffe://<trust_domain>/control-plane).
+[spiffe]
+enabled = true
+trust_domain = "org.example.com"
+workload_api_socket_path = "/var/run/spire/sockets/workload.sock"
+source_type = "workload_api"
+

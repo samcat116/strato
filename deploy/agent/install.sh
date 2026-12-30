@@ -227,8 +227,12 @@ die() { echo "error: $*" >&2; exit 1; }
 
 DEFAULT_REPO="$REPO"
 PINNED_SPIRE_VERSION="$SPIRE_VERSION"
-PINNED_ALLOY_VERSION="$ALLOY_VERSION"
-PINNED_SPIFFE_HELPER_VERSION="$SPIFFE_HELPER_VERSION"
+# The versions and the repository that an option chose, now or earlier. The others
+# aren't written down, because a later release can have another default.
+CHOSEN_REPO=""
+CHOSEN_SPIRE_VERSION=""
+CHOSEN_ALLOY_VERSION=""
+CHOSEN_SPIFFE_HELPER_VERSION=""
 EARLIER_CHOICES=""
 EARLIER_SANDBOX_GUEST=0
 EARLIER_TRUST_BUNDLE=0
@@ -313,19 +317,22 @@ load_earlier_choices() {
   take_yes_no INSTALL_TELEMETRY telemetry
   take_yes_no EARLIER_TRUST_BUNDLE trust_bundle
   take_choice INGEST_URL ingest_url
-  take_choice REPO repository
-  take_choice SPIRE_VERSION spire_version
-  take_choice ALLOY_VERSION alloy_version
-  take_choice SPIFFE_HELPER_VERSION spiffe_helper_version
+  take_choice CHOSEN_REPO repository
+  take_choice CHOSEN_SPIRE_VERSION spire_version
+  take_choice CHOSEN_ALLOY_VERSION alloy_version
+  take_choice CHOSEN_SPIFFE_HELPER_VERSION spiffe_helper_version
+  [ -z "$CHOSEN_REPO" ] || REPO=$CHOSEN_REPO
+  [ -z "$CHOSEN_SPIRE_VERSION" ] || SPIRE_VERSION=$CHOSEN_SPIRE_VERSION
+  [ -z "$CHOSEN_ALLOY_VERSION" ] || ALLOY_VERSION=$CHOSEN_ALLOY_VERSION
+  [ -z "$CHOSEN_SPIFFE_HELPER_VERSION" ] || SPIFFE_HELPER_VERSION=$CHOSEN_SPIFFE_HELPER_VERSION
   take_choice APPLIED_VERSION applied_version
   # The first run's file may be gone. This is where it was copied to.
   [ "$EARLIER_TRUST_BUNDLE" -eq 0 ] || TRUST_BUNDLE="$SPIRE_CONF_DIR/bundle.pem"
 }
 
-# choice_line <key> <value> [<default>]: no line for the default, which a later
-# release can change
+# choice_line <key> <value>: no line without a value
 choice_line() {
-  if [ -n "$2" ] && [ "$2" != "${3:-}" ]; then echo "$1 = $2"; fi
+  if [ -n "$2" ]; then echo "$1 = $2"; fi
 }
 
 save_choices() {
@@ -352,10 +359,10 @@ save_choices() {
     choice_line telemetry "$(yes_no "$CHOSE_TELEMETRY")"
     choice_line trust_bundle "$(yes_no "$trust_bundle")"
     choice_line ingest_url "$INGEST_URL"
-    choice_line repository "$REPO" "$DEFAULT_REPO"
-    choice_line spire_version "$SPIRE_VERSION" "$PINNED_SPIRE_VERSION"
-    choice_line alloy_version "$ALLOY_VERSION" "$PINNED_ALLOY_VERSION"
-    choice_line spiffe_helper_version "$SPIFFE_HELPER_VERSION" "$PINNED_SPIFFE_HELPER_VERSION"
+    choice_line repository "$CHOSEN_REPO"
+    choice_line spire_version "$CHOSEN_SPIRE_VERSION"
+    choice_line alloy_version "$CHOSEN_ALLOY_VERSION"
+    choice_line spiffe_helper_version "$CHOSEN_SPIFFE_HELPER_VERSION"
     choice_line applied_version "$APPLIED_VERSION"
     # What a newer release wrote.
     printf '%s\n' "$EARLIER_CHOICES" | grep -vE "^[[:space:]]*(#|\$|($known)[[:space:]]*=)" || true
@@ -370,6 +377,7 @@ case " $* " in
     load_earlier_choices
     # Upgrading is choosing: the version given now, or else the pinned one.
     SPIRE_VERSION=$PINNED_SPIRE_VERSION
+    CHOSEN_SPIRE_VERSION=""
     ;;
   *)
     load_earlier_choices
@@ -389,7 +397,7 @@ while [ $# -gt 0 ]; do
     --control-plane-url) CONTROL_PLANE_URL="$2"; EXPLICIT_BOOTSTRAP_VALUES=1; shift 2 ;;
     --agent-name)       AGENT_NAME="$2"; EXPLICIT_BOOTSTRAP_VALUES=1; shift 2 ;;
     --version)          VERSION="$2"; shift 2 ;;
-    --repo)             REPO="$2"; shift 2 ;;
+    --repo)             REPO="$2"; CHOSEN_REPO="$2"; shift 2 ;;
     --bin-dir)          BIN_DIR="$2"; shift 2 ;;
     --network-mode)     NETWORK_MODE="$2"; shift 2 ;;
     --strato-agent-bin) STRATO_AGENT_BIN="$2"; shift 2 ;;
@@ -413,9 +421,9 @@ while [ $# -gt 0 ]; do
     --control-plane-spiffe-id) CONTROL_PLANE_SPIFFE_ID="$2"; EXPLICIT_BOOTSTRAP_VALUES=1; shift 2 ;;
     --no-telemetry)          INSTALL_TELEMETRY=0; shift ;;
     --ingest-url)            INGEST_URL="$2"; shift 2 ;;
-    --spire-version)         SPIRE_VERSION="${2#v}"; shift 2 ;;
-    --alloy-version)         ALLOY_VERSION="$2"; shift 2 ;;
-    --spiffe-helper-version) SPIFFE_HELPER_VERSION="$2"; shift 2 ;;
+    --spire-version)         SPIRE_VERSION="${2#v}"; CHOSEN_SPIRE_VERSION="$SPIRE_VERSION"; shift 2 ;;
+    --alloy-version)         ALLOY_VERSION="$2"; CHOSEN_ALLOY_VERSION="$2"; shift 2 ;;
+    --spiffe-helper-version) SPIFFE_HELPER_VERSION="$2"; CHOSEN_SPIFFE_HELPER_VERSION="$2"; shift 2 ;;
     --reset-options)         shift ;;
     -h|--help)          grep '^#' "$0" | cut -c 3-; exit 0 ;;
     *)                  die "unknown option: $1 (see --help)" ;;

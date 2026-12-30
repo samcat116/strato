@@ -724,8 +724,8 @@ with_host() (
     NETWORK_MODE=ovn BIN_DIR=/usr/local/bin INSTALL_DEPS=1 CONFIGURE_LIBVIRT=1 USE_SYSTEMD=1 CEPH_CLUSTER=0
     INSTALL_SANDBOX_GUEST=0 ENABLE_GUEST_IDENTITY=0 INSTALL_TELEMETRY=1 TRUST_BUNDLE="" INGEST_URL=""
     REPO=samcat116/strato DEFAULT_REPO=samcat116/strato APPLIED_VERSION=""
-    SPIRE_VERSION=2.0.0 PINNED_SPIRE_VERSION=2.0.0 ALLOY_VERSION=v2.0.0 PINNED_ALLOY_VERSION=v2.0.0
-    SPIFFE_HELPER_VERSION=v2.0.0 PINNED_SPIFFE_HELPER_VERSION=v2.0.0
+    SPIRE_VERSION=2.0.0 ALLOY_VERSION=v2.0.0 CHOSEN_REPO="" CHOSEN_SPIRE_VERSION="" CHOSEN_ALLOY_VERSION=""
+    SPIFFE_HELPER_VERSION=v2.0.0 CHOSEN_SPIFFE_HELPER_VERSION=""
     EARLIER_CHOICES="" EARLIER_SANDBOX_GUEST=0 EARLIER_TRUST_BUNDLE=0
   }
   package_installed() { case " ${HOST_PACKAGES-libvirt-daemon-system} " in *" $1 "*) ;; *) return 1 ;; esac; }
@@ -761,9 +761,10 @@ check "a host that wasn't set up yet has none" "" "$(with_host "$WORK_DIR/nothin
 echo "load_earlier_choices and save_choices: a second run"
 NEW_HOST="$WORK_DIR/new-host"
 first_run() {
+  # The chosen SPIRE version is what this release installs anyway.
   # shellcheck disable=SC2034  # read by save_choices
-  CHOSE_TELEMETRY=0 NETWORK_MODE=user ENABLE_GUEST_IDENTITY=1 INSTALL_SANDBOX_GUEST=1 \
-    TRUST_BUNDLE=/tmp/bundle.pem ALLOY_VERSION=v1.0.0 APPLIED_VERSION=v0.1.7
+  CHOSEN_SPIRE_VERSION=2.0.0 CHOSE_TELEMETRY=0 NETWORK_MODE=user ENABLE_GUEST_IDENTITY=1 INSTALL_SANDBOX_GUEST=1 \
+    TRUST_BUNDLE=/tmp/bundle.pem CHOSEN_ALLOY_VERSION=v1.0.0 APPLIED_VERSION=v0.1.7
   save_choices
 }
 second_run() {
@@ -776,6 +777,8 @@ check "keeps the first one's choices" "0 user 1 1 bundle.pem" "$(with_host "$NEW
 check "and a version only if it was chosen" "2.0.0 v1.0.0 v0.1.7" "$(with_host "$NEW_HOST" second_run | tail -1)"
 echo "from_a_newer_release = 1" >> "$NEW_HOST/etc/strato/host-setup.conf"
 cp "$NEW_HOST/etc/strato/host-setup.conf" "$WORK_DIR/first-choices"
+later_release() { SPIRE_VERSION=3.0.0; load_earlier_choices; echo "$SPIRE_VERSION"; }
+check "a chosen version stays when a later release has another default" 2.0.0 "$(with_host "$NEW_HOST" later_release)"
 save_again() { load_earlier_choices; CHOSE_TELEMETRY="$INSTALL_TELEMETRY" save_choices; }
 with_host "$NEW_HOST" save_again
 check "saving them again changes nothing" "" "$(diff "$WORK_DIR/first-choices" "$NEW_HOST/etc/strato/host-setup.conf")"
