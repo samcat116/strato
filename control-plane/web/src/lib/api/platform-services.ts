@@ -29,10 +29,6 @@ export type HierarchyRepairReport = Schema<"HierarchyRepairReport">;
 export type IAMDecisionLogEntry = Schema<"IAMDecisionLogEntry">;
 export type IAMDecisionSummaryBucket = Schema<"IAMDecisionSummaryBucket">;
 export type IAMPolicySetVersion = Schema<"IAMPolicySetVersionResponse">;
-export type IAMGuardrailListResponse = Schema<"IAMGuardrailListResponse">;
-export type IAMGuardrailCreateRequest = Schema<"IAMGuardrailCreateRequest">;
-export type IAMGuardrailUpdateRequest = Schema<"IAMGuardrailUpdateRequest">;
-export type IAMGuardrailWriteResponse = Schema<"IAMGuardrailWriteResponse">;
 export type IAMWhoCanRequest = Schema<"IAMWhoCanRequest">;
 export type IAMWhoCanResponse = Schema<"IAMWhoCanResponse">;
 export type LoadBalancer = Schema<"LoadBalancer">;
@@ -205,19 +201,6 @@ export const platformOperationsApi = {
     }, signal),
   policySetVersion: (signal?: AbortSignal) =>
     api.get<IAMPolicySetVersion>("/api/iam/policy-set/version", undefined, signal),
-  /** The guardrails in force on a node: its own and those it inherits. */
-  effectiveGuardrails: (nodeType: string, nodeId: string, signal?: AbortSignal) =>
-    api.get<IAMGuardrailListResponse>("/api/iam/guardrails", {
-      nodeType,
-      nodeId,
-      effective: "true",
-    }, signal),
-  /** The guardrails set on a node itself, disabled ones included. */
-  attachedGuardrails: (nodeType: string, nodeId: string, signal?: AbortSignal) =>
-    api.get<IAMGuardrailListResponse>("/api/iam/guardrails", { nodeType, nodeId }, signal),
-  updateGuardrail: (id: string, data: IAMGuardrailUpdateRequest) =>
-    api.patch<IAMGuardrailWriteResponse>(`/api/iam/guardrails/${id}`, data),
-  deleteGuardrail: (id: string) => api.delete<void>(`/api/iam/guardrails/${id}`),
   whoCan: (data: IAMWhoCanRequest) =>
     api.post<IAMWhoCanResponse>("/api/authorization/who-can", data),
 };

@@ -25,7 +25,7 @@ import {
 import { useAuth } from "@/providers";
 import { confirmAction } from "@/providers/confirmation-provider";
 import type { WorkloadIdentity } from "@/types/api";
-import { identityPlace, policyText, principalOf } from "./identity";
+import { identityPlace, principalOf } from "./identity";
 
 /** Everything about one identity, and what the viewer may change about it. */
 export function IdentityDetail({
@@ -81,11 +81,6 @@ export function IdentityDetail({
       </div>
 
       <Section title="What it can do in Strato">
-        {identity.policies.map((policy, index) => (
-          <p key={policy.id ?? index} className="border-b border-border pb-2 break-words">
-            {policyText(policy)}
-          </p>
-        ))}
         <PolicyReach {...principalOf(identity)} />
       </Section>
 

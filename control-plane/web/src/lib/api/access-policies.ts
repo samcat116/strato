@@ -1,5 +1,4 @@
 // Policies: what is allowed or blocked, for whom, where and until when.
-// `/api/iam/policies` in `iam.ts` is for custom policies written in Cedar.
 
 import { api } from "./client";
 import { listAllPages } from "./pagination";

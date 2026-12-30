@@ -16,7 +16,7 @@ final class OIDCControllerTests: BaseTestCase {
         let authorizationEndpoint: String
         let tokenEndpoint: String
         let jwksURI: String
-        let defaultRoleID: String
+        let defaultRole: String
     }
 
     /// Insert a provider directly, bypassing the create endpoint's validation.
@@ -48,27 +48,12 @@ final class OIDCControllerTests: BaseTestCase {
         return provider
     }
 
-    /// An org-owned custom role bindable at `organizationID`.
-    @discardableResult
-    private func makeOrgRole(
-        name: String, organizationID: UUID, actions: [String] = ["vm:read"], on db: Database
-    ) async throws -> IAMRoleDefinition {
-        let id = UUID()
-        let role = IAMRoleDefinition(
-            id: id, name: name, ownerType: .organization, ownerID: organizationID,
-            cedarText: RoleDescriptor.canonicalPermitText(id: id, actions: actions),
-            actions: actions, managed: false)
-        try await role.save(on: db)
-        return role
-    }
-
     // MARK: - Provider management
 
-    @Test("Create provider with a valid org-scoped role mapping succeeds")
-    func testCreateProviderAcceptsScopedRoleMapping() async throws {
+    @Test("Create provider with a role mapping succeeds")
+    func testCreateProviderAcceptsRoleMapping() async throws {
         try await withTestApp { app in
             try await setupCommonTestData(on: app.db)
-            let role = try await makeOrgRole(name: "auditor", organizationID: testOrganization.id!, on: app.db)
 
             try await app.test(.POST, "/api/organizations/\(testOrganization.id!)/oidc-providers") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
@@ -81,23 +66,22 @@ final class OIDCControllerTests: BaseTestCase {
                         tokenEndpoint: "https://idp.example.com/token",
                         jwksURI: "https://idp.example.com/.well-known/jwks.json",
                         groupsClaim: "groups",
-                        roleMappings: [OIDCRoleMapping(claimValue: "idp-auditors", roleID: role.id!)],
-                        defaultRoleID: role.id!
+                        roleMappings: [OIDCRoleMapping(claimValue: "idp-auditors", role: .viewer)],
+                        defaultRole: .operator
                     ))
             } afterResponse: { res in
                 #expect(res.status == .ok || res.status == .created)
                 let provider = try res.content.decode(OIDCProviderResponse.self)
-                #expect(provider.roleMappings?.first?.roleID == role.id!)
-                #expect(provider.defaultRoleID == role.id!)
+                #expect(provider.roleMappings?.first?.role == .viewer)
+                #expect(provider.defaultRole == .operator)
             }
         }
     }
 
-    @Test("Create provider rejects a default role name instead of a canonical UUID")
-    func testCreateProviderRejectsDefaultRoleByName() async throws {
+    @Test("Create provider rejects a default role that is no built-in role")
+    func testCreateProviderRejectsUnknownDefaultRole() async throws {
         try await withTestApp { app in
             try await setupCommonTestData(on: app.db)
-            try await makeOrgRole(name: "auditor", organizationID: testOrganization.id!, on: app.db)
 
             try await app.test(.POST, "/api/organizations/\(testOrganization.id!)/oidc-providers") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
@@ -109,84 +93,7 @@ final class OIDCControllerTests: BaseTestCase {
                         authorizationEndpoint: "https://idp.example.com/authorize",
                         tokenEndpoint: "https://idp.example.com/token",
                         jwksURI: "https://idp.example.com/.well-known/jwks.json",
-                        defaultRoleID: "auditor"
-                    ))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-        }
-    }
-
-    @Test("Create provider rejects a default role naming a role owned by another org")
-    func testCreateProviderRejectsOutOfScopeDefaultRoleName() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            let otherOrg = try await TestDataBuilder(db: app.db).createOrganization(name: "Name Owner Org")
-            let foreignRole = try await makeOrgRole(
-                name: "foreign", organizationID: otherOrg.id!, on: app.db)
-
-            try await app.test(.POST, "/api/organizations/\(testOrganization.id!)/oidc-providers") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(
-                    CreateOIDCProviderRequest(
-                        name: "Okta",
-                        clientID: "client-123",
-                        clientSecret: "secret-456",
-                        authorizationEndpoint: "https://idp.example.com/authorize",
-                        tokenEndpoint: "https://idp.example.com/token",
-                        jwksURI: "https://idp.example.com/.well-known/jwks.json",
-                        groupsClaim: "groups",
-                        defaultRoleID: foreignRole.id!
-                    ))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-                #expect(res.body.string.contains("not bindable in this organization"))
-            }
-        }
-    }
-
-    @Test("Create provider rejects a role mapping to a role owned by another org")
-    func testCreateProviderRejectsOutOfScopeRoleMapping() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            let otherOrg = try await TestDataBuilder(db: app.db).createOrganization(name: "Other Org")
-            let foreignRole = try await makeOrgRole(name: "foreign", organizationID: otherOrg.id!, on: app.db)
-
-            try await app.test(.POST, "/api/organizations/\(testOrganization.id!)/oidc-providers") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(
-                    CreateOIDCProviderRequest(
-                        name: "Okta",
-                        clientID: "client-123",
-                        clientSecret: "secret-456",
-                        authorizationEndpoint: "https://idp.example.com/authorize",
-                        tokenEndpoint: "https://idp.example.com/token",
-                        jwksURI: "https://idp.example.com/.well-known/jwks.json",
-                        groupsClaim: "groups",
-                        roleMappings: [OIDCRoleMapping(claimValue: "idp-auditors", roleID: foreignRole.id!)]
-                    ))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-        }
-    }
-
-    @Test("Create provider rejects a default role naming an unknown role id")
-    func testCreateProviderRejectsUnknownDefaultRole() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-
-            try await app.test(.POST, "/api/organizations/\(testOrganization.id!)/oidc-providers") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(
-                    CreateOIDCProviderRequest(
-                        name: "Okta",
-                        clientID: "client-123",
-                        clientSecret: "secret-456",
-                        authorizationEndpoint: "https://idp.example.com/authorize",
-                        tokenEndpoint: "https://idp.example.com/token",
-                        jwksURI: "https://idp.example.com/.well-known/jwks.json",
-                        defaultRoleID: UUID()
+                        defaultRole: "auditor"
                     ))
             } afterResponse: { res in
                 #expect(res.status == .badRequest)
@@ -309,7 +216,7 @@ final class OIDCControllerTests: BaseTestCase {
                 on: app.db, organizationID: testOrganization.id!, name: "Okta")
             provider.groupsClaim = "groups"
             provider.setAdminClaimValuesArray(["strato-admins"])
-            provider.defaultRoleID = nil
+            provider.defaultRole = nil
             try await provider.save(on: app.db)
 
             let memberUser = User(
@@ -337,7 +244,7 @@ final class OIDCControllerTests: BaseTestCase {
                 #expect(providers.first?.groupsClaim == nil)
                 #expect(providers.first?.adminClaimValues == nil)
                 #expect(providers.first?.groupMappings == nil)
-                #expect(providers.first?.defaultRoleID == nil)
+                #expect(providers.first?.defaultRole == nil)
             }
 
             // Admins see the full configuration.
@@ -455,11 +362,11 @@ final class OIDCControllerTests: BaseTestCase {
                 }
                 return status
             }
-            let admin = IAMRole.admin.seededID.uuidString
+            let admin = "admin"
 
             #expect(try await update(["name": "Okta Prod"], token: key) == .ok)
-            #expect(try await update(["defaultRoleID": admin], token: key) == .forbidden)
-            #expect(try await update(["defaultRoleID": admin], token: authToken) == .ok)
+            #expect(try await update(["defaultRole": admin], token: key) == .forbidden)
+            #expect(try await update(["defaultRole": admin], token: authToken) == .ok)
             // Now the endpoints decide who becomes an admin.
             #expect(
                 try await update(["tokenEndpoint": "https://other.example.com/token"], token: key) == .forbidden)
@@ -472,7 +379,7 @@ final class OIDCControllerTests: BaseTestCase {
             try await setupCommonTestData(on: app.db)
             let provider = try await makeProvider(
                 on: app.db, organizationID: testOrganization.id!, name: "Role Defaults")
-            provider.defaultRoleID = IAMRole.admin.seededID
+            provider.defaultRole = .admin
             try await provider.save(on: app.db)
 
             let path = "/api/organizations/\(testOrganization.id!)/oidc-providers/\(provider.id!)"
@@ -482,16 +389,16 @@ final class OIDCControllerTests: BaseTestCase {
             } afterResponse: { res in
                 #expect(res.status == .ok)
                 let response = try? res.content.decode(OIDCProviderResponse.self)
-                #expect(response?.defaultRoleID == IAMRole.admin.seededID)
+                #expect(response?.defaultRole == .admin)
             }
 
             try await app.test(.PUT, path) { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(UpdateOIDCProviderRequest(clearDefaultRoleID: true))
+                try req.content.encode(UpdateOIDCProviderRequest(clearDefaultRole: true))
             } afterResponse: { res in
                 #expect(res.status == .ok)
                 let response = try? res.content.decode(OIDCProviderResponse.self)
-                #expect(response?.defaultRoleID == nil)
+                #expect(response?.defaultRole == nil)
             }
         }
     }

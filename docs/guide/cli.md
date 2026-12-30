@@ -218,12 +218,6 @@ where:
 
 In a file, a day in `until` counts in full in UTC, so that it means the same on every computer.
 
-### Custom policies
-
-Policies written in Cedar are under `strato custom-policy`. Before this release that command was `strato policy`, so update scripts that call `strato policy validate`.
-
-You can read, change and delete the ones you have, and also guardrails and custom roles, but not add any. Use a policy instead, with `--when` for a condition in Cedar. An administrator can [turn the old ones into policies](../deployment/iam.md#after-updating-turn-older-rules-into-policies).
-
 ## Call any API path
 
 `strato api` sends a request to any path of the [API](../api-reference.md) with your login. Use it in scripts, and for anything that has no command of its own.
@@ -264,11 +258,10 @@ Use the following commands to find the relevant scope and inspect existing setti
 | Tenant resources | `strato org projects "$ORG"`, `strato folder list "$ORG"`, `strato group list "$ORG"`, `strato group machines "$ORG" "$GROUP"`, `strato org members "$ORG"` |
 | Quotas | `strato quota project-list "$PROJECT"`, `strato quota usage "$QUOTA"` |
 | Access | `strato policy list --where project/billing --inherited`, `strato policy list --who user/bob@example.com`, `strato policy list --unused 90d`, `strato iam actions` |
-| Rules from before policies | `strato role list --owner-type project --owner "$PROJECT"`, `strato guardrail list --node-type project --node "$PROJECT"` |
 | Identities and events | `strato service-account list "$PROJECT"`, `strato audit org "$ORG" --limit 20`, `strato webhook list "$ORG"` |
 | Infrastructure | `strato agent enrollments`, `strato site uplink "$SITE"`, `strato storage-device list --site "$SITE"`, `strato ceph get "$SITE"` |
 
-`strato org switch` changes the current organization on the server. Use `strato context set` to change local defaults. To invite someone with access to the whole organization, add `"access":"viewer"` (or `operator`, `editor` or `admin`) to the file for `strato org member-add`. Commands that give a single role, such as `strato project member-grant`, are deprecated and print a warning. Use `strato policy` instead. To move a folder to the top level, use `{"newParentOuId":null}`.
+`strato org switch` changes the current organization on the server. Use `strato context set` to change local defaults. To invite someone with access to the whole organization, add `"access":"viewer"` (or `operator`, `editor` or `admin`) to the file for `strato org member-add`. Give all other access with `strato policy`. To move a folder to the top level, use `{"newParentOuId":null}`.
 
 `site update` requires `--replace` because it replaces descriptive fields and the network controller. Omitted values for those settings are cleared. Omitted labels and annotations are kept; an empty object clears them. To change only burstable settings, use [resource class configuration](./getting-started.md#edit-a-resource-class).
 

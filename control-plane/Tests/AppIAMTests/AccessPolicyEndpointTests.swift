@@ -208,7 +208,6 @@ struct AccessPolicyEndpointTests {
                 .PATCH, "/\(own.id)", ["revision": own.revision, "permissions": ["vm:delete"]])
             #expect(changed.status == .ok, "\(changed.body.string)")
             #expect(try await fixture.send(.DELETE, "/\(own.id)").status == .noContent)
-            #expect(try await Guardrail.query(on: fixture.app.db).count() == 0)
         }
     }
 
@@ -282,10 +281,10 @@ struct AccessPolicyEndpointTests {
             let narrowed = try await fixture.send(
                 .PATCH, "/\(policy.id)", ["revision": policy.revision, "permissions": ["editor"]])
             #expect(narrowed.status == .ok, "\(narrowed.body.string)")
-            // It is still one role, so older servers and the members list read it.
+            // It is still one role, which the members list shows.
             let row = try #require(
                 try await RoleBinding.query(on: fixture.app.db).filter(\.$policyID == policy.id).first())
-            #expect(row.roleID == IAMRole.editor.seededID && row.condition == nil)
+            #expect(row.roleID == IAMRole.editor.seededID)
         }
     }
 
@@ -300,7 +299,7 @@ struct AccessPolicyEndpointTests {
             try await provider.save(on: app.db)
             #expect(
                 try await SignInPolicies.set(
-                    roleID: IAMRole.viewer.seededID, for: fixture.member.user.requireID(),
+                    role: .viewer, for: fixture.member.user.requireID(),
                     organizationID: organization, provider: provider.requireID(), on: app.db))
             let id = try #require(try await AccessPolicy.query(on: app.db).filter(\.$origin == .signIn).first())
                 .requireID()
@@ -319,36 +318,6 @@ struct AccessPolicyEndpointTests {
             #expect(try await fixture.send(.PATCH, "/\(id)", change).status == .ok)
             let changed = try await shown()
             #expect(changed.origin == .manual && changed.originRef == nil && changed.permissions == ["editor"])
-        }
-    }
-
-    @Test("A policy that takes its permissions from a custom role lists them before it gets a condition")
-    func conditionOnCustomRole() async throws {
-        try await withFixture { fixture in
-            let roleID = UUID()
-            let prepared = try RoleStore.prepare(
-                id: roleID, actions: ["vm:restart"], cedarText: nil,
-                existingRoles: RoleDescriptor.seededDefaults(), engine: fixture.app.cedarEngine)
-            _ = try await RoleStore.create(
-                id: roleID, name: "restarter", description: nil, ownerType: .organization,
-                ownerID: fixture.organization.requireID(), prepared: prepared, createdBy: nil, on: fixture.app.db)
-            let member = IAMPrincipal.user(try fixture.member.user.requireID())
-            try await RoleBindingService.grant(
-                principalType: .user, principalID: member.id, roleID: roleID, nodeType: .project,
-                nodeID: fixture.project.requireID(), createdBy: nil, on: fixture.app.db)
-            let policy = try #require(
-                try await AccessPolicy.query(on: fixture.app.db).filter(\.$customRoleID == roleID).first())
-            var change: [String: Any] = [
-                "revision": 1, "when": "resource has environment && resource.environment == \"development\"",
-            ]
-            let path = "/\(try policy.requireID())"
-            #expect(try await fixture.send(.PATCH, path, change).status == .conflict)
-
-            change["permissions"] = ["vm:restart"]
-            let listed = try await fixture.send(.PATCH, path, change)
-            #expect(listed.status == .ok, "\(listed.body.string)")
-            let vm = IAMNode(type: .virtualMachine, id: try fixture.vm.requireID())
-            #expect(try await fixture.can(member, "vm:restart", vm))
         }
     }
 
@@ -601,12 +570,18 @@ struct AccessPolicyEndpointTests {
                 #expect(refused.status == .forbidden && !refused.body.string.contains("otto"))
             }
             let policy = try await fixture.add(body("otto", outsider.id))
+            let events = try await AuditEvent.query(on: fixture.app.db)
+                .filter(\.$eventType == AuditEventType.crossOrgGrant.rawValue).all()
+            #expect(events.count == 1 && events.first?.metadata?["principalId"] == outsider.id?.uuidString)
             // Someone without that right still takes the outsider's access away, and gives them no more.
             let more = try await fixture.send(
                 .PATCH, "/\(policy.id)", ["revision": 1, "permissions": ["vm:editor"]], as: fixture.projectAdmin.token)
             #expect(more.status == .forbidden)
             let gone = try await fixture.send(.DELETE, "/\(policy.id)", as: fixture.projectAdmin.token)
             #expect(gone.status == .noContent, "\(gone.body.string)")
+            #expect(
+                try await AuditEvent.query(on: fixture.app.db)
+                    .filter(\.$eventType == AuditEventType.crossOrgRevoke.rawValue).count() == 1)
         }
     }
 
@@ -684,7 +659,7 @@ struct AccessPolicyEndpointTests {
         }
     }
 
-    // MARK: - Conditions and older servers
+    // MARK: - Conditions
 
     @Test("A condition decides from the next request on, also when it is changed or removed")
     func condition() async throws {
@@ -806,101 +781,6 @@ struct AccessPolicyEndpointTests {
         }
     }
 
-    @Test("A server from before policies enforces the same blocks")
-    func olderServers() async throws {
-        try await withFixture { fixture in
-            let db = fixture.app.db
-            let account = ServiceAccount(name: "deployer", projectID: try fixture.project.requireID())
-            try await account.save(on: db)
-            try await RoleBindingService.grant(
-                principalType: .serviceAccount, principalID: account.requireID(), role: .editor, nodeType: .project,
-                nodeID: fixture.project.requireID(), createdBy: nil, on: db)
-            try await UserGroup(userID: fixture.projectAdmin.user.requireID(), groupID: fixture.group.requireID())
-                .save(on: db)
-            let blocks: [[String: Any]] = [
-                [
-                    "permissions": ["vm:restart"], "who": [Self.ref("group", fixture.group.id)],
-                    "where": [Self.ref("virtual_machine", fixture.vm.id)],
-                ],
-                [
-                    "permissions": ["vm:delete", "volume:editor"], "everyone": true,
-                    "except": [Self.ref("service_account", account.id)],
-                    "where": [Self.ref("project", fixture.project.id)],
-                ],
-                [
-                    "permissions": ["sandbox:*"], "who": [Self.ref("service_account", account.id)],
-                    "where": [Self.ref("project", fixture.project.id), Self.ref("project", fixture.otherProject.id)],
-                ],
-                [
-                    "permissions": ["vm:stop"], "everyone": true, "where": [Self.ref("project", fixture.project.id)],
-                    "when": "resource has environment && resource.environment == \"development\"",
-                ],
-                [
-                    "permissions": ["vm:start"],
-                    "who": [
-                        Self.ref("service_account", account.id), Self.ref("user", fixture.projectAdmin.user.id),
-                    ],
-                    "where": [Self.ref("organization", fixture.organization.id)],
-                ],
-            ]
-            for (index, block) in blocks.enumerated() {
-                _ = try await fixture.add(block.merging(["name": "b\(index)", "effect": "block"]) { $1 })
-            }
-
-            func answers() async throws -> [String: Bool] {
-                var answers: [String: Bool] = [:]
-                for principal in [
-                    IAMPrincipal.serviceAccount(try account.requireID()),
-                    .user(try fixture.projectAdmin.user.requireID()),
-                    .user(try fixture.organizationAdmin.user.requireID()),
-                ] {
-                    for vm in [fixture.vm, fixture.otherVM] {
-                        for action in ["vm:restart", "vm:delete", "vm:stop", "vm:start", "vm:read"] {
-                            let node = IAMNode(type: .virtualMachine, id: try vm.requireID())
-                            answers["\(principal.subject) \(action) \(vm.name)"] =
-                                try await fixture.can(principal, action, node)
-                        }
-                    }
-                    let box = IAMNode(type: .sandbox, id: try fixture.sandbox.requireID())
-                    answers["\(principal.subject) sandbox"] = try await fixture.can(principal, "sandbox:read", box)
-                }
-                return answers
-            }
-            let now = try await answers()
-            #expect(now.values.filter { !$0 }.count >= 8 && now.values.contains(true))
-
-            // What an older server sees: the guardrails, and no policy that blocks.
-            #expect(
-                try await GuardrailStore.attached(
-                    to: IAMNode(type: .project, id: fixture.project.requireID()), on: db
-                ).isEmpty)
-            try await Guardrail.query(on: db).set(\.$policyID, to: nil).update()
-            try await AccessPolicy.query(on: db).filter(\.$effect == .block).delete()
-            try await fixture.app.cedarPolicySet.rebuild(
-                version: PolicySetVersionService.current(on: db) + 1, on: db)
-            #expect(try await answers() == now)
-        }
-    }
-
-    @Test("The guardrail endpoints don't touch the copy of a block")
-    func copyIsNotAGuardrail() async throws {
-        try await withFixture { fixture in
-            _ = try await fixture.add([
-                "name": "keep", "effect": "block", "permissions": ["vm:delete"], "everyone": true,
-                "where": [Self.ref("project", fixture.project.id)],
-            ])
-            let copy = try #require(try await Guardrail.query(on: fixture.app.db).first())
-            for method in [HTTPMethod.GET, .PATCH, .DELETE] {
-                try await fixture.app.test(method, "/api/iam/guardrails/\(copy.requireID())") { req in
-                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.organizationAdmin.token)
-                    try req.content.encode(["enabled": false])
-                } afterResponse: { response in
-                    #expect(response.status == .notFound)
-                }
-            }
-        }
-    }
-
     // MARK: - Preview
 
     @Test("A preview says who gets what and which blocks take from it, and saves nothing")
@@ -923,6 +803,11 @@ struct AccessPolicyEndpointTests {
                 "name": "other-place", "effect": "block", "permissions": ["*"], "everyone": true,
                 "where": [Self.ref("project", fixture.otherProject.id)],
             ])
+            // A block counts wherever it meets the places, also below them.
+            for (name, project) in [("shop-stays-up", fixture.project), ("elsewhere", fixture.otherProject)] {
+                try await savePolicy(
+                    name, .block, ["vm:stop"], who: nil, at: [IAMNode(type: .project, id: project.requireID())], on: db)
+            }
             let count = try await AccessPolicy.query(on: db).count()
 
             func ask(_ body: [String: Any], as token: String? = nil) async throws -> Preview {
@@ -937,15 +822,9 @@ struct AccessPolicyEndpointTests {
             ])
             #expect(allow.people == 1 && allow.machines == 0)
             #expect(allow.actions.contains("vm:restart") && !allow.actions.contains("vm:delete"))
-            #expect(allow.affected.map(\.id) == [onVM.id] && allow.affected.first?.actions == ["vm:restart"])
+            #expect(Set(allow.affected.map(\.name)) == ["no-restart", "shop-stays-up"])
+            #expect(allow.affected.first { $0.id == onVM.id }?.actions == ["vm:restart"])
 
-            // A guardrail counts wherever it meets the places, also below them.
-            for (name, project) in [("shop-stays-up", fixture.project), ("elsewhere", fixture.otherProject)] {
-                _ = try await GuardrailStore.create(
-                    name: name, description: nil, effect: nil,
-                    node: IAMNode(type: .project, id: project.requireID()), actions: ["vm:stop"],
-                    principalMatch: .any, resourceMatch: .any, createdBy: nil, on: db)
-            }
             let stopping = try await ask([
                 "name": "crew", "effect": "allow", "permissions": ["vm:stop"],
                 "who": [Self.ref("group", fixture.group.id)],

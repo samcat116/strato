@@ -83,11 +83,8 @@ final class FolderReadVisibilityTests {
     /// shape that leaves a readable folder under an unreadable one.
     private func forbidReadOfExactly(_ app: Application, _ folder: OrganizationalUnit) async throws {
         let node = IAMNode(type: .organizationalUnit, id: try folder.requireID())
-        _ = try await GuardrailStore.createAuthored(
-            name: "hide-\(try folder.requireID())", description: nil, node: node,
-            cedarText:
-                "forbid(principal, action in [Action::\"folder:read\"], resource == \(node.cedarUID.cedarLiteral));",
-            createdBy: nil, engine: app.cedarEngine, on: app.db)
+        try await saveBlock(
+            ["folder:read"], at: node, when: "resource == \(node.cedarUID.cedarLiteral)", on: app.db)
         try await rebuildPolicySet(app)
     }
 
@@ -204,12 +201,9 @@ final class FolderReadVisibilityTests {
             let fixture = try await makeFixture(builder, prefix: "forbid")
             let (user, token) = try await member(app, builder, fixture, username: "folder-forbid")
             try await grantViewer(app, to: user, on: fixture.root)
-            // A matcher guardrail ceilings the folder and everything in it.
-            _ = try await GuardrailStore.create(
-                name: "no-secret-read", description: nil, effect: nil,
-                node: IAMNode(type: .organizationalUnit, id: try fixture.secret.requireID()),
-                actions: ["folder:read"], principalMatch: .any, resourceMatch: .any,
-                createdBy: nil, on: app.db)
+            // This one blocks the folder and everything in it.
+            try await saveBlock(
+                ["folder:read"], at: IAMNode(type: .organizationalUnit, id: try fixture.secret.requireID()), on: app.db)
             try await rebuildPolicySet(app)
 
             let response = try await get(app, try treePath(fixture, fixture.root), token: token)

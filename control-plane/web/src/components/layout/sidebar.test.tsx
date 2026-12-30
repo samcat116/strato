@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { flattenNav, navTree, pageTitle, visibleNav } from "./nav";
+import { flattenNav, navTree, visibleNav } from "./nav";
 import { SidebarSection } from "./sidebar";
 
 let pathname = "/vms";
@@ -56,8 +56,4 @@ it("shows a folder's page as part of Projects", () => {
   expect(screen.getByRole("link", { name: "Projects" })).toHaveClass("font-semibold");
   cleanup();
   pathname = "/vms";
-});
-
-it.each(["/access/roles", "/access/custom-policies"])("titles %s as part of Policies", (path) => {
-  expect(pageTitle(path)).toBe("Policies");
 });

@@ -28,7 +28,6 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
         }
     }()
 
-    private static let viewer = #""role":"{viewerRole}""#
     private static func rule(_ port: Int) -> DoubleFireRequest {
         .init(
             "POST /api/security-groups/{spareSecurityGroup}/rules",
@@ -153,7 +152,9 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
             .init("POST /api/vms/{runningVM}/snapshots/{vmSnapshot}/restore")),
         .init(
             .init("DELETE /api/service-accounts/{serviceAccount}"),
-            .init("PUT /api/service-accounts/{serviceAccount}/project-role", #"{"role":"viewer"}"#)),
+            policy(who: "service_account/{serviceAccount}")),
+        .init(
+            .init("DELETE /api/workload-registrations/{registration}"), policy(who: "workload/{registration}")),
         .init(
             .init("DELETE /api/projects/{project}/images/{spareImage}"),
             .init(
@@ -228,9 +229,6 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
         .init(
             .init("DELETE /api/organizations/{org}/groups/{group}"),
             .init("POST /api/organizations/{org}/groups/{group}/members", #"{"userIds":["{member}"]}"#)),
-        .init(
-            .init("DELETE /api/organizations/{org}/groups/{group}"),
-            .init("POST /api/projects/{project}/groups", #"{"groupID":"{group}",\#(viewer)}"#)),
         .init(.init("DELETE /api/organizations/{org}/groups/{group}"), policy(who: "group/{group}")),
         .init(.init("DELETE /api/organizations/{org}/groups/{spareGroup}"), machine("virtual_machine", "{runningVM}")),
         .init(.init("DELETE /api/service-accounts/{serviceAccount}"), machine("service_account", "{serviceAccount}")),
@@ -247,17 +245,8 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
             policy(where: "organizational_unit/{emptyFolder}")),
         .init(
             .init("DELETE /api/users/{leaver}"),
-            .init("POST /api/projects/{project}/members", #"{"userID":"{leaver}",\#(viewer)}"#)),
-        .init(
-            .init("DELETE /api/users/{leaver}"),
             .init("POST /api/organizations/{org}/groups/{group}/members", #"{"userIds":["{leaver}"]}"#)),
-        .init(
-            .init("DELETE /api/users/{leaver}"),
-            .init("PATCH /api/organizations/{org}/members/{leaver}", #"{"role":"{editorRole}"}"#)),
         .init(.init("DELETE /api/users/{leaver}"), .init("DELETE /api/organizations/{org}/members/{leaver}")),
-        .init(
-            .init("DELETE /api/iam/roles/{role}"),
-            .init("POST /api/projects/{project}/members", #"{"userID":"{member}","role":"{role}"}"#)),
         .init(
             .init("DELETE /api/sites/{emptySite}"),
             .init(
@@ -303,17 +292,11 @@ struct DoubleFirePair: Sendable, CustomTestStringConvertible {
         .init(
             .init("POST /api/vms/{runningVM}/stop"), .init("POST /api/vms/{runningVM}/restart")),
         .init(
-            .init("PATCH /api/projects/{project}/members/{grouped}", #"{"role":"{editorRole}"}"#),
-            .init("DELETE /api/projects/{project}/members/{grouped}")),
-        .init(
             .init("POST /api/sandboxes/{stoppedSandbox}/snapshots/{sandboxSnapshot}/restore"),
             .init("POST /api/sandboxes/{stoppedSandbox}/snapshots/{sandboxSnapshot}/export")),
         .init(
             .init("POST /api/sandboxes/{stoppedSandbox}/snapshots/{sandboxSnapshot}/restore"),
             .init("POST /api/sandboxes/{stoppedSandbox}/snapshots/{sandboxSnapshot}/fork", #"{"count":1}"#)),
-        .init(
-            .init("PUT /api/service-accounts/{serviceAccount}/project-role", #"{"role":"viewer"}"#),
-            .init("PUT /api/service-accounts/{serviceAccount}/project-role", #"{"role":"editor"}"#)),
         .init(
             .init("PATCH /api/policies/{accessPolicy}", #"{"revision":1,"permissions":["vm:read"]}"#),
             .init("DELETE /api/policies/{accessPolicy}")),

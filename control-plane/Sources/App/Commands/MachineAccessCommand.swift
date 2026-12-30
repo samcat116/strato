@@ -44,15 +44,11 @@ enum MachineAccessAudit {
             .join(AccessPolicy.self, on: \RoleBinding.$policyID == \AccessPolicy.$id, method: .left)
             .sort(\.$id)
             .all()
-        let roles = Dictionary(
-            uniqueKeysWithValues: try await IAMRoleDefinition.query(on: db)
-                .filter(\.$id ~~ Array(Set(bindings.map(\.roleID)))).all()
-                .map { (try $0.requireID(), $0) })
         return try bindings.compactMap { binding in
             let name: String
             let actions: Set<String>
-            if let role = roles[binding.roleID] {
-                (name, actions) = (role.name, Set(role.actions))
+            if let role = IAMRole(seededID: binding.roleID) {
+                (name, actions) = (role.rawValue, IAMRoleRegistry.actions(for: role))
             } else if binding.policyID != nil {
                 let policy = try binding.joined(AccessPolicy.self)
                 name = policy.name
@@ -110,18 +106,5 @@ struct MachineAccessCommand: AsyncCommand {
                 ? "No service account, VM or sandbox holds a role."
                 : "\(findings.count) role(s) held by \(Set(findings.map(\.machine)).count) machine(s), "
                     + "\(findings.count { $0.runsCommands }) of them allowing commands in VMs or sandboxes.")
-
-        // A custom policy says in its own text who it applies to, so whether
-        // it reaches a machine is for the reader to decide.
-        let policies = try await IAMPolicy.query(on: app.db)
-            .filter(\.$enabled == true)
-            .filter(\.$effect == IAMPolicyEffect.permit.rawValue)
-            .sort(\.$name)
-            .all()
-        if !policies.isEmpty {
-            console.print(
-                "Custom policies can allow machines too. Check who these apply to: "
-                    + policies.map(\.name).joined(separator: ", "))
-        }
     }
 }

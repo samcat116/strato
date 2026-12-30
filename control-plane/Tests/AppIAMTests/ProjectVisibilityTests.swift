@@ -12,7 +12,7 @@ import AppTestSupport
 ///
 /// The interesting cases are the ones a pure-SQL derivation off `role_bindings`
 /// would get wrong, so they are the ones driven here against the real engine: a
-/// grant a guardrail takes back must disappear from the list, and access an
+/// grant a block takes back must disappear from the list, and access an
 /// authored policy hands out with no binding behind it must appear in it.
 @Suite("Project Visibility Tests", .serialized, .postgresFixture)
 final class ProjectVisibilityTests {
@@ -140,8 +140,8 @@ final class ProjectVisibilityTests {
 
     // MARK: - The evaluator has the last word
 
-    @Test("A guardrail forbidding project:read removes the project from the list")
-    func guardrailNarrowsAGrantedProject() async throws {
+    @Test("A block of project:read removes the project from the list")
+    func blockNarrowsAGrantedProject() async throws {
         try await withApp { app in
             let builder = TestDataBuilder(db: app.db)
             let org = try await builder.createOrganization(name: "Ceiling Org")
@@ -160,11 +160,7 @@ final class ProjectVisibilityTests {
             // The binding still grants project:read on both; the ceiling takes
             // it back on one. A derivation that read only `role_bindings` would
             // show both.
-            _ = try await GuardrailStore.create(
-                name: "no-project-read", description: nil, effect: nil,
-                node: IAMNode(type: .project, id: ceilinged.id!),
-                actions: ["project:read"], principalMatch: .any, resourceMatch: .any,
-                createdBy: nil, on: app.db)
+            try await saveBlock(["project:read"], at: IAMNode(type: .project, id: ceilinged.id!), on: app.db)
             try await rebuild(app)
 
             let names = try await listVolumeNames(app, token: token)
@@ -172,7 +168,7 @@ final class ProjectVisibilityTests {
         }
     }
 
-    @Test("An authored permit policy makes a project visible with no binding behind it")
+    @Test("A policy for a single permission makes a project visible")
     func authoredPolicyGrantedVisibility() async throws {
         try await withApp { app in
             let builder = TestDataBuilder(db: app.db)
@@ -189,21 +185,9 @@ final class ProjectVisibilityTests {
 
             #expect(try await listVolumeNames(app, token: token).isEmpty)
 
-            let id = UUID()
-            let cedarText = """
-                permit (
-                    principal == User::"\(user.id!.uuidString.lowercased())",
-                    action == Action::"project:read",
-                    resource in Project::"\(project.id!.uuidString.lowercased())"
-                );
-                """
-            let prepared = try await PolicyStore.prepare(
-                id: id, cedarText: cedarText, ownerType: .organization, ownerID: org.id!,
-                engine: app.cedarEngine, on: app.db)
-            _ = try await PolicyStore.create(
-                id: id, name: "read-one-project", description: nil, ownerType: .organization,
-                ownerID: org.id!, prepared: prepared, createdBy: nil, enabled: true, on: app.db)
-            try await rebuild(app)
+            try await saveAllow(
+                ["project:read"], to: .user(user.requireID()), at: IAMNode(type: .project, id: project.requireID()),
+                on: app.db)
 
             let names = try await listVolumeNames(app, token: token)
             #expect(names == ["policy-vol"])
@@ -212,7 +196,7 @@ final class ProjectVisibilityTests {
 
     // MARK: - System admins
 
-    @Test("A system admin sees every project, and a guardrail still narrows them")
+    @Test("A system admin sees every project, and a block still narrows them")
     func systemAdminVisibility() async throws {
         try await withApp { app in
             let builder = TestDataBuilder(db: app.db)
@@ -233,11 +217,7 @@ final class ProjectVisibilityTests {
             let names = try await listVolumeNames(app, token: token)
             #expect(Set(names) == ["a-vol", "b-vol"])
 
-            _ = try await GuardrailStore.create(
-                name: "admin-no-project-read", description: nil, effect: nil,
-                node: IAMNode(type: .project, id: projectB.id!),
-                actions: ["project:read"], principalMatch: .any, resourceMatch: .any,
-                createdBy: nil, on: app.db)
+            try await saveBlock(["project:read"], at: IAMNode(type: .project, id: projectB.id!), on: app.db)
             try await rebuild(app)
 
             #expect(try await listVolumeNames(app, token: token) == ["a-vol"])

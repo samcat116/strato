@@ -401,6 +401,10 @@ extension Application {
         // #2136: what an update would do to a host.
         migrations.add(AddAgentUpdatePreview())
         migrations.add(CreateServiceAccountOIDCTrusts())
+        // #2141: what servers from before policies read.
+        migrations.add(DropColumnsOfOlderAccess())
+        // #2011: custom roles, guardrails and custom policies.
+        migrations.add(DropOlderRules())
         // #2197: names as SCIM sent them.
         migrations.add(AddSCIMProfile())
     }

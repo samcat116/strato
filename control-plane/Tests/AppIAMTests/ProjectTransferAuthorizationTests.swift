@@ -38,18 +38,10 @@ final class ProjectTransferAuthorizationTests {
             if !orgAdmin {
                 // Give the existing destination-org gate, but no project
                 // transfer permission on any ancestor folder.
-                let orgResource = IAMNode(type: .organization, id: try org.requireID()).cedarUID.cedarLiteral
-                let policyID = UUID()
-                let prepared = try await PolicyStore.prepare(
-                    id: policyID,
-                    cedarText: """
-                        permit(principal == User::"\(user.id!.uuidString.lowercased())",
-                            action == Action::"org:update", resource == \(orgResource));
-                        """,
-                    ownerType: .organization, ownerID: org.requireID(), engine: app.cedarEngine, on: app.db)
-                _ = try await PolicyStore.create(
-                    id: policyID, name: "destination-gate", description: nil, ownerType: .organization,
-                    ownerID: org.requireID(), prepared: prepared, createdBy: nil, enabled: true, on: app.db)
+                let place = IAMNode(type: .organization, id: try org.requireID())
+                try await savePolicy(
+                    "destination-gate", .allow, ["org:update"], who: [.user(user.requireID())], at: [place],
+                    when: "resource == \(place.cedarUID.cedarLiteral)", on: app.db)
                 try await RoleBindingService.grant(
                     principalType: .user, principalID: user.requireID(), role: .admin,
                     nodeType: .project, nodeID: project.requireID(), createdBy: nil, on: app.db)
@@ -108,9 +100,7 @@ final class ProjectTransferAuthorizationTests {
     func leavingAncestors(edit: Bool) async throws {
         try await withFixture { app, fixture in
             let outer = IAMNode(type: .organizationalUnit, id: try fixture.outer.requireID())
-            _ = try await GuardrailStore.create(
-                name: "no-delete", description: nil, effect: nil, node: outer, actions: ["vm:delete"],
-                principalMatch: .any, resourceMatch: .any, createdBy: nil, on: app.db)
+            try await saveBlock(["vm:delete"], at: outer, on: app.db)
             try await rebuildPolicies(app)
             #expect(
                 try await !WhoCanService.can(
@@ -129,7 +119,7 @@ final class ProjectTransferAuthorizationTests {
             #expect(stillRefused.status == .forbidden, "\(stillRefused.reason)")
             #expect(stillRefused.reason.contains("project:transfer"))
 
-            // This move leaves only Inner. The outer guardrail remains in force.
+            // This move leaves only Inner. The outer block remains in force.
             let withinOuter = try await Self.move(app, fixture, to: outer.id, edit: edit)
             #expect(withinOuter.status == .ok, "\(withinOuter.reason)")
             #expect(try await Project.find(fixture.project.id, on: app.db)?.$organizationalUnit.id == outer.id)
@@ -153,15 +143,12 @@ final class ProjectTransferAuthorizationTests {
         }
     }
 
-    @Test("A guardrail on a folder two levels up can block leaving it even for an org admin")
+    @Test("A block on a folder two levels up can stop leaving it even for an org admin")
     func ancestorCeiling() async throws {
         try await withFixture(orgAdmin: true) { app, fixture in
             let outer = IAMNode(type: .organizationalUnit, id: try fixture.outer.requireID())
-            _ = try await GuardrailStore.createAuthored(
-                name: "no-leaving", description: nil, node: outer,
-                cedarText:
-                    "forbid(principal, action == Action::\"project:transfer\", resource == \(outer.cedarUID.cedarLiteral));",
-                createdBy: nil, engine: app.cedarEngine, on: app.db)
+            try await saveBlock(
+                ["project:transfer"], at: outer, when: "resource == \(outer.cedarUID.cedarLiteral)", on: app.db)
             try await rebuildPolicies(app)
             let refused = try await Self.move(app, fixture, to: fixture.target.requireID(), edit: false)
             #expect(refused.status == .forbidden, "\(refused.reason)")

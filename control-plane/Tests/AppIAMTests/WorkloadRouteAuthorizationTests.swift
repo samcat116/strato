@@ -34,7 +34,6 @@ struct WorkloadRouteAuthorizationTests {
             "PUT \(vm)": .only("vm:update"),
             "PATCH \(vm)": .only("vm:update"),
             "DELETE \(vm)": .only("vm:delete"),
-            "GET \(vm)/project-grant": .read("vm"),
             "GET \(vm)/guest-config": .only("vm:configureGuest"),
             "PUT \(vm)/guest-config": .only("vm:configureGuest"),
             "PUT \(vm)/certificate-issuance": .only("vm:update"),
@@ -243,10 +242,9 @@ struct WorkloadRouteAuthorizationTests {
             // Allowed, but these snapshots were never taken.
             #expect(try await restore(as: editor) == [.conflict, .conflict])
 
-            _ = try await GuardrailStore.create(
-                name: "keep-production", description: nil, effect: nil,
-                node: IAMNode(type: .project, id: projectID), actions: ["vm:restore", "sandbox:restore"],
-                principalMatch: .any, resourceMatch: .environment("production"), createdBy: nil, on: app.db)
+            try await saveBlock(
+                ["vm:restore", "sandbox:restore"], at: IAMNode(type: .project, id: projectID),
+                when: #"resource has environment && resource.environment == "production""#, on: app.db)
             let version = try await PolicySetVersionService.current(on: app.db)
             await app.cedarPolicySet.rebuild(version: version, on: app.db)
             #expect(try await restore(as: editor) == [.forbidden, .forbidden])

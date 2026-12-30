@@ -8,7 +8,7 @@ from the cloud environment's setup script. The log is `/var/log/strato-setup.log
 ## What is installed
 
 Swift at CI's version, the development packages the builds link, PostgreSQL 16
-with the test role and database, cvc5, `qemu-img`, `ovsdb-server`, ShellCheck,
+with the test role and database, `qemu-img`, `ovsdb-server`, ShellCheck,
 the web UI's Playwright Chromium, and buf with `protoc-gen-swift`. If `swift` is
 missing, run `CLAUDE_CODE_REMOTE=true .claude/hooks/startup.sh`.
 

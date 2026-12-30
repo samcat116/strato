@@ -12,8 +12,6 @@ struct AccessPolicyReport: Sendable {
     struct Related: Sendable {
         let id: UUID
         let name: String
-        /// Set for a guardrail, which is a block from before policies.
-        let guardrail: Bool
         /// The permissions that both name.
         let actions: [String]
         /// Whether the other policy has a condition or is narrowed by labels, which
@@ -35,9 +33,10 @@ struct AccessPolicyReport: Sendable {
         // Every block in the installation takes from a system admin. Listing them
         // all would say nothing.
         guard let organizationID else {
-            return AccessPolicyReport(people: draft.names.who.count, machines: 0, related: [])
+            let people = draft.names.who.count { $0.type == .user }
+            return AccessPolicyReport(people: people, machines: draft.names.who.count - people, related: [])
         }
-        let actions = try await Self.actions(of: draft.permissions, customRoleID: draft.customRoleID, on: db)
+        let actions = Self.actions(of: draft.permissions)
         var others = try await AccessPolicy.query(on: db)
             .filter(\.$organizationID == organizationID)
             .filter(\.$effect == (draft.effect == .allow ? .block : .allow))
@@ -49,16 +48,8 @@ struct AccessPolicyReport: Sendable {
         others.removeAll { $0.id == id }
 
         var shared: [UUID: Set<String>] = [:]
-        var roleActions: [UUID: Set<String>] = [:]
         for policy in others {
-            let theirs: Set<String>
-            if let role = policy.customRoleID, let known = roleActions[role] {
-                theirs = known
-            } else {
-                theirs = try await Self.actions(of: policy.permissions, customRoleID: policy.customRoleID, on: db)
-                if let role = policy.customRoleID { roleActions[role] = theirs }
-            }
-            shared[try policy.requireID()] = theirs.intersection(actions)
+            shared[try policy.requireID()] = Self.actions(of: policy.permissions).intersection(actions)
         }
         others.removeAll { $0.id.map { shared[$0]?.isEmpty != false } ?? true }
         let names = try await AccessPolicyStore.names(of: others.compactMap(\.id), on: db)
@@ -80,13 +71,9 @@ struct AccessPolicyReport: Sendable {
             else { continue }
             related.append(
                 Related(
-                    id: policyID, name: policy.name, guardrail: false,
-                    actions: (shared[policyID] ?? []).sorted(),
+                    id: policyID, name: policy.name, actions: (shared[policyID] ?? []).sorted(),
                     conditional: policy.condition != nil || !theirs.narrowing.places.isEmpty,
                     places: theirs.places))
-        }
-        if draft.effect == .allow {
-            related += try await guardrails(over: draft.names, actions: actions, on: db)
         }
         let named = callers.members(of: draft.names.who)
         return AccessPolicyReport(
@@ -96,13 +83,7 @@ struct AccessPolicyReport: Sendable {
     }
 
     /// Every action a policy covers.
-    static func actions(
-        of permissions: [String], customRoleID: UUID?, on db: any Database
-    ) async throws -> Set<String> {
-        if let customRoleID {
-            let role = try await IAMRoleDefinition.find(customRoleID, on: db).flatMap(RoleDescriptor.init(row:))
-            return IAMRoleRegistry.expanded(role?.actions ?? [])
-        }
+    static func actions(of permissions: [String]) -> Set<String> {
         if permissions.contains(SystemAdmins.permission) { return IAMRoleRegistry.allActions }
         return IAMRoleRegistry.allActions.filter(permissions.map(PolicyPermission.init).covers)
     }
@@ -111,41 +92,6 @@ struct AccessPolicyReport: Sendable {
     private static func meet(_ a: Set<IAMNode>, _ b: Set<IAMNode>, chains: [IAMNode: Set<IAMNode>]) -> Bool {
         a.contains { chains[$0]?.isDisjoint(with: b) == false }
             || b.contains { chains[$0]?.isDisjoint(with: a) == false }
-    }
-
-    /// The guardrails above and below the places that name one of the actions. Who
-    /// they are for and under what condition is left to the reader, so each counts
-    /// as one that may apply.
-    private static func guardrails(
-        over names: AccessPolicyStore.Names, actions: Set<String>, on db: any Database
-    ) async throws -> [Related] {
-        let rows = try await Guardrail.query(on: db)
-            .filter(\.$enabled == true)
-            .filter(\.$policyID == nil)
-            .all()
-        let nodes = rows.compactMap(\.node)
-        guard !nodes.isEmpty else { return [] }
-        let chains = try await IAMResourceTree.resolve(Array(names.places.union(nodes)), on: db)
-            .mapValues { Set($0.chain) }
-        return rows.compactMap { guardrail in
-            guard let id = guardrail.id, let node = guardrail.node, meet(names.places, [node], chains: chains) else {
-                return nil
-            }
-            let covered: Set<String>
-            if guardrail.authored {
-                guard
-                    let shape = try? CedarAuthoredPolicyInspector.describe(
-                        cedarText: guardrail.cedarText ?? "", policyID: GuardrailRendering.policyID(id))
-                else { return nil }
-                covered = actions.filter(shape.actionScope.couldMatch)
-            } else {
-                covered = actions.filter { GuardrailRendering.patternsCover(guardrail.actions, action: $0) }
-            }
-            guard !covered.isEmpty else { return nil }
-            return Related(
-                id: id, name: guardrail.name, guardrail: true, actions: covered.sorted(), conditional: true,
-                places: [node])
-        }
     }
 
     /// Who is behind the names: the members of groups and of the groups that carry a

@@ -1,5 +1,6 @@
 import CedarPolicy
 import Foundation
+import Vapor
 
 // IAM phase 4 (issue #481): the real Cedar engine behind the `CedarEngine`
 // seam — samcat116/swift-cedar, wrapping the cedar-policy crate via UniFFI.
@@ -116,7 +117,7 @@ struct SwiftCedarEngine: CedarEngine {
         let schema = try CedarPolicy.Schema(schemaText)
         // Each policy is parsed individually with its assembler-assigned id —
         // the set parser would assign positional `policy0` ids and a decision
-        // could never name `role-editor` or the guardrail that forbade it.
+        // could never name the policy that forbade it.
         let parsed = try policies.map { try CedarPolicy.Policy($0.text, id: $0.id) }
         let policySet = try CedarPolicy.PolicySet(policies: parsed)
 
@@ -142,7 +143,7 @@ struct SwiftCedarEngine: CedarEngine {
             // Reading the parsed policy is slow, so only where the text may name a job:
             // there, a comment or an escaped letter can mislead.
             guard text.contains("\\") || jobs.keys.contains(where: text.contains) else { return Set<String>() }
-            return try CedarAuthoredPolicyInspector.namedActions(in: policy).intersection(jobs.keys)
+            return try CedarConditionInspector.namedActions(in: policy).intersection(jobs.keys)
         }
         let naming = zip(policies, named).filter { !$1.isEmpty }
         // The bulk names no job at all, so it is shared.
@@ -159,5 +160,17 @@ struct SwiftCedarEngine: CedarEngine {
                     ]
                 )
             })
+    }
+}
+
+extension Application {
+    private struct CedarEngineKey: StorageKey, LockKey {
+        typealias Value = any CedarEngine
+    }
+
+    /// The engine that checks conditions before they are written. The compiled set
+    /// keeps its own, since it is on the boot path rather than the request path.
+    var cedarEngine: any CedarEngine {
+        get { lazyService(CedarEngineKey.self) { SwiftCedarEngine() } }
     }
 }

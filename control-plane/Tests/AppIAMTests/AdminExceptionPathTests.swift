@@ -17,7 +17,7 @@ import AppTestSupport
 ///
 /// These tests pin the properties that removal bought. They are deliberately
 /// behavioural (through the HTTP surface) rather than assertions about the
-/// absence of code: what matters is that a guardrail binds an admin's *list*
+/// absence of code: what matters is that a block binds an admin's *list*
 /// exactly as it binds their item reads, and that the agent rules still hold
 /// now that they are policy.
 @Suite("Admin Exception Path Tests", .serialized, .postgresFixture)
@@ -27,7 +27,6 @@ final class AdminExceptionPathTests {
         let app = try await Application.makeForTesting()
         do {
             try await configure(app)
-            app.guardrailAnalyzer = PermissiveGuardrailAnalyzer()
             try await test(app, TestDataBuilder(db: app.db))
         } catch {
             try await app.shutdownForTesting()
@@ -36,7 +35,7 @@ final class AdminExceptionPathTests {
         try await app.shutdownForTesting()
     }
 
-    /// Compile the policy set so the tier-1 policies and any guardrail rows are
+    /// Compile the policy set so the tier-1 policies and any block rows are
     /// live for the checks under test.
     private func rebuildPolicySet(_ app: Application) async throws {
         let version = try await PolicySetVersionService.current(on: app.db)
@@ -58,14 +57,14 @@ final class AdminExceptionPathTests {
             organizationScope: .organization(try org.requireID()))
     }
 
-    // MARK: - Guardrails bind admin list endpoints
+    // MARK: - Blocks bind admin list endpoints
 
-    /// The headline regression the fast paths hid: a tier-2 guardrail
+    /// The headline regression the fast paths hid: a block
     /// forbidding `site:read` bound a system admin on `GET /api/sites/:id` but
     /// *not* on `GET /api/sites`, because the list endpoint short-circuited on
     /// `isSystemAdmin` before asking the evaluator. Both must now deny.
-    @Test("A guardrail forbidding site:read narrows a system admin's site list, not just item reads")
-    func guardrailBindsAdminSiteList() async throws {
+    @Test("A block of site:read narrows a system admin's site list, not just item reads")
+    func blockBindsAdminSiteList() async throws {
         try await withApp { app, builder in
             let org = try await builder.createOrganization(name: "Ceiling Org")
             let admin = try await builder.createUser(
@@ -87,17 +86,7 @@ final class AdminExceptionPathTests {
             }
 
             // A forbid on the org ceilings everything beneath it, admins included.
-            _ = try await GuardrailStore.create(
-                name: "no-site-reads",
-                description: nil,
-                effect: nil,
-                node: IAMNode(type: .organization, id: try org.requireID()),
-                actions: ["site:read"],
-                principalMatch: .any,
-                resourceMatch: .any,
-                createdBy: admin.id,
-                on: app.db
-            )
+            try await saveBlock(["site:read"], at: IAMNode(type: .organization, id: try org.requireID()), on: app.db)
             try await rebuildPolicySet(app)
 
             try await app.test(.GET, "/api/sites/\(try site.requireID().uuidString)") { req in
@@ -145,13 +134,13 @@ final class AdminExceptionPathTests {
     }
 
     /// The limitation that falls out of user records being parentless: a
-    /// guardrail attaches to a *node* and compiles to `resource in <node>`, and
+    /// block attaches to a *node* and compiles to `resource in <node>`, and
     /// nothing is ever `in` a user record, so an org-scoped ceiling does not
     /// reach the identity plane. Pinned so the gap is a decision on record
     /// rather than a surprise — closing it means giving users a place in the
     /// tree, which multi-org membership currently rules out.
-    @Test("An org-scoped guardrail does not reach user records — they are parentless")
-    func orgGuardrailDoesNotReachUserRecords() async throws {
+    @Test("An org-scoped block does not reach user records — they are parentless")
+    func orgBlockDoesNotReachUserRecords() async throws {
         try await withApp { app, builder in
             let org = try await builder.createOrganization(name: "Identity Org")
             let admin = try await builder.createUser(
@@ -159,17 +148,8 @@ final class AdminExceptionPathTests {
             let victim = try await builder.createUser(username: "victim", email: "victim@example.com")
             let token = try await admin.generateAPIKey(on: app.db)
 
-            _ = try await GuardrailStore.create(
-                name: "no-user-deletes",
-                description: nil,
-                effect: nil,
-                node: IAMNode(type: .organization, id: try org.requireID()),
-                actions: ["user:delete"],
-                principalMatch: .any,
-                resourceMatch: .any,
-                createdBy: admin.id,
-                on: app.db
-            )
+            try await saveBlock(
+                ["user:delete"], at: IAMNode(type: .organization, id: try org.requireID()), on: app.db)
             try await rebuildPolicySet(app)
 
             try await app.test(.DELETE, "/api/users/\(try victim.requireID().uuidString)") { req in

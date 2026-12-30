@@ -46,16 +46,15 @@ enum CedarEntityType: String, CaseIterable, Sendable {
     /// The deployment itself, a singleton (`IAMNode.platform`).
     case platform = "Platform"
 
-    /// The types a role binding or guardrail node can be — every entity type
+    /// The types a policy's place can be — every entity type
     /// except the principals.
     static let nodeTypes: [CedarEntityType] = IAMNodeType.allCases.map(\.cedarEntityType)
 
     /// The tree-node type this entity type stands for, or nil for a
     /// principal-only type (`User`, `Group`, `Workload`) that names no place in
     /// the resource tree. `ServiceAccount` is both, and resolves to its node
-    /// type here. The reverse of `IAMNodeType.cedarEntityType`; used to map an
-    /// authored policy's resource scope back onto the tree for containment
-    /// (issue #606).
+    /// type here. The reverse of `IAMNodeType.cedarEntityType`; used to find
+    /// the resources that a condition names.
     var nodeType: IAMNodeType? {
         IAMNodeType.allCases.first { $0.cedarEntityType == self }
     }
@@ -119,8 +118,7 @@ extension IAMPrincipalType {
 /// A Cedar entity UID — `Type::"id"`.
 ///
 /// Ids are lowercased UUID strings everywhere, made uniform here: UIDs appear
-/// both in loaded entity data and embedded in compiled policy text (guardrail
-/// forbids name their attach node), and Cedar compares them as opaque strings,
+/// both in loaded entity data and embedded in the conditions of policies, and Cedar compares them as opaque strings,
 /// so one site with mixed case would silently never match.
 struct CedarEntityUID: Hashable, Sendable, Encodable {
     let type: String

@@ -111,7 +111,7 @@ final class DatabaseIAMDecisionBackend: IAMDecisionBackend, Sendable {
                 .columns(
                     "id", "request_id", "path", "method", "subject", "action", "node_type",
                     "node_id", "organization_id", "decision", "determining_policies", "tier",
-                    "cedar_errors", "policy_version", "skipped_conditioned_bindings",
+                    "cedar_errors", "policy_version",
                     "credential_type", "credential_id", "created_at")
             for entry in entries {
                 insert.values(
@@ -120,7 +120,7 @@ final class DatabaseIAMDecisionBackend: IAMDecisionBackend, Sendable {
                     SQLBind(entry.nodeType), SQLBind(entry.nodeID), SQLBind(entry.organizationID),
                     SQLBind(entry.decision), SQLBind(entry.determiningPoliciesJSON),
                     SQLBind(entry.tier), SQLBind(entry.cedarErrors), SQLBind(entry.policyVersion),
-                    SQLBind(entry.skippedConditionedBindings), SQLBind(entry.credentialType),
+                    SQLBind(entry.credentialType),
                     SQLBind(entry.credentialID), SQLBind(entry.createdAt))
             }
             try await insert.ignoringConflicts(with: "id").run()
@@ -309,7 +309,6 @@ struct IAMDecisionRecord: Sendable {
     let action: String
     let node: IAMNode
     let organizationID: UUID?
-    let skippedConditionedBindings: Int
     let decision: CedarCheckDecision
     let policyVersion: Int
     /// The API key or CLI session the request arrived on, when it arrived on
@@ -551,7 +550,6 @@ final class IAMDecisionRecorder: Sendable {
         entry.nodeType = record.node.type.rawValue
         entry.nodeID = record.node.id
         entry.organizationID = record.organizationID
-        entry.skippedConditionedBindings = record.skippedConditionedBindings
         entry.policyVersion = record.policyVersion
         entry.decision = record.decision.allowed ? "allow" : "deny"
         entry.tier = record.decision.tier

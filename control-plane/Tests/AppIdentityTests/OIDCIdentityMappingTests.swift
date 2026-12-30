@@ -131,7 +131,7 @@ final class OIDCIdentityMappingTests {
         groupMappings: (TestDataBuilder, Organization) async throws -> [OIDCGroupMapping] = { _, _ in [] },
         adminClaimValues: [String] = [],
         roleMappings: (TestDataBuilder, Organization) async throws -> [OIDCRoleMapping] = { _, _ in [] },
-        defaultRoleID: (TestDataBuilder, Organization) async throws -> UUID? = { _, _ in nil },
+        defaultRole: (TestDataBuilder, Organization) async throws -> IAMRole? = { _, _ in nil },
         _ test: (Application, Organization, OIDCProvider, OIDCIdentityService) async throws -> Void
     ) async throws {
         let app = try await Application.makeForTesting()
@@ -151,7 +151,7 @@ final class OIDCIdentityMappingTests {
                 groupMappings: try await groupMappings(builder, org),
                 adminClaimValues: adminClaimValues,
                 roleMappings: try await roleMappings(builder, org),
-                defaultRoleID: try await defaultRoleID(builder, org)
+                defaultRole: try await defaultRole(builder, org)
             )
             try await provider.save(on: app.db)
 
@@ -174,19 +174,6 @@ final class OIDCIdentityMappingTests {
             name: "JIT User", preferredUsername: "jituser-\(subject)")
     }
 
-    /// Create an org-owned custom role bindable at `orgID`.
-    private func makeOrgRole(
-        name: String, orgID: UUID, actions: [String] = ["vm:read"], on db: Database
-    ) async throws -> IAMRoleDefinition {
-        let id = UUID()
-        let role = IAMRoleDefinition(
-            id: id, name: name, ownerType: .organization, ownerID: orgID,
-            cedarText: RoleDescriptor.canonicalPermitText(id: id, actions: actions),
-            actions: actions, managed: false)
-        try await role.save(on: db)
-        return role
-    }
-
     private func orgBindingRoles(_ userID: UUID, _ orgID: UUID, on db: Database) async throws -> [UUID] {
         try await RoleBinding.query(on: db)
             .filter(\.$principalType == IAMPrincipalType.user.rawValue)
@@ -201,7 +188,7 @@ final class OIDCIdentityMappingTests {
 
     @Test("JIT user gets the provider's default role and an org role binding")
     func jitUsesDefaultRole() async throws {
-        try await withIdentityTestApp(defaultRoleID: { _, _ in IAMRole.admin.seededID }) {
+        try await withIdentityTestApp(defaultRole: { _, _ in .admin }) {
             app, org, provider, service in
             let user = try await service.resolveUser(
                 userInfo: userInfo(), provider: provider, organization: org, groupValues: [])
@@ -808,15 +795,12 @@ final class OIDCIdentityMappingTests {
         }
     }
 
-    // MARK: - Custom-role claim mapping (issue #611)
+    // MARK: - Role claim mapping (issue #611)
 
-    @Test("A role mapping provisions a JIT user with the mapped custom role and binds it")
-    func jitRoleMappingCustomRole() async throws {
-        var auditorID: UUID!
-        try await withIdentityTestApp(roleMappings: { builder, org in
-            let auditor = try await self.makeOrgRole(name: "auditor", orgID: org.id!, on: builder.db)
-            auditorID = auditor.id!
-            return [OIDCRoleMapping(claimValue: "idp-auditors", roleID: auditor.id!)]
+    @Test("A role mapping provisions a JIT user with the mapped role")
+    func jitRoleMapping() async throws {
+        try await withIdentityTestApp(roleMappings: { _, _ in
+            [OIDCRoleMapping(claimValue: "idp-auditors", role: .viewer)]
         }) { app, org, provider, service in
             let user = try await service.resolveUser(
                 userInfo: userInfo(), provider: provider, organization: org,
@@ -825,50 +809,42 @@ final class OIDCIdentityMappingTests {
             // Membership metadata and the authoritative binding name the same role id.
             let membership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
-            #expect(try await membership?.shownRole(on: app.db) == auditorID)
+            #expect(try await membership?.shownRole(on: app.db) == IAMRole.viewer.seededID)
             let bindings = try await orgBindingRoles(user.id!, org.id!, on: app.db)
-            #expect(bindings == [auditorID])
+            #expect(bindings == [IAMRole.viewer.seededID])
         }
     }
 
-    @Test("A custom-role default role provisions and binds that role when no claim matches")
-    func jitDefaultRoleCustomRole() async throws {
-        var auditorID: UUID!
-        try await withIdentityTestApp(defaultRoleID: { builder, org in
-            let auditor = try await self.makeOrgRole(name: "auditor", orgID: org.id!, on: builder.db)
-            auditorID = auditor.id!
-            return auditor.id!
-        }) { app, org, provider, service in
+    @Test("The default role is given when no claim matches")
+    func jitDefaultRole() async throws {
+        try await withIdentityTestApp(defaultRole: { _, _ in .viewer }) { app, org, provider, service in
             let user = try await service.resolveUser(
                 userInfo: userInfo(), provider: provider, organization: org, groupValues: [])
 
             let membership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
-            #expect(try await membership?.shownRole(on: app.db) == auditorID)
+            #expect(try await membership?.shownRole(on: app.db) == IAMRole.viewer.seededID)
             let bindings = try await orgBindingRoles(user.id!, org.id!, on: app.db)
-            #expect(bindings == [auditorID])
+            #expect(bindings == [IAMRole.viewer.seededID])
         }
     }
 
     @Test("Role mappings drive reconciliation without admin claim values, and reset to default when the claim is lost")
-    func reconcileCustomRoleAndBack() async throws {
-        var auditorID: UUID!
-        try await withIdentityTestApp(roleMappings: { builder, org in
-            let auditor = try await self.makeOrgRole(name: "auditor", orgID: org.id!, on: builder.db)
-            auditorID = auditor.id!
-            return [OIDCRoleMapping(claimValue: "idp-auditors", roleID: auditor.id!)]
+    func reconcileMappedRoleAndBack() async throws {
+        try await withIdentityTestApp(roleMappings: { _, _ in
+            [OIDCRoleMapping(claimValue: "idp-auditors", role: .viewer)]
         }) { app, org, provider, service in
             let builder = TestDataBuilder(db: app.db)
             let user = try await builder.createUser(username: "member1", email: "member1@example.com")
             try await builder.addUserToOrganization(user: user, organization: org, role: "member")
 
-            // Claim present → promoted to the custom role, with a matching binding.
+            // Claim present → promoted to the mapped role, with a matching binding.
             try await service.reconcileOrganizationRole(
                 user: user, provider: provider, organizationID: org.id!, groupValues: ["idp-auditors"])
             var membership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
-            #expect(try await membership?.shownRole(on: app.db) == auditorID)
-            #expect(try await orgBindingRoles(user.id!, org.id!, on: app.db) == [auditorID])
+            #expect(try await membership?.shownRole(on: app.db) == IAMRole.viewer.seededID)
+            #expect(try await orgBindingRoles(user.id!, org.id!, on: app.db) == [IAMRole.viewer.seededID])
 
             // Claim lost → reset to the provider default (bare "member"), binding revoked.
             try await service.reconcileOrganizationRole(
@@ -884,10 +860,7 @@ final class OIDCIdentityMappingTests {
     func adminClaimBeatsRoleMapping() async throws {
         try await withIdentityTestApp(
             adminClaimValues: ["strato-admins"],
-            roleMappings: { builder, org in
-                let auditor = try await self.makeOrgRole(name: "auditor", orgID: org.id!, on: builder.db)
-                return [OIDCRoleMapping(claimValue: "idp-auditors", roleID: auditor.id!)]
-            }
+            roleMappings: { _, _ in [OIDCRoleMapping(claimValue: "idp-auditors", role: .viewer)] }
         ) { app, org, provider, service in
             // Token carries both the admin claim value and the role-mapped value.
             let user = try await service.resolveUser(
@@ -901,21 +874,6 @@ final class OIDCIdentityMappingTests {
         }
     }
 
-    @Test("A role mapping to a deleted role falls back to the default without failing login")
-    func roleMappingToMissingRoleFallsBack() async throws {
-        try await withIdentityTestApp(roleMappings: { _, _ in
-            [OIDCRoleMapping(claimValue: "idp-auditors", roleID: UUID())]
-        }) { app, org, provider, service in
-            let user = try await service.resolveUser(
-                userInfo: userInfo(), provider: provider, organization: org, groupValues: ["idp-auditors"])
-
-            // Fell back to bare membership; no binding, and no crash.
-            let membership = try await UserOrganization.query(on: app.db)
-                .filter(\.$user.$id == user.id!).first()
-            #expect(try await membership?.shownRole(on: app.db) == nil)
-            #expect(try await orgBindingRoles(user.id!, org.id!, on: app.db).isEmpty)
-        }
-    }
 }
 
 extension Group {

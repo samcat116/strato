@@ -127,7 +127,7 @@ enum SandboxCreationWorkflow {
         )
         let projectId = try project.requireID()
         // Creating a sandbox running takes the permission to start one: a role,
-        // credential or guardrail that refuses starts must refuse this too.
+        // credential or block that refuses starts must refuse this too.
         if forkSource == nil, createRequest.start == true {
             try await req.authorize(
                 "sandbox:start", on: IAMNode(type: .project, id: projectId),

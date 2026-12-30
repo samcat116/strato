@@ -186,7 +186,6 @@ struct PolicyTests {
                         ]
                     ],
                 ]),
-                try Self.policy(["customRoleId": Self.web, "customRoleName": "Restarter", "permissions": []]),
             ], date: { _ in "DATE" }
         ).render()
         #expect(text.contains("vm/billing/web-1"))
@@ -194,7 +193,6 @@ struct PolicyTests {
         #expect(text.contains("everyone") && text.contains("ended DATE"))
         #expect(text.contains("label/team=payments"))
         #expect(text.contains("project/shop with class=restricted and same team"))
-        #expect(text.contains("custom role Restarter"))
     }
 
     @Test("A long list is cut in the table and whole in the detail")
@@ -247,7 +245,7 @@ struct PolicyTests {
             .init(
                 actions: ["vm:delete"], people: 1, machines: 2,
                 affected: [
-                    .init(id: "p", name: "billing-admins", kind: .policy, actions: ["vm:delete"], conditional: true)
+                    .init(id: "p", name: "billing-admins", actions: ["vm:delete"], conditional: true)
                 ],
                 hiddenAffected: 1), blocks: true)
         #expect(

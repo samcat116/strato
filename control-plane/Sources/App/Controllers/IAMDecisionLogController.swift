@@ -34,7 +34,6 @@ struct IAMDecisionLogController: RouteCollection {
         let tier: String?
         let cedarErrors: String?
         let policyVersion: Int?
-        let skippedConditionedBindings: Int?
         /// The credential the request arrived on (STR-115), so an audit can ask
         /// "everything this token did" of the log directly.
         let credentialType: String?
@@ -57,7 +56,6 @@ struct IAMDecisionLogController: RouteCollection {
             self.tier = entry.tier
             self.cedarErrors = entry.cedarErrors
             self.policyVersion = entry.policyVersion
-            self.skippedConditionedBindings = entry.skippedConditionedBindings
             self.credentialType = entry.credentialType
             self.credentialID = entry.credentialID
             self.createdAt = entry.createdAt

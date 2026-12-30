@@ -244,8 +244,6 @@ The most involved pieces:
   policy can cover shows `PlaceAccess`: on its Access tab, on its page, or from
   `AccessAction` in its row when it has no page. `PoliciesAction` and
   `PolicyReach` show the policies that reach a person, a group or a machine.
-  Policies written in Cedar are the older `components/iam/`, under Access,
-  Custom Policies.
 - **Project integrations and governance** (`components/project-integrations/`,
   `components/governance/`): one component per section, over the query hooks in
   `use-project-integrations.ts` and `use-governance.ts`. "Who can?" gets its

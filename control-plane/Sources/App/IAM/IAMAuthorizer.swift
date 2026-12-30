@@ -8,8 +8,7 @@ import Vapor
 // `IAMDecisionEngine` (the one evaluator, shared with `WhoCanService`), record
 // the decision. The system-admin bypass is gone from code: admins are allowed
 // by the `platform-system-admin` tier-1 policy, which means their decisions
-// appear in the decision log and tier-2 guardrail forbids bind them like
-// everyone else.
+// appear in the decision log.
 
 /// Request coordinates for the decision log.
 struct IAMCheckContext: Sendable {
@@ -344,7 +343,7 @@ enum IAMAuthorizer {
         if decision.allowed, decision.determiningPolicyIDs.contains("platform-system-admin") {
             state.adminPolicyUsed.withLockedValue { $0 = true }
             let own = cache?.facts(of: principal)?.systemAdminPolicyIDs ?? []
-            app.policyUsage.note(own.map { PolicyDescriptor.policyID($0) }, action: action)
+            app.policyUsage.note(own.map { AccessPolicy.decisionID($0) }, action: action)
         }
     }
 
@@ -393,7 +392,7 @@ enum IAMAuthorizer {
             let node = target.node
             if outcome.deniedForTruncatedChain {
                 app.logger.error(
-                    "IAM check denied: ancestor chain does not reach an organization; a guardrail anchored above the break could not apply",
+                    "IAM check denied: ancestor chain does not reach an organization; a block anchored above the break could not apply",
                     metadata: [
                         "action": .string(action),
                         "resource": .string("\(node.type.rawValue):\(node.id.uuidString)"),
@@ -401,21 +400,6 @@ enum IAMAuthorizer {
                             outcome.slice.chain.map { "\($0.type.rawValue):\($0.id.uuidString)" }
                                 .joined(separator: " -> ")),
                     ])
-            } else {
-                // Grants for roles the compiled schema doesn't declare are
-                // dropped (under-grant) — a role created or deleted since this
-                // replica's last rebuild. Transient by design (the version
-                // nudge or 30s re-read converges it), but worth a trace when it
-                // happens.
-                let droppedRoleIDs = outcome.slice.grants.roleIDs.subtracting(built.roleIDs)
-                if !droppedRoleIDs.isEmpty {
-                    app.logger.info(
-                        "IAM check dropped grants for roles the compiled policy set does not know yet",
-                        metadata: [
-                            "role_ids": .string(droppedRoleIDs.map(\.uuidString).sorted().joined(separator: ",")),
-                            "policy_version": .stringConvertible(built.version),
-                        ])
-                }
             }
 
             mark(outcome.verdict, of: principal, action: action, state: state, cache: cache, app: app)
@@ -431,7 +415,6 @@ enum IAMAuthorizer {
                     action: action,
                     node: node,
                     organizationID: outcome.slice.chain.first(where: { $0.type == .organization })?.id,
-                    skippedConditionedBindings: outcome.slice.skippedConditionedBindings,
                     decision: outcome.verdict,
                     policyVersion: built.version,
                     credential: state.credential,
@@ -592,20 +575,16 @@ extension Request {
     /// An ordinary evaluator decision. `platform-system-admin` is the only
     /// policy that permits anything there, a credential restriction intersects
     /// with it like any other action, and either answer writes a decision row.
-    /// Returns the administrator, for handlers that record who acted.
-    ///
-    /// Only a person can be system administrator, so a machine
-    /// principal is always refused, with a 403 rather than the 401 a missing
-    /// user would produce: the credential authenticated, it simply cannot hold
-    /// this privilege (issue #495).
+    /// A person or a service account can be system administrator (#2212), so a
+    /// handler records who acted as any other does (`actingUserID`,
+    /// `auditActorMetadata`).
     ///
     /// - Throws: `.unauthorized` if unauthenticated, `.forbidden` for
-    ///   non-admins, workload principals, and credentials whose restriction
-    ///   does not cover `action`.
-    @discardableResult
+    ///   non-admins and for credentials whose restriction does not cover
+    ///   `action`.
     func requirePlatformAction(
         _ action: String, _ deniedReason: String = "System administrator access required"
-    ) async throws -> User {
+    ) async throws {
         guard try await can(action, on: .platform) else {
             // Only its credential can stop a system admin here, so say that
             // instead of telling an admin they are not one.
@@ -618,10 +597,6 @@ extension Request {
                 reason: deniedReason,
                 explanation: AccessExplanation(permission: action, cause: .systemAdministrator))
         }
-        guard let user = auth.get(User.self) else {
-            throw Abort(.forbidden, reason: deniedReason)
-        }
-        return user
     }
 
     /// Declare that this handler's authorization is row scoping or an

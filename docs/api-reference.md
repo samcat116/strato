@@ -37,15 +37,15 @@ schemes are accepted:
 - **API key** (`Authorization: Bearer <key>`) — mint one with
   `POST /api/api-keys`. A key acts on behalf of its owner and may carry a
   **restriction**: an action list (`vm:read`, `vm:*`, `*`) and optionally one
-  node it may act at or below. The effective permission is the owner's role
-  bindings intersected with the restriction, so a restriction can only
+  node it may act at or below. The effective permission is the owner's
+  policies intersected with the restriction, so a restriction can only
   subtract. Deployments with `SPIFFE_JWT_SVID_AUTH_ENABLED` also accept a
   SPIFFE JWT-SVID on this header.
 - **Session cookie** (`vapor-session`, over HTTPS `__Host-vapor-session`) — set after a WebAuthn/passkey login.
 
 Per-object access is enforced by the built-in [IAM system](./architecture/iam.md),
 an in-process Cedar policy evaluator. The same evaluator applies a credential's
-restriction, so every refusal appears in the decision log with a tier. An
+restriction, so every refusal appears in the decision log. An
 authenticated but unauthorized caller receives `403`.
 
 ### Pagination
@@ -136,7 +136,7 @@ enforced by `CHECK` constraints on the columns, so the API and the database
 reject exactly the same values.
 
 Resources outside that set — security-group rules, sites,
-floating-IP pools, webhook subscriptions, IAM policies and roles, guardrails,
+floating-IP pools, webhook subscriptions, policies,
 API keys, registry pull secrets, OIDC providers, and users — carry no
 per-field ceilings. A collected request body is capped at **1 MiB**, which
 bounds them all. The image-upload, artifact-upload and snapshot-transfer routes

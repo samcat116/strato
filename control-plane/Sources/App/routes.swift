@@ -15,12 +15,8 @@ func routes(_ app: Application) throws {
     try app.register(collection: OperationController())
     try app.register(collection: OrganizationController())
     try app.register(collection: AuthorizationController())
-    // IAM tier-2 guardrails + policy-set versioning (issue #479)
-    try app.register(collection: GuardrailController())
-    // IAM role definitions + the action catalog (issue #605)
-    try app.register(collection: RoleController())
-    // IAM authored Cedar policies (issue #606)
-    try app.register(collection: PolicyController())
+    // The actions there are, and the version of the compiled policies
+    try app.register(collection: IAMCatalogController())
     // Policies: what is allowed or blocked, for whom, where and until when (#2002)
     try app.register(collection: AccessPolicyController())
     // IAM authorization decision logs (issue #481)
@@ -42,8 +38,7 @@ func routes(_ app: Application) throws {
     // Projects themselves are served by generated handlers — see
     // `registerGeneratedAPIHandlers` below.
     try app.register(collection: OrganizationalUnitController())
-    try app.register(collection: OrganizationalUnitMemberController())
-    try app.register(collection: ProjectMemberController())
+    try app.register(collection: ProjectVMPrincipalController())
     // Registry pull secrets for private sandbox images (issue #414)
     try app.register(collection: RegistryPullSecretController())
     try app.register(collection: ResourceQuotaController())

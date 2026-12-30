@@ -3,6 +3,8 @@ import Foundation
 import StratoAPIClient
 import StratoCLICore
 
+extension Components.Schemas.IAMRole: @retroactive ExpressibleByArgument {}
+
 struct Login: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         abstract: "Sign in to a Strato control plane via your browser."
@@ -19,8 +21,8 @@ struct Login: AsyncParsableCommand {
         help: "Limit this session to these actions, comma-separated (e.g. 'vm:*,volume:read'). Default: no limit.")
     var actions: String?
 
-    @Option(name: .long, help: "Limit this session to one role's actions, by role id.")
-    var role: String?
+    @Option(name: .long, help: "Limit this session to one role's actions: viewer, operator, editor or admin.")
+    var role: Components.Schemas.IAMRole?
 
     @Option(name: .long, help: "Limit this session to one node, e.g. 'project'. Requires --node-id.")
     var nodeType: String?
@@ -105,16 +107,13 @@ struct Login: AsyncParsableCommand {
         }
         guard actionList != nil || role != nil || nodeType != nil else { return nil }
 
-        if let role, Foundation.UUID(uuidString: role) == nil {
-            throw CLIError.config("--role must be a role id (UUID).")
-        }
         if let nodeId, Foundation.UUID(uuidString: nodeId) == nil {
             throw CLIError.config("--node-id must be a UUID.")
         }
         // A node scope with no action list is still a narrowing: everything the
         // owner can do, but only inside that subtree.
         return .init(
-            role: role,
+            role: role.map { .init(value1: $0) },
             actions: actionList ?? (role == nil ? ["*"] : nil),
             nodeType: nodeType,
             nodeId: nodeId)

@@ -5,8 +5,7 @@ import SQLKit
 ///
 /// `role_bindings` keeps the names of the ones that allow. Existing rows are
 /// linked at startup by `PolicyLinker`, not here: it needs the name of the
-/// person and the place, and the same step has to pick up rows that a server
-/// from before the upgrade writes later.
+/// person and the place.
 struct CreatePolicies: AsyncMigration {
     func prepare(on database: any Database) async throws {
         let sql = try database.requireSQL()

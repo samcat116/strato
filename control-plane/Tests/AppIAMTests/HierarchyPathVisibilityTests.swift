@@ -387,11 +387,7 @@ final class HierarchyPathVisibilityTests {
             #expect(try await names(project) == ["project-quota"])
 
             // Keep project:read while withdrawing only the right to see usage.
-            _ = try await GuardrailStore.create(
-                name: "no-quota-read", description: nil, effect: nil,
-                node: IAMNode(type: .project, id: projectID),
-                actions: ["quota:read"], principalMatch: .any, resourceMatch: .any,
-                createdBy: nil, on: app.db)
+            try await saveBlock(["quota:read"], at: IAMNode(type: .project, id: projectID), on: app.db)
             let version = try await PolicySetVersionService.current(on: app.db)
             await app.cedarPolicySet.rebuild(version: version, on: app.db)
             #expect(try await names(project).isEmpty)

@@ -236,8 +236,8 @@ struct GroupController: RouteCollection {
     /// resource every `group:*` decision is made on. These routes used to ask
     /// `org:read` and `org:update` instead, which left `group:read` and
     /// `group:manage` in the vocabulary with nothing consulting them: any
-    /// member could list groups and their members' emails, and a guardrail or
-    /// custom role naming either action bound nothing.
+    /// member could list groups and their members' emails, and a policy
+    /// naming either action did nothing.
     static func requireGroupAction(
         _ action: String, organizationID: UUID, on req: Request
     ) async throws {

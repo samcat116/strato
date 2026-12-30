@@ -79,10 +79,6 @@ extension Application {
         // API (#2001). Read-only, for admins to look at before they upgrade.
         asyncCommands.use(MachineAccessCommand(), as: "machine-access")
 
-        // `App convert-rules`: shows which policy each custom role, guardrail
-        // and custom policy becomes, and converts them when asked (#2011).
-        asyncCommands.use(ConvertRulesCommand(), as: "convert-rules")
-
         // `App reparent-folder`: moves a folder whose stored chain loops,
         // which the authorized move route refuses for everyone (STR-372).
         asyncCommands.use(ReparentFolderCommand(), as: "reparent-folder")

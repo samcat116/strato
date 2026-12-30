@@ -7,9 +7,6 @@ struct AccessPolicyDraft: Sendable {
     var description: String?
     let effect: AccessPolicyEffect
     var permissions: [String]
-    /// Only on a policy made from a binding of a custom role. Giving the policy
-    /// permissions of its own drops it.
-    var customRoleID: UUID?
     var everyone: Bool
     var names: AccessPolicyStore.Names
     var condition: String?
@@ -17,6 +14,9 @@ struct AccessPolicyDraft: Sendable {
     /// The label keys to lock where the policy applies, or nil for the ones that it
     /// newly reads. Not part of what is saved.
     var lockLabelKeys: [String]?
+    /// What the author saw sign in as the service accounts that this makes system
+    /// admin (`ServiceAccountSignIn.id`). Saving refuses any other.
+    var confirmedSignIns: Set<UUID> = []
 
     static let maximumPermissions = 256
     /// The pairs of who and where that one policy may have. Each is a row.
@@ -24,16 +24,14 @@ struct AccessPolicyDraft: Sendable {
 
     /// Checks everything that needs no database, and puts the rest in its stored
     /// form.
-    func validated(nameChanged: Bool, permissionsChanged: Bool) throws -> AccessPolicyDraft {
+    func validated(nameChanged: Bool) throws -> AccessPolicyDraft {
         var draft = self
         if nameChanged { try Self.requireName(name) }
         if isForInstallation || names.places.contains(.platform) {
             try requireSystemAdminShape()
             return draft
         }
-        if permissionsChanged || customRoleID == nil {
-            draft.permissions = try Self.permissions(permissions, effect: effect)
-        }
+        draft.permissions = try Self.permissions(permissions, effect: effect)
         draft.condition = condition?.trimmingCharacters(in: .whitespacesAndNewlines)
         if draft.condition?.isEmpty == true { draft.condition = nil }
 
@@ -100,10 +98,14 @@ struct AccessPolicyDraft: Sendable {
         }
     }
 
-    /// Whether it makes people system admins, which no other policy can.
+    /// Whether it gives or blocks nothing any more.
+    var hasEnded: Bool { endsAt.map { $0 <= Date() } ?? false }
+
+    /// Whether it makes somebody system admin, which no other policy can.
     var isForInstallation: Bool { permissions.contains(SystemAdmins.permission) }
 
-    /// Such a policy names people and says until when, and nothing else.
+    /// Such a policy names people and service accounts, says until when, and nothing
+    /// else.
     private func requireSystemAdminShape() throws {
         let permission = SystemAdmins.permission
         guard effect == .allow, permissions == [permission], names.places == [.platform] else {
@@ -118,10 +120,14 @@ struct AccessPolicyDraft: Sendable {
                 .badRequest, reason: "A policy with '\(permission)' can't have exceptions, a condition or labels")
         }
         guard !names.who.isEmpty else { throw Abort(.badRequest, reason: "Say who the policy is for in 'who'") }
-        guard names.who.count <= Self.maximumPairs, names.who.allSatisfy({ $0.type == .user }) else {
+        guard names.who.count <= Self.maximumPairs,
+            names.who.allSatisfy({ SystemAdmins.principalTypes.contains($0.type) })
+        else {
             throw Abort(
                 .badRequest,
-                reason: "Only people can be system admin, each by name. A group or a machine can't")
+                reason:
+                    "Only people and service accounts can be system admin, each by name. A group, a VM, a sandbox or another workload can't"
+            )
         }
     }
 
@@ -206,12 +212,12 @@ struct AccessPolicyDraft: Sendable {
         guard effect == .block || IAMRoleRegistry.systemAdminOnlyActions.contains(where: entries.covers) else {
             return []
         }
-        let read = condition.flatMap { try? CedarAuthoredPolicyInspector.labelKeys(condition: $0) } ?? []
+        let read = condition.flatMap { try? CedarConditionInspector.labelKeys(in: $0) } ?? []
         return names.narrowing.places[place, default: []].reduce(into: read) { $0.formUnion($1.keys) }
     }
 
-    /// Whether saving it changes the compiled policy set of any server.
-    var isCompiled: Bool { effect == .block || condition != nil }
+    /// Whether saving it changes the compiled policy set.
+    var isCompiled: Bool { condition != nil }
 }
 
 extension PolicyPermission {
@@ -226,7 +232,7 @@ extension AccessPolicyDraft {
     init(_ policy: AccessPolicy, names: AccessPolicyStore.Names) {
         self.init(
             name: policy.name, description: policy.description, effect: policy.effect,
-            permissions: policy.permissions, customRoleID: policy.customRoleID, everyone: policy.everyone,
-            names: names, condition: policy.condition, endsAt: policy.endsAt)
+            permissions: policy.permissions, everyone: policy.everyone, names: names,
+            condition: policy.condition, endsAt: policy.endsAt)
     }
 }

@@ -633,17 +633,9 @@ final class GuestExecTests {
         try await withSandboxTestApp { app, _, project, _, _ in
             let builder = TestDataBuilder(db: app.db)
             let person = try await builder.createUser(username: "fleet-narrow", email: "fleet-narrow@example.com")
-            let role = IAMRoleDefinition(
-                id: UUID(), name: "project-reader", ownerType: .project, ownerID: try project.requireID(),
-                cedarText: "", actions: ["project:read"], managed: false)
-            let roleID = try role.requireID()
-            role.cedarText = RoleDescriptor.canonicalPermitText(id: roleID, actions: ["project:read"])
-            try await role.save(on: app.db)
-            try await PolicySetVersionService.bump(reason: "test project reader role", on: app.db)
-            await app.announcePolicySetChange()
-            try await RoleBindingService.grant(
-                principalType: .user, principalID: person.requireID(), roleID: roleID,
-                nodeType: .project, nodeID: project.requireID(), createdBy: nil, on: app.db)
+            try await saveAllow(
+                ["project:read"], to: .user(person.requireID()), at: IAMNode(type: .project, id: project.requireID()),
+                on: app.db)
             for index in 0...VMFleetRunController.maxTargets {
                 _ = try await builder.createVM(name: "hidden-\(index)", project: project)
             }

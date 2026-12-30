@@ -1,44 +1,40 @@
 import Foundation
 import Testing
 
+import AppTestSupport
 @testable import App
 
 /// IAM phase 4 (issue #481): the real Cedar engine behind the `CedarEngine`
 /// seam. Phase 3 verified the generated schema, policies, and entity encoding
 /// against the `cedar-policy` crate out-of-band; with swift-cedar as a
 /// dependency that verification now lives here — including the full
-/// (role × action) enumeration, which over a finite action inventory is the
-/// role-subsumption check in full, this time through the actual evaluator.
+/// (role × action) enumeration.
 @Suite("Swift Cedar Engine Tests")
 struct SwiftCedarEngineTests {
 
-    /// The compiled static set (no guardrails), shared across tests — schema
-    /// parse + strict validation runs once. Roles come from the seeded
-    /// descriptors, exactly what `RoleRegistrySync` writes to the store.
+    /// The compiled static set, shared across tests — schema parse + strict
+    /// validation runs once.
     private static let compiled: any CedarCompiledPolicySet = {
         do {
             return try SwiftCedarEngine().compile(
-                schemaText: CedarSchemaBuilder.schemaText(roles: RoleDescriptor.seededDefaults()),
-                policies: CedarPolicyAssembler.staticPolicies(roles: RoleDescriptor.seededDefaults()))
+                schemaText: CedarSchemaBuilder.schemaText(),
+                policies: CedarPolicyAssembler.staticPolicies)
         } catch {
             fatalError("static Cedar set failed to compile: \(error)")
         }
     }()
 
-    /// The role ids the compiled schema declares — what `Built.roleIDs`
-    /// carries in production.
-    private static let seededRoleIDs = Set(IAMRole.allCases.map(\.seededID))
-
     private let userID = UUID()
 
     /// A minimal slice for one check: the principal, the resource (with the
-    /// attributes the schema requires), and a grants context carrying at most
-    /// one role for the user.
+    /// attributes the schema requires), and a context with the policies that
+    /// apply: a built-in role for the user, or the ones given.
     private func evaluate(
         action: String,
         resourceType: CedarEntityType,
         resourceID: UUID = UUID(),
         role: IAMRole? = nil,
+        policies: CedarValue? = nil,
         systemAdmin: Bool = false,
         memberOfOrgs: [UUID] = [],
         resourceAttrs: [String: CedarValue] = [:],
@@ -70,16 +66,17 @@ struct SwiftCedarEngineTests {
         ]
         entities.append(contentsOf: extraEntities)
 
-        var grants = CedarRoleGrants()
-        if let role {
-            grants.addUser(userID, roleID: role.seededID)
+        var context: [String: CedarValue] = [:]
+        if let role, PolicyPermission(role.rawValue).covers(action) {
+            context["policies"] = policiesContext(allow: [principal])
         }
+        if let policies { context["policies"] = policies }
 
         return try Self.compiled.authorize(
             principal: principal,
             action: action,
             resource: resource,
-            context: .record(["grants": grants.contextValue(roleIDs: Self.seededRoleIDs)]),
+            context: .record(context),
             entitiesJSON: CedarText.json(entities))
     }
 
@@ -103,8 +100,7 @@ struct SwiftCedarEngineTests {
                     "\(role.rawValue) on \(action): got \(decision.allowed), expected \(expected) \(decision.evaluationErrors)"
                 )
                 if expected {
-                    #expect(decision.determiningPolicyIDs == [RoleDescriptor.policyID(role.seededID)])
-                    #expect(decision.tier == "grant")
+                    #expect(decision.determiningPolicyIDs == ["policies-allow"])
                 } else {
                     #expect(decision.tier == "default-deny")
                 }
@@ -171,69 +167,22 @@ struct SwiftCedarEngineTests {
         #expect(granted.allowed)
     }
 
-    @Test("A guardrail forbid beats a grant and the decision names the ceiling")
-    func guardrailWins() throws {
-        let orgID = UUID()
-        let guardrailID = UUID()
-        let guardrail = Guardrail(
-            id: guardrailID,
-            name: "no-vm-ops",
-            nodeType: .organization,
-            nodeID: orgID,
-            actions: ["vm:*"],
-            principalMatch: .any,
-            resourceMatch: .any
-        )
-        let compiledGuardrails = GuardrailRendering.forbids(
-            for: [guardrail], organizationIDsByGuardrail: [:])
-        #expect(compiledGuardrails.skipped.isEmpty)
-
-        let compiled = try SwiftCedarEngine().compile(
-            schemaText: CedarSchemaBuilder.schemaText(roles: RoleDescriptor.seededDefaults()),
-            policies: CedarPolicyAssembler.staticPolicies(roles: RoleDescriptor.seededDefaults())
-                + compiledGuardrails.policies)
-
+    @Test("A block beats an allow, for everyone or by name")
+    func blockWins() throws {
         let principal = CedarEntityUID(type: .user, id: userID)
-        let vmID = UUID()
-        let projectID = UUID()
-        let vm = CedarEntityUID(type: .vm, id: vmID)
-        let entities: [CedarEntity] = [
-            CedarEntity(
-                uid: principal,
-                attrs: ["memberOfOrgs": .set([]), "systemAdmin": .bool(false)],
-                parents: []),
-            CedarEntity(uid: vm, attrs: [:], parents: [CedarEntityUID(type: .project, id: projectID)]),
-            CedarEntity(
-                uid: CedarEntityUID(type: .project, id: projectID), attrs: [:],
-                parents: [CedarEntityUID(type: .organization, id: orgID)]),
-            CedarEntity(uid: CedarEntityUID(type: .organization, id: orgID), attrs: [:], parents: []),
-        ]
-        var grants = CedarRoleGrants()
-        grants.addUser(userID, roleID: IAMRole.admin.seededID)
-
-        let decision = try compiled.authorize(
-            principal: principal,
-            action: "vm:start",
-            resource: vm,
-            context: .record(["grants": grants.contextValue(roleIDs: Self.seededRoleIDs)]),
-            entitiesJSON: CedarText.json(entities))
-
-        #expect(!decision.allowed)
-        #expect(decision.determiningPolicyIDs == ["guardrail-\(guardrailID.uuidString.lowercased())"])
-        #expect(decision.tier == "guardrail")
-
-        // Off the guardrail's subtree the same grant still works.
-        let elsewhere = try compiled.authorize(
-            principal: principal,
-            action: "vm:start",
-            resource: vm,
-            context: .record(["grants": grants.contextValue(roleIDs: Self.seededRoleIDs)]),
-            entitiesJSON: CedarText.json([
-                entities[0],
-                CedarEntity(uid: vm, attrs: [:], parents: []),
-            ]))
-        #expect(elsewhere.allowed)
-        #expect(elsewhere.tier == "grant")
+        for blocked in [
+            policiesContext(allow: [principal], blockEveryone: true),
+            policiesContext(allow: [principal], block: [principal]),
+        ] {
+            let decision = try evaluate(action: "vm:start", resourceType: .vm, policies: blocked)
+            #expect(!decision.allowed)
+            #expect(decision.determiningPolicyIDs == ["policies-block"])
+        }
+        let stranger = CedarEntityUID(type: .user, id: UUID())
+        #expect(
+            try evaluate(
+                action: "vm:start", resourceType: .vm, policies: policiesContext(allow: [principal], block: [stranger])
+            ).allowed)
     }
 
     @Test("A group grant reaches the group's members through the parent edge")
@@ -249,75 +198,15 @@ struct SwiftCedarEngineTests {
             CedarEntity(uid: CedarEntityUID(type: .group, id: groupID), attrs: [:], parents: []),
             CedarEntity(uid: vm, attrs: [:], parents: []),
         ]
-        var grants = CedarRoleGrants()
-        grants.addGroup(groupID, roleID: IAMRole.viewer.seededID)
-
+        let group = CedarEntityUID(type: .group, id: groupID)
         let decision = try Self.compiled.authorize(
             principal: principal,
             action: "vm:read",
             resource: vm,
-            context: .record(["grants": grants.contextValue(roleIDs: Self.seededRoleIDs)]),
+            context: .record(["policies": policiesContext(allow: [group])]),
             entitiesJSON: CedarText.json(entities))
         #expect(decision.allowed)
-        #expect(decision.determiningPolicyIDs == [RoleDescriptor.policyID(IAMRole.viewer.seededID)])
-    }
-
-    @Test("A user-created role's permit works end-to-end, quoted UUID grants fields included")
-    func userCreatedRole() throws {
-        let roleID = UUID()
-        let custom = RoleDescriptor(
-            id: roleID,
-            name: "vm-auditor",
-            cedarText: RoleDescriptor.canonicalPermitText(id: roleID, actions: ["vm:read", "vm:list"]),
-            actions: ["vm:list", "vm:read"]
-        )
-        let roles = RoleDescriptor.seededDefaults() + [custom]
-        let compiled = try SwiftCedarEngine().compile(
-            schemaText: CedarSchemaBuilder.schemaText(roles: roles),
-            policies: CedarPolicyAssembler.staticPolicies(roles: roles))
-        let roleIDs = Set(roles.map(\.id))
-
-        let principal = CedarEntityUID(type: .user, id: userID)
-        let vm = CedarEntityUID(type: .vm, id: UUID())
-        let entities: [CedarEntity] = [
-            CedarEntity(
-                uid: principal,
-                attrs: ["memberOfOrgs": .set([]), "systemAdmin": .bool(false)],
-                parents: []),
-            CedarEntity(uid: vm, attrs: [:], parents: []),
-        ]
-        var grants = CedarRoleGrants()
-        grants.addUser(userID, roleID: roleID)
-
-        let read = try compiled.authorize(
-            principal: principal,
-            action: "vm:read",
-            resource: vm,
-            context: .record(["grants": grants.contextValue(roleIDs: roleIDs)]),
-            entitiesJSON: CedarText.json(entities))
-        #expect(read.allowed)
-        #expect(read.determiningPolicyIDs == [custom.policyID])
-        #expect(read.tier == "grant")
-
-        // Outside the role's action list: default deny.
-        let start = try compiled.authorize(
-            principal: principal,
-            action: "vm:start",
-            resource: vm,
-            context: .record(["grants": grants.contextValue(roleIDs: roleIDs)]),
-            entitiesJSON: CedarText.json(entities))
-        #expect(!start.allowed)
-
-        // The stale-schema shape: a compiled set that predates the role. The
-        // context filter drops the grants (under-grant), and the request
-        // still evaluates — no unknown-attribute validation error.
-        let stale = try Self.compiled.authorize(
-            principal: principal,
-            action: "vm:read",
-            resource: vm,
-            context: .record(["grants": grants.contextValue(roleIDs: Self.seededRoleIDs)]),
-            entitiesJSON: CedarText.json(entities))
-        #expect(!stale.allowed)
+        #expect(decision.determiningPolicyIDs == ["policies-allow"])
     }
 
     @Test("A request whose action does not apply to the resource type errors instead of deciding")
@@ -334,19 +223,17 @@ struct SwiftCedarEngineTests {
             text: #"permit (principal, action == Action::"no:such-action", resource);"#)
         #expect(throws: (any Error).self) {
             _ = try SwiftCedarEngine().compile(
-                schemaText: CedarSchemaBuilder.schemaText(roles: RoleDescriptor.seededDefaults()),
+                schemaText: CedarSchemaBuilder.schemaText(),
                 policies: [bogus])
         }
     }
 
     @Test("policyIssue screens a single bad policy without failing the good ones")
     func policyIssueScreening() throws {
-        let schema = CedarSchemaBuilder.schemaText(roles: RoleDescriptor.seededDefaults())
+        let schema = CedarSchemaBuilder.schemaText()
         let engine = SwiftCedarEngine()
 
-        let good = CedarPolicySource(
-            id: RoleDescriptor.seededDefaults()[0].policyID,
-            text: RoleDescriptor.seededDefaults()[0].cedarText)
+        let good = CedarPolicyAssembler.staticPolicies[0]
         #expect(engine.policyIssue(schemaText: schema, policy: good) == nil)
 
         let unknownAction = CedarPolicySource(

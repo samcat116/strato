@@ -220,7 +220,7 @@ struct OrganizationalUnitController: RouteCollection {
 
         // The root is decided like `show`, and every descendant on its own node
         // (STR-371): a grant on the root usually reaches the whole subtree, but
-        // a guardrail or authored policy can take part of it back.
+        // a block can take part of it back.
         try await Self.requireReadable(rootOU, on: req)
 
         return try await buildOUTree(ou: rootOU, on: req)
@@ -240,9 +240,9 @@ struct OrganizationalUnitController: RouteCollection {
         let destination = try await Self.requireCreate(
             in: moveRequest.newParentOuId, organizationID: organizationID, on: req)
 
-        // A folder inherits grants and guardrails from every place above it. A
+        // A folder inherits grants and blocks from every place above it. A
         // role on the folder alone is therefore not enough to take it out: its
-        // admin could move it out from under a guardrail set above them. The
+        // admin could move it out from under a block set above them. The
         // same goes for each place it won't be below any longer.
         let source = Self.node(ou.$parentOU.id, organizationID: organizationID)
         let route = FolderTreeService.Route(

@@ -22,7 +22,7 @@ Targets under `control-plane/Sources/`:
   | `Migrations/` | `CurrentSchemaBaseline` and the forward `AsyncMigration`s, verb-named (`Create…`, `Add…To…`, `Backfill…`, `Drop…`) |
   | `Services/` | Service actors and structs, with `SCIM/`, `SPIFFE/`, `SandboxPreviews/` and `Sweeps/` subdirectories |
   | `Workflows/` | Multi-step create paths: `VMCreationWorkflow`, `SandboxCreationWorkflow`, `SandboxForkWorkflow` |
-  | `IAM/` | The authorization engine: `IAMAuthorizer`, the Cedar encoding (`Cedar/`), `IAMRoleRegistry`, `RoleBindingService`, the guardrail store, `WhoCanService`, decision recording — see [iam](./iam.md) |
+  | `IAM/` | The authorization engine: `IAMAuthorizer`, the Cedar encoding (`Cedar/`), `IAMRoleRegistry`, `AccessPolicyWriter`, `WhoCanService`, decision recording — see [iam](./iam.md) |
   | `LiveMigration/` | The control-plane half of [moving a running VM](#moving-a-running-vm) |
   | `Middleware/` | The request pipeline: authentication, rate limiting, audit, idempotency, authorization |
   | `OpenAPI/` | Handlers generated from `Sources/App/openapi.yaml`. `ProjectsAPIService.swift` implements the project routes; the `filter` in `openapi-generator-config.yaml` selects which operations are generated |
@@ -238,7 +238,7 @@ The canonical mutation path (`Controllers/VMController.swift`,
    login-only, resource-mapped or handler-checked. Public paths such as
    `/health`, `/auth/*`, `/agent/ws` and image downloads (authenticated
    in-handler by agent SVID or user session) are allowlisted. System admins
-   are allowed by a tier-1 policy inside the evaluator, not by a bypass.
+   are allowed by a built-in policy inside the evaluator, not by a bypass.
 2. The handler validates the request: the image must be `.ready` and readable,
    the user needs create rights on the project (`req.can` / `req.authorize`;
    organization membership alone is not enough), and the environment and

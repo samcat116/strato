@@ -7,19 +7,13 @@ import Vapor
 /// The registry inventory and direct workload registration are system-admin
 /// platform plumbing, like the SPIRE inventory at `/api/workload-identity`:
 /// registering an identity creates a *principal*, which is not itself a node
-/// in the IAM tree. Granting such a principal a project role, by contrast, is
-/// an ordinary IAM policy write on the project and is gated there.
+/// in the IAM tree. What it may do is up to the policies that name it.
 struct WorkloadRegistrationController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
         let registrations = routes.grouped("api", "workload-registrations")
         registrations.get(use: list)
         registrations.post(use: create)
         registrations.delete(":registrationID", use: delete)
-
-        let grants = routes.grouped(DeprecatedEndpointMiddleware())
-            .grouped("api", "projects", ":projectID", "workload-grants")
-        grants.put(":registrationID", use: setGrant)
-        grants.delete(":registrationID", use: clearGrant)
     }
 
     // MARK: - DTOs
@@ -34,12 +28,6 @@ struct WorkloadRegistrationController: RouteCollection {
         mutating func validate() throws {
             displayName = try Validate.name(displayName, "displayName")
         }
-    }
-
-    struct SetWorkloadGrantRequest: Content {
-        /// A canonical role UUID. Seeded role names remain accepted for API
-        /// compatibility with the original workload-grant surface.
-        let role: String
     }
 
     // MARK: - Registry (system admin)
@@ -137,7 +125,7 @@ struct WorkloadRegistrationController: RouteCollection {
     /// SPIFFE identity as a principal in its own right. The registration row
     /// *is* the principal (`principal_type = workload`, id = row id).
     func create(req: Request) async throws -> Response {
-        let admin = try await req.requirePlatformAction("platform:manageWorkloadIdentities")
+        try await req.requirePlatformAction("platform:manageWorkloadIdentities")
         let body = try req.content.decodeValidated(CreateWorkloadRegistrationRequest.self)
 
         // Same reserved-namespace rule as the service-account endpoint: even
@@ -152,7 +140,7 @@ struct WorkloadRegistrationController: RouteCollection {
             kind: .workload,
             organizationID: body.organizationId,
             displayName: body.displayName,
-            createdBy: admin.id
+            createdBy: req.actingUserID
         )
         do {
             try await registration.save(on: req.db)
@@ -203,6 +191,10 @@ struct WorkloadRegistrationController: RouteCollection {
         }
 
         let revoked = try await req.db.transaction { db -> GuestIdentityAudit.Subject? in
+            // A policy that names it at the same time has to be saved first.
+            guard try await WorkloadRegistration.lockRow(registrationID, on: db) else {
+                throw Abort(.notFound, reason: "Registration not found")
+            }
             if registration.kind == .workload {
                 try await RoleBindingService.revokeAll(
                     principalType: .workload, principalID: registrationID, on: db)
@@ -227,81 +219,5 @@ struct WorkloadRegistrationController: RouteCollection {
             await GuestIdentityAudit.invalidated(revoked, because: .revoked, app: req.application, req: req)
         }
         return .noContent
-    }
-
-    // MARK: - Project grants
-
-    /// PUT /api/projects/:projectID/workload-grants/:registrationID — grant a
-    /// registered workload a bindable role on the project, replacing any
-    /// existing one. Same gate and ceiling report as every other grant.
-    func setGrant(req: Request) async throws -> Response {
-        let (project, registration) = try await loadGrantTarget(req)
-        let projectID = try project.requireID()
-        let registrationID = try registration.requireID()
-        try await req.authorize("iam:setPolicy", on: IAMNode(type: .project, id: projectID))
-
-        let body = try req.content.decode(SetWorkloadGrantRequest.self)
-        let roleID: UUID
-        if let id = UUID(uuidString: body.role) {
-            roleID = id
-        } else if let seeded = IAMRole(rawValue: body.role) {
-            roleID = seeded.seededID
-        } else {
-            throw Abort(
-                .badRequest,
-                reason: "Invalid role; use a role id returned by /api/iam/roles/bindable")
-        }
-        let node = IAMNode(type: .project, id: projectID)
-        let role = try await MemberRoleResolver.resolve(roleID, scopeNode: node, on: req.db)
-
-        // Keep grants within the workload's organization, the same rule group
-        // grants follow.
-        let workloadOrgID = try await registration.currentOrganizationID(on: req.db)
-        if let rootOrgID = try await project.getRootOrganizationId(on: req.db), workloadOrgID != rootOrgID {
-            throw Abort(.badRequest, reason: "Workload registration belongs to a different organization")
-        }
-
-        let proposed = ProposedBinding(
-            principalType: .workload,
-            principalID: registrationID,
-            roleActions: role.actions,
-            roleLabel: role.displayName,
-            node: node
-        )
-
-        let actorID = req.actingUserID
-        try await RoleBindingService.setExclusiveGrant(
-            principalType: .workload, principalID: registrationID,
-            roleID: role.id, node: node, createdBy: actorID, authorization: req.iamCache, on: req.db)
-        return try await GuardrailWriteReport.report(for: proposed, req: req)
-            .encodeResponse(status: .ok, for: req)
-    }
-
-    /// DELETE /api/projects/:projectID/workload-grants/:registrationID
-    func clearGrant(req: Request) async throws -> HTTPStatus {
-        let (project, registration) = try await loadGrantTarget(req)
-        let projectID = try project.requireID()
-        let registrationID = try registration.requireID()
-        try await req.authorize("iam:setPolicy", on: IAMNode(type: .project, id: projectID))
-
-        try await RoleBindingService.revoke(
-            principalType: .workload,
-            principalID: registrationID,
-            nodeType: .project,
-            nodeID: projectID,
-            on: req.db
-        )
-        return .noContent
-    }
-
-    private func loadGrantTarget(_ req: Request) async throws -> (Project, WorkloadRegistration) {
-        let project = try await req.requireProject()
-        let registrationID = try req.requireUUIDParameter("registrationID", reason: "Invalid registration ID")
-        guard let registration = try await WorkloadRegistration.find(registrationID, on: req.db),
-            registration.kind == .workload
-        else {
-            throw Abort(.notFound, reason: "Workload registration not found")
-        }
-        return (project, registration)
     }
 }

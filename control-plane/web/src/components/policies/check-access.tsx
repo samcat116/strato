@@ -196,20 +196,11 @@ function Answer({
       {explanation && <p>{reason(explanation, allowed, label)}</p>}
       {!!explanation?.policies.length && (
         <ul className="space-y-1">
-          {explanation.policies.map(({ kind, id, name }) => (
+          {explanation.policies.map(({ id, name }) => (
             <li key={id}>
-              {kind === "policy" ? (
-                <Link href={`/access/policies/${id}`} className="font-medium hover:underline">
-                  {name}
-                </Link>
-              ) : (
-                <>
-                  <span className="font-medium">{name}</span>{" "}
-                  <span className="text-xs text-muted-foreground">
-                    {kind === "guardrail" ? "Guardrail" : "Custom policy"}
-                  </span>
-                </>
-              )}
+              <Link href={`/access/policies/${id}`} className="font-medium hover:underline">
+                {name}
+              </Link>
             </li>
           ))}
         </ul>

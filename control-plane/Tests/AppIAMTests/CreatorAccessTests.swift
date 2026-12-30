@@ -126,9 +126,10 @@ struct CreatorAccessTests {
             #expect(try await client.status(.DELETE, group).code < 300)
 
             let admin = Client(app: app, token: home.token)
-            #expect(
-                try await admin.status(.DELETE, "/api/projects/\(projectID)/members/\(try editor.requireID())").code
-                    < 300)
+            let policy = try #require(
+                try await RoleBinding.query(on: app.db).filter(\.$nodeID == projectID)
+                    .filter(\.$principalID == editor.requireID()).first()?.policyID)
+            #expect(try await admin.status(.DELETE, "/api/policies/\(policy)") == .noContent)
             for path in paths where path != group {
                 let read = try await client.status(.GET, path)
                 #expect(read == .forbidden || read == .notFound, "\(path) after leaving: \(read)")

@@ -456,7 +456,6 @@ func withExecReplicas(_ test: (ExecReplicas) async throws -> Void) async throws 
             var agent: ExecWSClient?
             do {
                 try await configure(edge)
-                edge.guardrailAnalyzer = PermissiveGuardrailAnalyzer()
                 edge.coordination = CoordinationService(store: store, logger: edge.logger)
                 for app in [holder, edge] {
                     try await app.server.start(address: .hostname("127.0.0.1", port: 0))

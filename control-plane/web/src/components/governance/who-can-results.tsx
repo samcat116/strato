@@ -8,7 +8,6 @@ import { TableCell, TableRow } from "@/components/ui/table";
 import type { IAMWhoCanResponse } from "@/lib/api/platform-services";
 import { formatDateTime } from "@/lib/format-time";
 import {
-  useBindableRoles,
   useGroups,
   useHierarchy,
   usePeople,
@@ -41,7 +40,7 @@ function EntryStatus({
   entry: Entry;
   ceilingNames: string;
 }) {
-  // Nothing checks a group against the limits: only its members act, and each
+  // Nothing checks a group against policies that block: only its members act, and each
   // of them has a row of their own that says whether they can.
   const isGroup = entry.principal.type === "group";
   return (
@@ -105,10 +104,6 @@ export function WhoCanResults({
   const { data: accounts = [] } = useServiceAccounts(currentProject?.id ?? "");
   const { data: workloads = [] } = useWorkloadRegistrations(!!user?.isSystemAdmin);
   const { data: hierarchy } = useHierarchy(currentOrg?.id);
-  const { data: roles = [] } = useBindableRoles(
-    answer.node.type,
-    answer.node.id
-  );
   const known = hierarchy
     ? Object.values(hierarchyOptions(hierarchy.organization)).flat()
     : [];
@@ -156,16 +151,14 @@ export function WhoCanResults({
   const accessLabel = (entry: Entry) => {
     if (entry.source === "systemAdmin") return "System administrator";
     if (entry.source === "orgMembership") return "Organization membership";
-    const role = roles.find(({ id }) => sameId(id, entry.role))?.name;
-    return role ? `${role} role` : `Role ${entry.role ?? "unknown"}`;
+    return entry.policyName ? `Policy ${entry.policyName}` : `${entry.role ?? "Some"} access`;
   };
   const ceilingNames = (entry: Entry) =>
     (entry.ceilingPolicyIDs ?? [])
       .map(
         (policyId) =>
-          answer.ceilings.find(({ kind, id }) =>
-            sameId(`${kind}-${id}`, policyId)
-          )?.name ?? policyId
+          answer.ceilings.find(({ id }) => sameId(`policy-${id}`, policyId))
+            ?.name ?? policyId
       )
       .join(", ");
 
@@ -181,24 +174,6 @@ export function WhoCanResults({
           Every signed-in user can do this here, not only the ones listed.
         </Notice>
       )}
-      {answer.authoredPolicies.length > 0 && (
-        <Notice>
-          These custom policies may also allow it
-          {answer.authoredPolicyCaveat &&
-            ", for people this list can't include"}
-          :{" "}
-          {answer.authoredPolicies
-            .map(
-              (policy) =>
-                `${policy.name} (${nodeLabel(policy.owner)}${
-                  policy.actionMatch === "unknown" ? ", unclear match" : ""
-                })`
-            )
-            .join(", ")}
-          .
-        </Notice>
-      )}
-
       <ResourceTable
         columns={["Who", "Access", "Granted On", "Expires", "Status"]}
         hasActions={false}
@@ -241,12 +216,9 @@ export function WhoCanResults({
 
       {answer.ceilings.length > 0 && (
         <p className="text-sm text-muted-foreground">
-          Limits in force here:{" "}
+          Policies that block it here:{" "}
           {answer.ceilings
-            .map(
-              (ceiling) =>
-                `${ceiling.name} (${ceiling.kind} on ${nodeLabel(ceiling.node)})`
-            )
+            .map(({ name, node }) => `${name} (on ${nodeLabel(node)})`)
             .join(", ")}
           .
         </p>

@@ -480,24 +480,16 @@ final class CredentialRestrictionEnforcementTests {
         }
     }
 
-    // MARK: - Guardrails cover credentials for free
+    // MARK: - Blocks
 
-    @Test("A guardrail and a restriction both denying attribute to the guardrail")
-    func guardrailOutranksCredentialInAttribution() async throws {
+    @Test("A block and a restriction that both deny are told as the restriction, and both are named")
+    func credentialComesFirst() async throws {
         try await withApp { app in
             let tree = try await buildTree(app, prefix: "ceiling")
             let vmNode = IAMNode(type: .virtualMachine, id: try tree.vm.requireID())
 
-            _ = try await GuardrailStore.create(
-                name: "no vm deletes",
-                description: nil,
-                effect: nil,
-                node: IAMNode(type: .organization, id: try tree.org.requireID()),
-                actions: ["vm:delete"],
-                principalMatch: .any,
-                resourceMatch: .any,
-                createdBy: nil,
-                on: app.db)
+            try await saveBlock(
+                ["vm:delete"], at: IAMNode(type: .organization, id: try tree.org.requireID()), on: app.db)
             let version = try await PolicySetVersionService.current(on: app.db)
             await app.cedarPolicySet.rebuild(version: version, on: app.db)
 
@@ -506,11 +498,8 @@ final class CredentialRestrictionEnforcementTests {
                 restriction: try restriction(["vm:read"]))
             #expect(!decision.allowed)
             #expect(decision.determiningPolicyIDs.contains(CedarCheckDecision.credentialRestrictionPolicyID))
-            #expect(decision.determiningPolicyIDs.contains { $0.hasPrefix("guardrail-") })
-            // A ceiling denies this request and every future one from anybody;
-            // a restriction denies only this token. The stronger statement wins
-            // the attribution, and `determining_policies` keeps both.
-            #expect(decision.tier == "guardrail")
+            #expect(decision.determiningPolicyIDs.contains { $0.hasPrefix("policy-") })
+            #expect(decision.tier == CedarCheckDecision.credentialTier)
         }
     }
 }

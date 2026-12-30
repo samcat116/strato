@@ -9,7 +9,7 @@ import Vapor
 // (docs/architecture/iam.md, "Cross-org access"). The controls live here
 // instead: writing a binding whose principal is outside the resource's
 // organization requires `iam:grantExternal` on the resource side — evaluated
-// like every other action, guardrails included, so an org can ceiling it away
+// like every other action, blocks included, so an org can take it away
 // — and the write is loud: a distinct audit event type, plus the `external`
 // markers the members and who-can APIs carry.
 
@@ -77,28 +77,6 @@ enum CrossOrgBindingGate {
         return try await isExternal(
             principalType: principalType, principalID: principalID,
             organizationID: organizationID, on: db)
-    }
-
-    /// Gate a proposed grant. When the principal is external to the node's
-    /// root org, the actor needs `iam:grantExternal` on the node — through the
-    /// evaluator like everything else, so guardrails and custom roles apply.
-    ///
-    /// Returns whether the grant crosses an org boundary, so the caller can
-    /// make the successful write loud with `recordCrossOrgEvent` after its
-    /// transaction commits. Call before opening that transaction.
-    static func requireGrantPermitted(
-        principalType: IAMPrincipalType, principalID: UUID, node: IAMNode, req: Request
-    ) async throws -> Bool {
-        guard
-            try await isCrossOrg(
-                principalType: principalType, principalID: principalID, node: node, on: req.db)
-        else { return false }
-        try await req.authorize(
-            "iam:grantExternal", on: node,
-            "The principal is outside this resource's organization; granting it a role requires the iam:grantExternal permission on the resource",
-            hint: "Whom you named is from outside the organization."
-        )
-        return true
     }
 
     /// Record the distinct audit event that makes a cross-org grant (or the

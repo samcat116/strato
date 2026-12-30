@@ -196,8 +196,6 @@ def check(binary, server, home):
     request.write_text(json.dumps(dict(healthCheck=dict(enabled=True, intervalSeconds=5, timeoutSeconds=1,
                                                         successThreshold=1, failureThreshold=3, typo=1))))
     run(["load-balancer", "update", ID, "--file", str(request)], invalid=True)
-    assert run(["role", "list", "--owner-type", "project", "--owner", PROJECT], {"roles": []}) == {"roles": []}
-    assert server.calls[0][2] == {"ownerType": "project", "ownerId": PROJECT}
     assert run(["audit", "org", PROJECT], dict(events=[], total=0, limit=500, offset=0)) == []
     assert run(["quota", "delete", ID], status=204)["quotaID"] == ID
     assert run(["agent", "resume", ID], status=204)["agentId"] == ID

@@ -23,46 +23,38 @@ struct RetiredActionTests {
         }
     }
 
-    @Test("A stored role and a stored guardrail that name a retired action still compile")
+    @Test("A stored policy that names a retired action keeps working, also in its condition")
     func storedPolicyKeepsWorking() async throws {
         try await withTestApp { app in
-            let organization = try await TestDataBuilder(db: app.db).createOrganization(name: "Retired Org")
-            let organizationID = try organization.requireID()
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Retired Org")
+            let project = try await builder.createProject(name: "P", description: "", organization: organization)
+            let vm = try await builder.createVM(name: "vm", project: project)
+            let user = try await builder.createUser(username: "auditor", email: "auditor@example.com")
+            let principal = IAMPrincipal.user(try user.requireID())
+            let place = IAMNode(type: .organization, id: try organization.requireID())
 
             // Written straight to the store, as an earlier release left them.
-            let roleID = UUID()
-            try await IAMRoleDefinition(
-                id: roleID, name: "vm-auditor",
-                ownerType: .organization, ownerID: organizationID,
-                cedarText: RoleDescriptor.canonicalPermitText(id: roleID, actions: ["vm:read", "vm:list"]),
-                actions: ["vm:list", "vm:read"], managed: false
-            ).create(on: app.db)
-            let guardrail = try await GuardrailStore.create(
-                name: "no-deletes", description: nil, effect: nil,
-                node: IAMNode(type: .organization, id: organizationID),
-                actions: ["vm:delete"], principalMatch: .any, resourceMatch: .any,
-                createdBy: nil, on: app.db)
-            guardrail.actions = ["vm:delete", "vm:list"]
-            try await guardrail.save(on: app.db)
+            try await saveAllow(["vm:list", "vm:read"], to: principal, at: place, on: app.db)
+            let conditional = try await savePolicy(
+                "conditional", .allow, ["vm:list", "vm:start"], who: [principal], at: [place],
+                when: #"action in [Action::"vm:start", Action::"vm:list"]"#, on: app.db)
 
-            let version = try await PolicySetVersionService.bump(reason: "test", on: app.db)
+            let version = try await PolicySetVersionService.current(on: app.db)
             await app.cedarPolicySet.rebuild(version: version, on: app.db)
             let built = try #require(await app.cedarPolicySet.current)
-            #expect(built.version == version)
-            #expect(built.roleIDs.contains(roleID))
-            #expect(built.skippedRolePolicies.isEmpty)
-            #expect(built.guardrailCount == 1)
-            #expect(built.skippedGuardrails.isEmpty)
+            #expect(built.conditionalPolicies.keys.contains(conditional.id!))
+            for (action, expected) in [("vm:read", true), ("vm:start", true), ("vm:delete", false)] {
+                let allowed = try await WhoCanService.can(
+                    principalType: .user, principalID: principal.id, action: action,
+                    node: IAMNode(type: .virtualMachine, id: vm.requireID()), app: app, on: app.db)
+                #expect(allowed == expected, "\(action)")
+            }
         }
     }
 
-    @Test("Writing a role or a credential sheds retired actions beside live ones")
+    @Test("Limiting a credential sheds retired actions beside live ones")
     func writesShedRetiredActions() throws {
-        let prepared = try RoleStore.prepare(
-            id: UUID(), actions: ["vm:read", "vm:list"], cedarText: nil,
-            existingRoles: RoleDescriptor.seededDefaults(), engine: SwiftCedarEngine())
-        #expect(prepared.actions == ["vm:read"])
-
         let restriction = try CredentialRestriction.validated(
             actions: ["vm:read", "vm:list"], nodeType: nil, nodeID: nil)
         #expect(restriction.actions == ["vm:read"])
@@ -71,57 +63,15 @@ struct RetiredActionTests {
         #expect(readOnly == .readOnly)
     }
 
-    @Test("A role stored with a retired action reads and edits as if it never had it")
-    func storedRoleEdits() throws {
-        func prepare(_ id: UUID, actions: [String]? = nil, cedarText: String? = nil) throws -> RoleStore.Prepared {
-            try RoleStore.prepare(
-                id: id, actions: actions, cedarText: cedarText,
-                existingRoles: RoleDescriptor.seededDefaults(), engine: SwiftCedarEngine())
-        }
-        func stored(_ id: UUID, _ text: String) -> IAMRoleDefinition {
-            IAMRoleDefinition(
-                id: id, name: "vm-auditor", ownerType: .organization, ownerID: UUID(),
-                cedarText: text, actions: ["vm:list", "vm:read"], managed: false)
-        }
-
-        // Picked from the list: the role reads as the canonical permit for its
-        // live actions, which is how the editor knows it was picked.
-        let id = UUID()
-        let canonical = RoleDescriptor.canonicalPermitText(id: id, actions: ["vm:list", "vm:read"])
-        let picked = RoleStore.presented(stored(id, canonical), id: id)
-        #expect(picked.actions == ["vm:read"])
-        #expect(try prepare(id, actions: picked.actions) == picked)
-
-        // Hand-written: the condition survives, and the text saves again as is.
-        let conditioned = canonical.replacingOccurrences(
-            of: "};", with: "}\nwhen { resource has environment && resource.environment == \"staging\" };")
-        #expect(conditioned != canonical)
-        let written = RoleStore.presented(stored(id, conditioned), id: id)
-        #expect(written == RoleStore.Prepared(cedarText: conditioned, actions: ["vm:read"]))
-        #expect(try prepare(id, cedarText: written.cedarText) == written)
-
-        // Text of nothing but retired actions would grant nothing.
-        #expect(throws: CedarRoleTextError.unknownAction("vm:list")) {
-            try prepare(id, cedarText: RoleDescriptor.canonicalPermitText(id: id, actions: ["vm:list"]))
-        }
-    }
-
-    @Test("Policy naming only retired actions is refused, and so is any guardrail naming one")
+    @Test("A credential limited to nothing but retired actions is refused")
     func writesRefuseRetiredActions() {
-        // Shedding everything would leave an empty role, or a credential with
-        // no restriction at all.
-        #expect(throws: CedarRoleTextError.unknownAction("vm:list")) {
-            try RoleStore.prepare(
-                id: UUID(), actions: ["vm:list"], cedarText: nil,
-                existingRoles: RoleDescriptor.seededDefaults(), engine: SwiftCedarEngine())
+        // Shedding everything would leave no restriction at all.
+        for refused in [
+            { _ = try CredentialRestriction.validated(actions: ["vm:list"], nodeType: nil, nodeID: nil) },
+            { _ = try ActionPatterns.canonicalize(["vm:read", "vm:list"]) },
+        ] {
+            let error = #expect(throws: Abort.self) { try refused() }
+            #expect(error?.status == .badRequest && error?.reason.contains("retired") == true)
         }
-        #expect(throws: GuardrailError.unknownAction("vm:list")) {
-            try CredentialRestriction.validated(actions: ["vm:list"], nodeType: nil, nodeID: nil)
-        }
-        // A ceiling must not quietly lose part of what its author asked for.
-        #expect(throws: GuardrailError.unknownAction("vm:list")) {
-            try GuardrailActions.canonicalize(["vm:read", "vm:list"])
-        }
-        #expect(GuardrailError.unknownAction("vm:list").reason.contains("retired"))
     }
 }

@@ -105,16 +105,14 @@ final class FolderMutationAuthorizationTests {
         }
     }
 
-    @Test("A guardrail forbidding folder:delete on one folder protects it and nothing else")
+    @Test("A block of folder:delete on one folder protects it and nothing else")
     func folderScopedDeleteForbidIsHonored() async throws {
         try await withApp { app in
             let fixture = try await makeFixture(app, prefix: "fold-guarded")
             let token = try await fixture.admin.generateAPIKey(on: app.db)
-            _ = try await GuardrailStore.create(
-                name: "keep-platform", description: nil, effect: nil,
-                node: IAMNode(type: .organizationalUnit, id: try fixture.parent.requireID()),
-                actions: ["folder:delete", "folder:create"], principalMatch: .any, resourceMatch: .any,
-                createdBy: nil, on: app.db)
+            try await saveBlock(
+                ["folder:delete", "folder:create"],
+                at: IAMNode(type: .organizationalUnit, id: try fixture.parent.requireID()), on: app.db)
             try await rebuildPolicySet(app)
 
             let child = "\(try base(fixture))/\(try fixture.child.requireID())"
@@ -215,7 +213,7 @@ final class FolderMutationAuthorizationTests {
         }
     }
 
-    @Test("A folder's admin can't move it out from under a guardrail set above them")
+    @Test("A folder's admin can't move it out from under a block set above them")
     func moveDoesNotEscapeTheParent() async throws {
         try await withApp { app in
             let fixture = try await makeFixture(app, prefix: "fold-escape")
