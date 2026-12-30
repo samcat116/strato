@@ -30,7 +30,9 @@ struct OAuthController: RouteCollection {
         oauth.post("token") { req in
             try await Self.encodingOAuthErrors(req) { try await self.token(req: $0) }
         }
-        oauth.post("revoke", use: revoke)
+        oauth.post("revoke") { req in
+            try await Self.encodingOAuthErrors(req) { try await self.revoke(req: $0) }
+        }
 
         let api = routes.grouped("api", "oauth")
         api.group("device", ":userCode") { device in
@@ -402,11 +404,22 @@ struct OAuthController: RouteCollection {
         let token: String
     }
 
-    /// RFC 7009: revoke by access or refresh token. Always 200, even for
-    /// unknown tokens, so callers can't probe which tokens exist.
+    /// RFC 7009: revoke by access or refresh token. 200 even for unknown
+    /// tokens, so callers can't probe which tokens exist. The token of a login
+    /// that is bound to a key takes a proof here too, or a leaked one would
+    /// still be good for ending the login.
     func revoke(req: Request) async throws -> HTTPStatus {
         guard let request = try? req.content.decode(RevokeRequest.self) else {
             return .ok
+        }
+
+        let hash = CLISession.hashToken(request.token)
+        let session = try await CLISession.query(on: req.db)
+            .group(.or) { Self.match(hash, in: $0) }
+            .first()
+        // The binding of a session never changes, so there is no race here.
+        if let binding = session?.dpopBinding {
+            try requireKey(of: binding, proof: try await DPoPProof.verifyIfPresent(req), req: req)
         }
 
         // One conditional UPDATE rather than find-then-save, so a refresh
@@ -416,18 +429,19 @@ struct OAuthController: RouteCollection {
         // the previous one, so the revocation still lands. Presenting a
         // rotated-out refresh token is reuse, which the token endpoint answers
         // by revoking the session too.
-        let hash = CLISession.hashToken(request.token)
         try await CLISession.query(on: req.db)
             .filter(\.$revokedAt == nil)
-            .group(.or) { group in
-                group.filter(\.$accessTokenHash == hash)
-                group.filter(\.$refreshTokenHash == hash)
-                group.filter(\.$previousRefreshTokenHash == hash)
-            }
+            .group(.or) { Self.match(hash, in: $0) }
             .set(\.$revokedAt, to: Date())
             .update()
 
         return .ok
+    }
+
+    private static func match(_ tokenHash: String, in group: QueryBuilder<CLISession>) {
+        group.filter(\.$accessTokenHash == tokenHash)
+        group.filter(\.$refreshTokenHash == tokenHash)
+        group.filter(\.$previousRefreshTokenHash == tokenHash)
     }
 
     // MARK: - Session-authenticated approval endpoints

@@ -291,6 +291,25 @@ struct DPoPLoginTests {
         }
     }
 
+    @Test("Signing out takes the key too, whichever token is used", arguments: [true, false])
+    func boundRevocation(byAccessToken: Bool) async throws {
+        try await withTestApp { app in
+            let client = KeyHolder()
+            let login = try await logIn(app, client, apiKey: user(on: app).apiKey)
+            func revoke(_ proof: String?) async throws -> Answer {
+                try await send(
+                    app, .POST, "/oauth/revoke",
+                    json: ["token": byAccessToken ? login.accessToken : login.refreshToken], proof: proof)
+            }
+            #expect(try await revoke(nil).error == "invalid_dpop_proof")
+            #expect(try await revoke(KeyHolder().proof(.POST, "/oauth/revoke")).error == "invalid_dpop_proof")
+            #expect(try await CLISession.query(on: app.db).filter(\.$revokedAt == nil).count() == 1)
+
+            #expect(try await revoke(client.proof(.POST, "/oauth/revoke")).status == .ok)
+            #expect(try await CLISession.query(on: app.db).filter(\.$revokedAt == nil).count() == 0)
+        }
+    }
+
     @Test("Clients without a key keep getting bearer tokens, and may show one with the code")
     func otherClients() async throws {
         try await withTestApp { app in
