@@ -177,6 +177,8 @@ extension Application {
         agentGuestIdentityRateLimiter = AgentGuestIdentityRateLimiter(
             config: rateLimitConfig,
             backend: rateLimitBackend)
+        outsideOIDCExchangeRateLimiter = OutsideOIDCExchangeRateLimiter(
+            config: rateLimitConfig, backend: rateLimitBackend)
         if rateLimitConfig.enabled {
             middleware.use(
                 RateLimitMiddleware(

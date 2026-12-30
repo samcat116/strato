@@ -3234,8 +3234,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Exchange or refresh a CLI token
-         * @description Public. Supports `grant_type=urn:ietf:params:oauth:grant-type:device_code` (redeem an approved device code, single use) and `grant_type=refresh_token` (rotating refresh; replay of a rotated token revokes the session). While the user has not yet approved, polling returns `400` with `authorization_pending`, or `slow_down` if polled faster than `interval`. Tokens issued with a DPoP proof have `token_type: DPoP`, and refreshing them takes a proof of the same key.
+         * Issue or refresh an access token
+         * @description Public. Supports `grant_type=urn:ietf:params:oauth:grant-type:device_code` (redeem an approved device code, single use) and `grant_type=refresh_token` (rotating refresh; replay of a rotated token revokes the session). While the user has not yet approved, polling returns `400` with `authorization_pending`, or `slow_down` if polled faster than `interval`. Tokens issued with a DPoP proof have `token_type: DPoP`, and refreshing them takes a proof of the same key. RFC 8693 token exchange accepts a verified outside JWT or ID token for one service account and returns a short-lived Strato access token without a refresh token. A DPoP proof binds that token to the caller's key.
          */
         post: operations["oauthToken"];
         delete?: never;
@@ -9793,14 +9793,31 @@ export interface components {
             /** @description Minimum seconds between polls of `/oauth/token`. */
             interval: number;
         };
-        /** @description RFC 6749 §4 / RFC 8628 §3.4 token request. */
+        /** @description RFC 6749 §4 / RFC 8628 §3.4 / RFC 8693 token request. */
         OAuthTokenRequest: {
             /** @enum {string} */
-            grant_type: "urn:ietf:params:oauth:grant-type:device_code" | "refresh_token";
+            grant_type: "urn:ietf:params:oauth:grant-type:device_code" | "refresh_token" | "urn:ietf:params:oauth:grant-type:token-exchange";
             /** @description Required for the device-code grant. */
             device_code?: string;
             /** @description Required for the refresh-token grant. */
             refresh_token?: string;
+            /**
+             * Format: uuid
+             * @description Required for token exchange.
+             */
+            service_account_id?: string;
+            /** @description Outside issuer token to exchange. */
+            subject_token?: string;
+            /**
+             * @description Required for token exchange.
+             * @enum {string}
+             */
+            subject_token_type?: "urn:ietf:params:oauth:token-type:jwt" | "urn:ietf:params:oauth:token-type:id_token";
+            /**
+             * @description Optional for token exchange; only access tokens can be requested.
+             * @enum {string}
+             */
+            requested_token_type?: "urn:ietf:params:oauth:token-type:access_token";
         };
         /** @description RFC 6749 §5.1 token response. */
         OAuthTokenResponse: {
@@ -9810,6 +9827,15 @@ export interface components {
             expires_in: number;
             refresh_token: string;
         };
+        /** @description RFC 8693 token exchange response; no refresh token is issued. */
+        OAuthTokenExchangeResponse: {
+            access_token: string;
+            /** @enum {string} */
+            issued_token_type: "urn:ietf:params:oauth:token-type:access_token";
+            /** @enum {string} */
+            token_type: "Bearer" | "DPoP";
+            expires_in: number;
+        };
         /** @description RFC 7009 revocation request. */
         OAuthRevokeRequest: {
             /** @description An access or refresh token. */
@@ -9818,7 +9844,7 @@ export interface components {
         /** @description RFC 6749 §5.2 / RFC 8628 §3.5 error body. Distinct from the platform `Error` envelope: the `/oauth/*` endpoints return this shape so the polling CLI can dispatch on the machine-readable `error` code. */
         OAuthErrorResponse: {
             /** @enum {string} */
-            error: "invalid_request" | "invalid_grant" | "invalid_scope" | "unsupported_grant_type" | "authorization_pending" | "slow_down" | "access_denied" | "expired_token" | "invalid_dpop_proof";
+            error: "invalid_request" | "invalid_grant" | "invalid_scope" | "unsupported_grant_type" | "authorization_pending" | "slow_down" | "access_denied" | "expired_token" | "invalid_dpop_proof" | "temporarily_unavailable";
             error_description?: string;
         };
         /** @description Optional narrowing applied at approval time. Omit the body entirely to approve exactly what the client requested. */
@@ -20402,13 +20428,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description A newly minted access/refresh token pair. */
+            /** @description A CLI token pair or a service account access token. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OAuthTokenResponse"];
+                    "application/json": components["schemas"]["OAuthTokenResponse"] | components["schemas"]["OAuthTokenExchangeResponse"];
                 };
             };
             /** @description An OAuth error: `invalid_request`, `invalid_grant`, `unsupported_grant_type`, `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, or `invalid_dpop_proof`. */
@@ -20421,6 +20447,16 @@ export interface operations {
                 };
             };
             415: components["responses"]["UnsupportedMediaType"];
+            /** @description Token exchange or global request limit exceeded. */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthErrorResponse"] | components["schemas"]["Error"];
+                };
+            };
         };
     };
     oauthRevoke: {

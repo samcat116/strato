@@ -88,6 +88,9 @@ numeric ones must be greater than zero; an invalid value stops startup.
 | `RATE_LIMIT_AUTH_WINDOW` | `60` | Auth window, seconds. |
 | `RATE_LIMIT_API_MAX` | `300` | API requests allowed per window. |
 | `RATE_LIMIT_API_WINDOW` | `60` | API window, seconds. |
+| `RATE_LIMIT_OIDC_EXCHANGE_ADDRESS_MAX` | `60` | Outside OIDC token exchanges allowed per client address and window. |
+| `RATE_LIMIT_OIDC_EXCHANGE_ACCOUNT_MAX` | `20` | Outside OIDC token exchanges allowed per account and client address and window. |
+| `RATE_LIMIT_OIDC_EXCHANGE_WINDOW` | `60` | Outside OIDC token exchange window, seconds. |
 | `RATE_LIMIT_FAILURE_THRESHOLD` | `5` | Consecutive auth failures tolerated before lockout. |
 | `RATE_LIMIT_FAILURE_BASE_DELAY` | `2` | First lockout duration, seconds (doubles thereafter). |
 | `RATE_LIMIT_FAILURE_MAX_DELAY` | `300` | Cap on the lockout duration, seconds. |

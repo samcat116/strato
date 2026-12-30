@@ -137,6 +137,8 @@ public actor CredentialSession {
             try? store.delete(for: contextName)
             cached = nil
             throw CLIError.notLoggedIn("Your session for context '\(contextName)' has expired or been revoked.")
+        case .tooManyRequests:
+            throw CLIError.api(status: 429, message: "Could not refresh the session for context '\(contextName)'.")
         case .undocumented(let statusCode, _):
             // Anything else is the endpoint being unreachable, not a verdict on
             // the grant — a proxy 502 during a control-plane rollout, say. The
@@ -152,7 +154,9 @@ public actor CredentialSession {
                 message: "Could not refresh the session for context '\(contextName)'.")
         }
 
-        let token = try ok.body.json
+        guard case .OAuthTokenResponse(let token) = try ok.body.json else {
+            throw CLIError.unexpectedResponse("The server returned the wrong token type while refreshing.")
+        }
         let updated = credentials.renewed(
             accessToken: token.accessToken,
             refreshToken: token.refreshToken,

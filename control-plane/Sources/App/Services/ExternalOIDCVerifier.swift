@@ -6,6 +6,10 @@ import Vapor
 /// Verifies an outside identity for one account. Only the database selects a
 /// discovery URL. Neither the unverified token nor its header can supply one.
 struct ExternalOIDCVerifier: Sendable {
+    enum VerificationResult {
+        case accepted(UUID)
+        case refused(String)
+    }
     private let keys: IssuerKeys
     private let now: @Sendable () -> Date
 
@@ -20,13 +24,25 @@ struct ExternalOIDCVerifier: Sendable {
     /// The exchange must still reference this trust in its insert transaction.
     /// A trust may have been removed while the issuer was answering.
     func verify(token: String, accountID: UUID, on db: any Database, logger: Logger) async -> UUID? {
+        guard
+            case .accepted(let trustID) = try? await verifyWithReason(
+                token: token, accountID: accountID, on: db, logger: logger)
+        else { return nil }
+        return trustID
+    }
+
+    /// Only stable, bounded categories leave the verifier; token data never does.
+    func verifyWithReason(
+        token: String, accountID: UUID, on db: any Database, logger: Logger
+    ) async throws -> VerificationResult {
         do {
-            return try await match(token, accountID: accountID, on: db)
+            return .accepted(try await match(token, accountID: accountID, on: db))
         } catch {
             // JWT and HTTP library errors can include input. Log only our own categories.
             let reason = (error as? Refusal)?.rawValue ?? (error is any DatabaseError ? "database" : "malformed")
             logger.notice("Outside OIDC token refused", metadata: ["reason": .string(reason)])
-            return nil
+            if error is any DatabaseError { throw error }
+            return .refused(reason)
         }
     }
 
@@ -243,8 +259,11 @@ extension Application {
     }
 
     var externalOIDCVerifier: ExternalOIDCVerifier {
-        lazyService(ExternalOIDCKey.self) {
-            ExternalOIDCVerifier(client: guardedHTTPClient, configuration: controlPlaneConfiguration)
+        get {
+            lazyService(ExternalOIDCKey.self) {
+                ExternalOIDCVerifier(client: guardedHTTPClient, configuration: controlPlaneConfiguration)
+            }
         }
+        set { setService(ExternalOIDCKey.self, to: newValue) }
     }
 }

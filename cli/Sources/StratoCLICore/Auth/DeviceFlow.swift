@@ -87,7 +87,10 @@ public struct DeviceFlow: Sendable {
 
             switch output {
             case .ok(let ok):
-                return try ok.body.json
+                guard case .OAuthTokenResponse(let token) = try ok.body.json else {
+                    throw CLIError.unexpectedResponse("The server returned the wrong token type for device sign-in.")
+                }
+                return token
             case .badRequest(let badRequest):
                 let error = try badRequest.body.json
                 switch error.error {
@@ -106,6 +109,8 @@ public struct DeviceFlow: Sendable {
                 throw CLIError.api(status: 415, message: "Could not complete sign-in.")
             case .undocumented(let statusCode, _):
                 throw CLIError.api(status: statusCode, message: "Could not complete sign-in.")
+            case .tooManyRequests:
+                throw CLIError.api(status: 429, message: "Could not complete sign-in because requests were limited.")
             }
         }
 

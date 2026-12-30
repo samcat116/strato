@@ -7,6 +7,7 @@ import NIOConcurrencyHelpers
 import NIOSSL
 import Testing
 import Vapor
+import VaporTesting
 
 @testable import App
 
@@ -64,6 +65,27 @@ struct ExternalOIDCVerifierTests {
         func verify(_ jwt: String, for account: UUID? = nil) async -> UUID? {
             await verifier.verify(token: jwt, accountID: account ?? accountID, on: app.db, logger: app.logger)
         }
+
+        func exchange(
+            _ jwt: String, accountID: UUID? = nil, proof: String? = nil, asForm: Bool = false,
+            extra: [String: String] = [:]
+        ) async throws -> (HTTPStatus, ByteBuffer) {
+            var body: [String: String] = [
+                "grant_type": OAuthController.tokenExchangeGrantType,
+                "service_account_id": (accountID ?? self.accountID).uuidString,
+                "subject_token": jwt,
+                "subject_token_type": OAuthController.jwtTokenType,
+            ]
+            body.merge(extra) { _, new in new }
+            var answer: (HTTPStatus, ByteBuffer)?
+            try await app.test(.POST, "/oauth/token") { req in
+                try req.content.encode(body, as: asForm ? .urlEncodedForm : .json)
+                if let proof { req.headers.replaceOrAdd(name: "DPoP", value: proof) }
+            } afterResponse: { response in
+                answer = (response.status, response.body)
+            }
+            return try #require(answer)
+        }
     }
 
     /// Exercise discovery and key retrieval through the production guarded
@@ -114,6 +136,7 @@ struct ExternalOIDCVerifierTests {
                 let verifier = ExternalOIDCVerifier(
                     client: client, configuration: config,
                     now: { Date(timeIntervalSince1970: state.withLockedValue { $0.time }) })
+                app.externalOIDCVerifier = verifier
                 let account = ServiceAccount(name: "ci", projectID: try fixture.project.requireID())
                 try await account.save(on: app.db)
                 let id = try account.requireID()
@@ -244,6 +267,102 @@ struct ExternalOIDCVerifierTests {
             #expect(await f.verify(fresh) == nil)
             #expect(await f.verify(fresh) == nil)
             #expect(f.state.withLockedValue { $0.discoveryHits } == 5)
+        }
+    }
+
+    @Test("Exchange issues independent short-lived service tokens and records trust use")
+    func exchange() async throws {
+        try await withIssuer { f in
+            let jwt = try await f.signer.sign(f.token)
+            let first = try await f.exchange(jwt)
+            #expect(first.0 == .ok)
+            let issued = try JSONDecoder().decode(OutsideTokenExchangeResponse.self, from: first.1)
+            #expect(issued.accessToken.hasPrefix("sat_"))
+            #expect(issued.issuedTokenType == OAuthController.accessTokenType)
+            #expect(issued.tokenType == "Bearer")
+            #expect(issued.expiresIn == 3600)
+            let json = try #require(JSONSerialization.jsonObject(with: Data(buffer: first.1)) as? [String: Any])
+            #expect(json["refresh_token"] == nil)
+            let row = try #require(
+                try await ServiceAccountAccessToken.query(on: f.app.db)
+                    .filter(\.$tokenHash == ServiceAccountAccessToken.hash(issued.accessToken)).first())
+            #expect(row.$serviceAccount.id == f.accountID)
+            #expect(row.$trust.id == f.trustID)
+            #expect(row.expiresAt.timeIntervalSinceNow > 3500)
+            #expect(try await ServiceAccountOIDCTrust.find(f.trustID, on: f.app.db)?.lastUsedAt != nil)
+            let signIns = try await AuditEvent.query(on: f.app.db)
+                .filter(\.$eventType == AuditEventType.oidcServiceAccountSignIn.rawValue).all()
+            #expect(signIns.count == 1)
+            #expect(signIns.first?.resourceID == f.accountID.uuidString)
+            #expect(signIns.first?.organizationID != nil)
+            let second = try await f.exchange(
+                jwt, asForm: true, extra: ["subject_token_type": OAuthController.idTokenType])
+            #expect(second.0 == .ok)
+            #expect(
+                try JSONDecoder().decode(OutsideTokenExchangeResponse.self, from: second.1).accessToken
+                    != issued.accessToken)
+        }
+    }
+
+    @Test("Unknown accounts and every failed trust match give the same OAuth error")
+    func exchangeRefusals() async throws {
+        try await withIssuer { f in
+            let jwt = try await f.signer.sign(f.token)
+            let unknown = try await f.exchange(jwt, accountID: UUID())
+            var wrongSubject = f.token
+            wrongSubject.sub += ":other"
+            let mismatch = try await f.exchange(try await f.signer.sign(wrongSubject))
+            #expect(unknown.0 == .badRequest)
+            #expect(mismatch.0 == .badRequest)
+            let expected = try JSONDecoder().decode(OAuthErrorResponse.self, from: unknown.1)
+            let mismatched = try JSONDecoder().decode(OAuthErrorResponse.self, from: mismatch.1)
+            #expect(expected.error == "invalid_grant")
+            #expect(mismatched.error == expected.error)
+            #expect(mismatched.errorDescription == expected.errorDescription)
+            let unsupported = try await f.exchange(jwt, extra: ["actor_token": "unused"])
+            #expect(unsupported.0 == .badRequest)
+            #expect(try JSONDecoder().decode(OAuthErrorResponse.self, from: unsupported.1).error == "invalid_request")
+            try await ServiceAccountOIDCTrust.query(on: f.app.db).filter(\.$id == f.trustID).delete()
+            let removed = try await f.exchange(jwt)
+            let removedError = try JSONDecoder().decode(OAuthErrorResponse.self, from: removed.1)
+            #expect(removedError.error == expected.error)
+            #expect(removedError.errorDescription == expected.errorDescription)
+        }
+    }
+
+    @Test("A DPoP proof binds only the token minted by that exchange")
+    func exchangeDPoP() async throws {
+        try await withIssuer { f in
+            let client = KeyHolder()
+            let jwt = try await f.signer.sign(f.token)
+            let answer = try await f.exchange(jwt, proof: client.proof(.POST, "/oauth/token"))
+            #expect(answer.0 == .ok)
+            let issued = try JSONDecoder().decode(OutsideTokenExchangeResponse.self, from: answer.1)
+            #expect(issued.tokenType == "DPoP")
+            let row = try #require(
+                try await ServiceAccountAccessToken.query(on: f.app.db)
+                    .filter(\.$tokenHash == ServiceAccountAccessToken.hash(issued.accessToken)).first())
+            #expect(row.dpopBinding != nil)
+        }
+    }
+
+    @Test("Exchange attempts are bounded by address and account without locking out another account")
+    func exchangeRateLimit() async throws {
+        try await withIssuer { f in
+            var config = RateLimitConfig.fromConfiguration(f.app.controlPlaneConfiguration)
+            config.enabled = true
+            config.oidcExchangeAccountLimit = 2
+            config.oidcExchangeAddressLimit = 10
+            f.app.outsideOIDCExchangeRateLimiter = OutsideOIDCExchangeRateLimiter(
+                config: config, backend: RateLimitBackend(fallbackStore: InMemoryRateLimitStore()))
+            for _ in 0..<2 {
+                let answer = try await f.exchange("invalid")
+                #expect(answer.0 == .badRequest)
+            }
+            let throttled = try await f.exchange("invalid")
+            #expect(throttled.0 == .tooManyRequests)
+            let differentAccount = try await f.exchange("invalid", accountID: UUID())
+            #expect(differentAccount.0 == .badRequest)
         }
     }
 }
