@@ -408,7 +408,8 @@ struct SandboxCopyTests {
             try store.store(
                 StoredCredentials(accessToken: "old", refreshToken: "r1", expiresAt: nil), for: "test")
             let credentials = CredentialSession(
-                contextName: "test", store: store, tokenEndpoint: StratoClient.publicEndpoints(serverURL: url))
+                contextName: "test", store: store,
+                tokenEndpoint: { StratoClient.publicEndpoints(serverURL: url, signer: $0) })
             let work = directory.appendingPathComponent("work")
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
             do {

@@ -415,12 +415,12 @@ struct StratoClientTests {
             let session = StratoClient.authenticatedSession(
                 serverURL: baseURL, contextName: "test", credentialStore: store, transport: transport
             ).credentials
-            let first = Task { try await session.accessToken() }
+            let first = Task { try await session.authorization().accessToken }
             for await _ in start.stream {}
             first.cancel()
             await #expect(throws: CancellationError.self) { try await first.value }
             gate.continuation.finish()
-            let token = try await session.accessToken()
+            let token = try await session.authorization().accessToken
             #expect(token == "st_new")
             #expect(transport.replies.recordedRequests.count == 1)
             #expect(try store.credentials(for: "test")?.refreshToken == "rt_new")

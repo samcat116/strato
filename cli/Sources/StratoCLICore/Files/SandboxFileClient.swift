@@ -103,7 +103,7 @@ public struct SandboxFileClient: Sendable {
         try await send(request, start: start, errorBody: { $0 })
     }
 
-    /// Signs and sends `request`, again after a 401 with a fresh token, and
+    /// Signs and sends `request`, again after a 401 if that can help, and
     /// again while the server asks to come back later.
     private func send<Body: Sendable>(
         _ request: URLRequest,
@@ -113,19 +113,18 @@ public struct SandboxFileClient: Sendable {
         errorBody: (Body) -> Data
     ) async throws -> (Body, HTTPURLResponse) {
         let giveUp = ContinuousClock.now + patience
-        var token = try await credentials.accessToken()
-        var hasRefreshed = false
+        var attempts = try await AuthorizationAttempts(session: credentials)
         var hasWaited = false
         while true {
             var signed = request
-            signed.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            try signed.authorize(with: attempts.current)
             let (body, response) = try await StartedTransfer.run { try start(signed, $0) }
             if (200..<300).contains(response.statusCode) { return (body, response) }
 
             let message = ErrorMappingMiddleware.message(from: errorBody(body))
-            if response.statusCode == 401, !hasRefreshed {
-                hasRefreshed = true
-                token = try await credentials.refreshedAccessToken(replacing: token)
+            if try await attempts.shouldRepeat(
+                status: response.statusCode, header: { response.value(forHTTPHeaderField: $0) })
+            {
                 continue
             }
             if [429, 503].contains(response.statusCode),

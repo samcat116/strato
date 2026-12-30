@@ -125,8 +125,8 @@ struct DeprecationMiddleware: ClientMiddleware {
     }
 }
 
-/// Signs every request with the context's access token and, on a 401, rotates
-/// the token pair once and replays the request.
+/// Authorizes every request with the context's login and replays it after a 401,
+/// with a new proof or after rotating the token pair.
 struct AuthenticationMiddleware: ClientMiddleware {
     let session: CredentialSession
 
@@ -147,16 +147,21 @@ struct AuthenticationMiddleware: ClientMiddleware {
             bytes = try await [UInt8](collecting: body, upTo: URLSessionClientTransport.maxBodyBytes)
         }
 
-        let stale = try await session.accessToken()
-        var signed = request
-        signed.headerFields[.authorization] = "Bearer \(stale)"
-
-        let response = try await next(signed, bytes.map { HTTPBody($0) }, baseURL)
-        guard response.0.status.code == 401 else { return response }
-
-        let rotated = try await session.refreshedAccessToken(replacing: stale)
-        signed.headerFields[.authorization] = "Bearer \(rotated)"
-        return try await next(signed, bytes.map { HTTPBody($0) }, baseURL)
+        let url = try URLSessionClientTransport.url(baseURL: baseURL, request: request)
+        var attempts = try await AuthorizationAttempts(session: session)
+        while true {
+            var signed = request
+            for (name, value) in try attempts.current.headers(method: request.method.rawValue, url: url) {
+                guard let name = HTTPField.Name(name) else { continue }
+                signed.headerFields[name] = value
+            }
+            let response = try await next(signed, bytes.map { HTTPBody($0) }, baseURL)
+            let fields = response.0.headerFields
+            guard
+                try await attempts.shouldRepeat(
+                    status: response.0.status.code, header: { HTTPField.Name($0).flatMap { fields[$0] } })
+            else { return response }
+        }
     }
 }
 

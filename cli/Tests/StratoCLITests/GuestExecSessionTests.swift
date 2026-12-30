@@ -31,7 +31,8 @@ struct GuestExecSessionTests {
             group.next().makeSucceededVoidFuture()
         }
         await #expect(throws: CLIError.self) {
-            try await connector.connect(url: URL(string: "wss://strato.example.com/session")!, bearerToken: "st_test")
+            try await connector.connect(
+                url: URL(string: "wss://strato.example.com/session")!, headers: ["Authorization": "Bearer st_test"])
         }
     }
 
@@ -47,7 +48,7 @@ struct GuestExecSessionTests {
             try await withRawTerminal(terminal) {
                 try await connector.connect(
                     url: URL(string: "wss://strato.example.com/session")!,
-                    bearerToken: "st_test")
+                    headers: ["Authorization": "Bearer st_test"])
             }
         }
 
@@ -112,7 +113,7 @@ struct GuestExecSessionTests {
                 call.url.absoluteString
                     == "wss://strato.example.com/control-plane/api/\(Self.resourcePath(resource))/exec/session-1/attach"
             )
-            #expect(call.bearerToken == "st_test")
+            #expect(call.headers["Authorization"] == ["Bearer st_test"])
 
             let mint = try #require(transport.recordedRequests.first)
             #expect(mint.path == "/api/\(Self.resourcePath(resource))/exec")
@@ -745,7 +746,7 @@ enum MalformedSessionCase: Sendable {
 private actor FakeGuestExecConnector: GuestExecSocketConnecting {
     struct Call: Sendable {
         let url: URL
-        let bearerToken: String
+        let headers: HTTPHeaders
     }
 
     private var sockets: [FakeGuestExecSocket]
@@ -755,8 +756,8 @@ private actor FakeGuestExecConnector: GuestExecSocketConnecting {
         self.sockets = sockets
     }
 
-    func connect(url: URL, bearerToken: String) async throws -> any GuestExecSocket {
-        recordedCalls.append(Call(url: url, bearerToken: bearerToken))
+    func connect(url: URL, headers: HTTPHeaders) async throws -> any GuestExecSocket {
+        recordedCalls.append(Call(url: url, headers: headers))
         guard !sockets.isEmpty else { throw FakeGuestExecError.noSocket }
         return sockets.removeFirst()
     }
