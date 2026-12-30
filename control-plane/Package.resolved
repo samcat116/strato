@@ -1,5 +1,5 @@
 {
-  "originHash" : "481f1e546fd8a1ca0cd3d6d3c43a366784f7c45ad8c09f8fde8cf998638a9e44",
+  "originHash" : "4db13bb36f0c6e8a634e44b093d05058b63712f4a8f08899363506cc093982d0",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -411,8 +411,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/swift-otel/swift-otel.git",
       "state" : {
-        "revision" : "10f2d41a8787167ea49b6055082b178e7b2fe911",
-        "version" : "1.5.0"
+        "revision" : "b601415382e24c929ca72a6d04f5816b6cd2f1c9",
+        "version" : "1.5.1"
       }
     },
     {
