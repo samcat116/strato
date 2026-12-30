@@ -30,7 +30,7 @@ struct RawAPIRequestTests {
     }
 
     @Test(
-        "Headers that would break or replace the signature are refused",
+        "Malformed headers and a caller's own login are refused",
         arguments: ["Authorization: Bearer x", "authorization:x", "Range", "Bad Name: x", "X-A: a\r\nX-B: b"])
     func refusesHeaders(line: String) {
         #expect(throws: CLIError.self) { try RawAPIRequest(path: "/x", headers: [line]) }

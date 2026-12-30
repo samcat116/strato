@@ -334,12 +334,16 @@ if [[ "$BUILD" == 1 ]]; then
 fi
 
 # Signing in replaces what a context holds, so never do that to one for another
-# server. Checked before anything is built or wiped.
-CONTEXT_SERVER="$(context_server 2>/dev/null)"
-CONTEXT_SERVER="${CONTEXT_SERVER%/}"
-[[ -z "$CONTEXT_SERVER" || "$CONTEXT_SERVER" == "${ORIGIN%/}" ]] \
-  || die "the strato context '$STRATO_CONTEXT' is for $CONTEXT_SERVER, not $ORIGIN.
+# server. Checked here before anything is built or wiped, and again after the
+# build, which leaves time for another login.
+check_context() {
+  CONTEXT_SERVER="$(context_server 2>/dev/null)"
+  CONTEXT_SERVER="${CONTEXT_SERVER%/}"
+  [[ -z "$CONTEXT_SERVER" || "$CONTEXT_SERVER" == "${ORIGIN%/}" ]] \
+    || die "the strato context '$STRATO_CONTEXT' is for $CONTEXT_SERVER, not $ORIGIN.
        Pass --context with another name."
+}
+[[ "$STOP_AFTER" == stack ]] || check_context
 
 # --- 1. Stack ------------------------------------------------------------------
 if [[ "$FRESH" == 1 ]]; then
@@ -383,6 +387,7 @@ should_stop stack && { bold "Stopped after: stack"; exit 0; }
 bold "Login"
 command -v "$STRATO_CLI" >/dev/null 2>&1 \
   || die "strato CLI not found. Build it: swiftly run +6.4.0 swift build --package-path cli"
+check_context
 
 signed_in() {
   [[ -n "$CONTEXT_SERVER" ]] && strato_api /api/projects --file /dev/null 2>/dev/null
