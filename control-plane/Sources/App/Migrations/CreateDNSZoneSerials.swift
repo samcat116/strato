@@ -9,7 +9,7 @@ import SQLKit
 /// turned back on must continue from its old serial.
 struct CreateDNSZoneSerials: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             CREATE TABLE dns_zone_serials (
@@ -22,7 +22,7 @@ struct CreateDNSZoneSerials: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP TABLE dns_zone_serials").run()
     }
 }

@@ -10,7 +10,7 @@ struct AddLabelsAndAnnotations: AsyncMigration {
     private static let containers = ["organizations", "organizational_units", "projects"]
 
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
 
         try await sql.raw("ALTER TABLE vms RENAME COLUMN tags TO annotations").run()
         try await sql.raw("ALTER INDEX idx_vms_fleet_tags RENAME TO idx_vms_annotations").run()
@@ -23,7 +23,7 @@ struct AddLabelsAndAnnotations: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
 
         for table in Self.containers {
             try await sql.raw("ALTER TABLE \(ident: table) DROP COLUMN annotations, DROP COLUMN labels").run()

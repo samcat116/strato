@@ -3,7 +3,7 @@ import SQLKit
 
 struct AddSandboxAssemblyFailure: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE sandboxes
@@ -15,7 +15,7 @@ struct AddSandboxAssemblyFailure: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE sandboxes

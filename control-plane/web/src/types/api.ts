@@ -362,10 +362,6 @@ export type AuditEvent = OpenAPISchemas["AuditEvent"];
 export type AuditEventListResponse = OpenAPISchemas["AuditEventListResponse"];
 
 export type WorkloadRegistrationEntry = OpenAPISchemas["SPIRERegistrationEntry"];
-export type NodeAttestationGroup = OpenAPISchemas["SPIRENodeAttestationGroup"];
-export type TrustBundleInfo = OpenAPISchemas["SPIRETrustBundle"];
-export type FederationInfo = OpenAPISchemas["SPIREFederation"];
-export type IssuanceInfo = OpenAPISchemas["SPIREIssuance"];
 export type WorkloadIdentityOverview = OpenAPISchemas["WorkloadIdentityOverview"];
 export type WorkloadIdentityKind = OpenAPISchemas["WorkloadIdentityKind"];
 /** A machine that can act in an organization, with its roles and names. */

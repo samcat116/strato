@@ -124,6 +124,7 @@ actor LibvirtService: HypervisorService {
     private let hardwareAccelerationEnabled: Bool
     private let memoryOverheadBytes: Int64
     private let cloudInitProvisioner: CloudInitProvisioner
+    private let guestDaemonPackages: GuestDaemonPackageStore?
     private let defineDomain: (@Sendable (String) async throws -> Void)?
     /// What this host can prove about burstable VMs. Set from the registration
     /// path like `tpmSupported`, and refused until then for the same reason.
@@ -194,10 +195,12 @@ actor LibvirtService: HypervisorService {
         memoryControllerAvailable: Bool = HostMemoryController.isAvailable(),
         varstore: UEFIVarstore? = nil,
         cloudInitProvisioner: CloudInitProvisioner? = nil,
+        guestDaemonPackages: GuestDaemonPackageStore? = nil,
         defineDomain: (@Sendable (String) async throws -> Void)? = nil
     ) {
         self.logger = logger
         self.cloudInitProvisioner = cloudInitProvisioner ?? CloudInitProvisioner(logger: logger)
+        self.guestDaemonPackages = guestDaemonPackages
         self.defineDomain = defineDomain
         self.storage = storage
         self.vmStoragePath = vmStoragePath
@@ -840,7 +843,8 @@ actor LibvirtService: HypervisorService {
                         noCloudSeedToken: metadata.flatMap {
                             $0.hasNoCloudSeedToken ? UUID(uuidString: $0.noCloudSeedToken) : nil
                         },
-                        networkAttachments: networkAttachments)
+                        networkAttachments: networkAttachments,
+                        packages: await daemonPackages(for: spec))
                     cloudInitISOPath = isoPath
                 } catch {
                     throw Self.seedError("could not create guest bootstrap seed for VM \(vmId)", cause: error)
@@ -1043,6 +1047,20 @@ actor LibvirtService: HypervisorService {
         }
     }
 
+    /// The daemon packages that go on a VM's seed disk. One that this host can't
+    /// get is left out: the installer in the VM then downloads it.
+    private func daemonPackages(for spec: VMSpec) async -> [String] {
+        guard let guestDaemonPackages else { return [] }
+        var paths: [String] = []
+        if spec.guestAgentEnabled, let path = await guestDaemonPackages.path(for: GuestAgentBootstrap.package) {
+            paths.append(path)
+        }
+        if spec.guestIdentityEnabled, let path = await guestDaemonPackages.path(for: GuestIdentityBootstrap.package) {
+            paths.append(path)
+        }
+        return paths
+    }
+
     /// Migrates the persistent bootstrap state of IMDS VMs created by an older
     /// agent. The seed is rebuilt from current desired state so
     /// cloud-init's local stage accepts it (older agents wrote a `seedfrom`
@@ -1084,7 +1102,8 @@ actor LibvirtService: HypervisorService {
                     guestIdentityRelease: spec.guestIdentityEnabled ? GuestIdentityBootstrap.defaultRelease : nil,
                     metadataSource: spec.metadataSource,
                     noCloudSeedToken: try UUID(protocolString: metadata.noCloudSeedToken),
-                    networkAttachments: networkAttachments)
+                    networkAttachments: networkAttachments,
+                    packages: await daemonPackages(for: spec))
             } catch {
                 throw Self.seedError("could not refresh the IMDS bootstrap seed for VM \(vmId)", cause: error)
             }

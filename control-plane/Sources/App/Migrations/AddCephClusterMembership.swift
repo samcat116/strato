@@ -5,7 +5,7 @@ import SQLKit
 /// external one led to (STR-158).
 struct AddCephClusterMembership: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE ceph_clusters
@@ -25,7 +25,7 @@ struct AddCephClusterMembership: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE storage_devices DROP COLUMN stable_path").run()
         try await sql.raw(
             "ALTER TABLE ceph_cluster_hosts DROP COLUMN is_enrolled, DROP COLUMN orchestrator_issue"

@@ -328,9 +328,7 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
     }
 
     private func sql(_ database: any Database) throws -> any SQLDatabase {
-        guard let sql = database as? any SQLDatabase else {
-            throw SCIMServerError.internalError(detail: "SCIM groups require an SQL database")
-        }
+        let sql = try database.requireSQL()
         return sql
     }
 

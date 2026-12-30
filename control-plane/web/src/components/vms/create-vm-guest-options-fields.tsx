@@ -109,8 +109,8 @@ export function VMGuestOptionsFields({
           info={
             <>
               Lets authorized Strato users run commands in this VM as root.
-              Needs Linux on QEMU, cloud-init, Python 3, systemd and HTTPS
-              access to GitHub. Strato adds the install to your user data, where
+              Needs Linux on QEMU, cloud-init, Python 3 and systemd, but no
+              internet access. Strato adds the install to your user data, where
               the guest can see it. The agent doesn&apos;t update itself.
             </>
           }

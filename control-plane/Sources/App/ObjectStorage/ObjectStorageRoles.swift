@@ -117,7 +117,7 @@ enum ObjectStorageRoles {
     /// Before `bucketIDs` are forgotten: their names may be taken again, and
     /// no VM must get into the next bucket.
     static func close(_ bucketIDs: [UUID], in db: any Database) async throws {
-        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try db.requireSQL()
         let grants = ObjectStorageRoleBucket.query(on: db).filter(\.$bucket.$id ~~ bucketIDs)
         let roleIDs = Set(try await grants.copy().all(\.$role.$id)).sorted { $0.uuidString < $1.uuidString }
         try await grants.delete()

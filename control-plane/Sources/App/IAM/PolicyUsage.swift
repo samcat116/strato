@@ -1,3 +1,4 @@
+import Fluent
 import Foundation
 import NIOConcurrencyHelpers
 import SQLKit
@@ -110,7 +111,8 @@ final class PolicyUsage: Sendable {
         guard !batch.isEmpty else { return false }
         defer { state.withLockedValue { $0.inFlight -= 1 } }
         do {
-            guard let sql = app.liveDB as? any SQLDatabase else { throw Abort(.serviceUnavailable) }
+            guard let db = app.liveDB else { throw Abort(.serviceUnavailable) }
+            let sql = try db.requireSQL()
             try await Self.write(batch, on: sql)
             return true
         } catch {

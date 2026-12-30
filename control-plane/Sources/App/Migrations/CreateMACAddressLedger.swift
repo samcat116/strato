@@ -8,9 +8,7 @@ struct CreateMACAddressLedger: AsyncMigration {
     var name: String { "App.CreateMACAddressLedger" }
 
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase, sql.dialect.name == "postgresql" else {
-            throw CreateMACAddressLedgerError.postgresRequired
-        }
+        let sql = try database.requireSQL()
 
         let assignments = try await MACAddressAudit.assignments(on: database)
         let invalid = MACAddressAudit.invalidAssignments(in: assignments)
@@ -134,14 +132,11 @@ struct CreateMACAddressLedger: AsyncMigration {
 }
 
 enum CreateMACAddressLedgerError: Error, CustomStringConvertible {
-    case postgresRequired
     case invalidExistingAddresses([MACAddressAudit.Assignment])
     case duplicateExistingAddresses([MACAddressAudit.Duplicate])
 
     var description: String {
         switch self {
-        case .postgresRequired:
-            return "The MAC address ledger requires PostgreSQL"
         case .invalidExistingAddresses(let assignments):
             return "Cannot create the MAC address ledger: invalid existing addresses: "
                 + assignments.map { "\($0.label)=\($0.storedMACAddress)" }.joined(separator: ", ")

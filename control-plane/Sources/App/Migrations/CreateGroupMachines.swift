@@ -9,7 +9,7 @@ import SQLKit
 /// what a group allows nor what it blocks counts for the machines in it.
 struct CreateGroupMachines: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             CREATE TABLE group_machines (
@@ -36,7 +36,7 @@ struct CreateGroupMachines: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP TABLE group_machines").run()
     }
 }

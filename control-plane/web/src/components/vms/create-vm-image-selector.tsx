@@ -26,7 +26,7 @@ export function VMImageSelector({
   return (
     <div className="space-y-2">
       <Label htmlFor="image" className="text-foreground">
-        Disk Image
+        Image
       </Label>
       {!projectId ? (
         <div className="text-sm text-muted-foreground py-2">

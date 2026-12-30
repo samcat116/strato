@@ -9,7 +9,7 @@ struct AddManagedObjectStorageGateways: AsyncMigration {
     ]
 
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         try await CreateObjectStorageGateways.setPurposes(
             Self.purposes + ["object_storage_gateway_certificate_key"], on: sql)
         try await sql.raw(
@@ -28,7 +28,7 @@ struct AddManagedObjectStorageGateways: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE object_storage_gateways

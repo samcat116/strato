@@ -33,6 +33,18 @@ struct GuestAgentBootstrapTests {
         #expect(process.terminationStatus == 0)
     }
 
+    @Test func onlyThePinnedReleaseIsTakenFromTheSetupDisk() throws {
+        let package = GuestIdentityBootstrap.package
+        let asset = try #require(package.asset(for: .arm64))
+        #expect(asset.fileName == "strato-guest-identity-aarch64.tar.gz")
+        #expect(
+            asset.url
+                == "https://github.com/samcat116/strato/releases/download/\(package.release)/\(asset.fileName)")
+        #expect(package.asset(for: .unspecified) == nil)
+        #expect(GuestIdentityBootstrap.installScript().contains(asset.sha256))
+        #expect(GuestIdentityBootstrap.installScript(release: "latest").contains("pinned = {}"))
+    }
+
     @Test func identityInstallerCarriesNoCredentialAndRefusesAShellInjection() {
         let script = GuestIdentityBootstrap.installScript()
         for marker in ["PRIVATE KEY", "CERTIFICATE", "spiffe://", "token"] {

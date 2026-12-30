@@ -5,7 +5,7 @@ import SQLKit
 /// (STR-12).
 struct CreateVolumeSnapshotExports: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         // An export outlives its snapshot while a later export or a new volume
         // needs it, and its project while its files are being deleted. The
         // sweep removes both kinds.
@@ -75,7 +75,7 @@ struct CreateVolumeSnapshotExports: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE volumes DROP COLUMN source_export_id, DROP COLUMN source_snapshot_id").run()
         try await sql.raw("ALTER TABLE volume_snapshots DROP COLUMN exported_at, DROP COLUMN export_desired").run()
         try await sql.raw("DROP TABLE volume_snapshot_export_parts").run()

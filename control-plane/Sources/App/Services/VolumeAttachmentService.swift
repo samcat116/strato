@@ -212,7 +212,7 @@ enum VolumeAttachmentService {
                 case .applied = try await volume.advanceDesiredStateGeneration(
                     expectedGeneration: expectedGeneration, on: db)
             else {
-                throw ConvergenceWriteError.unsupportedDatabase
+                throw ConvergenceWriteError.volumeGenerationChanged
             }
             try await volume.save(on: db)
         }

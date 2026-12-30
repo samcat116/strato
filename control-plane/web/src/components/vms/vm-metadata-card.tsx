@@ -35,14 +35,9 @@ export function VMMetadataCard({ vm, onUpdated }: VMMetadataCardProps) {
     <>
       <Card className="bg-card border-border">
         <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <div>
-            <CardTitle className="text-lg font-semibold text-foreground">
-              Instance metadata
-            </CardTitle>
-            <p className="mt-1 text-sm text-muted-foreground">
-              SSH keys published to this VM.
-            </p>
-          </div>
+          <CardTitle className="text-lg font-semibold text-foreground">
+            Instance metadata
+          </CardTitle>
           <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
             <Pencil className="h-4 w-4" />
             Edit SSH Keys

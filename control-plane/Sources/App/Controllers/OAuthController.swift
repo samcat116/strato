@@ -256,9 +256,7 @@ struct OAuthController: RouteCollection {
         // UPDATE (same consume pattern as the account-claim flow). 0 rows
         // means the other poll won and this one must not mint a session.
         try await req.db.transaction { db in
-            guard let sql = db as? SQLDatabase else {
-                throw Abort(.internalServerError, reason: "Unsupported database")
-            }
+            let sql = try db.requireSQL()
             let consumed = try await sql.raw(
                 """
                 UPDATE oauth_device_authorizations
@@ -299,9 +297,7 @@ struct OAuthController: RouteCollection {
         // both pass the checks and both report success, the later save
         // silently replacing the pair the earlier one had just handed out.
         let outcome = try await req.db.transaction { db -> RefreshOutcome in
-            guard let sql = db as? any SQLDatabase else {
-                throw Abort(.internalServerError, reason: "Unsupported database")
-            }
+            let sql = try db.requireSQL()
             // Lock the session this token names as either its current or its
             // rotated-out refresh token. A concurrent refresh of the same token
             // queues here; when the winner commits, PostgreSQL re-checks this
@@ -509,9 +505,7 @@ struct OAuthController: RouteCollection {
     ) async throws {
         let authorizationID = try authorization.requireID()
         try await db.transaction { db in
-            guard let sql = db as? any SQLDatabase else {
-                throw Abort(.internalServerError, reason: "Unsupported database")
-            }
+            let sql = try db.requireSQL()
             try await sql.raw(
                 "SELECT id FROM \(ident: DeviceAuthorization.schema) WHERE id = \(bind: authorizationID) FOR UPDATE"
             ).run()

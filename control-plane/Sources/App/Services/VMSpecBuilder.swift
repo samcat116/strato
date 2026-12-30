@@ -282,7 +282,7 @@ struct VMSpecBuilder {
             // entirely and stays out of the sync digest for headless VMs
             // (issue #566).
             console: ConsoleSpec(graphics: vm.graphicsConsole ? .vnc : nil),
-            sshAuthorizedKeys: vm.effectiveSSHAuthorizedKeys,
+            sshAuthorizedKeys: vm.sshAuthorizedKeys,
             userData: vm.userData,
             metadataSource: vm.metadataSource,
             resourceClass: vm.resourceClass,

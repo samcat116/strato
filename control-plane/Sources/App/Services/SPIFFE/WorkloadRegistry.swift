@@ -124,7 +124,7 @@ enum WorkloadRegistry {
     /// connection resolves through the registry (issue #491).
     static func requireAgentRegistration(identity: AgentIdentity, on db: any Database) async throws {
         try await db.transaction { tx in
-            guard let sql = tx as? any SQLDatabase else { throw Abort(.internalServerError) }
+            let sql = try tx.requireSQL()
             if let row = try await sql.raw(
                 """
                 SELECT administratively_offline FROM agents

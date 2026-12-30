@@ -152,6 +152,12 @@ Conventions that keep pages looking like one application:
   so it can't undo someone else's change to another field. Hide actions the user lacks
   permission for; disable an action the resource's state rules out, and let its
   `title` say what to do first.
+- **Sections.** Show a page's sections as cards, or as tabs when there are too
+  many. Don't put them behind something that expands and pushes the rest of the
+  page down.
+- **Password managers.** They take a field called "name" next to an SSH key for
+  a login. Spread `noAutofill` from `components/ui/input.tsx` on the other
+  fields of such a form.
 - **Labels and annotations.** Everything that can be labeled uses
   `components/metadata/`: `MetadataCard` on a detail page, `MetadataRowAction`
   where a list has no detail page, `MetadataFields` with `useMetadataDraft` in a

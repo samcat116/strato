@@ -6,7 +6,6 @@ import Vapor
 
 enum StorageDeviceInventoryError: Error {
     case invalidObservation(String)
-    case unsupportedDatabase
 }
 
 /// Applies one authoritative, successfully enumerated whole-disk snapshot.
@@ -28,22 +27,28 @@ struct StorageDeviceInventoryReconciler: Sendable {
         for agent: Agent,
         receivedAt: Date
     ) async throws {
-        let validated = try Self.validate(observations)
+        let validated = try Self.validate(
+            observations.filter { !Self.isKernelVirtualDevice($0.devicePath) })
         let agentID = try agent.requireID()
 
         try await database.transaction { transaction in
-            guard let sql = transaction as? any SQLDatabase else {
-                throw StorageDeviceInventoryError.unsupportedDatabase
-            }
+            let sql = try transaction.requireSQL()
             // Serialize inventory merge and operator eligibility mutation for
             // this agent. Fluent reloads the rows below on this transaction.
             try await sql.raw(
                 "SELECT id FROM storage_devices WHERE agent_id = \(bind: agentID) FOR UPDATE"
             ).run()
 
-            let existing = try await StorageDevice.query(on: transaction)
+            var existing = try await StorageDevice.query(on: transaction)
                 .filter(\.$agent.$id == agentID)
                 .all()
+            // Rows from before these were left out. They were never disks, so they
+            // go away instead of staying in the list as missing.
+            for device in existing where Self.isKernelVirtualDevice(device.devicePath) {
+                try await device.delete(on: transaction)
+            }
+            existing.removeAll { Self.isKernelVirtualDevice($0.devicePath) }
+
             var stableByIdentity: [StorageDeviceIdentity: StorageDevice] = [:]
             var presentAnonymousByPath: [String: StorageDevice] = [:]
             for device in existing {
@@ -112,6 +117,14 @@ struct StorageDeviceInventoryReconciler: Sendable {
                 try await device.save(on: transaction)
             }
         }
+    }
+
+    /// Whether the path is a block device that the kernel makes by itself or maps
+    /// to storage elsewhere. lsblk calls these disks too: loading the nbd module
+    /// alone adds sixteen. Agents of every version report them, so they are
+    /// left out here and not only by the agent.
+    private static func isKernelVirtualDevice(_ path: String) -> Bool {
+        path.wholeMatch(of: /\/dev\/(nbd|rbd|zram|ram)[0-9]+/) != nil
     }
 
     private static func validate(

@@ -182,7 +182,7 @@ struct VMFleetRunController: RouteCollection {
         let body = try req.content.decodeValidated(VMFleetConfirmRequest.self)
         let (id, audits) = try await req.db.transaction { db -> (UUID, [GuestExecutionAuditContext]) in
             let fleet = try await owned(req: req, on: db)
-            guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+            let sql = try db.requireSQL()
             try await sql.raw("SELECT id FROM vm_fleet_runs WHERE id = \(bind: fleet.requireID()) FOR UPDATE").run()
             guard let current = try await VMFleetRun.find(fleet.requireID(), on: db) else { throw Abort(.notFound) }
             guard Set(body.vmIDs) == Set(current.entries.map(\.vmID)), body.vmIDs.count == current.entries.count else {
@@ -249,7 +249,7 @@ struct VMFleetRunController: RouteCollection {
         // Project bounded excerpts in PostgreSQL: batch terminal output without
         // loading up to 100 MiB of full payloads into a fleet poll.
         let terminalIDs = executions.filter { $0.status != .pending }.compactMap(\.id)
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         let rows =
             terminalIDs.isEmpty
             ? []

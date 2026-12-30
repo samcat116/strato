@@ -50,12 +50,11 @@ struct DatabaseStatementTimeout: Equatable, Sendable {
     /// Set this budget on an already pinned connection. Schema migration uses
     /// this to raise the budget temporarily and then restore the serving value.
     func apply(on database: any Database) -> EventLoopFuture<Void> {
-        guard let sql = database as? any SQLDatabase else {
-            return database.eventLoop.makeFailedFuture(
-                DatabaseStatementTimeoutConfigurationError.postgresRequired
-            )
+        do {
+            return try apply(on: database.requireSQL())
+        } catch {
+            return database.eventLoop.makeFailedFuture(error)
         }
-        return apply(on: sql)
     }
 
     fileprivate func apply(on database: any SQLDatabase) -> EventLoopFuture<Void> {
@@ -154,13 +153,17 @@ private final class StatementTimeoutConnectionInitializer: Sendable {
     }
 
     func configure(_ database: any Database) -> EventLoopFuture<Void> {
-        guard
-            let postgres = database as? any PostgresDatabase,
-            let sql = database as? any SQLDatabase
-        else {
+        guard let postgres = database as? any PostgresDatabase else {
             return database.eventLoop.makeFailedFuture(
                 DatabaseStatementTimeoutConfigurationError.postgresRequired
             )
+        }
+
+        let sql: any SQLDatabase
+        do {
+            sql = try database.requireSQL()
+        } catch {
+            return database.eventLoop.makeFailedFuture(error)
         }
 
         return postgres.withConnection { connection in
@@ -168,7 +171,7 @@ private final class StatementTimeoutConnectionInitializer: Sendable {
                 return connection.eventLoop.makeSucceededFuture(())
             }
             return self.timeout.apply(on: sql).flatMap {
-                self.sessionTimeouts.apply(on: database)
+                self.sessionTimeouts.apply(on: sql)
             }.map {
                 self.markConfigured(connection.id)
             }
@@ -442,10 +445,11 @@ extension StatementTimeoutDatabase: SQLDatabase {
     var queryLogLevel: Logger.Level? { sqlBase.queryLogLevel }
 
     private var sqlBase: any SQLDatabase {
-        guard let sql = base as? any SQLDatabase else {
-            fatalError(DatabaseStatementTimeoutConfigurationError.postgresRequired.description)
+        do {
+            return try base.requireSQL()
+        } catch {
+            preconditionFailure(String(describing: error))
         }
-        return sql
     }
 
     func execute(
@@ -453,12 +457,11 @@ extension StatementTimeoutDatabase: SQLDatabase {
         _ onRow: @escaping @Sendable (any SQLRow) -> Void
     ) -> EventLoopFuture<Void> {
         withConfiguredConnection { database in
-            guard let sql = database as? any SQLDatabase else {
-                return database.eventLoop.makeFailedFuture(
-                    DatabaseStatementTimeoutConfigurationError.postgresRequired
-                )
+            do {
+                return try database.requireSQL().execute(sql: query, onRow)
+            } catch {
+                return database.eventLoop.makeFailedFuture(error)
             }
-            return sql.execute(sql: query, onRow)
         }
     }
 

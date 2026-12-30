@@ -145,16 +145,12 @@ extension AdvisoryLockKey: Comparable {
 }
 
 enum AdvisoryLockError: Error, CustomStringConvertible {
-    case postgresRequired(actualDialect: String?)
     case transactionRequired(key: AdvisoryLockKey)
     case acquisitionTimedOut(key: AdvisoryLockKey, seconds: Double)
     case releaseFailed(key: AdvisoryLockKey, reason: String)
 
     var description: String {
         switch self {
-        case .postgresRequired(let actualDialect):
-            let actual = actualDialect.map { "'\($0)'" } ?? "a non-SQL database"
-            return "PostgreSQL advisory locks require PostgreSQL, but the database reports \(actual)"
         case .transactionRequired(let key):
             return "The \(key.namespace.name) transaction advisory lock must be acquired inside a database transaction"
         case .acquisitionTimedOut(let key, let seconds):
@@ -194,7 +190,7 @@ enum AdvisoryLock {
         guard db.inTransaction else {
             throw AdvisoryLockError.transactionRequired(key: key)
         }
-        let sql = try postgresDatabase(db)
+        let sql = try db.requireSQL()
 
         #if DEBUG
         try await assertAcquisitionOrder(for: key, on: sql)
@@ -229,7 +225,7 @@ enum AdvisoryLock {
     /// Join other readers without queuing behind an exclusive operation.
     static func tryAcquireSharedTransactionLock(_ key: AdvisoryLockKey, on db: any Database) async throws -> Bool {
         guard db.inTransaction else { throw AdvisoryLockError.transactionRequired(key: key) }
-        let sql = try postgresDatabase(db)
+        let sql = try db.requireSQL()
         #if DEBUG
         try await assertAcquisitionOrder(for: key, on: sql)
         #endif
@@ -284,7 +280,7 @@ enum AdvisoryLock {
 
         while true {
             let attempt: SessionAttempt<Value> = try await db.withConnection { connection in
-                let sql = try postgresDatabase(connection)
+                let sql = try connection.requireSQL()
                 let attemptStarted = clock.now
                 guard attemptStarted < deadline else {
                     throw AdvisoryLockError.acquisitionTimedOut(
@@ -354,7 +350,7 @@ enum AdvisoryLock {
         _ key: AdvisoryLockKey,
         on db: any Database
     ) async throws -> Bool {
-        let sql = try postgresDatabase(db)
+        let sql = try db.requireSQL()
         return try await unlock(key, on: sql)
     }
 
@@ -369,16 +365,6 @@ enum AdvisoryLock {
         guard let latest = held.max(), latest > key else { return nil }
         return "Advisory lock order violation: attempted \(key.namespace.name)/\(key.objectDigest) "
             + "while holding \(latest.namespace.name)/\(latest.objectDigest)"
-    }
-
-    private static func postgresDatabase(_ db: any Database) throws -> any SQLDatabase {
-        guard let sql = db as? any SQLDatabase else {
-            throw AdvisoryLockError.postgresRequired(actualDialect: nil)
-        }
-        guard sql.dialect.name == "postgresql" else {
-            throw AdvisoryLockError.postgresRequired(actualDialect: sql.dialect.name)
-        }
-        return sql
     }
 
     #if DEBUG

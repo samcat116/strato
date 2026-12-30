@@ -113,7 +113,7 @@ final class UserGroup: Model, @unchecked Sendable {
         let membership = UserGroup(userID: userID, groupID: groupID, source: source)
         membership.createdAt = Date()
         guard try await !membership.insertUnlessPresent(on: db), source != .manual else { return }
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         let both = Source.scimAndSignIn.rawValue
         try await sql.raw(
             """

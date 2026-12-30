@@ -9,7 +9,7 @@ import SQLKit
 /// from before the upgrade writes later.
 struct CreatePolicies: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
 
         try await sql.raw(
             """
@@ -141,7 +141,7 @@ struct CreatePolicies: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
 
         // A binding that the older schema can't express would grant something
         // else there, so it goes. The rest keep their role without the policy.

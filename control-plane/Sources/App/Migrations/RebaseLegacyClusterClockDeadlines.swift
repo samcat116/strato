@@ -13,9 +13,7 @@ import SQLKit
 /// sandbox TTLs, pending VM commands, and nonterminal agent updates.
 struct RebaseLegacyClusterClockDeadlines: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            throw ClusterClockError.sqlDatabaseRequired
-        }
+        let sql = try database.requireSQL()
         let databaseTime = try await ClusterClock.read(on: database).date
 
         for (table, budgetSeconds) in Self.convergenceBudgets {

@@ -4,7 +4,7 @@ import SQLKit
 
 struct CreateGuestExecSessionLimits: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             CREATE TABLE vm_exec_sessions (
@@ -32,7 +32,7 @@ struct CreateGuestExecSessionLimits: AsyncMigration {
     func revert(on database: any Database) async throws {
         try await database.schema("vm_run_rate_limits").delete()
         try await database.schema("vm_exec_sessions").delete()
-        guard let sql = database as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP INDEX idx_vm_commands_pending_vm").run()
     }
 }

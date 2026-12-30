@@ -5,7 +5,7 @@ import SQLKit
 /// something (#2039). It outlives the decision log, which is swept.
 struct CreatePolicyUsage: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
 
         try await sql.raw(
             """
@@ -25,7 +25,7 @@ struct CreatePolicyUsage: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE policies DROP COLUMN usage_since").run()
         try await sql.raw("DROP TABLE policy_usage").run()
     }

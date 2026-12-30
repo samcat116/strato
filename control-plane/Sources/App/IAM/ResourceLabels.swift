@@ -100,9 +100,10 @@ struct AuthorizedLabelChange: AuthorizedLabels {
     func apply<Resource: Model & LabeledResource>(
         to resource: Resource, on db: any Database
     ) async throws where Resource.IDValue == UUID {
-        guard db.inTransaction, let sql = db as? any SQLDatabase else {
+        guard db.inTransaction else {
             throw Abort(.internalServerError, reason: "Changing labels takes a transaction")
         }
+        let sql = try db.requireSQL()
         let row = try await sql.raw(
             "SELECT labels FROM \(ident: Resource.schema) WHERE id = \(bind: resource.requireID()) FOR NO KEY UPDATE"
         ).first()

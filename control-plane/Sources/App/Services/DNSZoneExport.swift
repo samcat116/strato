@@ -48,7 +48,7 @@ struct DNSZoneExport: Content, Equatable {
         on db: any Database, serialsAbove floor: UInt32? = nil, logger: Logger
     ) async throws -> Self {
         try await db.transaction { tx in
-            guard let sql = tx as? any SQLDatabase else { preconditionFailure("SQL required") }
+            let sql = try tx.requireSQL()
             try await AdvisoryLock.acquireTransactionLock(.singleton(.dnsExport), on: tx)
 
             let (zones, groupingDiagnostics) = DNSZoneFileRenderer.zones(from: try await desiredZones(on: tx))

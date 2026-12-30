@@ -4,7 +4,7 @@ import SQLKit
 /// STR-439: moving a site's project routers to its shared uplink switch.
 struct AddUplinkSwitchMoves: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE sites ADD COLUMN uplink_move_attempt integer NOT NULL DEFAULT 0").run()
         try await sql.raw(
             """
@@ -17,7 +17,7 @@ struct AddUplinkSwitchMoves: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE site_uplink_addresses

@@ -538,7 +538,7 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
     /// run the guests of any organization.
     func hosts(req: Request) async throws -> [HostResponse] {
         try await req.requirePlatformAction("platform:readWorkloadIdentities")
-        guard let sql = req.db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try req.db.requireSQL()
         struct Row: Decodable {
             let host: String
             let guests: Int

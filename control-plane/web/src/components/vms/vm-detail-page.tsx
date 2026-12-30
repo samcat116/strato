@@ -5,7 +5,7 @@ import { RunCommand } from "@/components/terminal/run-command";
 import { formatDateTime } from "@/lib/format-time";
 import { resourceClassSummary } from "@/lib/resource-class-summary";
 
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import {
@@ -13,7 +13,6 @@ import {
   HardDrive,
   MemoryStick,
   ArrowLeft,
-  ChevronDown,
   Network,
   Terminal,
   ScrollText,
@@ -91,32 +90,6 @@ const GuestTerminal = dynamic(
   () => import("@/components/terminal/guest-terminal").then((mod) => mod.GuestTerminal),
   { ssr: false, loading: () => <p>Loading terminal...</p> }
 );
-
-function SecondarySection({
-  title,
-  description,
-  children,
-}: {
-  title: string;
-  description: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <details className="group min-w-0 rounded-lg border bg-card">
-      <summary className="flex cursor-pointer list-none items-center gap-3 rounded-lg p-4 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-        <span className="min-w-0 flex-1">
-          <span className="block font-medium">{title}</span>
-          <span className="mt-1 block text-xs text-muted-foreground">{description}</span>
-        </span>
-        <ChevronDown
-          aria-hidden="true"
-          className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none"
-        />
-      </summary>
-      <div className={styles.secondaryContent}>{children}</div>
-    </details>
-  );
-}
 
 export function VMDetailPage({ id }: { id: string }) {
   const [activeTab, setActiveTab] = useState("overview");
@@ -239,7 +212,7 @@ export function VMDetailPage({ id }: { id: string }) {
               <Terminal aria-hidden="true" className="hidden size-4 sm:block" />
               Console
               {!canUseConsole && (
-                <span className="sr-only sm:not-sr-only sm:ml-1 sm:text-xs sm:text-muted-foreground">
+                <span className="sr-only sm:not-sr-only sm:ml-1 sm:whitespace-nowrap sm:text-xs sm:text-muted-foreground">
                   {supportsConsole ? "(VM not running)" : "(Unsupported)"}
                 </span>
               )}
@@ -261,9 +234,9 @@ export function VMDetailPage({ id }: { id: string }) {
               <Monitor aria-hidden="true" className="hidden size-4 sm:block" />
               Display
               {!vm.graphicsConsole ? (
-                <span className="sr-only sm:not-sr-only sm:ml-1 sm:text-xs sm:text-muted-foreground">(no display)</span>
+                <span className="sr-only sm:not-sr-only sm:ml-1 sm:whitespace-nowrap sm:text-xs sm:text-muted-foreground">(no display)</span>
               ) : !isRunning ? (
-                <span className="sr-only sm:not-sr-only sm:ml-1 sm:text-xs sm:text-muted-foreground">(VM not running)</span>
+                <span className="sr-only sm:not-sr-only sm:ml-1 sm:whitespace-nowrap sm:text-xs sm:text-muted-foreground">(VM not running)</span>
               ) : null}
             </TabsTrigger>
             <TabsTrigger
@@ -428,26 +401,10 @@ export function VMDetailPage({ id }: { id: string }) {
             </dl>
           </section>
 
-          <div className="grid items-start gap-3 xl:grid-cols-3">
-            <SecondarySection title="Instance identity" description="Principal and project access">
-              <VMIdentityCard vm={vm} />
-            </SecondarySection>
-            <SecondarySection
-              title="Instance metadata"
-              description={`${vm.sshAuthorizedKeys?.length ?? 0} SSH keys`}
-            >
-              <VMMetadataCard vm={vm} onUpdated={invalidateVMs} />
-            </SecondarySection>
-            <SecondarySection
-              title="Guest agent"
-              description={vm.guestAgentEnabled === true
-                ? "Enabled · reachability and setup details"
-                : vm.guestAgentEnabled === false
-                  ? "Disabled · setup details"
-                  : "Opt-in state unavailable"}
-            >
-              <VMGuestAgentCard vm={vm} />
-            </SecondarySection>
+          <div className="grid gap-4 xl:grid-cols-3">
+            <VMIdentityCard vm={vm} />
+            <VMMetadataCard vm={vm} onUpdated={invalidateVMs} />
+            <VMGuestAgentCard vm={vm} />
           </div>
           <VMGuestConfigurationCard key={vm.id} vm={vm} />
 

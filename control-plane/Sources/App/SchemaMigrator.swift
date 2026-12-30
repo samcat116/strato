@@ -373,14 +373,14 @@ enum SchemaMigrator {
                 pollInterval: .seconds(poll),
                 logger: logger,
                 operation: body)
+        } catch let error as PostgreSQLRequired {
+            let mapped = SchemaMigrationError.postgresRequired(actualDialect: error.actualDialect)
+            logger.critical("\(mapped.description)")
+            throw mapped
         } catch let error as AdvisoryLockError {
             switch error {
             case .acquisitionTimedOut:
                 throw SchemaMigrationError.lockTimeout(lockName: lockName, seconds: timeout)
-            case .postgresRequired(let actualDialect):
-                let mapped = SchemaMigrationError.postgresRequired(actualDialect: actualDialect)
-                logger.critical("\(mapped.description)")
-                throw mapped
             case .transactionRequired, .releaseFailed:
                 throw error
             }

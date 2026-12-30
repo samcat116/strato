@@ -18,4 +18,15 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
   )
 }
 
-export { Input }
+/**
+ * For a text field that browsers and password managers take for a user name or
+ * an address, such as a VM's name: they offer nothing to fill in there.
+ */
+const noAutofill = {
+  autoComplete: "off",
+  "data-1p-ignore": true,
+  "data-bwignore": true,
+  "data-lpignore": "true",
+} as const
+
+export { Input, noAutofill }

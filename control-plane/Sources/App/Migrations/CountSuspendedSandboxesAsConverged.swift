@@ -49,9 +49,7 @@ struct CountSuspendedSandboxesAsConverged: AsyncMigration, UntransactedMigration
     /// Always drops first: the index has the same name before and after, and an
     /// interrupted concurrent build leaves an invalid one behind.
     private func rebuild(where predicate: String, on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("CountSuspendedSandboxesAsConverged requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP INDEX CONCURRENTLY IF EXISTS \(ident: Self.index)").run()
         try await sql.raw(
             """

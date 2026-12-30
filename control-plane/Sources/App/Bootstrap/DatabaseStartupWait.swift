@@ -74,7 +74,7 @@ extension Application {
             timeout: .seconds(controlPlaneConfiguration.double(.databaseStartupTimeoutSeconds)),
             logger: logger
         ) {
-            guard let sql = db as? any SQLDatabase else { return }
+            let sql = try db.requireSQL()
             try await sql.raw("SELECT 1").run()
         }
     }

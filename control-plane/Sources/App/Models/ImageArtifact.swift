@@ -94,11 +94,6 @@ final class ImageArtifact: Model, @unchecked Sendable {
     @OptionalField(key: "fetch_lease_token")
     var fetchLeaseToken: UUID?
 
-    /// When the claiming worker's ownership lapses unless renewed. Compared
-    /// only against PostgreSQL's `now()`, never a replica's wall clock.
-    @OptionalField(key: "fetch_lease_expires_at")
-    var fetchLeaseExpiresAt: Date?
-
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 

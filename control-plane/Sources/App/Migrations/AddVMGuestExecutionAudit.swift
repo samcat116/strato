@@ -16,9 +16,7 @@ struct AddVMGuestExecutionAudit: AsyncMigration {
             .field("timed_out_by_sweeper", .bool, .required, .sql(.default(false)))
             .update()
 
-        guard let sql = database as? any SQLDatabase, sql.dialect.name == "postgresql" else {
-            throw AddVMGuestExecutionAuditError.postgresRequired
-        }
+        let sql = try database.requireSQL()
         try await Self.backfillLegacyTimeouts(on: database)
         try await sql.raw(
             "CREATE INDEX idx_audit_events_resource_created ON audit_events (resource_type, resource_id, created_at DESC)"
@@ -26,9 +24,7 @@ struct AddVMGuestExecutionAudit: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase, sql.dialect.name == "postgresql" else {
-            throw AddVMGuestExecutionAuditError.postgresRequired
-        }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP INDEX IF EXISTS idx_audit_events_resource_created").run()
         try await database.schema(VMCommandExecution.schema)
             .deleteField("timed_out_by_sweeper")
@@ -44,9 +40,7 @@ struct AddVMGuestExecutionAudit: AsyncMigration {
     /// the exact sentinel emitted by the old sweeper; all future terminal
     /// transitions rely exclusively on the marker.
     static func backfillLegacyTimeouts(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase, sql.dialect.name == "postgresql" else {
-            throw AddVMGuestExecutionAuditError.postgresRequired
-        }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             UPDATE vm_command_executions
@@ -57,8 +51,4 @@ struct AddVMGuestExecutionAudit: AsyncMigration {
             """
         ).run()
     }
-}
-
-private enum AddVMGuestExecutionAuditError: Error {
-    case postgresRequired
 }

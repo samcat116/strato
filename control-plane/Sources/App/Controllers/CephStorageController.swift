@@ -862,9 +862,7 @@ struct CephStorageController: RouteCollection {
     /// Their uniqueness crosses two tables, so no single SQL unique index can
     /// preserve the invariant by itself.
     private func lockCluster(_ clusterID: UUID, on db: any Database) async throws -> CephCluster {
-        guard let sql = db as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Ceph registration requires a SQL database")
-        }
+        let sql = try db.requireSQL()
         _ = try await sql.raw(
             "SELECT id FROM ceph_clusters WHERE id = \(bind: clusterID) FOR UPDATE"
         ).all()
@@ -936,9 +934,7 @@ struct CephStorageController: RouteCollection {
     private func recordCredentialRevocation(
         siteID: UUID, clusterID: UUID, credentialID: UUID, on db: any Database
     ) async throws {
-        guard let sql = db as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Ceph credential revocation requires a SQL database")
-        }
+        let sql = try db.requireSQL()
         try await sql.raw(
             """
             INSERT INTO ceph_credential_revocations

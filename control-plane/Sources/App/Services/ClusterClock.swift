@@ -63,9 +63,7 @@ enum ClusterClock {
         on database: any Database,
         localTime: @Sendable () -> Date = { Date() }
     ) async throws -> ClusterInstant {
-        guard let sql = database as? any SQLDatabase else {
-            throw ClusterClockError.sqlDatabaseRequired
-        }
+        let sql = try database.requireSQL()
         let before = localTime()
         let row = try await sql.raw("SELECT clock_timestamp() AS database_time")
             .first(decoding: DatabaseClockRow.self)
@@ -80,6 +78,5 @@ enum ClusterClock {
 }
 
 enum ClusterClockError: Error {
-    case sqlDatabaseRequired
     case missingDatabaseTime
 }

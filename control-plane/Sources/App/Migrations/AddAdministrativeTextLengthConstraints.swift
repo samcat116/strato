@@ -9,9 +9,7 @@ struct AddAdministrativeTextLengthConstraints: AsyncMigration {
     var name: String { "App.AddAdministrativeTextLengthConstraints" }
 
     func prepare(on database: Database) async throws {
-        guard let sql = database as? any SQLDatabase, sql.dialect.name == "postgresql" else {
-            throw AddAdministrativeTextLengthConstraintsError.postgresRequired
-        }
+        let sql = try database.requireSQL()
 
         let invalidTables = try await sql.raw(
             """
@@ -89,13 +87,10 @@ struct AddAdministrativeTextLengthConstraints: AsyncMigration {
 }
 
 private enum AddAdministrativeTextLengthConstraintsError: Error, CustomStringConvertible {
-    case postgresRequired
     case existingRowsExceedLimits(tables: [String])
 
     var description: String {
         switch self {
-        case .postgresRequired:
-            return "Administrative text-length constraints require PostgreSQL"
         case .existingRowsExceedLimits(let tables):
             return
                 "Cannot add administrative text-length constraints: existing rows exceed the 128-character name "

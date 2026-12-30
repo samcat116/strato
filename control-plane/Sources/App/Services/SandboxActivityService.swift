@@ -26,7 +26,7 @@ enum SandboxActivityService {
             let sandbox = try await locked(id: id, on: db)
             guard sandbox.desiredStatus != .absent else { throw Abort(.conflict, reason: "Sandbox is being deleted") }
             try await SandboxIdleFenceService.cancelForUserActivity(sandbox, on: db)
-            guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+            let sql = try db.requireSQL()
             try await sql.raw(
                 """
                 INSERT INTO sandbox_activity_leases (id, sandbox_id, agent_key, expires_at)
@@ -52,7 +52,7 @@ enum SandboxActivityService {
             }
             let now = try await ClusterClock.read(on: db)
             let deadline = now.date.addingTimeInterval(GuestExecSessionManager.pendingSessionTTL)
-            guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+            let sql = try db.requireSQL()
             try await sql.raw(
                 """
                 INSERT INTO sandbox_activity_leases (id, sandbox_id, agent_key, expires_at)
@@ -76,7 +76,7 @@ enum SandboxActivityService {
                 throw Abort(.conflict, reason: "Sandbox cannot accept a stream while changing state")
             }
             let now = try await ClusterClock.read(on: db)
-            guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+            let sql = try db.requireSQL()
             struct Row: Decodable { let id: UUID }
             let changed = try await sql.raw(
                 """
@@ -93,7 +93,7 @@ enum SandboxActivityService {
     }
 
     static func startedFromAgent(sessionID: UUID, agentKey: String, on db: any Database) async throws {
-        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try db.requireSQL()
         struct Lease: Decodable { let sandbox_id: UUID }
         guard
             let lease = try await sql.raw(
@@ -105,7 +105,7 @@ enum SandboxActivityService {
         else { return }
         try await db.transaction { db in
             let sandbox = try await locked(id: lease.sandbox_id, on: db)
-            guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+            let sql = try db.requireSQL()
             struct Changed: Decodable { let id: UUID }
             let now = try await ClusterClock.read(on: db)
             let changed = try await sql.raw(
@@ -123,7 +123,7 @@ enum SandboxActivityService {
     }
 
     static func endFromAgent(sessionID: UUID, agentKey: String, on db: any Database) async throws {
-        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try db.requireSQL()
         struct Row: Decodable { let sandbox_id: UUID }
         guard
             let lease = try await sql.raw(
@@ -138,7 +138,7 @@ enum SandboxActivityService {
             guard let sandbox = try await Sandbox.find(id, on: db), try await sandbox.lockAndRefresh(on: db) else {
                 return
             }
-            guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+            let sql = try db.requireSQL()
             struct Row: Decodable { let id: UUID }
             let removed = try await sql.raw(
                 """
@@ -156,7 +156,7 @@ enum SandboxActivityService {
 
     /// Call while holding the sandbox row lock, at the destructive boundary.
     static func hasAdmittedActivity(id: UUID, at instant: ClusterInstant, on db: any Database) async throws -> Bool {
-        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try db.requireSQL()
         struct Row: Decodable { let id: UUID }
         return try await !sql.raw(
             """

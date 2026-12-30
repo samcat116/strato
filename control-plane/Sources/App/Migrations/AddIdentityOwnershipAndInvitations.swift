@@ -5,7 +5,7 @@ import SQLKit
 /// created an existing account, so legacy SCIM ownership stays unknown.
 struct AddIdentityOwnershipAndInvitations: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE users ADD COLUMN scim_organization_id uuid
@@ -37,7 +37,7 @@ struct AddIdentityOwnershipAndInvitations: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP TABLE organization_invitations").run()
         try await sql.raw("ALTER TABLE users DROP COLUMN scim_organization_id").run()
     }

@@ -136,7 +136,7 @@ struct QuotaUsageAggregator {
     /// which share a single round trip).
     static func measure(_ scope: QuotaScope, on db: Database) async throws -> QuotaMeasuredUsage {
         if case .none = scope.projects { return .none }
-        let sql = try requireSQL(db)
+        let sql = try db.requireSQL()
         let inScope = scope.predicate
 
         struct VMTotals: Decodable {
@@ -202,7 +202,7 @@ struct QuotaUsageAggregator {
     /// export as its artifacts land, and fall away with the row on delete.
     static func snapshotStorageBytes(in scope: QuotaScope, on db: Database) async throws -> Int64 {
         if case .none = scope.projects { return 0 }
-        let sql = try requireSQL(db)
+        let sql = try db.requireSQL()
 
         // `unnest` over the exported-artifact array yields no rows for a NULL
         // array, so a never-exported snapshot contributes its `size` alone.
@@ -237,7 +237,7 @@ struct QuotaUsageAggregator {
     /// checkpoint's partial state is deleted.
     static func vmCheckpointStorageBytes(in scope: QuotaScope, on db: Database) async throws -> Int64 {
         if case .none = scope.projects { return 0 }
-        let sql = try requireSQL(db)
+        let sql = try db.requireSQL()
 
         struct StorageTotal: Decodable {
             let storage_bytes: Int64
@@ -292,7 +292,7 @@ struct QuotaUsageAggregator {
         in scope: QuotaScope, on db: Database
     ) async throws -> QuotaInfrastructureTotals {
         if case .none = scope.projects { return .none }
-        let sql = try requireSQL(db)
+        let sql = try db.requireSQL()
         let inScope = scope.predicate
         // Networks have no environment column and are deliberately counted only
         // by quotas that span every environment (STR-236).
@@ -343,7 +343,7 @@ struct QuotaUsageAggregator {
     /// aggregate, for the per-quota usage endpoint.
     static func vmBreakdown(in scope: QuotaScope, on db: Database) async throws -> QuotaVMBreakdown {
         if case .none = scope.projects { return QuotaVMBreakdown() }
-        let sql = try requireSQL(db)
+        let sql = try db.requireSQL()
 
         struct GroupRow: Decodable {
             let environment: String
@@ -365,16 +365,6 @@ struct QuotaUsageAggregator {
             breakdown.byStatus[row.status, default: 0] += Int(row.vm_count)
         }
         return breakdown
-    }
-
-    private static func requireSQL(_ db: Database) throws -> any SQLDatabase {
-        guard let sql = db as? SQLDatabase else {
-            // Fail closed. A zero measurement here would resync every quota's
-            // reservations down to nothing and wave through the create that
-            // asked for them.
-            throw Abort(.internalServerError, reason: "Quota accounting requires an SQL database")
-        }
-        return sql
     }
 }
 

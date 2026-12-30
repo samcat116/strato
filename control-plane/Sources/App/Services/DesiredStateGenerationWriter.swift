@@ -16,17 +16,6 @@ enum DesiredStateGenerationWriter {
         case missing
     }
 
-    enum Error: Swift.Error, CustomStringConvertible, Sendable {
-        case unsupportedDatabase
-
-        var description: String {
-            switch self {
-            case .unsupportedDatabase:
-                return "Desired-state generation writes require an SQL database"
-            }
-        }
-    }
-
     /// Atomically advances `generation`, optionally only when the row is still
     /// at the generation the caller read. `RETURNING` is authoritative: callers
     /// must copy it back to their model before any later `save`.
@@ -36,7 +25,7 @@ enum DesiredStateGenerationWriter {
         expectedGeneration: Int64? = nil,
         on db: any Database
     ) async throws -> Outcome {
-        guard let sql = db as? any SQLDatabase else { throw Error.unsupportedDatabase }
+        let sql = try db.requireSQL()
 
         let advanced: GenerationRow?
         var assignments: SQLQueryString = "generation = generation + 1"
@@ -114,7 +103,7 @@ enum DesiredStateGenerationWriter {
         expectedGeneration: Int64? = nil,
         on db: any Database
     ) async throws -> Outcome {
-        guard let sql = db as? any SQLDatabase else { throw Error.unsupportedDatabase }
+        let sql = try db.requireSQL()
         guard
             let row = try await sql.raw(
                 "SELECT generation FROM \(ident: schema) WHERE id = \(bind: id) FOR UPDATE"

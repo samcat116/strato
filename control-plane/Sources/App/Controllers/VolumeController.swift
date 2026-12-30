@@ -648,7 +648,7 @@ struct VolumeController: RouteCollection {
             beforeResourceLock: { db in
                 // Serialize with resume and take the agent lock before the volume lock.
                 guard let lostAgentID else { return }
-                guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+                let sql = try db.requireSQL()
                 guard
                     try await sql.raw(
                         "SELECT id FROM agents WHERE id = \(bind: lostAgentID) AND administratively_offline FOR UPDATE"

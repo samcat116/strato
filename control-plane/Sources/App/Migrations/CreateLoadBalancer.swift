@@ -40,17 +40,16 @@ struct CreateLoadBalancer: AsyncMigration {
             )
             .update()
 
-        if let sql = database as? any SQLDatabase {
-            try await sql.raw(
-                "ALTER TABLE load_balancers ADD CONSTRAINT ck_load_balancers_protocol CHECK (protocol IN ('tcp', 'udp'))"
-            ).run()
-            try await sql.raw(
-                "ALTER TABLE floating_ips ADD CONSTRAINT ck_floating_ips_one_target CHECK (NOT (interface_id IS NOT NULL AND load_balancer_id IS NOT NULL))"
-            ).run()
-            try await sql.raw(
-                "CREATE UNIQUE INDEX uq_floating_ips_load_balancer_id ON floating_ips (load_balancer_id) WHERE load_balancer_id IS NOT NULL"
-            ).run()
-        }
+        let sql = try database.requireSQL()
+        try await sql.raw(
+            "ALTER TABLE load_balancers ADD CONSTRAINT ck_load_balancers_protocol CHECK (protocol IN ('tcp', 'udp'))"
+        ).run()
+        try await sql.raw(
+            "ALTER TABLE floating_ips ADD CONSTRAINT ck_floating_ips_one_target CHECK (NOT (interface_id IS NOT NULL AND load_balancer_id IS NOT NULL))"
+        ).run()
+        try await sql.raw(
+            "CREATE UNIQUE INDEX uq_floating_ips_load_balancer_id ON floating_ips (load_balancer_id) WHERE load_balancer_id IS NOT NULL"
+        ).run()
     }
 
     func revert(on database: Database) async throws {

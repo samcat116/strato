@@ -329,9 +329,7 @@ final class VM: Model, @unchecked Sendable {
     @OptionalField(key: "cmdline")
     var cmdline: String?
 
-    // Legacy create-time SSH key. Kept during the plural authorized-key
-    // transition so an older control-plane replica can still read the first
-    // key written by STR-66. New assembly uses `effectiveSSHAuthorizedKeys`.
+    // Rollback projection for older replicas. Read only sshAuthorizedKeys.
     @OptionalField(key: "ssh_public_key")
     var sshPublicKey: String?
 
@@ -497,15 +495,7 @@ extension VM: Content {}
 // MARK: - Computed Properties
 
 extension VM {
-    /// Plural STR-66 storage, with a compatibility fallback for a row created
-    /// by an older replica before the backfill or during a rolling deployment.
-    var effectiveSSHAuthorizedKeys: [String] {
-        sshAuthorizedKeys.isEmpty ? sshPublicKey.map { [$0] } ?? [] : sshAuthorizedKeys
-    }
-
-    /// Writes both the authoritative plural field and the legacy first-key
-    /// projection. Keeping the latter in step makes a rollback lose at most the
-    /// additional keys rather than all SSH access.
+    /// Clear the legacy key on revocation so a rolled-back replica cannot republish it.
     func setSSHAuthorizedKeys(_ keys: [String]) {
         sshAuthorizedKeys = keys
         sshPublicKey = keys.first
@@ -935,7 +925,7 @@ struct VMDetailResponse: Content {
         self.labels = vm.labels
         self.annotations = vm.annotations
         self.tags = vm.annotations
-        self.sshAuthorizedKeys = vm.effectiveSSHAuthorizedKeys
+        self.sshAuthorizedKeys = vm.sshAuthorizedKeys
         self.qgaAvailable = vm.qgaAvailable
         self.guestAgentObservation = vm.isRunning && vm.guestAgentEnabled ? vm.guestAgentObservation : nil
         self.guestIdentityObservation =

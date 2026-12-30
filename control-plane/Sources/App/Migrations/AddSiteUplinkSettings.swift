@@ -5,7 +5,7 @@ import SQLKit
 /// that the site takes its uplink from its agents' configuration.
 struct AddSiteUplinkSettings: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE sites
@@ -20,7 +20,7 @@ struct AddSiteUplinkSettings: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE sites

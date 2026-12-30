@@ -78,9 +78,8 @@ extension AgentMaintenanceLoop {
         do {
             // A deadline exists only while the command is provably pending.
             // Activation atomically replaces it with NULL before any dispatch.
-            if let sql = db as? any SQLDatabase {
-                try await sql.raw("DELETE FROM sandbox_activity_leases WHERE expires_at <= \(bind: now)").run()
-            }
+            let sql = try db.requireSQL()
+            try await sql.raw("DELETE FROM sandbox_activity_leases WHERE expires_at <= \(bind: now)").run()
             var expiring: [(sandbox: Sandbox, reason: SandboxExpiryReason)] = []
 
             // A sandbox already heading for `.absent` is being deleted by

@@ -11,7 +11,7 @@ import SQLKit
 /// (`SignInPolicies.provider(of:)`).
 struct MarkSignInPolicies: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             UPDATE policies p SET origin = 'sign_in', origin_ref = upper(provider.id::text)

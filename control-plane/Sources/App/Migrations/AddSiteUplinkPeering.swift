@@ -5,7 +5,7 @@ import SQLKit
 /// whether they are in one subnet.
 struct AddSiteUplinkPeering: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE agents ADD COLUMN host_addresses text[]").run()
         try await sql.raw(
             """
@@ -22,7 +22,7 @@ struct AddSiteUplinkPeering: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE sites

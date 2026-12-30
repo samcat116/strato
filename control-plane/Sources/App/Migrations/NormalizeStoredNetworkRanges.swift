@@ -25,7 +25,7 @@ struct NormalizeStoredNetworkRanges: AsyncMigration {
 
     func prepare(on database: any Database) async throws {
         try await database.transaction { db in
-            guard let sql = db as? any SQLDatabase else { preconditionFailure("SQL required") }
+            let sql = try db.requireSQL()
 
             let networks = try await sql.raw("SELECT id, subnet, gateway, dns_servers FROM logical_networks FOR UPDATE")
                 .all(decoding: Network.self)

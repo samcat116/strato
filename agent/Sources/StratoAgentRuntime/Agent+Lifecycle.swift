@@ -261,7 +261,8 @@ extension Agent {
                 logger: logger, storage: storageBackend,
                 vmStoragePath: configuration.vmStoragePath, firmware: configuration.firmware,
                 hardwareAccelerationEnabled: configuration.hardwareAccelerationEnabled,
-                memoryOverheadBytes: configuration.qemuMemoryOverheadBytes)
+                memoryOverheadBytes: configuration.qemuMemoryOverheadBytes,
+                guestDaemonPackages: GuestDaemonPackageStore(logger: logger))
             libvirtService = libvirt
             hypervisorServices[.qemu] = libvirt
             #else

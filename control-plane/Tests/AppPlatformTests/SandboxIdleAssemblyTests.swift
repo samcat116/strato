@@ -153,8 +153,7 @@ private final class CountingIdleAssemblyDatabase: Database, SQLDatabase, @unchec
     private var statements = 0
     init(database: any Database) throws {
         self.database = database
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
-        self.sql = sql
+        self.sql = try database.requireSQL()
     }
     var statementCount: Int { lock.withLock { statements } }
     private func countStatement() { lock.withLock { statements += 1 } }

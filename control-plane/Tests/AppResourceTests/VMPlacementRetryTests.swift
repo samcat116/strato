@@ -200,7 +200,7 @@ struct VMPlacementRetryTests {
             #expect(try await VMNetworkInterface.find(nic.id, on: app.db) != nil)
             let recovered = try #require(try await VM.find(id, on: app.db))
             if sshKeys {
-                #expect(recovered.effectiveSSHAuthorizedKeys == [publicKey])
+                #expect(recovered.sshAuthorizedKeys == [publicKey])
             } else {
                 #expect(recovered.annotations == ["purpose": "retry"])
             }
@@ -264,7 +264,7 @@ struct VMPlacementRetryTests {
                 #expect(next.0 == .accepted)
             }
             if sshKeys {
-                #expect(current.effectiveSSHAuthorizedKeys == [publicKey])
+                #expect(current.sshAuthorizedKeys == [publicKey])
             } else {
                 #expect(current.annotations == ["purpose": "queued-retry"])
             }

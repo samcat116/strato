@@ -102,7 +102,8 @@ enum ObjectStorageSync {
     ) async throws -> Settled {
         var settled = Settled()
         let reports = Dictionary(reports.map { ($0.accountID, $0) }) { $1 }
-        guard !reports.isEmpty, let sql = db as? any SQLDatabase else { return settled }
+        guard !reports.isEmpty else { return settled }
+        let sql = try db.requireSQL()
         try await sql.raw(
             "SELECT id FROM object_storage_accounts WHERE gateway_id = \(bind: gatewayID) ORDER BY id FOR UPDATE"
         ).run()

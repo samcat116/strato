@@ -178,7 +178,7 @@ enum VMExecSessionLimits {
     }
 
     private static func sql(_ db: any Database) throws -> any SQLDatabase {
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         return sql
     }
 }

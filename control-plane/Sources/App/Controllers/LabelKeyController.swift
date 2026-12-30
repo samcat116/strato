@@ -149,7 +149,7 @@ struct LabelKeyController: RouteCollection {
             let key: String
             let value: String
         }
-        guard let sql = req.db as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try req.db.requireSQL()
         var scope: SQLQueryString = "organization_id = \(bind: organizationID)"
         if let projectID { scope = "\(scope) AND project_id = \(bind: projectID)" }
         let rows = try await sql.raw(
