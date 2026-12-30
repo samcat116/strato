@@ -39,6 +39,17 @@ info:
       the browser also supplies the short-lived `__Host-strato-dbsc` cookie.
       Send bearer credentials separately from enrolled browser sessions.
 
+    ### CLI logins bound to a key (DPoP)
+
+    A client that sends a proof of a key ([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449))
+    to `/oauth/device_authorization` or `/oauth/token` gets tokens that only
+    work with that key. It then sends `Authorization: DPoP <token>` and a new
+    `DPoP` proof with every request, WebSocket upgrades and token refreshes
+    included. Proofs use `ES256` and are good for one request within five
+    minutes. A refused proof answers `401` with
+    `WWW-Authenticate: DPoP error="invalid_dpop_proof"`, or `400` with
+    `invalid_dpop_proof` from `/oauth/*`; sign again and repeat the request.
+
     ### Workload credentials (JWT-SVID)
 
     Where enabled (`SPIFFE_JWT_SVID_AUTH_ENABLED`), a registered workload may
@@ -5031,9 +5042,12 @@ paths:
       description: >-
         Public. Issues a device code plus a short user code for the `strato` CLI
         to display. Requests expire after 15 minutes. Accepts form-encoded or JSON
-        bodies; the response uses OAuth snake_case field names.
+        bodies; the response uses OAuth snake_case field names. A client that
+        sends a DPoP proof is the only one that can redeem the code.
       tags: [Authentication]
       security: []
+      parameters:
+        - $ref: "#/components/parameters/DPoPProof"
       requestBody:
         required: false
         content:
@@ -5066,8 +5080,12 @@ paths:
         (rotating refresh; replay of a rotated token revokes the session). While
         the user has not yet approved, polling returns `400` with
         `authorization_pending`, or `slow_down` if polled faster than `interval`.
+        Tokens issued with a DPoP proof have `token_type: DPoP`, and refreshing
+        them takes a proof of the same key.
       tags: [Authentication]
       security: []
+      parameters:
+        - $ref: "#/components/parameters/DPoPProof"
       requestBody:
         required: true
         content:
@@ -5088,7 +5106,7 @@ paths:
           description: >-
             An OAuth error: `invalid_request`, `invalid_grant`,
             `unsupported_grant_type`, `authorization_pending`, `slow_down`,
-            `access_denied`, or `expired_token`.
+            `access_denied`, `expired_token`, or `invalid_dpop_proof`.
           content:
             application/json:
               schema:
@@ -5099,10 +5117,13 @@ paths:
       summary: Revoke a CLI token (RFC 7009)
       description: >-
         Public. Revokes the CLI session identified by an access or refresh token.
-        Always returns `200`, even for unknown or malformed input, so callers
-        cannot probe which tokens exist.
+        Returns `200` even for unknown or malformed input, so callers cannot
+        probe which tokens exist. A token with `token_type: DPoP` takes a proof of
+        its key.
       tags: [Authentication]
       security: []
+      parameters:
+        - $ref: "#/components/parameters/DPoPProof"
       requestBody:
         required: false
         content:
@@ -5115,6 +5136,12 @@ paths:
       responses:
         "200":
           description: The request was accepted (no body).
+        "400":
+          description: The token takes a DPoP proof (`invalid_dpop_proof`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthErrorResponse"
   /api/oauth/device/{userCode}:
     parameters:
       - $ref: "#/components/parameters/DeviceUserCode"
@@ -12346,6 +12373,15 @@ components:
         exempt from session authentication.
 
   parameters:
+    DPoPProof:
+      name: DPoP
+      in: header
+      required: false
+      description: >-
+        A proof of the client's key for this one request (RFC 9449), signed with
+        `ES256`. Without one, the tokens are bearer tokens.
+      schema:
+        type: string
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -18062,7 +18098,9 @@ components:
           type: integer
           description: >-
             Optional lifetime in days (1–365). Omit for a non-expiring key. A
-            key created with an expiring API key never outlives that key.
+            key created with an expiring API key never outlives that key, and one
+            created with a CLI login ends when that login would without further
+            use, at most 30 days later.
           minimum: 1
           maximum: 365
 
@@ -18156,6 +18194,7 @@ components:
           type: string
         token_type:
           type: string
+          description: "`DPoP` for tokens that are bound to a key, otherwise `Bearer`."
         expires_in:
           type: integer
         refresh_token:
@@ -18189,6 +18228,7 @@ components:
             - slow_down
             - access_denied
             - expired_token
+            - invalid_dpop_proof
         error_description:
           type: string
 

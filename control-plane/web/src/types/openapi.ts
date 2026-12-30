@@ -3197,7 +3197,7 @@ export interface paths {
         put?: never;
         /**
          * Start a device authorization (RFC 8628)
-         * @description Public. Issues a device code plus a short user code for the `strato` CLI to display. Requests expire after 15 minutes. Accepts form-encoded or JSON bodies; the response uses OAuth snake_case field names.
+         * @description Public. Issues a device code plus a short user code for the `strato` CLI to display. Requests expire after 15 minutes. Accepts form-encoded or JSON bodies; the response uses OAuth snake_case field names. A client that sends a DPoP proof is the only one that can redeem the code.
          */
         post: operations["oauthDeviceAuthorization"];
         delete?: never;
@@ -3217,7 +3217,7 @@ export interface paths {
         put?: never;
         /**
          * Exchange or refresh a CLI token
-         * @description Public. Supports `grant_type=urn:ietf:params:oauth:grant-type:device_code` (redeem an approved device code, single use) and `grant_type=refresh_token` (rotating refresh; replay of a rotated token revokes the session). While the user has not yet approved, polling returns `400` with `authorization_pending`, or `slow_down` if polled faster than `interval`.
+         * @description Public. Supports `grant_type=urn:ietf:params:oauth:grant-type:device_code` (redeem an approved device code, single use) and `grant_type=refresh_token` (rotating refresh; replay of a rotated token revokes the session). While the user has not yet approved, polling returns `400` with `authorization_pending`, or `slow_down` if polled faster than `interval`. Tokens issued with a DPoP proof have `token_type: DPoP`, and refreshing them takes a proof of the same key.
          */
         post: operations["oauthToken"];
         delete?: never;
@@ -3237,7 +3237,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke a CLI token (RFC 7009)
-         * @description Public. Revokes the CLI session identified by an access or refresh token. Always returns `200`, even for unknown or malformed input, so callers cannot probe which tokens exist.
+         * @description Public. Revokes the CLI session identified by an access or refresh token. Returns `200` even for unknown or malformed input, so callers cannot probe which tokens exist. A token with `token_type: DPoP` takes a proof of its key.
          */
         post: operations["oauthRevoke"];
         delete?: never;
@@ -10150,7 +10150,7 @@ export interface components {
         CreateAPIKeyRequest: {
             name: string;
             restriction?: components["schemas"]["CredentialRestriction"];
-            /** @description Optional lifetime in days (1–365). Omit for a non-expiring key. A key created with an expiring API key never outlives that key. */
+            /** @description Optional lifetime in days (1–365). Omit for a non-expiring key. A key created with an expiring API key never outlives that key, and one created with a CLI login ends when that login would without further use, at most 30 days later. */
             expiresInDays?: number;
         };
         /** @description The created key. `key` is the full secret and is returned only here. */
@@ -10201,6 +10201,7 @@ export interface components {
         /** @description RFC 6749 §5.1 token response. */
         OAuthTokenResponse: {
             access_token: string;
+            /** @description `DPoP` for tokens that are bound to a key, otherwise `Bearer`. */
             token_type: string;
             expires_in: number;
             refresh_token: string;
@@ -10213,7 +10214,7 @@ export interface components {
         /** @description RFC 6749 §5.2 / RFC 8628 §3.5 error body. Distinct from the platform `Error` envelope: the `/oauth/*` endpoints return this shape so the polling CLI can dispatch on the machine-readable `error` code. */
         OAuthErrorResponse: {
             /** @enum {string} */
-            error: "invalid_request" | "invalid_grant" | "invalid_scope" | "unsupported_grant_type" | "authorization_pending" | "slow_down" | "access_denied" | "expired_token";
+            error: "invalid_request" | "invalid_grant" | "invalid_scope" | "unsupported_grant_type" | "authorization_pending" | "slow_down" | "access_denied" | "expired_token" | "invalid_dpop_proof";
             error_description?: string;
         };
         /** @description Optional narrowing applied at approval time. Omit the body entirely to approve exactly what the client requested. */
@@ -14997,6 +14998,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description A proof of the client's key for this one request (RFC 9449), signed with `ES256`. Without one, the tokens are bearer tokens. */
+        DPoPProof: string;
         /** @description Opaque caller-generated token for replay-safe mutation retries on this explicitly participating operation only. Unsupported mutation routes reject this header with `400` before handler side effects. Scoped to the authenticated principal and retained for 24 hours. Reuse with a different method, path, or JSON body is rejected with `422`. */
         IdempotencyKey: string;
         /** @description The virtual machine's id. */
@@ -20943,7 +20946,10 @@ export interface operations {
     oauthDeviceAuthorization: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A proof of the client's key for this one request (RFC 9449), signed with `ES256`. Without one, the tokens are bearer tokens. */
+                DPoP?: components["parameters"]["DPoPProof"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -20977,7 +20983,10 @@ export interface operations {
     oauthToken: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A proof of the client's key for this one request (RFC 9449), signed with `ES256`. Without one, the tokens are bearer tokens. */
+                DPoP?: components["parameters"]["DPoPProof"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -20997,7 +21006,7 @@ export interface operations {
                     "application/json": components["schemas"]["OAuthTokenResponse"];
                 };
             };
-            /** @description An OAuth error: `invalid_request`, `invalid_grant`, `unsupported_grant_type`, `authorization_pending`, `slow_down`, `access_denied`, or `expired_token`. */
+            /** @description An OAuth error: `invalid_request`, `invalid_grant`, `unsupported_grant_type`, `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, or `invalid_dpop_proof`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -21011,7 +21020,10 @@ export interface operations {
     oauthRevoke: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A proof of the client's key for this one request (RFC 9449), signed with `ES256`. Without one, the tokens are bearer tokens. */
+                DPoP?: components["parameters"]["DPoPProof"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -21028,6 +21040,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The token takes a DPoP proof (`invalid_dpop_proof`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthErrorResponse"];
+                };
             };
         };
     };

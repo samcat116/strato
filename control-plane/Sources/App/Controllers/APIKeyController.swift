@@ -91,7 +91,8 @@ struct APIKeyController: RouteCollection {
         }
         // A key made with an expiring key ends with it. Otherwise whoever gets
         // hold of a short-lived key could swap it for a permanent one.
-        if let issuerExpiresAt = req.apiKey?.expiresAt {
+        // The same goes for a CLI login, which ends unless it is used.
+        if let issuerExpiresAt = req.apiKey?.expiresAt ?? req.cliSession?.refreshTokenExpiresAt {
             expiresAt = min(expiresAt ?? issuerExpiresAt, issuerExpiresAt)
         }
 

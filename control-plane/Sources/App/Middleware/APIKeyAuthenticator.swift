@@ -98,6 +98,12 @@ struct BearerAuthorizationHeaderAuthenticator: AsyncMiddleware {
             try await APIKeyAuthenticator().authenticate(bearer: authorization, for: request)
             try await OAuthTokenAuthenticator().authenticate(bearer: authorization, for: request)
             try await JWTSVIDAuthenticator().authenticate(bearer: authorization, for: request)
+        } else if let token = request.headers.dpopAuthorization {
+            do {
+                try await OAuthTokenAuthenticator().authenticate(dpopToken: token, for: request)
+            } catch let error as InvalidDPoPProof {
+                throw error.abort
+            }
         }
 
         return try await next.respond(to: request)

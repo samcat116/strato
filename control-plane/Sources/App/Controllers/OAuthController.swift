@@ -30,7 +30,9 @@ struct OAuthController: RouteCollection {
         oauth.post("token") { req in
             try await Self.encodingOAuthErrors(req) { try await self.token(req: $0) }
         }
-        oauth.post("revoke", use: revoke)
+        oauth.post("revoke") { req in
+            try await Self.encodingOAuthErrors(req) { try await self.revoke(req: $0) }
+        }
 
         let api = routes.grouped("api", "oauth")
         api.group("device", ":userCode") { device in
@@ -52,6 +54,8 @@ struct OAuthController: RouteCollection {
             return try await handler(req).encodeResponse(for: req)
         } catch let error as OAuthError {
             return try await error.encodeResponse(for: req)
+        } catch let error as InvalidDPoPProof {
+            return try await OAuthError.invalidDPoPProof(error.reason).encodeResponse(for: req)
         }
     }
 
@@ -85,6 +89,9 @@ struct OAuthController: RouteCollection {
     }
 
     func deviceAuthorization(req: Request) async throws -> DeviceAuthorizationResponse {
+        // A client that shows its key here is the only one that can redeem the
+        // code (draft-parecki-oauth-dpop-device-flow).
+        let proof = try await DPoPProof.verifyIfPresent(req)
         let request: DeviceAuthorizationRequest
         do {
             request = try req.content.decode(DeviceAuthorizationRequest.self)
@@ -139,7 +146,8 @@ struct OAuthController: RouteCollection {
             restriction: restriction,
             requestIP: req.trustedClientIP,
             expiresAt: Date().addingTimeInterval(Self.deviceCodeLifetime),
-            interval: Self.pollInterval
+            interval: Self.pollInterval,
+            dpopBinding: proof?.binding
         )
         try await authorization.save(on: req.db)
 
@@ -183,26 +191,40 @@ struct OAuthController: RouteCollection {
             throw OAuthError.invalidRequest("Malformed token request")
         }
 
+        let proof = try await DPoPProof.verifyIfPresent(req)
+
         switch request.grantType {
         case Self.deviceCodeGrantType:
             guard let deviceCode = request.deviceCode else {
                 throw OAuthError.invalidRequest("device_code is required")
             }
-            return try await redeemDeviceCode(deviceCode, req: req)
+            return try await redeemDeviceCode(deviceCode, proof: proof, req: req)
         case "refresh_token":
             guard let refreshToken = request.refreshToken else {
                 throw OAuthError.invalidRequest("refresh_token is required")
             }
-            return try await refreshSession(refreshToken, req: req)
+            return try await refreshSession(refreshToken, proof: proof, req: req)
         default:
             throw OAuthError.unsupportedGrantType
         }
     }
 
-    private func redeemDeviceCode(_ deviceCode: String, req: Request) async throws -> TokenResponse {
+    /// Whether the client that sent `proof` is the one that `binding` names.
+    /// Without a binding there is nothing to show.
+    private func requireKey(of binding: DPoPBinding?, proof: DPoPProof?, req: Request) throws {
+        guard let binding else { return }
+        guard let proof else { throw InvalidDPoPProof("A DPoP proof is required") }
+        try proof.require(
+            binding, orServers: CrossOriginRequestMiddleware.trustedOrigins(req.controlPlaneConfiguration))
+    }
+
+    private func redeemDeviceCode(
+        _ deviceCode: String, proof: DPoPProof?, req: Request
+    ) async throws -> TokenResponse {
         guard let authorization = try await DeviceAuthorization.findByDeviceCode(deviceCode, on: req.db) else {
             throw OAuthError.invalidGrant("Unknown device code")
         }
+        try requireKey(of: authorization.dpopBinding, proof: proof, req: req)
 
         if authorization.isExpired {
             throw OAuthError.expiredToken
@@ -248,7 +270,9 @@ struct OAuthController: RouteCollection {
             accessTokenPrefix: String(accessToken.prefix(12)) + "...",
             accessTokenExpiresAt: Date().addingTimeInterval(CLISession.accessTokenLifetime),
             refreshTokenHash: CLISession.hashToken(refreshToken),
-            refreshTokenExpiresAt: Date().addingTimeInterval(CLISession.refreshTokenLifetime)
+            refreshTokenExpiresAt: Date().addingTimeInterval(CLISession.refreshTokenLifetime),
+            // RFC 9449 §5: a client may also show its key only now.
+            dpopBinding: authorization.dpopBinding ?? proof?.binding
         )
         // Single redemption: consume the approval and create the session in
         // one transaction, guarded against a concurrent poll racing us — the
@@ -273,7 +297,7 @@ struct OAuthController: RouteCollection {
 
         return TokenResponse(
             accessToken: accessToken,
-            tokenType: "Bearer",
+            tokenType: session.tokenType,
             expiresIn: Int(CLISession.accessTokenLifetime),
             refreshToken: refreshToken
         )
@@ -287,7 +311,9 @@ struct OAuthController: RouteCollection {
         case replayed(sessionID: UUID?)
     }
 
-    private func refreshSession(_ refreshToken: String, req: Request) async throws -> TokenResponse {
+    private func refreshSession(
+        _ refreshToken: String, proof: DPoPProof?, req: Request
+    ) async throws -> TokenResponse {
         let hash = CLISession.hashToken(refreshToken)
 
         // Rotation is a read-check-write on one row, so it runs under that
@@ -319,6 +345,7 @@ struct OAuthController: RouteCollection {
                 guard !session.isRevoked, !session.isRefreshTokenExpired else {
                     return .rejected("Session revoked or expired")
                 }
+                try requireKey(of: session.dpopBinding, proof: proof, req: req)
 
                 let (newAccessToken, newRefreshToken) = session.rotate()
                 try await session.save(on: db)
@@ -326,7 +353,7 @@ struct OAuthController: RouteCollection {
                 return .rotated(
                     TokenResponse(
                         accessToken: newAccessToken,
-                        tokenType: "Bearer",
+                        tokenType: session.tokenType,
                         expiresIn: Int(CLISession.accessTokenLifetime),
                         refreshToken: newRefreshToken
                     ))
@@ -343,6 +370,10 @@ struct OAuthController: RouteCollection {
                 .filter(\.$previousRefreshTokenHash == hash)
                 .first(), !replayed.isRevoked
             {
+                // Someone without the key can't use a leaked token, so it is no
+                // reason to end the login. They must not be able to end it
+                // either.
+                try requireKey(of: replayed.dpopBinding, proof: proof, req: req)
                 replayed.revokedAt = Date()
                 try await replayed.save(on: db)
                 return .replayed(sessionID: replayed.id)
@@ -373,11 +404,22 @@ struct OAuthController: RouteCollection {
         let token: String
     }
 
-    /// RFC 7009: revoke by access or refresh token. Always 200, even for
-    /// unknown tokens, so callers can't probe which tokens exist.
+    /// RFC 7009: revoke by access or refresh token. 200 even for unknown
+    /// tokens, so callers can't probe which tokens exist. The token of a login
+    /// that is bound to a key takes a proof here too, or a leaked one would
+    /// still be good for ending the login.
     func revoke(req: Request) async throws -> HTTPStatus {
         guard let request = try? req.content.decode(RevokeRequest.self) else {
             return .ok
+        }
+
+        let hash = CLISession.hashToken(request.token)
+        let session = try await CLISession.query(on: req.db)
+            .group(.or) { Self.match(hash, in: $0) }
+            .first()
+        // The binding of a session never changes, so there is no race here.
+        if let binding = session?.dpopBinding {
+            try requireKey(of: binding, proof: try await DPoPProof.verifyIfPresent(req), req: req)
         }
 
         // One conditional UPDATE rather than find-then-save, so a refresh
@@ -387,18 +429,19 @@ struct OAuthController: RouteCollection {
         // the previous one, so the revocation still lands. Presenting a
         // rotated-out refresh token is reuse, which the token endpoint answers
         // by revoking the session too.
-        let hash = CLISession.hashToken(request.token)
         try await CLISession.query(on: req.db)
             .filter(\.$revokedAt == nil)
-            .group(.or) { group in
-                group.filter(\.$accessTokenHash == hash)
-                group.filter(\.$refreshTokenHash == hash)
-                group.filter(\.$previousRefreshTokenHash == hash)
-            }
+            .group(.or) { Self.match(hash, in: $0) }
             .set(\.$revokedAt, to: Date())
             .update()
 
         return .ok
+    }
+
+    private static func match(_ tokenHash: String, in group: QueryBuilder<CLISession>) {
+        group.filter(\.$accessTokenHash == tokenHash)
+        group.filter(\.$refreshTokenHash == tokenHash)
+        group.filter(\.$previousRefreshTokenHash == tokenHash)
     }
 
     // MARK: - Session-authenticated approval endpoints
@@ -570,6 +613,7 @@ enum OAuthError: Error, AsyncResponseEncodable {
     case slowDown
     case accessDenied
     case expiredToken
+    case invalidDPoPProof(String)
 
     var status: HTTPResponseStatus { .badRequest }
 
@@ -583,12 +627,14 @@ enum OAuthError: Error, AsyncResponseEncodable {
         case .slowDown: return "slow_down"
         case .accessDenied: return "access_denied"
         case .expiredToken: return "expired_token"
+        case .invalidDPoPProof: return DPoPProof.errorCode
         }
     }
 
     var reason: String {
         switch self {
-        case .invalidRequest(let detail), .invalidGrant(let detail), .invalidScope(let detail):
+        case .invalidRequest(let detail), .invalidGrant(let detail), .invalidScope(let detail),
+            .invalidDPoPProof(let detail):
             return detail
         case .unsupportedGrantType:
             return "Unsupported grant type"
