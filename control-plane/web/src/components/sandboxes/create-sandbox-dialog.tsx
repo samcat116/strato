@@ -7,6 +7,7 @@ import {
   type EnvironmentChoice,
 } from "@/components/projects/environment-field";
 import { usePermissions } from "@/lib/hooks/use-permissions";
+import { networkLabel } from "@/lib/network-label";
 import Link from "next/link";
 import { AlertTriangle } from "lucide-react";
 import { MetadataFields, projectNode, useMetadataDraft } from "@/components/metadata";
@@ -336,7 +337,7 @@ export function CreateSandboxDialog({
                     .filter((network) => network.id)
                     .map((network) => (
                       <option key={network.id} value={network.id!}>
-                        {network.name} ({network.subnet})
+                        {networkLabel(network)}
                       </option>
                     ))}
                 </NativeSelect>

@@ -285,7 +285,9 @@ Check these first:
   site network; follow [Deploying agents](../deployment/agents.md) and the
   [networking architecture](../architecture/networking.md).
 - **Network.** Create a network in the project if it has none. Projects get no
-  automatic network, and reachability also depends on the site configuration.
+  automatic network, and reachability also depends on the site configuration. A
+  new network has IPv6. Add an IPv4 subnet if the site has no IPv6 uplink, or if
+  the VM needs destinations that have only IPv4, such as GitHub.
 
 Then:
 

@@ -62,6 +62,38 @@ describe("EditNetworkDialog", () => {
     expect(JSON.parse(JSON.stringify(changes))).toEqual({ privateObjectStorage: true });
   });
 
+  it("adds an IPv4 subnet to a network that has only IPv6", async () => {
+    const ipv6Only = { ...network, subnet: undefined, gateway: undefined, subnet6: "fd12:3456:789a::/64" };
+    render(<EditNetworkDialog network={ipv6Only} open onOpenChange={vi.fn()} />);
+    expect(screen.getByLabelText("IPv6 subnet")).toHaveValue("fd12:3456:789a::/64");
+    fireEvent.click(screen.getByLabelText("IPv4 subnet"));
+    expect(screen.getByText("Only interfaces created afterward get an IPv4 address.")).toBeInTheDocument();
+    save();
+    expect(networksApi.update).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("IPv4 subnet (CIDR)"), { target: { value: "10.1.0.0/24" } });
+    save();
+    await waitFor(() => expect(networksApi.update).toHaveBeenCalled());
+    const [, changes] = vi.mocked(networksApi.update).mock.calls[0];
+    expect(JSON.parse(JSON.stringify(changes))).toEqual({ subnet: "10.1.0.0/24" });
+  });
+
+  it("adds IPv6 to an IPv4 network, with a generated or a given subnet", async () => {
+    render(<EditNetworkDialog network={network} open onOpenChange={vi.fn()} />);
+    fireEvent.click(screen.getByLabelText("IPv6 subnet"));
+    save();
+    await waitFor(() => expect(networksApi.update).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(JSON.stringify(vi.mocked(networksApi.update).mock.calls[0][1]))).toEqual({ ipv6Enabled: true });
+
+    fireEvent.change(screen.getByLabelText("IPv6 subnet (CIDR)"), { target: { value: "fd00:1:2:3::/64" } });
+    save();
+    await waitFor(() => expect(networksApi.update).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(JSON.stringify(vi.mocked(networksApi.update).mock.calls[1][1]))).toEqual({
+      ipv6Enabled: true,
+      subnet6: "fd00:1:2:3::/64",
+    });
+  });
+
   it("clears a search domain with an empty string", async () => {
     render(
       <EditNetworkDialog

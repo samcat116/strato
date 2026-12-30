@@ -283,6 +283,28 @@ final class VMLiveMigrationTests {
         }
     }
 
+    @Test("A VM on a network without IPv4 doesn't move to a host with an older agent")
+    func outdatedTargetForIPv6OnlyNetwork() async throws {
+        try await withLab { lab in
+            let network = LogicalNetwork(
+                name: "six", subnet: nil, gateway: nil, subnet6: "fd00:66::/64", gateway6: "fd00:66::1",
+                projectID: try lab.fixture.project.requireID(), siteID: try lab.site.requireID())
+            try await network.save(on: lab.app.db)
+            try await VMNetworkInterface(
+                vmID: lab.vmID, logicalNetworkID: network.requireID(), macAddress: "52:54:00:00:00:01"
+            ).save(on: lab.app.db)
+            // The network controller is the first host, so only the target is outdated.
+            try await lab.app.db.requireSQL().raw(
+                """
+                UPDATE agents SET protocol_capabilities =
+                    protocol_capabilities::jsonb || to_jsonb(\(bind: AgentProtocolCompatibility.ipv6OnlyNetworks)::text)
+                WHERE id = \(bind: #require(UUID(uuidString: lab.source)))
+                """
+            ).run()
+            await expectConflict("too old for the VM's network") { _ = try await lab.start(to: lab.target) }
+        }
+    }
+
     @Test("A burstable VM reserves on the other host what it was admitted with")
     func burstableMoveKeepsItsAdmission() async throws {
         try await withLab { lab in

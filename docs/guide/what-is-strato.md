@@ -42,7 +42,7 @@ longer-lived VMs. See [sandboxes](../architecture/sandboxes.md).
 ### Software-defined networking
 
 OVN/OVS on Linux: multi-node overlay networks, security groups, network ACLs,
-floating IPs, IPv4/IPv6 dual-stack, DHCP, routing, and DNS zones, with the
+floating IPs, IPv6 with optional IPv4, DHCP, routing, and DNS zones, with the
 control plane doing IPAM. See [networking](../architecture/networking.md).
 
 ### Identity and access

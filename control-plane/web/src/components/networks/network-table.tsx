@@ -20,6 +20,7 @@ import { TableCell, TableRow } from "@/components/ui/table";
 import { networksApi } from "@/lib/api/networks";
 import { toast } from "sonner";
 import { usePermissions } from "@/lib/hooks/use-permissions";
+import { networkSubnets } from "@/lib/network-label";
 import type { ActionCheckItem, Network } from "@/types/api";
 
 interface NetworkTableProps {
@@ -77,7 +78,7 @@ export function NetworkTable({
   const handleAnnounce = async (network: Network) => {
     if (!network.id) return;
     const announced = !!network.announcement;
-    const subnets = [network.subnet, network.subnet6].filter(Boolean).join(" and ");
+    const subnets = networkSubnets(network).join(" and ");
     const confirmed = await confirmAction(
       announced
         ? {
@@ -157,20 +158,13 @@ export function NetworkTable({
               <LabelBadges labels={network.labels} />
             </TableCell>
             <TableCell className="text-foreground/80 font-mono text-sm">
-              <div>{network.subnet}</div>
-              {network.subnet6 && (
-                <div className="text-xs text-muted-foreground">
-                  {network.subnet6}
-                </div>
-              )}
+              {networkSubnets(network).map((subnet) => (
+                <div key={subnet}>{subnet}</div>
+              ))}
             </TableCell>
             <TableCell className="text-foreground/80 font-mono text-sm">
-              <div>{network.gateway ?? "—"}</div>
-              {network.gateway6 && (
-                <div className="text-xs text-muted-foreground">
-                  {network.gateway6}
-                </div>
-              )}
+              {network.gateway6 && <div>{network.gateway6}</div>}
+              {(network.gateway || !network.gateway6) && <div>{network.gateway ?? "—"}</div>}
             </TableCell>
             <TableCell className="text-foreground/80 text-sm">
               {/* The badge reports addressing; the DNS line is outside it
@@ -234,7 +228,7 @@ export function NetworkTable({
                 )}
                 {network.uplinkWarning && (
                   <div className="text-xs text-warning" title={network.uplinkWarning}>
-                    Shares its uplink address
+                    {network.subnet ? "Shares its uplink address" : "Limited external access"}
                   </div>
                 )}
               </div>

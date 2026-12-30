@@ -113,6 +113,14 @@ import Testing
         #expect(random.base.lo == 0)
     }
 
+    @Test func routerMACIsLocalAndFollowsTheNetwork() throws {
+        let id = UUID(uuidString: "A8B24755-7A5A-4A0C-A541-5BD8258B1CB6")!
+        let mac = NetworkRouterMAC.make(networkId: id)
+        #expect(mac == "02:06:a8:b2:47:55")
+        #expect(MACAddress(allocated: mac)?.description == mac)
+        #expect(NetworkRouterMAC.make(networkId: UUID()) != mac)
+    }
+
     @Test func generatedULAAvoidsTheReservedServiceSpace() {
         // A draw landing inside fd00:ec2::/32 is nudged into the neighbouring
         // /32 rather than minting a subnet the API would refuse (STR-186).

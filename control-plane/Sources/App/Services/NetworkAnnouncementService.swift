@@ -53,6 +53,11 @@ enum NetworkAnnouncementService {
                 .conflict,
                 reason: "The site has no range of uplink addresses. A site administrator has to set one first, so "
                     + "that this project's router gets an address of its own")
+        case .noRange6(let name):
+            throw Abort(
+                .conflict,
+                reason: "Network '\(name)' has only IPv6, and the site has no IPv6 uplink with a range of addresses "
+                    + "to announce it from")
         case .networks(let first, let second):
             let (own, other) = first.networkID == networkID ? (first, second) : (second, first)
             // Another project's network is not this caller's to see.
@@ -81,7 +86,7 @@ enum NetworkAnnouncementService {
             throw Abort(
                 .conflict, reason: "Network '\(network.name)' has no external access, so its router has no uplink")
         }
-        guard network.gateway != nil else {
+        guard network.gateway != nil || network.gateway6 != nil else {
             throw Abort(.conflict, reason: "Network '\(network.name)' has no gateway, so nothing routes to it")
         }
         for subnet in Subnet.all(of: network) where !subnet.isPrivate {
@@ -150,6 +155,8 @@ enum NetworkAnnouncementService {
     enum Conflict {
         case notBGP
         case noRange
+        /// For the named network, which has no IPv4.
+        case noRange6(String)
         case networks(Subnet, Subnet)
         case site(Subnet, range: String)
     }
@@ -160,10 +167,16 @@ enum NetworkAnnouncementService {
     private static func conflict(
         siteID: UUID, about networkID: UUID? = nil, on db: any Database
     ) async throws -> Conflict? {
-        let subnets = try await announcedNetworks(siteID: siteID, on: db).flatMap(Subnet.all)
+        let networks = try await announcedNetworks(siteID: siteID, on: db)
+        let subnets = networks.flatMap(Subnet.all)
         guard !subnets.isEmpty, let site = try await Site.find(siteID, on: db) else { return nil }
         guard site.uplinkType == .bgp else { return .notBGP }
         guard site.uplinkCIDR != nil else { return .noRange }
+        if site.uplinkGateway6 == nil || site.uplinkCIDR6 == nil,
+            let network = networks.first(where: { $0.subnet == nil && (networkID == nil || $0.id == networkID) })
+        {
+            return .noRange6(network.name)
+        }
 
         let pools = try await FloatingIPPool.query(on: db).filter(\.$site.$id == siteID).all().map(\.cidr)
         let ranges =
@@ -191,6 +204,10 @@ enum NetworkAnnouncementService {
             reason = "The site announces private networks, which only a site of type BGP can do"
         case .noRange:
             reason = "The site announces private networks, whose routers need the range of uplink addresses"
+        case .noRange6(let name):
+            reason =
+                "The site announces network '\(name)', which has only IPv6 and needs the IPv6 uplink with its range "
+                + "of addresses"
         case .networks(let first, let second):
             reason = "The site announces both \(first.range) and \(second.range), which overlap"
         case .site(let subnet, let range):
@@ -216,6 +233,7 @@ enum NetworkAnnouncementService {
             else { return nil }
             // IPv6 needs both: the subnet, and a next hop for it.
             let subnet6 = assignment.address6 == nil ? nil : network.subnet6
+            guard network.subnet != nil || subnet6 != nil else { return nil }
             return SiteUplinkAnnouncedNetwork(
                 networkId: try network.requireID(), type: kind.wireType, routeTable: table, subnet: network.subnet,
                 nextHop: assignment.address, subnet6: subnet6, nextHop6: subnet6 == nil ? nil : assignment.address6)

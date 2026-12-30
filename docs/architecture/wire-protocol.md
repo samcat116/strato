@@ -489,7 +489,7 @@ The rest of the package is vocabulary used on both sides:
   `.directKernel(kernel:initramfs:cmdline:)`), the `MachineProfile`
   (`secureBoot`/`tpm`; nil decodes to `.default`, both off), `cpuType`
   (`VMCPUType`: `host`, a portable level, or a QEMU model; without it an agent
-  leaves an existing VM's CPU alone), `VolumeSpec`, dual-stack `NetworkSpec`,
+  leaves an existing VM's CPU alone), `VolumeSpec`, `NetworkSpec` with an address per family,
   `ConsoleSpec`, SSH keys, create-time `metadataSource` (`iso`/`imds`; a stored
   manifest without it decodes as `iso`), and verbatim caller-supplied cloud-init
   `userData`. `CloudInitUserDataFormat` (`CloudInitUserData.swift`) is the

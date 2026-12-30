@@ -449,3 +449,19 @@ public struct IPv6CIDR: CustomStringConvertible, Equatable, Sendable {
         IPv6Address(hi: networkAddress.hi, lo: networkAddress.lo | 1)
     }
 }
+
+// MARK: - Router MACs
+
+/// The MAC address of the router port on a network that was created without IPv4.
+///
+/// Other networks' router ports have one derived from their IPv4 gateway. This
+/// one comes from the network's ID, so it stays when the network gets an IPv4
+/// subnet. Guests keep the IPv6 default route that leads to it.
+public enum NetworkRouterMAC {
+    /// `02:` marks a locally administered address. The agent uses `02:00` to
+    /// `02:05` for its other ports.
+    public static func make(networkId: UUID) -> String {
+        let bytes = networkId.uuid
+        return String(format: "02:06:%02x:%02x:%02x:%02x", bytes.0, bytes.1, bytes.2, bytes.3)
+    }
+}

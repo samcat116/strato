@@ -8025,7 +8025,7 @@ export interface components {
             /** @description Interfaces to create in stable slot order. Do not combine this with `networkId`, `networkName`, or scalar `securityGroupIds`. Creation requires either this array or the legacy scalar network form. */
             networkInterfaces?: components["schemas"]["CreateVMNetworkInterfaceRequest"][];
             sshPublicKey?: string;
-            /** @description cloud-init user data, capped at 64 KiB and beginning with a format header cloud-init recognizes. QEMU delivers it through the selected NoCloud bootstrap source. Firecracker delivers it through MMDS and requires the VM metadata service plus at least one selected network with metadata and DHCP enabled. The Firecracker rootfs must include cloud-init with its Ec2 datasource enabled, and its kernel command line must not disable cloud-init. */
+            /** @description cloud-init user data, capped at 64 KiB and beginning with a format header cloud-init recognizes. QEMU delivers it through the selected NoCloud bootstrap source. Firecracker delivers it through MMDS and requires the VM metadata service plus at least one selected network with metadata, DHCP and an IPv4 subnet. The Firecracker rootfs must include cloud-init with its Ec2 datasource enabled, and its kernel command line must not disable cloud-init. */
             userData?: string;
             hypervisorType?: components["schemas"]["HypervisorType"];
             /**
@@ -9245,10 +9245,15 @@ export interface components {
         VolumeSnapshotStatus: "creating" | "available" | "deleting" | "error";
         CreateNetworkRequest: {
             name: string;
-            subnet: string;
+            /** @description IPv4 subnet in CIDR notation, from /8 to /30. When omitted, the network has only IPv6, which is refused with `409` at a site with an agent that is too old for it. One can be added later. */
+            subnet?: string;
+            /** @description IPv4 gateway. Needs `subnet`, and defaults to its first host address. */
             gateway?: string;
+            /** @description IPv6 subnet in CIDR notation, a /64. When omitted, a unique local (ULA) one is generated. */
             subnet6?: string;
+            /** @description IPv6 gateway. Needs `subnet6`, and defaults to its first host address. */
             gateway6?: string;
+            /** @description Defaults true. False makes a network with only IPv4, which needs `subnet` and no `subnet6`. */
             ipv6Enabled?: boolean;
             /** Format: uuid */
             projectId: string;
@@ -9273,10 +9278,15 @@ export interface components {
         };
         UpdateNetworkRequest: {
             name?: string;
+            /** @description IPv4 subnet in CIDR notation, from /8 to /30. It can be added at any time to a network that has none: existing interfaces keep only their IPv6 address, and later ones get both. Changing it is refused with `409` while an interface or load balancer uses the network. */
             subnet?: string;
+            /** @description IPv4 gateway, a host address in the network's `subnet`. */
             gateway?: string;
+            /** @description IPv6 subnet in CIDR notation, a /64. It can be added at any time to a network that has none. Changing it is refused with `409` while an interface has an IPv6 address. */
             subnet6?: string;
+            /** @description IPv6 gateway, a host address in the network's `subnet6`. */
             gateway6?: string;
+            /** @description True adds IPv6 with a generated subnet if the network has none. False removes it, which is refused with `409` while an interface has an IPv6 address or the network has no IPv4 subnet. */
             ipv6Enabled?: boolean;
             dhcpEnabled?: boolean;
             /** @description The network's resolvers. With `resolverEnabled` (the default) these are the upstream forwarders the network's built-in resolver sends misses to; with it off they are advertised to guests over DHCP verbatim. */
@@ -9312,8 +9322,10 @@ export interface components {
             id?: string;
             /** @description Unique within the owning project, not globally. */
             name: string;
-            subnet: string;
+            /** @description The IPv4 subnet. Absent when the network has only IPv6. */
+            subnet?: string;
             gateway?: string;
+            /** @description The IPv6 subnet. Absent when the network has only IPv4. */
             subnet6?: string;
             gateway6?: string;
             /** Format: uuid */
@@ -9335,7 +9347,7 @@ export interface components {
             resolverAddresses?: string[];
             /** @description Whether guests reach the site's S3 gateway at the IPv4 address of the network's resolver, also without external access. The gateway's name resolves to that address, so S3 clients keep their endpoint. Needs the resolver, and security groups that let the gateway's TCP port out. Defaults false. */
             privateObjectStorage: boolean;
-            /** @description Why guests don't get private object storage although it is on, with the remedy: the resolver is off or withheld, the site has no S3 gateway, the gateway has no DNS name, or a host's agent is too old. Absent when nothing is wrong. */
+            /** @description Why guests don't get private object storage although it is on, with the remedy: the network has no IPv4 subnet, the resolver is off or withheld, the site has no S3 gateway, the gateway has no DNS name, or a host's agent is too old. Absent when nothing is wrong. */
             privateObjectStorageWarning?: string;
             /** Format: uuid */
             siteId: string;
@@ -9350,7 +9362,7 @@ export interface components {
             uplinkAddress?: string;
             /** @description The IPv6 counterpart of `uplinkAddress`. */
             uplinkAddress6?: string;
-            /** @description Set when the router shares its uplink address with other projects, because the site has no range or the agent of its network controller is too old to use one. Outbound replies can then get lost, and only one of the projects can be reached from outside. */
+            /** @description Set when the router shares its uplink address with other projects, because the site has no range or the agent of its network controller is too old to use one. Outbound replies can then get lost, and only one of the projects can be reached from outside. Also set when the network has only IPv6 and its site has no IPv6 uplink, so that guests can't reach the outside. */
             uplinkWarning?: string;
             announcement?: components["schemas"]["NetworkAnnouncementType"];
             conditions: components["schemas"]["ResourceConditions"];
@@ -12627,6 +12639,8 @@ export interface components {
             networkControllerAgentId?: string | null;
             /** @description Heartbeat-derived status of the designated network controller; omitted when the site designates none. Reported as soon as the heartbeat lapses, before the API begins refusing work. */
             networkControllerStatus?: components["schemas"]["AgentStatus"];
+            /** @description Whether networks at the site can reach the outside over IPv6. Absent while the site has no uplink settings, because its hosts' own configuration decides then. */
+            hasIPv6Uplink?: boolean;
             /** @description Why the designated network controller cannot author this site's topology right now — offline past the grace window, or re-registered without the capabilities it was designated under. Null while it can. When non-null, creating networked workloads, pinning networks to this site, attaching floating IPs and attaching security groups here are refused with 409. */
             networkControllerIssue?: string | null;
             /** Format: uuid */

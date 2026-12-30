@@ -32,20 +32,21 @@ final class LogicalNetwork: Model, @unchecked Sendable {
     @Field(key: "name")
     var name: String
 
-    /// Subnet in CIDR notation (e.g. "192.168.1.0/24"). IPs are allocated from
-    /// its host range.
-    @Field(key: "subnet")
-    var subnet: String
+    /// IPv4 subnet in CIDR notation (e.g. "192.168.1.0/24"). IPs are allocated
+    /// from its host range. Nil when the network has only IPv6, which is what a
+    /// new one gets unless its creator adds an IPv4 subnet.
+    @OptionalField(key: "subnet")
+    var subnet: String?
 
-    /// Gateway address inside the subnet; excluded from allocation and pushed
+    /// Gateway address inside the IPv4 subnet; excluded from allocation and pushed
     /// to guests via the VM spec. Changing it only affects future allocations:
     /// existing NICs carry a denormalized copy.
     @OptionalField(key: "gateway")
     var gateway: String?
 
-    /// IPv6 subnet in canonical CIDR notation (always a /64), when the network
-    /// is dual-stack. New networks default to a generated RFC 4193 ULA /64;
-    /// nil means v4-only (explicit opt-out, or a network predating IPv6).
+    /// IPv6 subnet in canonical CIDR notation (always a /64). New networks
+    /// default to a generated RFC 4193 ULA /64; nil means v4-only (explicit
+    /// opt-out, or a network predating IPv6).
     @OptionalField(key: "subnet6")
     var subnet6: String?
 
@@ -53,6 +54,13 @@ final class LogicalNetwork: Model, @unchecked Sendable {
     /// allocation and announced to guests via Router Advertisements.
     @OptionalField(key: "gateway6")
     var gateway6: String?
+
+    /// The MAC address of the network's router port, set on a network created
+    /// without IPv4. Guests' IPv6 default route leads to an address made from
+    /// it, so it stays when an IPv4 subnet is added. Nil on every other network:
+    /// agents derive the MAC from the IPv4 gateway there.
+    @OptionalField(key: "router_mac")
+    var routerMAC: String?
 
     /// When true, agents program OVN's native DHCP responder to deliver the
     /// control-plane-allocated IP, gateway, DNS, and MTU to guests, and cloud-init
@@ -217,7 +225,7 @@ final class LogicalNetwork: Model, @unchecked Sendable {
     init(
         id: UUID? = nil,
         name: String,
-        subnet: String,
+        subnet: String?,
         gateway: String? = nil,
         subnet6: String? = nil,
         gateway6: String? = nil,
@@ -331,16 +339,18 @@ struct CreateNetworkRequest: Content, ValidatedRequestBody {
     /// (`DHCPRowIdentity.isLegacyOwned`). An identity key in the datapath's
     /// control database is not somewhere to put an unbounded string.
     var name: String
-    /// Subnet in CIDR notation; prefix must be within /8–/30.
-    let subnet: String
-    /// Defaults to the subnet's first host address when omitted.
+    /// IPv4 subnet in CIDR notation; prefix must be within /8–/30. The network
+    /// has only IPv6 when omitted.
+    let subnet: String?
+    /// Defaults to the IPv4 subnet's first host address when omitted.
     let gateway: String?
     /// IPv6 subnet (must be a /64). When omitted and IPv6 isn't disabled, a
-    /// unique-local (ULA) /64 is generated — new networks default dual-stack.
+    /// unique-local (ULA) /64 is generated.
     let subnet6: String?
     /// Defaults to the IPv6 subnet's first host address (`<prefix>::1`).
     let gateway6: String?
-    /// Pass false for a v4-only network (subnet6 must then be omitted).
+    /// Pass false for a v4-only network (subnet6 must then be omitted, and
+    /// subnet given).
     let ipv6Enabled: Bool?
     /// Required by project resolution; optional at decode time so the API can
     /// return a useful error.
@@ -377,7 +387,7 @@ struct CreateNetworkRequest: Content, ValidatedRequestBody {
     // Explicit init so the DHCP fields default when omitted (e.g. in tests) while
     // JSON decoding still populates them via the synthesized Codable conformance.
     init(
-        name: String, subnet: String, gateway: String? = nil, subnet6: String? = nil,
+        name: String, subnet: String? = nil, gateway: String? = nil, subnet6: String? = nil,
         gateway6: String? = nil, ipv6Enabled: Bool? = nil, projectId: UUID? = nil,
         dhcpEnabled: Bool? = nil, dnsServers: [String]? = nil, domainName: String? = nil,
         leaseTime: Int? = nil, externalAccess: Bool? = nil, metadataEnabled: Bool? = nil,
@@ -411,7 +421,9 @@ struct CreateNetworkRequest: Content, ValidatedRequestBody {
 
 struct UpdateNetworkRequest: Content, ValidatedRequestBody, Sendable {
     var name: String?
-    /// Rejected while an interface or a load balancer is on the network.
+    /// Adding an IPv4 subnet to a network without one is allowed anytime
+    /// (existing NICs stay v6; future allocations get both). Changing it is
+    /// rejected while an interface or a load balancer is on the network.
     let subnet: String?
     /// Rejected while an interface or a load balancer is on the network.
     let gateway: String?
@@ -497,7 +509,8 @@ struct UpdateNetworkRequest: Content, ValidatedRequestBody, Sendable {
 struct NetworkResponse: Content {
     let id: UUID?
     let name: String
-    let subnet: String
+    /// Nil when the network has only IPv6.
+    let subnet: String?
     let gateway: String?
     let subnet6: String?
     let gateway6: String?

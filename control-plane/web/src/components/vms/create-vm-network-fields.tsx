@@ -11,6 +11,7 @@ import {
   createNetworkInterfaceDraft,
   type VMNetworkInterfaceDraft,
 } from "@/lib/vm-create-form";
+import { networkLabel } from "@/lib/network-label";
 import {
   MAX_SECURITY_GROUPS_PER_NIC,
   type Network,
@@ -120,7 +121,7 @@ export function VMNetworkInterfacesFields({
                   <option value="" disabled>Select a network</option>
                   {networks.filter((network) => network.id).map((network) => (
                     <option key={network.id} value={network.id!}>
-                      {network.name} ({network.subnet})
+                      {networkLabel(network)}
                     </option>
                   ))}
                 </NativeSelect>

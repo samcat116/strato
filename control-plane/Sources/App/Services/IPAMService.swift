@@ -116,8 +116,9 @@ enum IPAMService {
             .object(.floatingIPPool, id: poolID), on: db)
     }
 
-    /// Allocates the lowest free host address in `network`'s subnet.
-    static func allocateIP(for network: LogicalNetwork, on db: Database) async throws -> Allocation {
+    /// Allocates the lowest free host address in `network`'s IPv4 subnet, or nil
+    /// when the network has only IPv6.
+    static func allocateIP(for network: LogicalNetwork, on db: Database) async throws -> Allocation? {
         // The used set is the union of VM and sandbox addresses on the network
         // (issue #416): both draw from the same subnet, so an allocation must
         // see the other's addresses or two workloads could get the same IP.
@@ -126,6 +127,7 @@ enum IPAMService {
         // races are serialized by the advisory lock, which no unique index
         // covers.
         let network = try await lockAndReload(network, on: db)
+        guard let subnet = network.subnet else { return nil }
         let networkID = try network.requireID()
         let usedVM = try await VMInterfaceAddress.query(on: db)
             .filter(\.$logicalNetwork.$id == networkID)
@@ -150,7 +152,7 @@ enum IPAMService {
         do {
             let allocation = try allocateIP(
                 networkName: network.name,
-                subnet: network.subnet,
+                subnet: subnet,
                 gateway: network.gateway,
                 used: used
             )

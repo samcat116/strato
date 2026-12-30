@@ -15,6 +15,7 @@ import {
   NetworkACLDialog,
 } from "@/components/networks";
 import { useNetworks, useInvalidateNetworks, usePermissions } from "@/lib/hooks";
+import { networkLabel } from "@/lib/network-label";
 import { useProjectContext } from "@/providers";
 import type { Network } from "@/types/api";
 
@@ -34,7 +35,7 @@ export default function NetworksPage() {
       ? [{ key: "create", action: "network:create", node: { type: "project", id: currentProject.id } }]
       : []
   );
-  const list = useLabeledResourceList(networks, (network) => `${network.name} ${network.subnet} ${network.subnet6 ?? ""}`);
+  const list = useLabeledResourceList(networks, (network) => networkLabel(network));
 
   return (
     <PageShell>

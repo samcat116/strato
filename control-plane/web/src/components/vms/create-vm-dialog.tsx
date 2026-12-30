@@ -23,6 +23,7 @@ import { Input, noAutofill } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
+import { networkLabel } from "@/lib/network-label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { VMHardwareFields } from "@/components/vms/create-vm-hardware-fields";
 import {
@@ -184,7 +185,7 @@ export function CreateVMDialog({
   const hasUserData = formData.userData.trim().length > 0;
   const hasFirecrackerMetadataNetwork = networkInterfaces.some((nic) => {
     const network = networks.find((candidate) => candidate.id === nic.networkId);
-    return network?.metadataEnabled && network.dhcpEnabled;
+    return network?.metadataEnabled && network.dhcpEnabled && network.subnet;
   });
 
   // Handle image selection - applies defaults directly without useEffect
@@ -320,7 +321,7 @@ export function CreateVMDialog({
     }
 
     // Firecracker has no seed disk: cloud-init reaches caller user data only
-    // through MMDS after DHCP has configured at least one opted-in NIC. Mirror
+    // through MMDS, on IPv4, after DHCP has configured an opted-in NIC. Mirror
     // the API guard here so the form explains an actionable configuration
     // error before submitting it.
     if (isFirecracker && hasUserData) {
@@ -336,7 +337,7 @@ export function CreateVMDialog({
         reject(
           "networking",
           `network-${networkInterfaces[0].key}`,
-          "Firecracker user data requires a selected network with metadata and DHCP enabled"
+          "Firecracker user data requires a selected network with metadata, DHCP and an IPv4 subnet"
         );
         return;
       }
@@ -597,7 +598,7 @@ export function CreateVMDialog({
                       .filter((network) => network.id)
                       .map((network) => (
                         <option key={network.id} value={network.id!}>
-                          {network.name} ({network.subnet})
+                          {networkLabel(network)}
                         </option>
                       ))}
                   </NativeSelect>

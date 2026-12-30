@@ -316,8 +316,8 @@ public struct DesiredRouterPort: Equatable, Sendable {
     public let mac: String
     /// The router port's addresses, `gateway/prefix` per family — v4 first
     /// (e.g. `192.168.1.1/24`), then the v6 gateway (`fd..::1/64`) when the
-    /// network is dual-stack. Both live on one port; OVN's `networks` column
-    /// is a set.
+    /// network has IPv6. Both live on one port; OVN's `networks` column is a
+    /// set.
     public let cidrs: [String]
     /// OVN `ipv6_ra_configs` for the port when the network is dual-stack —
     /// Router Advertisements are what hand guests their default route (DHCPv6
@@ -698,7 +698,7 @@ public enum NetworkReconciler {
                     ips: network.resolverAddresses.values)
             }
             return DesiredSwitch(
-                name: switchName, subnet: network.subnet,
+                name: switchName, subnet: network.subnet.isEmpty ? network.subnet6 : network.subnet,
                 serviceLocalPort: serviceLocalPort,
                 resolverPort: resolverPort)
         }
@@ -715,30 +715,7 @@ public enum NetworkReconciler {
             var dnatRules: [DesiredDNATRule] = []
 
             for network in members {
-                // L3 needs a gateway (the router-port IP) and a prefix from the
-                // subnet CIDR; a network missing either is switch-only. The MAC
-                // stays derived from the v4 gateway (v4 remains mandatory) —
-                // rederiving it would rewrite every existing port's MAC on
-                // upgrade and invalidate guest neighbor caches.
-                guard network.hasGateway,
-                    let prefix = prefixLength(ofCIDR: network.subnet),
-                    let mac = OVNNaming.routerPortMAC(gateway: network.gateway)
-                else { continue }
-
-                // Dual-stack: the same port carries the v6 gateway and sends
-                // RAs. Unparsable v6 config degrades the port to v4-only —
-                // never drops it (v4 service must survive a bad v6 edit).
-                var cidrs = ["\(network.gateway)/\(prefix)"]
-                var raConfigs: [String: String]?
-                var snatSubnet6: String?
-                if network.hasSubnet6, network.hasGateway6,
-                    let cidr6 = IPv6CIDR(network.subnet6), let gw6 = IPv6Address(network.gateway6),
-                    cidr6.contains(gw6)
-                {
-                    cidrs.append("\(gw6)/\(cidr6.prefix)")
-                    raConfigs = ipv6RAConfigs
-                    snatSubnet6 = cidr6.description
-                }
+                guard let gateway = gateway(of: network) else { continue }
 
                 ports.append(
                     DesiredRouterPort(
@@ -746,20 +723,19 @@ public enum NetworkReconciler {
                         switchName: OVNNaming.switchName(networkId: validatedProtocolUUID(network.networkID)),
                         switchPortName: OVNNaming.switchRouterPortName(
                             networkId: validatedProtocolUUID(network.networkID)),
-                        mac: mac,
-                        cidrs: cidrs,
-                        ipv6RAConfigs: raConfigs))
+                        mac: gateway.mac,
+                        cidrs: gateway.cidrs,
+                        ipv6RAConfigs: gateway.subnet6 == nil ? nil : ipv6RAConfigs))
 
-                // Dual-stack egress: the v6 prefix gets its own SNAT rule beside
-                // the v4 one, so the default route the port's RAs advertise
-                // actually leads somewhere (issue #519). Planned whenever the
-                // port is dual-stack — the actuator skips it when the operator
-                // configured no IPv6 uplink, exactly as it skips v4 SNAT with no
-                // `[ovn_uplink]` at all. Canonical (RFC 5952, masked) form, so
+                // The v6 prefix gets its own SNAT rule beside the v4 one, so the
+                // default route the port's RAs advertise actually leads
+                // somewhere (issue #519). Planned whenever the port has
+                // IPv6 — the actuator skips it when the operator configured no
+                // IPv6 uplink, exactly as it skips v4 SNAT with no `[ovn_uplink]`
+                // at all. Canonical (RFC 5952, masked) form, so
                 // the key matches what OVN reports back and never churns.
                 if network.externalAccess {
-                    snatSubnets.append(network.subnet)
-                    if let snatSubnet6 { snatSubnets.append(snatSubnet6) }
+                    snatSubnets += [gateway.subnet, gateway.subnet6].compactMap(\.self)
 
                     // Floating IPs (issue #344): each attachment becomes a
                     // `dnat_and_snat` rule on this router, with the VM's LSP
@@ -834,7 +810,9 @@ public enum NetworkReconciler {
             protected.routerPortNames.insert(OVNNaming.externalRouterPortName(routerKey: network.routerKey))
             protected.switchRouterPortNames.insert(
                 OVNNaming.externalSwitchRouterPortName(routerKey: network.routerKey))
-            protected.snatRules.insert(SNATRuleKey(router: routerName, logicalIP: network.subnet))
+            if !network.subnet.isEmpty {
+                protected.snatRules.insert(SNATRuleKey(router: routerName, logicalIP: network.subnet))
+            }
             // Protect the v6 SNAT rule on the same terms. Keyed off `subnet6`
             // parsing alone — a superset of the condition that plans the rule —
             // because over-protecting only defers a teardown, while
@@ -938,7 +916,52 @@ public enum NetworkReconciler {
 
     // MARK: - Helpers
 
-    /// The `ipv6_ra_configs` map for a dual-stack router port. Stateful mode:
+    /// What a network's router port is made of.
+    struct Gateway: Equatable {
+        let mac: String
+        /// The port's addresses, v4 first.
+        let cidrs: [String]
+        /// The subnets behind the port. Canonical for IPv6, as sent for IPv4.
+        let subnet: String?
+        let subnet6: String?
+    }
+
+    /// The L3 gateway a network wants, or nil when it is switch-only.
+    ///
+    /// L3 needs a gateway address (the router port's) and a prefix from the same
+    /// family's subnet. A network with an IPv4 subnet but no usable IPv4 gateway
+    /// stays switch-only, whatever its IPv6 says. Unparsable IPv6 leaves such a
+    /// port with IPv4 only and never drops it, because IPv4 service must survive
+    /// a bad IPv6 edit.
+    static func gateway(of network: DesiredNetworkState) -> Gateway? {
+        var cidrs: [String] = []
+        if !network.subnet.isEmpty {
+            guard network.hasGateway, IPv4Address(network.gateway) != nil,
+                let prefix = prefixLength(ofCIDR: network.subnet)
+            else { return nil }
+            cidrs.append("\(network.gateway)/\(prefix)")
+        }
+        var subnet6: String?
+        if network.hasSubnet6, network.hasGateway6,
+            let cidr6 = IPv6CIDR(network.subnet6), let address = IPv6Address(network.gateway6),
+            cidr6.contains(address)
+        {
+            cidrs.append("\(address)/\(cidr6.prefix)")
+            subnet6 = cidr6.description
+        }
+        guard !cidrs.isEmpty else { return nil }
+        // Networks from before `router_mac` keep the MAC derived from their IPv4
+        // gateway: another one would invalidate guests' neighbor caches and the
+        // link-local address of their IPv6 default route.
+        let mac =
+            network.optionalRouterMac.flatMap(MACAddress.init(allocated:))?.description
+            ?? OVNNaming.routerPortMAC(gateway: network.gateway)
+            ?? NetworkRouterMAC.make(networkId: validatedProtocolUUID(network.networkID))
+        return Gateway(
+            mac: mac, cidrs: cidrs, subnet: network.subnet.isEmpty ? nil : network.subnet, subnet6: subnet6)
+    }
+
+    /// The `ipv6_ra_configs` map for a router port with IPv6. Stateful mode:
     /// addresses come from DHCPv6 (control-plane IPAM pins them), while the RA
     /// carries the on-link prefix and default route — the piece DHCPv6 cannot
     /// deliver. Periodic sends keep guests' routes alive without solicitation.
@@ -979,12 +1002,7 @@ public enum NetworkReconciler {
     ) -> Set<UUID> {
         Set(
             networks.filter { network in
-                guard
-                    OVNNaming.routerName(routerKey: network.routerKey) == routerName,
-                    network.hasGateway
-                else { return false }
-                return OVNNaming.routerPortMAC(gateway: network.gateway) != nil
-                    && prefixLength(ofCIDR: network.subnet) != nil
+                OVNNaming.routerName(routerKey: network.routerKey) == routerName && gateway(of: network) != nil
             }.map { validatedProtocolUUID($0.networkID) })
     }
 

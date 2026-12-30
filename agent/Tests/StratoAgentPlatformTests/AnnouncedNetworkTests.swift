@@ -11,7 +11,7 @@ struct AnnouncedNetworkTests {
 
     private static func network(
         _ id: UUID = id, type: NetworkAnnouncementType = .routes, table: UInt32 = 10001,
-        subnet: String = "10.20.0.0/24", nextHop: String = "203.0.113.20", subnet6: String? = "fd20::/64",
+        subnet: String? = "10.20.0.0/24", nextHop: String = "203.0.113.20", subnet6: String? = "fd20::/64",
         nextHop6: String? = "2001:db8:1::20"
     ) -> SiteUplinkAnnouncedNetwork {
         SiteUplinkAnnouncedNetwork(
@@ -56,6 +56,14 @@ struct AnnouncedNetworkTests {
         #expect(announced([kept, new], keeping: [kept, new]) == [kept: 10002])
         #expect(announced([new], keeping: []) == [new: 10001])
         #expect(AnnouncedNetwork.keeping([kept], from: previous, in: nil) == nil)
+    }
+
+    @Test("A network without IPv4 announces its IPv6 subnet, and nothing when that can't be used either")
+    func ipv6Only() throws {
+        let network = try #require(AnnouncedNetwork(Self.network(subnet: nil)))
+        #expect(network.routes.map(\.subnet) == ["fd20::/64"])
+        #expect(network.routes.map(\.nextHop) == ["2001:db8:1::20"])
+        #expect(AnnouncedNetwork(Self.network(subnet: nil, nextHop6: nil)) == nil)
     }
 
     @Test("A subnet is written like the kernel and FRR print it")

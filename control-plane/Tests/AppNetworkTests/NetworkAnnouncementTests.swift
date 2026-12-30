@@ -39,7 +39,7 @@ struct NetworkAnnouncementTests {
         }
 
         func network(
-            _ name: String, _ subnet: String, _ subnet6: String? = nil, in project: Project? = nil,
+            _ name: String, _ subnet: String?, _ subnet6: String? = nil, in project: Project? = nil,
             externalAccess: Bool = true
         ) async throws -> UUID {
             let response = try await send(
@@ -119,6 +119,32 @@ struct NetworkAnnouncementTests {
         #expect(response.status == .conflict, "\(response.body.string)")
         let reason = try response.content.decode(ErrorBody.self).reason
         #expect(reason.contains(text), "\(reason)")
+    }
+
+    @Test("A network without IPv4 is announced over IPv6, if the site has an uplink for it")
+    func ipv6Only() async throws {
+        try await withFixture { fixture in
+            let network = try await fixture.network("six", nil, "fd20::/64")
+            try expectRefusal(try await fixture.announce(network), "only IPv6")
+
+            let site = try #require(try await Site.find(fixture.site.requireID(), on: fixture.app.db))
+            site.uplinkGateway6 = "2001:db8:1::1/64"
+            try await site.save(on: fixture.app.db)
+            let response = try await fixture.announce(network)
+            #expect(response.status == .ok, "\(response.body.string)")
+            let sent = try #require(try await fixture.desired().first)
+            #expect(sent.subnet.isEmpty && sent.subnet6 == "fd20::/64")
+            #expect(sent.nextHop6 == (try await fixture.address(of: fixture.project).address6))
+
+            // Losing the IPv6 uplink would silently withdraw its only route.
+            try expectRefusal(try await fixture.setRange("203.0.113.16/28"), "'six', which has only IPv6")
+            try expectRefusal(
+                try await fixture.send(
+                    .PUT, "sites/\(fixture.site.requireID())/uplink",
+                    body: UpdateSiteUplinkRequest(type: .bgp, gateway: "203.0.113.1/24", asNumber: 64512)),
+                "Turn off the announcement of those networks first")
+            #expect(try await fixture.desired().count == 1)
+        }
     }
 
     @Test("An announced network reaches the site's agents, and leaves again when it is turned off")

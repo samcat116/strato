@@ -313,6 +313,16 @@ struct SiteController: RouteCollection {
                             "Agent '\(agent.name)' has no overlay (OVN) networking capability and cannot author site topology"
                     )
                 }
+                // Only for a new designation: a standing one must not block
+                // other changes to the site.
+                if controllerId != oldControllerID,
+                    try await IPv6OnlyNetworkSupport.isOutdated(agentID: controllerId, for: siteID, on: db)
+                {
+                    throw Abort(
+                        .conflict,
+                        reason: IPv6OnlyNetworkSupport.reason(
+                            [agent.name], consequence: "This site has such a network. Update the agent first"))
+                }
             }
 
             guard let fresh = try await Site.find(siteID, on: db) else { throw Abort(.notFound) }
@@ -508,6 +518,12 @@ struct SiteController: RouteCollection {
                 try await VMMigration.requireNoneActive(on: agent, before: "changing its site", db: db)
                 try await ManagedCephCluster.requireNoPart(of: agent, before: "changing its site", on: db)
                 try await SiteUplinkService.assertCanJoin(site, agentID: agentId, on: db)
+                if try await IPv6OnlyNetworkSupport.isOutdated(agentID: agentId, for: targetSiteId, on: db) {
+                    throw Abort(
+                        .conflict,
+                        reason: IPv6OnlyNetworkSupport.reason(
+                            [agent.name], consequence: "This site has such a network. Update the agent first"))
+                }
             }
 
             agent.$site.id = targetSiteId

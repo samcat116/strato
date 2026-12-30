@@ -223,7 +223,7 @@ public struct CloudInitProvisioner: Sendable {
             }
             documents = [
                 "meta-data": imdsMetaDataDocument(vmId: vmId, hostname: hostname),
-                "user-data": imdsUserDataDocument(token: noCloudSeedToken),
+                "user-data": imdsUserDataDocument(token: noCloudSeedToken, networkAttachments: networkAttachments),
             ]
         case .unspecified, .UNRECOGNIZED:
             throw AgentProtocolDecodeError.invalidField
@@ -257,8 +257,15 @@ public struct CloudInitProvisioner: Sendable {
 
     /// The `user-data` of an IMDS-backed seed: the URL of the live document.
     /// Not `#include-once`, so a guest picks up changes when it restarts.
-    static func imdsUserDataDocument(token: UUID) -> String {
-        let root = "http://\(InstanceMetadataEndpoint.address)\(MetadataRouter.noCloudSeedPath(for: token))"
+    ///
+    /// The IPv4 address, unless every NIC that reaches the service has only IPv6.
+    static func imdsUserDataDocument(
+        token: UUID, networkAttachments: [ResolvedNetworkAttachment] = []
+    ) -> String {
+        let nics = networkAttachments.filter(\.metadataEnabled)
+        let onlyIPv6 = !nics.isEmpty && nics.allSatisfy { $0.ipAddress == nil && $0.ip6Address != nil }
+        let host = onlyIPv6 ? "[\(InstanceMetadataEndpoint.addressV6)]" : InstanceMetadataEndpoint.address
+        let root = "http://\(host)\(MetadataRouter.noCloudSeedPath(for: token))"
         return "#include\n\(root)user-data\n"
     }
 
@@ -698,11 +705,12 @@ public struct CloudInitProvisioner: Sendable {
         """
 
     /// Renders a NoCloud `network-config` (version 2), matched by MAC address:
-    /// DHCP-managed NICs are set to `dhcp4: true` (OVN's responder delivers
-    /// IP/gateway/DNS/domain), and NICs with a control-plane static allocation
-    /// get an explicit address/nameservers block, including the network's
-    /// search domain. The first eligible static NIC per address family also
-    /// owns its default gateway; later NICs keep only their connected routes.
+    /// DHCP-managed NICs are set to DHCP for each family they have an address of
+    /// (OVN's responder delivers IP/gateway/DNS/domain), and NICs with a
+    /// control-plane static allocation get an explicit address/nameservers
+    /// block, including the network's search domain. The first eligible static
+    /// NIC per address family also owns its default gateway; later NICs keep
+    /// only their connected routes.
     ///
     /// A NIC on a network publishing a link-local service — instance metadata,
     /// the network's DNS resolver, or both — also carries on-link routes to its
@@ -757,15 +765,18 @@ public struct CloudInitProvisioner: Sendable {
                 section += "\n    set-name: nic\(index)"
             }
 
-            // Dual-stack only when the control plane *allocated* a v6 address —
-            // not when the guest merely has a usable one. Every v6 line below
-            // is gated on this so v4-only NICs render byte-identical config to
-            // pre-IPv6 agents. The two readings coincide today (IPAM allocates
+            // Only when the control plane *allocated* a v6 address — not when
+            // the guest merely has a usable one. Every v6 line below is gated
+            // on this so v4-only NICs render byte-identical config to pre-IPv6
+            // agents. The two readings coincide today (IPAM allocates
             // on every dual-stack network), but on a SLAAC-addressed network
             // (none exist yet) this would read v4-only and silently withhold
             // the v6 metadata route.
             let hasIPv6 = nic.ip6Address != nil
-            let resolverV4 = nic.resolverAddresses.first(where: { IPv4Address($0) != nil })
+            // A NIC without any address keeps the IPv4 lines: older control
+            // planes and unaddressed NICs relied on them.
+            let hasIPv4 = nic.ipAddress != nil || !hasIPv6
+            let resolverV4 = hasIPv4 ? nic.resolverAddresses.first(where: { IPv4Address($0) != nil }) : nil
             let resolverV6 =
                 hasIPv6 ? nic.resolverAddresses.first(where: { IPv6Address($0) != nil }) : nil
 
@@ -776,7 +787,7 @@ public struct CloudInitProvisioner: Sendable {
                 // default route; the guest's link-local address must be EUI-64
                 // (derived from the MAC) or OVN port_security — which lists
                 // exactly that address — drops its NDP and DHCPv6 traffic.
-                section += "\n    dhcp4: true"
+                if hasIPv4 { section += "\n    dhcp4: true" }
                 if hasIPv6 {
                     section += "\n    dhcp6: true"
                     section += "\n    accept-ra: true"
@@ -791,7 +802,7 @@ public struct CloudInitProvisioner: Sendable {
                 // v6 has no such option, so the seed is the only way to deliver
                 // it — and only a NIC with a v6 address can, since a route
                 // needs a source address of the same family.
-                if nic.metadataEnabled { metadataV4RouteClaimed = true }
+                if nic.metadataEnabled, hasIPv4 { metadataV4RouteClaimed = true }
                 if let resolverV4 { claimedResolverRoutes.insert(resolverV4) }
                 let dhcpMetadataV6 = nic.metadataEnabled && hasIPv6 && !metadataV6RouteClaimed
                 let dhcpResolverV6 = resolverV6.flatMap {
@@ -805,16 +816,20 @@ public struct CloudInitProvisioner: Sendable {
                 continue
             }
 
-            // Static path: needs a control-plane IP + netmask. Skip NICs without
-            // one (the guest keeps its default DHCP behavior).
-            guard let ipAddress = nic.ipAddress,
-                let prefix = nic.netmask.flatMap({ IPv4Address($0)?.prefixLength })
-            else { continue }
-
-            section += "\n    addresses:\n      - \(ipAddress)/\(prefix)"
-            if let ip6Address = nic.ip6Address {
-                section += "\n      - \(ip6Address)/\(nic.prefixLength6 ?? 64)"
+            // Static path: needs an address from the control plane, for IPv4
+            // with its netmask. Skip NICs without one (the guest keeps its
+            // default DHCP behavior).
+            var addresses: [String] = []
+            if let ipAddress = nic.ipAddress {
+                guard let prefix = nic.netmask.flatMap({ IPv4Address($0)?.prefixLength }) else { continue }
+                addresses.append("\(ipAddress)/\(prefix)")
             }
+            if let ip6Address = nic.ip6Address {
+                addresses.append("\(ip6Address)/\(nic.prefixLength6 ?? 64)")
+            }
+            guard !addresses.isEmpty else { continue }
+
+            section += "\n    addresses:" + addresses.map { "\n      - \($0)" }.joined()
             if let gateway = nic.gateway, !defaultV4RouteClaimed {
                 section += "\n    gateway4: \(gateway)"
                 defaultV4RouteClaimed = true
@@ -855,13 +870,13 @@ public struct CloudInitProvisioner: Sendable {
                 // entry in `resolv.conf` costs every lookup a timeout before the
                 // v4 fallback.
                 dns = nic.resolverAddresses.filter { address in
-                    IPv4Address(address) != nil || (hasIPv6 && IPv6Address(address) != nil)
+                    (hasIPv4 && IPv4Address(address) != nil) || (hasIPv6 && IPv6Address(address) != nil)
                 }
             } else {
                 dns =
                     nic.dnsServers
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { IPv4Address($0) != nil || IPv6Address($0) != nil }
+                    .filter { (hasIPv4 && IPv4Address($0) != nil) || IPv6Address($0) != nil }
             }
             // The network's domain reaches DHCP guests as the OVN responder's
             // domain_name/domain_search option; static guests only get it here,
@@ -884,7 +899,7 @@ public struct CloudInitProvisioner: Sendable {
             // No DHCP responder on this NIC, so the seed is what carries both
             // families' routes for both services — each claimed only for what
             // it actually renders, so a v4-only NIC leaves v6 to a later one.
-            let staticMetadataV4 = nic.metadataEnabled && !metadataV4RouteClaimed
+            let staticMetadataV4 = nic.metadataEnabled && hasIPv4 && !metadataV4RouteClaimed
             let staticMetadataV6 = nic.metadataEnabled && hasIPv6 && !metadataV6RouteClaimed
             let staticResolverV4 = resolverV4.flatMap {
                 claimedResolverRoutes.insert($0).inserted ? $0 : nil
@@ -893,7 +908,7 @@ public struct CloudInitProvisioner: Sendable {
                 claimedResolverRoutes.insert($0).inserted ? $0 : nil
             }
             if nic.metadataEnabled {
-                metadataV4RouteClaimed = true
+                metadataV4RouteClaimed = metadataV4RouteClaimed || hasIPv4
                 metadataV6RouteClaimed = metadataV6RouteClaimed || hasIPv6
             }
             section += linkLocalRoutesBlock(
@@ -990,12 +1005,14 @@ public struct CloudInitProvisioner: Sendable {
     /// encodes for the on-link route in DHCP option 121, so both halves of
     /// STR-53 say the same thing.
     ///
-    /// Known gap: the v6 route reaches guests rendered by netplan/networkd and
-    /// NetworkManager, but not by `eni`/`sysconfig` — those emit a literal
-    /// `via ::`, which iproute2 rejects as an invalid gateway. Gateway-less
-    /// would crash them outright (above) and a self-referential next hop needs
-    /// an `onlink` flag that cloud-init's v2 conversion drops, so a no-op on
-    /// those two renderers is the best available outcome.
+    /// Known gap: the v6 route reaches guests that use netplan/networkd or
+    /// NetworkManager, which also reads the files of the `sysconfig` renderer
+    /// (seen on AlmaLinux 9). It doesn't reach ones that use the old `ifup`
+    /// scripts or Debian's `ifupdown`: those pass on a literal `via ::`, which
+    /// iproute2 rejects as an invalid gateway. A gateway-less route would crash
+    /// both renderers (above) and a self-referential next hop needs an `onlink`
+    /// flag that cloud-init's v2 conversion drops, so a no-op on those guests
+    /// is the best available outcome.
     static func linkLocalRoutesBlock(
         metadataIPv4: Bool, metadataIPv6: Bool, resolverIPv4: String?, resolverIPv6: String?
     ) -> String {

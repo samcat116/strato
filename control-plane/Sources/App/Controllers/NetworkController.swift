@@ -134,11 +134,14 @@ struct NetworkController: RouteCollection {
         // Trimmed and bounded by `CreateNetworkRequest.validate()`.
         let name = request.name
 
-        let (subnet, gateway) = try Self.validateAddressing(subnet: request.subnet, gateway: request.gateway)
-        // Dual-stack by default: absent an explicit /64 (or an explicit
+        // IPv4 only when asked for. Absent an explicit /64 (or an explicit
         // opt-out), every new network gets a generated unique-local /64.
+        let addressing4 = try Self.validateOptionalAddressing(subnet: request.subnet, gateway: request.gateway)
         let addressing6 = try Self.resolveIPv6Addressing(
             subnet6: request.subnet6, gateway6: request.gateway6, ipv6Enabled: request.ipv6Enabled)
+        guard addressing4 != nil || addressing6 != nil else {
+            throw Abort(.badRequest, reason: "A network without IPv6 needs an IPv4 subnet")
+        }
         let dnsServers = try Self.validatedDNS(request.dnsServers ?? [])
         try Self.validateLeaseTime(request.leaseTime)
 
@@ -181,12 +184,13 @@ struct NetworkController: RouteCollection {
                 let members = try await Agent.query(on: req.db).filter(\.$site.$id == siteId).count()
                 guard members == 0 else { throw refusal }
             }
+            if addressing4 == nil { try await Self.requireIPv6OnlySupport(siteID: siteId, on: req.db) }
         }
 
         let network = LogicalNetwork(
             name: name,
-            subnet: subnet,
-            gateway: gateway,
+            subnet: addressing4?.subnet,
+            gateway: addressing4?.gateway,
             subnet6: addressing6?.subnet6,
             gateway6: addressing6?.gateway6,
             projectID: projectId,
@@ -208,10 +212,14 @@ struct NetworkController: RouteCollection {
             try await DatabaseTransactionRetry.run(on: req.db) { db in
                 DatabaseTransactionRetry.resetNewModel(network)
                 network.resolverIndex = nil
+                let networkID = UUID()
+                network.id = networkID
+                network.routerMAC = addressing4 == nil ? NetworkRouterMAC.make(networkId: networkID) : nil
                 // Serialize sibling overlap checks before quota and allocation locks.
                 try await QuotaEnforcementService.lockProjectNetworkMutations(projectID: projectId, on: db)
                 try await Self.assertNoSubnetOverlap(
-                    subnet: subnet, subnet6: addressing6?.subnet6, projectId: projectId, excluding: nil, on: db)
+                    subnet: addressing4?.subnet, subnet6: addressing6?.subnet6, projectId: projectId, excluding: nil,
+                    on: db)
                 // Admission precedes resolver allocation: resolver addresses are
                 // fleet-wide, while the quota is what stops one project from
                 // draining them (STR-236).
@@ -238,7 +246,8 @@ struct NetworkController: RouteCollection {
             metadata: [
                 "networkId": .string(network.id!.uuidString),
                 "name": .string(network.name),
-                "subnet": .string(network.subnet),
+                "subnet": .string(network.subnet ?? "none"),
+                "subnet6": .string(network.subnet6 ?? "none"),
                 "strato.project.id": .string(projectId.uuidString),
             ])
 
@@ -292,7 +301,10 @@ struct NetworkController: RouteCollection {
         // Track changes that alter how agents realize the network's L3, so the
         // generation is bumped (and agents accept the new desired network state).
         if let newSubnet = request.subnet, !Self.isSameNetwork(newSubnet, network.subnet) {
-            try await requireNoAddressesInUse(on: network, toChange: "subnet", db: req.db)
+            // Adding IPv4 takes nothing away from the interfaces that are there.
+            if network.subnet != nil {
+                try await requireNoAddressesInUse(on: network, toChange: "subnet", db: req.db)
+            }
             network.subnet = newSubnet
         }
 
@@ -302,14 +314,16 @@ struct NetworkController: RouteCollection {
             // while VMs are attached re-addresses the OVN router port but leaves
             // those guests pointing at the old gateway, breaking their L3 — so
             // reject it in use, like a subnet change (issue #342).
-            try await requireNoAddressesInUse(on: network, toChange: "gateway", db: req.db)
+            if network.gateway != nil {
+                try await requireNoAddressesInUse(on: network, toChange: "gateway", db: req.db)
+            }
             network.gateway = newGateway
         }
 
         // Re-validate the resulting subnet/gateway combination as a whole.
-        let (subnet, gateway) = try Self.validateAddressing(subnet: network.subnet, gateway: network.gateway)
-        network.subnet = subnet
-        network.gateway = gateway
+        let addressing4 = try Self.validateOptionalAddressing(subnet: network.subnet, gateway: network.gateway)
+        network.subnet = addressing4?.subnet
+        network.gateway = addressing4?.gateway
 
         let networkID = try network.requireID()
         // Reject the contradictory shape before entering the transaction. The
@@ -486,7 +500,7 @@ struct NetworkController: RouteCollection {
                 let currentInterfaceCount = try await attachedInterfaceCount(for: current, on: db)
                 let changesSubnet = request.subnet != nil && !Self.isSameNetwork(prepared.subnet, current.subnet)
                 let changesGateway = request.gateway != nil && prepared.gateway != current.gateway
-                if changesSubnet || changesGateway {
+                if (changesSubnet && current.subnet != nil) || (changesGateway && current.gateway != nil) {
                     try await requireNoAddressesInUse(
                         on: current, toChange: changesSubnet ? "subnet" : "gateway", db: db)
                 }
@@ -529,10 +543,14 @@ struct NetworkController: RouteCollection {
                     current.gateway6 = requestedIPv6.gateway6
                 }
 
-                let validated = try Self.validateAddressing(
+                let validated = try Self.validateOptionalAddressing(
                     subnet: current.subnet, gateway: current.gateway)
-                current.subnet = validated.subnet
-                current.gateway = validated.gateway
+                current.subnet = validated?.subnet
+                current.gateway = validated?.gateway
+                guard current.subnet != nil || current.subnet6 != nil else {
+                    throw Abort(
+                        .conflict, reason: "This network has no IPv4 subnet, so IPv6 can't be removed from it")
+                }
                 if let subnet6 = current.subnet6 {
                     let validated6 = try Self.validateAddressing6(
                         subnet6: subnet6, gateway6: current.gateway6)
@@ -828,8 +846,10 @@ struct NetworkController: RouteCollection {
     }
 
     /// Whether two IPv4 subnets are the same network, however they are written.
-    static func isSameNetwork(_ a: String, _ b: String) -> Bool {
-        IPv4CIDR(a)?.description == IPv4CIDR(b)?.description
+    static func isSameNetwork(_ a: String?, _ b: String?) -> Bool {
+        guard let a, let b else { return a == b }
+        guard let a4 = IPv4CIDR(a), let b4 = IPv4CIDR(b) else { return a == b }
+        return a4.description == b4.description
     }
 
     /// Whether two CIDRs overlap. For CIDRs, ranges are either disjoint or one
@@ -857,7 +877,7 @@ struct NetworkController: RouteCollection {
     /// (project-less) networks each get their own router, so they're exempt.
     /// Each family is checked against its own sibling column.
     static func assertNoSubnetOverlap(
-        subnet: String, subnet6: String? = nil, projectId: UUID?, excluding networkId: UUID?,
+        subnet: String?, subnet6: String? = nil, projectId: UUID?, excluding networkId: UUID?,
         on db: any Database
     ) async throws {
         guard let projectId else { return }
@@ -866,11 +886,15 @@ struct NetworkController: RouteCollection {
             query = query.filter(\.$id != networkId)
         }
         let siblings = try await query.all()
-        if let clash = siblings.first(where: { subnetsOverlap($0.subnet, subnet) }) {
+        if let subnet,
+            let clash = siblings.first(where: { sibling in
+                sibling.subnet.map { subnetsOverlap($0, subnet) } ?? false
+            })
+        {
             throw Abort(
                 .conflict,
                 reason:
-                    "Subnet \(subnet) overlaps network '\(clash.name)' (\(clash.subnet)) in the same project; networks sharing a project share one router and must use disjoint subnets"
+                    "Subnet \(subnet) overlaps network '\(clash.name)' (\(clash.subnet ?? "")) in the same project; networks sharing a project share one router and must use disjoint subnets"
             )
         }
         if let subnet6,
@@ -883,6 +907,31 @@ struct NetworkController: RouteCollection {
                 reason:
                     "IPv6 subnet \(subnet6) overlaps network '\(clash.name)' (\(clash.subnet6 ?? "")) in the same project; networks sharing a project share one router and must use disjoint subnets"
             )
+        }
+    }
+
+    /// `validateAddressing` for a network that may have no IPv4.
+    static func validateOptionalAddressing(
+        subnet: String?, gateway: String?
+    ) throws -> (subnet: String, gateway: String)? {
+        guard let subnet else {
+            guard gateway?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty == nil else {
+                throw Abort(.badRequest, reason: "gateway requires an IPv4 subnet")
+            }
+            return nil
+        }
+        return try validateAddressing(subnet: subnet, gateway: gateway)
+    }
+
+    /// Refuses a network without IPv4 at a site with an agent that wouldn't give
+    /// it a router. Every host counts, because each sets up its own guests.
+    static func requireIPv6OnlySupport(siteID: UUID, on db: any Database) async throws {
+        let outdated = try await IPv6OnlyNetworkSupport.outdatedHosts(at: siteID, on: db)
+        guard outdated.isEmpty else {
+            throw Abort(
+                .conflict,
+                reason: IPv6OnlyNetworkSupport.reason(
+                    outdated.map(\.name), consequence: "Update the agent, or add an IPv4 subnet"))
         }
     }
 
@@ -923,7 +972,7 @@ struct NetworkController: RouteCollection {
     }
 
     /// Resolves a create request's IPv6 addressing: an explicit /64, a
-    /// generated ULA when nothing was specified (the dual-stack default), or
+    /// generated ULA when nothing was specified (the default), or
     /// nil for an explicit `ipv6Enabled: false` opt-out.
     static func resolveIPv6Addressing(
         subnet6: String?, gateway6: String?, ipv6Enabled: Bool?
@@ -936,13 +985,28 @@ struct NetworkController: RouteCollection {
             return nil
         }
         if let trimmedSubnet6 {
-            return try validateAddressing6(subnet6: trimmedSubnet6, gateway6: gateway6)
+            let requested = try validateAddressing6(subnet6: trimmedSubnet6, gateway6: gateway6)
+            try assertNotReservedForNAT64(requested.subnet6)
+            return requested
         }
         guard gateway6?.nilIfEmpty == nil else {
             throw Abort(.badRequest, reason: "gateway6 requires an explicit subnet6")
         }
         let generated = IPv6Address.makeULASubnet64()
         return (generated.description, generated.firstHost.description)
+    }
+
+    private static let nat64Prefixes = ["64:ff9b::/96", "64:ff9b:1::/48"].compactMap(IPv6CIDR.init)
+
+    /// Addresses in these ranges stand for IPv4 ones (RFC 6052, RFC 8215), also
+    /// in the answers of DNS64 servers outside. Only for a new choice of subnet:
+    /// a network that already has such a one must stay editable.
+    static func assertNotReservedForNAT64(_ subnet6: String) throws {
+        guard let cidr = IPv6CIDR(subnet6), nat64Prefixes.contains(where: { $0.overlaps(cidr) }) else { return }
+        throw Abort(
+            .badRequest,
+            reason: "IPv6 subnet '\(subnet6)' overlaps a range that is reserved for NAT64; choose a different "
+                + "prefix, or omit subnet6 to have one generated")
     }
 
     /// Validates an IPv6 subnet/gateway pair, canonicalizing both (the
@@ -1021,6 +1085,7 @@ struct NetworkController: RouteCollection {
         if let requestedSubnet6 = request.subnet6 {
             let requested = try validateAddressing6(
                 subnet6: requestedSubnet6, gateway6: request.gateway6)
+            if requested.subnet6 != currentSubnet6 { try assertNotReservedForNAT64(requested.subnet6) }
             return (requested.subnet6, requested.gateway6)
         }
         if let currentSubnet6 {

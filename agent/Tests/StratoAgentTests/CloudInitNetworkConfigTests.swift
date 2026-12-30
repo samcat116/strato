@@ -1070,4 +1070,60 @@ struct CloudInitResolverConfigTests {
         #expect(yaml.contains("addresses: [1.1.1.1]"))
         #expect(!yaml.contains("169.254.1.0"))
     }
+
+    // MARK: - NICs without IPv4
+
+    private func ipv6NIC(
+        dhcp: Bool, dnsServers: [String] = [], resolver: [String] = ["169.254.1.0", "fd00:ec2:1::100"]
+    ) -> ResolvedNetworkAttachment {
+        ResolvedNetworkAttachment(
+            network: "six",
+            attachment: .tap(interface: "tap0123456789ab"),
+            macAddress: "52:54:00:aa:bb:cc",
+            ip6Address: "fd12::100",
+            prefixLength6: 64,
+            gateway6: "fd12::1",
+            dhcpEnabled: dhcp,
+            dnsServers: dnsServers,
+            metadataEnabled: true,
+            resolverAddresses: resolver)
+    }
+
+    @Test("A DHCP NIC without IPv4 asks for IPv6 only, and reaches both services over IPv6")
+    func ipv6OnlyDHCP() throws {
+        let yaml = try #require(CloudInitProvisioner.networkConfigYAML(for: [ipv6NIC(dhcp: true)]))
+        // Waiting for a DHCPv4 answer that never comes would hold up the boot.
+        #expect(!yaml.contains("dhcp4: true"))
+        #expect(yaml.contains("dhcp6: true"))
+        #expect(yaml.contains("accept-ra: true"))
+        #expect(yaml.contains("- to: fd00:ec2::254/128"))
+        #expect(yaml.contains("- to: fd00:ec2:1::100/128"))
+        #expect(!yaml.contains("169.254."))
+    }
+
+    @Test("A static NIC without IPv4 gets its address, route and resolver over IPv6 only")
+    func ipv6OnlyStatic() throws {
+        let yaml = try #require(CloudInitProvisioner.networkConfigYAML(for: [ipv6NIC(dhcp: false)]))
+        #expect(yaml.contains("addresses:\n      - fd12::100/64"))
+        #expect(yaml.contains("gateway6: fd12::1"))
+        #expect(yaml.contains("- to: fd00:ec2::254/128"))
+        #expect(yaml.contains("fd00:ec2:1::100"))
+        #expect(!yaml.contains("gateway4") && !yaml.contains("169.254."))
+
+        // IPv4 servers are out of reach, and each would cost a lookup its timeout.
+        let own = try #require(
+            CloudInitProvisioner.networkConfigYAML(
+                for: [ipv6NIC(dhcp: false, dnsServers: ["1.1.1.1", "2606:4700:4700::1111"], resolver: [])]))
+        #expect(own.contains("2606:4700:4700::1111") && !own.contains("1.1.1.1"))
+    }
+
+    @Test("A NIC without IPv4 leaves the IPv4 metadata route to the next one")
+    func ipv6OnlyLeavesIPv4Claims() throws {
+        let yaml = try #require(
+            CloudInitProvisioner.networkConfigYAML(for: [
+                ipv6NIC(dhcp: false), staticNIC(mac: "52:54:00:aa:bb:02", ip: "192.168.1.6", metadata: true),
+            ]))
+        #expect(yaml.components(separatedBy: "- to: 169.254.169.254/32").count == 2)
+        #expect(yaml.components(separatedBy: "- to: fd00:ec2::254/128").count == 2)
+    }
 }

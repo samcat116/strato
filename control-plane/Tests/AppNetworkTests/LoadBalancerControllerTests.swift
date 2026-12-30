@@ -112,6 +112,29 @@ final class LoadBalancerControllerTests {
         }
     }
 
+    @Test("A load balancer needs a network with IPv4")
+    func refusesNetworkWithoutIPv4() async throws {
+        try await withLoadBalancerTestApp { app, organization, project, token in
+            let site = Site(name: "six-site", organizationScope: .organization(try organization.requireID()))
+            try await site.save(on: app.db)
+            let network = LogicalNetwork(
+                name: "six", subnet: nil, gateway: nil, subnet6: "fd00:66::/64", gateway6: "fd00:66::1",
+                projectID: try project.requireID(), siteID: try site.requireID())
+            try await network.save(on: app.db)
+            try await app.test(.POST, "/api/load-balancers") { request in
+                request.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try request.content.encode(
+                    CreateLoadBalancerRequest(
+                        name: "api", projectId: try project.requireID(), logicalNetworkId: try network.requireID(),
+                        protocol: .tcp, healthCheck: nil))
+            } afterResponse: { response in
+                #expect(response.status == .conflict, "\(response.body.string)")
+                #expect(response.body.string.contains("Load balancers need IPv4"))
+            }
+            #expect(try await LoadBalancer.query(on: app.db).count() == 0)
+        }
+    }
+
     @Test("Deleting a load balancer advances its network generation")
     func deleteAdvancesNetworkGeneration() async throws {
         try await withLoadBalancerTestApp { app, organization, project, token in

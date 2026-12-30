@@ -10,10 +10,11 @@ struct NetworkReconcilerTests {
 
     private func network(
         name: String,
-        subnet: String,
+        subnet: String?,
         gateway: String?,
         subnet6: String? = nil,
         gateway6: String? = nil,
+        routerMAC: String? = nil,
         routerKey: String,
         externalAccess: Bool = true,
         metadataEnabled: Bool = false,
@@ -30,6 +31,7 @@ struct NetworkReconcilerTests {
             gateway: gateway,
             subnet6: subnet6,
             gateway6: gateway6,
+            routerMAC: routerMAC,
             routerKey: routerKey,
             externalAccess: externalAccess,
             metadataEnabled: metadataEnabled,
@@ -170,6 +172,48 @@ struct NetworkReconcilerTests {
                 routerKey: "project-D")
         ])
         #expect(plan.routers[0].snatSubnets == ["10.2.0.0/24", "fd12:3456:789a::/64"])
+    }
+
+    @Test("A network without IPv4 gets a router port, router advertisements and SNAT for IPv6 alone")
+    func ipv6OnlyRouterPort() throws {
+        let id = UUID()
+        let net = network(
+            name: "six", subnet: nil, gateway: nil, subnet6: "fd12:3456:789a::/64", gateway6: "fd12:3456:789a::1",
+            routerMAC: "02:06:aa:bb:cc:dd", routerKey: "project-S", id: id)
+        try net.validateProtocol()
+        let plan = NetworkReconciler.plan(networks: [net])
+        #expect(plan.switches[0].subnet == "fd12:3456:789a::/64")
+        let router = try #require(plan.routers.first)
+        #expect(router.ports.map(\.cidrs) == [["fd12:3456:789a::1/64"]])
+        #expect(router.ports[0].mac == "02:06:aa:bb:cc:dd")
+        #expect(router.ports[0].ipv6RAConfigs?["address_mode"] == "dhcpv6_stateful")
+        #expect(router.snatSubnets == ["fd12:3456:789a::/64"])
+        #expect(router.needsUplink)
+    }
+
+    @Test("Adding IPv4 to a network keeps the MAC its guests know the router by")
+    func routerMACSurvivesAddedIPv4() {
+        let id = UUID()
+        func port(_ subnet: String?, _ gateway: String?) -> DesiredRouterPort {
+            NetworkReconciler.plan(networks: [
+                network(
+                    name: "grown", subnet: subnet, gateway: gateway, subnet6: "fd12::/64", gateway6: "fd12::1",
+                    routerMAC: NetworkRouterMAC.make(networkId: id), routerKey: "project-G", id: id)
+            ]).routers[0].ports[0]
+        }
+        let (before, after) = (port(nil, nil), port("10.2.0.0/24", "10.2.0.1"))
+        #expect(after.mac == before.mac)
+        #expect(after.cidrs == ["10.2.0.1/24", "fd12::1/64"])
+    }
+
+    @Test("A network without IPv4 and without a usable IPv6 gateway is switch-only")
+    func ipv6OnlyWithoutGateway() {
+        for (subnet6, gateway6) in [("fd12::/64", nil), ("not-a-cidr", "fd12::1"), ("fd12::/64", "fd99::1")] {
+            let plan = NetworkReconciler.plan(networks: [
+                network(name: "six", subnet: nil, gateway: nil, subnet6: subnet6, gateway6: gateway6, routerKey: "p")
+            ])
+            #expect(plan.switches.count == 1 && plan.routers.isEmpty)
+        }
     }
 
     @Test("A dual-stack network without external access gets no SNAT in either family")

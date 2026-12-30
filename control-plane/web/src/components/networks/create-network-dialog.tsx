@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckboxField } from "@/components/ui/checkbox-field";
 import { MetadataFields, projectNode, useMetadataDraft } from "@/components/metadata";
 import {
   Dialog,
@@ -20,6 +19,7 @@ import { networksApi } from "@/lib/api/networks";
 import { useSites } from "@/lib/hooks/use-sites";
 import { useProjectContext, NO_PROJECT_DESCRIPTION } from "@/providers";
 import { toast } from "sonner";
+import { Ipv4Fields, emptyIpv4Form, ipv4FormError, parseIpv4Form } from "./ipv4-fields";
 import {
   NetworkServicesFields,
   emptyDhcpForm,
@@ -33,8 +33,6 @@ interface CreateNetworkDialogProps {
   onCreated?: () => void;
 }
 
-// A loose sanity check; the server is the source of truth for CIDR validity.
-const CIDR_PATTERN = /^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/;
 // Loose IPv6 CIDR check requiring /64 (the only tenant prefix length the
 // server accepts); the server fully validates.
 const CIDR6_PATTERN = /^[0-9a-fA-F:]+\/64$/;
@@ -45,13 +43,9 @@ export function CreateNetworkDialog({
   onCreated,
 }: CreateNetworkDialogProps) {
   const [isLoading, setIsLoading] = useState(false);
-  const [formData, setFormData] = useState({
-    name: "",
-    subnet: "",
-    gateway: "",
-    subnet6: "",
-  });
-  const [ipv6Enabled, setIpv6Enabled] = useState(true);
+  const [name, setName] = useState("");
+  const [subnet6, setSubnet6] = useState("");
+  const [ipv4, setIpv4] = useState(emptyIpv4Form);
   const [dhcp, setDhcp] = useState<DhcpFormState>(emptyDhcpForm);
   const [externalAccess, setExternalAccess] = useState(true);
   const [metadataEnabled, setMetadataEnabled] = useState(true);
@@ -60,6 +54,8 @@ export function CreateNetworkDialog({
   const [siteId, setSiteId] = useState("");
   const metadata = useMetadataDraft();
   const { data: sites, isLoading: sitesLoading } = useSites();
+
+  const site = sites?.find((site) => site.id === siteId);
 
   // The network is created in the project selected in the header switcher.
   const { currentProject } = useProjectContext();
@@ -70,8 +66,9 @@ export function CreateNetworkDialog({
   }, [siteId, sites]);
 
   const resetForm = () => {
-    setFormData({ name: "", subnet: "", gateway: "", subnet6: "" });
-    setIpv6Enabled(true);
+    setName("");
+    setSubnet6("");
+    setIpv4(emptyIpv4Form);
     setDhcp(emptyDhcpForm);
     setExternalAccess(true);
     setMetadataEnabled(true);
@@ -96,33 +93,31 @@ export function CreateNetworkDialog({
       return;
     }
 
-    const name = formData.name.trim();
-    if (!name) {
+    const trimmedName = name.trim();
+    if (!trimmedName) {
       toast.error("Please enter a network name");
       return;
     }
 
-    const subnet = formData.subnet.trim();
-    if (!CIDR_PATTERN.test(subnet)) {
-      toast.error("Subnet must be in CIDR notation, e.g. 10.0.0.0/24");
+    const customSubnet6 = subnet6.trim();
+    if (customSubnet6 && !CIDR6_PATTERN.test(customSubnet6)) {
+      toast.error("IPv6 subnet must be a /64, e.g. fd12:3456:789a::/64");
       return;
     }
 
-    const subnet6 = formData.subnet6.trim();
-    if (ipv6Enabled && subnet6 && !CIDR6_PATTERN.test(subnet6)) {
-      toast.error("IPv6 subnet must be a /64, e.g. fd12:3456:789a::/64");
+    const ipv4Error = ipv4FormError(ipv4);
+    if (ipv4Error) {
+      toast.error(ipv4Error);
       return;
     }
 
     setIsLoading(true);
     try {
       await networksApi.create({
-        name,
-        subnet,
-        gateway: formData.gateway.trim() || undefined,
-        // Omitted subnet6 with IPv6 enabled → the server generates a ULA /64.
-        subnet6: ipv6Enabled && subnet6 ? subnet6 : undefined,
-        ipv6Enabled: ipv6Enabled ? undefined : false,
+        name: trimmedName,
+        // Without one, the server generates a ULA /64.
+        subnet6: customSubnet6 || undefined,
+        ...parseIpv4Form(ipv4),
         projectId,
         siteId,
         ...parseDhcpForm(dhcp),
@@ -132,7 +127,7 @@ export function CreateNetworkDialog({
         privateObjectStorage,
         ...metadata.changes(),
       });
-      toast.success(`Network "${name}" created`);
+      toast.success(`Network "${trimmedName}" created`);
       onOpenChange(false);
       onCreated?.();
       resetForm();
@@ -174,10 +169,8 @@ export function CreateNetworkDialog({
               <Input
                 id="networkName"
                 placeholder="app-net"
-                value={formData.name}
-                onChange={(e) =>
-                  setFormData({ ...formData, name: e.target.value })
-                }
+                value={name}
+                onChange={(e) => setName(e.target.value)}
                 autoFocus
               />
             </Field>
@@ -201,58 +194,27 @@ export function CreateNetworkDialog({
           </div>
           <div className="grid gap-4 sm:grid-cols-3">
             <Field
-              id="networkSubnet"
-              label="Subnet (CIDR)"
-              hint="Prefix must be between /8 and /30."
+              id="networkSubnet6"
+              label="IPv6 subnet"
+              info="Leave it empty to generate a unique local (ULA) /64, or enter your own /64. The gateway is ::1 in it."
             >
-              <Input
-                id="networkSubnet"
-                placeholder="10.0.0.0/24"
-                value={formData.subnet}
-                onChange={(e) =>
-                  setFormData({ ...formData, subnet: e.target.value })
-                }
-                className="font-mono"
-              />
-            </Field>
-            <Field
-              id="networkGateway"
-              label="Gateway (optional)"
-              info="Defaults to the first host address. Changing it later only affects new VMs."
-            >
-              <Input
-                id="networkGateway"
-                placeholder="10.0.0.1"
-                value={formData.gateway}
-                onChange={(e) =>
-                  setFormData({ ...formData, gateway: e.target.value })
-                }
-                className="font-mono"
-              />
-            </Field>
-            <div className="space-y-2">
-              <CheckboxField
-                id="networkIpv6Enabled"
-                label="IPv6 (dual-stack)"
-                info="Leave the prefix empty to generate one, or enter your own /64. The gateway is ::1 in the prefix."
-                checked={ipv6Enabled}
-                onCheckedChange={setIpv6Enabled}
-                className="h-3.5 items-center"
-              />
               <Input
                 id="networkSubnet6"
-                aria-label="IPv6 prefix"
-                placeholder={ipv6Enabled ? "Auto-generate a ULA /64" : "Off"}
-                value={ipv6Enabled ? formData.subnet6 : ""}
-                onChange={(e) =>
-                  setFormData({ ...formData, subnet6: e.target.value })
-                }
+                placeholder="Generate a ULA /64"
+                value={subnet6}
+                onChange={(e) => setSubnet6(e.target.value)}
                 className="font-mono"
-                disabled={!ipv6Enabled}
               />
-            </div>
+            </Field>
+            <Ipv4Fields value={ipv4} onChange={setIpv4} />
           </div>
           <NetworkServicesFields
+            hasIpv4={ipv4.enabled}
+            uplinkWarning={
+              site?.hasIPv6Uplink === false && !ipv4.enabled
+                ? "This site has no IPv6 uplink, so guests can't reach the internet without an IPv4 subnet."
+                : undefined
+            }
             externalAccess={externalAccess}
             onExternalAccessChange={setExternalAccess}
             dhcp={dhcp}
