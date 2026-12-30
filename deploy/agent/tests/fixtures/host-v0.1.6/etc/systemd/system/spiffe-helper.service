@@ -1,0 +1,12 @@
+[Unit]
+Description=SPIFFE Helper (SVID files for Alloy)
+After=spire-agent.service
+Wants=spire-agent.service
+
+[Service]
+ExecStart=/usr/local/bin/spiffe-helper -config /etc/spiffe-helper/helper.conf
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

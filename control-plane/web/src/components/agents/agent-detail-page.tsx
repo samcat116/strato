@@ -12,6 +12,7 @@ import { DetailQueryError } from "@/components/ui/detail-query-error";
 import { AgentUpdateAction } from "@/components/agents/agent-update-action";
 import { AgentAutoUpdate } from "@/components/agents/agent-auto-update";
 import { AgentDependencies } from "@/components/agents/agent-dependencies";
+import { AgentHostSetup } from "@/components/agents/agent-host-setup";
 import { AgentWorkloadSafety } from "@/components/agents/agent-workload-safety";
 import { MetadataCard, metadataTargets } from "@/components/metadata";
 import { AgentStatusBadge } from "./agent-status-badge";
@@ -138,6 +139,7 @@ export function AgentDetailPage({ agentId: id }: { agentId: string }) {
         <div className="min-w-0 space-y-8">
           <HostNetworking agent={agent} />
           <AgentDependencies agent={agent} />
+          <AgentHostSetup agent={agent} />
           <AgentAutoUpdate agent={agent} />
         </div>
 

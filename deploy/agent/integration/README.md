@@ -19,12 +19,15 @@ The fixture checks:
 - Reinstallation preserving the registered agent ID and demonstrating a
   fresh heartbeat from the restarted service. An independently supervised
   Alloy running before the rerun must retain its files, state and process.
+  The rerun leaves out `--network-mode user`, which the host must remember.
 - An actual installer from the published `main-94118430026b` release (pinned
   by full commit and SHA256) sets up another host with the former Alloy unit
   and paths. The checkout's installer upgrades that host, preserves its
   registered identity, moves its legacy configuration/state, and starts
-  the new service. Both use the same current published agent/control-plane
-  pair: this proves installer state migration, not a binary/wire upgrade.
+  the new service. This run leaves out `--network-mode user` too: the
+  installer has to work it out from the host. Both use the same current
+  published agent/control-plane pair: this proves installer state migration,
+  not a binary/wire upgrade.
 - A distinct Ubuntu 26.04 host has its own functioning Alloy before the
   first enrollment, and the current installer must preserve its separate
   process, executable, configuration, unit and state.

@@ -35,7 +35,7 @@ public struct FRRSetup: Sendable {
     private static let polls = 30
     /// Everything a site type may need, because turning on another daemon later
     /// takes a restart that drops every session.
-    private static let enabledDaemons = ["bgpd", "bfdd", "vrrpd"]
+    static let enabledDaemons = ["bgpd", "bfdd", "vrrpd"]
 
     public init(host: any FRRInstallation, logger: Logger, pollInterval: Duration = .seconds(1)) {
         self.host = host

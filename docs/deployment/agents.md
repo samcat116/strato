@@ -260,6 +260,39 @@ for this host. A host it refuses can use the same command again once that is fix
 
 The installer is **Linux-only**, as are `spire-agent`, systemd, and KVM.
 
+### Running the installer again
+
+A host keeps the choices it was first set up with. The installer writes them to
+`/etc/strato/host-setup.conf` and reads them when it runs again, so a host that
+was set up with `--no-telemetry` doesn't get telemetry because the second
+command didn't repeat the option. On a host from before this file existed, the
+installer works the choices out from what is there.
+
+- An option you give now replaces the earlier choice.
+- To undo a choice that has no opposite option, such as `--no-telemetry`, change
+  its line in the file, or add `--reset-options` to forget all earlier choices.
+- A version you choose with `--spire-version`, `--alloy-version` or
+  `--spiffe-helper-version` stays too. Remove its line to follow the version that
+  Strato expects.
+- `--trust-bundle` keeps its copy in `/etc/spire/bundle.pem`. When the host moves
+  to another trust domain, give the option again with that domain's bundle.
+- `--version`, `--strato-agent-bin` and `--skip-preflight` count for one run.
+
+### When a host's setup is behind
+
+A new agent version can expect more from its host than an older installer set up,
+such as a newer CoreDNS or another line in a service. The agent compares its host
+with what the installer of its version would set up, a few seconds after it starts
+and then every ten minutes. **Host setup** on the agent's page lists what would
+change. The agents list says which hosts are behind.
+
+A host that is behind keeps working: placement doesn't look at this. What the host
+must have is checked separately, under
+[Dependencies](../architecture/agent-dependency-management.md). The comparison
+reads files and versions, and changes nothing. It leaves alone what you changed in
+a file yourself, and what the first run's options left out. It doesn't cover
+spire-agent's own configuration and the sandbox guest image.
+
 ### Peered gateway witness
 
 At a peered site with two usable gateway hosts, loss of the peer's OVN

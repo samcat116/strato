@@ -778,6 +778,7 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
         if hasGuestIdentityHealth { try guestIdentityHealth.validateProtocol() }
         if hasNetworkPorts { try networkPorts.validateProtocol() }
         if hasNetworkDatabaseSiteID { try requireProtocolField(UUID(uuidString: networkDatabaseSiteID) != nil) }
+        if hasHostSetup { try hostSetup.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -788,6 +789,29 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
         if hasGuestIdentityHealth { try guestIdentityHealth.normalizeProtocolValues() }
         if hasNetworkPorts { try networkPorts.normalizeProtocolValues() }
         if hasNetworkDatabaseSiteID { networkDatabaseSiteID = try UUID(protocolString: networkDatabaseSiteID).uuidString }
+        if hasHostSetup { try hostSetup.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_HostSetupReport {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasMode)
+        for item in changes { try item.validateProtocol() }
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        for index in changes.indices { try changes[index].normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_HostSetupChange {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasID)
+        try requireProtocolField(hasSummary)
+        try requireProtocolField(hasNeedsOperator)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
     }
 }
 

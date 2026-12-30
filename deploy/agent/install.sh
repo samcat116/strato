@@ -111,6 +111,11 @@
 #   --spire-version V             spire-agent release (default: pinned below)
 #   --alloy-version V             Grafana Alloy release (default: pinned below)
 #   --spiffe-helper-version V     spiffe-helper release (default: pinned below)
+#
+# Running this again on a host keeps what its earlier options chose, from
+# /etc/strato/host-setup.conf. An option given now replaces the earlier choice.
+#   --reset-options               Forget the earlier choices: start from the
+#                                 defaults above and the options given now
 
 set -euo pipefail
 
@@ -183,6 +188,7 @@ STRATO_STATE_DIR=/var/lib/strato
 ENROLLMENT_CACHE_FILE="$STRATO_STATE_DIR/enrollment-bootstrap-v1"
 AGENT_NAME_FILE="$STRATO_STATE_DIR/agent-name"
 CONFIG_FILE="$STRATO_CONF_DIR/config.toml"
+HOST_SETUP_FILE="$STRATO_CONF_DIR/host-setup.conf"
 UNIT_FILE=/etc/systemd/system/strato-agent.service
 SPIRE_UNIT_FILE=/etc/systemd/system/spire-agent.service
 
@@ -213,6 +219,167 @@ log() { echo "==> $*"; }
 warn() { echo "warning: $*" >&2; }
 die() { echo "error: $*" >&2; exit 1; }
 
+# --- choices from earlier runs -----------------------------------------------
+# A host keeps the choices it was first set up with, so that running this again
+# doesn't bring back what an option left out. HOST_SETUP_FILE holds them as
+# `key = value` lines. strato-agent reads it too, to tell what a newer release
+# would change here (HostSetupOptions.swift).
+
+DEFAULT_REPO="$REPO"
+PINNED_SPIRE_VERSION="$SPIRE_VERSION"
+PINNED_ALLOY_VERSION="$ALLOY_VERSION"
+PINNED_SPIFFE_HELPER_VERSION="$SPIFFE_HELPER_VERSION"
+EARLIER_CHOICES=""
+EARLIER_SANDBOX_GUEST=0
+EARLIER_TRUST_BUNDLE=0
+# The release that last finished setting this host up.
+APPLIED_VERSION=""
+
+yes_no() { if [ "$1" -eq 1 ]; then echo yes; else echo no; fi; }
+
+# holds <command...>: yes when the command succeeds, otherwise no
+holds() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
+
+# The choices of a host that was set up before they were written down. Nothing
+# when this script didn't set the host up. HostSetupOptions.derived does the same.
+derive_choices() {
+  local spire_conf="$SPIRE_CONF_DIR/agent.conf" mode repo spire_bin=""
+  [ -f "$CONFIG_FILE" ] && [ ! -L "$CONFIG_FILE" ] || return 0
+  grep -qs '^[[:space:]]*join_token[[:space:]]*=' "$spire_conf" || return 0
+
+  mode="$(sed -n 's/^[[:space:]]*network_mode[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$CONFIG_FILE" | tail -1)"
+  [ ! -f "$SPIRE_UNIT_FILE" ] || spire_bin="$(sed -n 's/^ExecStart=\([^ ]*\).*/\1/p' "$SPIRE_UNIT_FILE" | tail -1)"
+  echo "mode = managed"
+  echo "network_mode = ${mode:-ovn}"
+  echo "bin_dir = $(dirname "${spire_bin:-/usr/local/bin/spire-agent}")"
+  echo "packages = $(holds package_installed libvirt-daemon-system)"
+  echo "libvirt_config = $(if [ -f "$LIBVIRT_QEMU_CONF" ]; then
+    holds grep '^[[:space:]]*user[[:space:]]*=[[:space:]]*"root"' "$LIBVIRT_QEMU_CONF"; else echo yes; fi)"
+  echo "systemd = $(holds test -f "$SPIRE_UNIT_FILE")"
+  echo "ceph_cluster = $(holds package_installed cephadm)"
+  echo "sandbox_guest = $(holds test -f "$STRATO_STATE_DIR/sandbox/guest/guest.json")"
+  echo "guest_identity = $(holds grep '^[[:space:]]*admin_socket_path[[:space:]]*=' "$spire_conf")"
+  # The programs are installed before the services, so an installation that
+  # stopped in between still counts.
+  echo "telemetry = $(if [ -f "$ALLOY_UNIT_FILE" ] || [ -f "$ALLOY_BIN" ]; then echo yes; else
+    holds grep -xF 'Description=Grafana Alloy (Strato host telemetry)' "$OLD_ALLOY_UNIT_FILE"; fi)"
+  echo "trust_bundle = $(holds grep '^[[:space:]]*trust_bundle_path[[:space:]]*=' "$spire_conf")"
+  repo="$(sed -n 's|^Documentation=https://github.com/\(.*\)/blob/.*|\1|p' "$UNIT_FILE" 2>/dev/null | tail -1)"
+  if [ -n "$repo" ] && [ "$repo" != "$DEFAULT_REPO" ]; then echo "repository = $repo"; fi
+}
+
+package_installed() {
+  [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2>/dev/null)" = installed ]
+}
+
+# earlier_choice <key>
+earlier_choice() {
+  printf '%s\n' "$EARLIER_CHOICES" \
+    | sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\(.*[^[:space:]]\)[[:space:]]*\$/\1/p" | tail -1
+}
+
+# take_choice <variable> <key>: keeps the variable's value without such a line
+take_choice() {
+  local value; value="$(earlier_choice "$2")"
+  [ -z "$value" ] || printf -v "$1" '%s' "$value"
+}
+
+# The same for a yes or no, which the variable holds as 1 or 0.
+take_yes_no() {
+  local value; value="$(earlier_choice "$2")"
+  case "$value" in
+    yes) printf -v "$1" 1 ;;
+    no)  printf -v "$1" 0 ;;
+    "")  ;;
+    *)   die "$2 in $HOST_SETUP_FILE must be yes or no (got '$value')" ;;
+  esac
+}
+
+load_earlier_choices() {
+  if [ -f "$HOST_SETUP_FILE" ]; then
+    EARLIER_CHOICES="$(cat "$HOST_SETUP_FILE")"
+  else
+    EARLIER_CHOICES="$(derive_choices)"
+  fi
+  [ -n "$EARLIER_CHOICES" ] || return 0
+  take_choice NETWORK_MODE network_mode
+  take_choice BIN_DIR bin_dir
+  take_yes_no INSTALL_DEPS packages
+  take_yes_no CONFIGURE_LIBVIRT libvirt_config
+  take_yes_no USE_SYSTEMD systemd
+  take_yes_no CEPH_CLUSTER ceph_cluster
+  take_yes_no EARLIER_SANDBOX_GUEST sandbox_guest
+  take_yes_no ENABLE_GUEST_IDENTITY guest_identity
+  take_yes_no INSTALL_TELEMETRY telemetry
+  take_yes_no EARLIER_TRUST_BUNDLE trust_bundle
+  take_choice INGEST_URL ingest_url
+  take_choice REPO repository
+  take_choice SPIRE_VERSION spire_version
+  take_choice ALLOY_VERSION alloy_version
+  take_choice SPIFFE_HELPER_VERSION spiffe_helper_version
+  take_choice APPLIED_VERSION applied_version
+  # The first run's file may be gone. This is where it was copied to.
+  [ "$EARLIER_TRUST_BUNDLE" -eq 0 ] || TRUST_BUNDLE="$SPIRE_CONF_DIR/bundle.pem"
+}
+
+# choice_line <key> <value> [<default>]: no line for the default, which a later
+# release can change
+choice_line() {
+  if [ -n "$2" ] && [ "$2" != "${3:-}" ]; then echo "$1 = $2"; fi
+}
+
+save_choices() {
+  local tmp known trust_bundle=0 sandbox_guest="$EARLIER_SANDBOX_GUEST"
+  known="mode|network_mode|bin_dir|packages|libvirt_config|systemd|ceph_cluster|sandbox_guest|guest_identity"
+  known="$known|telemetry|trust_bundle|ingest_url|repository|spire_version|alloy_version|spiffe_helper_version"
+  known="$known|applied_version"
+  [ -z "$TRUST_BUNDLE" ] || trust_bundle=1
+  [ "$INSTALL_SANDBOX_GUEST" -eq 0 ] || sandbox_guest=1
+  install -d "$STRATO_CONF_DIR"
+  tmp="$(mktemp "$HOST_SETUP_FILE.XXXXXX")"
+  {
+    echo "# How this host was set up. Strato's installer and strato-agent keep these"
+    echo "# choices when they set the host up again. You can change them here."
+    choice_line mode "$(earlier_choice mode | grep . || echo managed)"
+    choice_line network_mode "$NETWORK_MODE"
+    choice_line bin_dir "$BIN_DIR"
+    choice_line packages "$(yes_no "$INSTALL_DEPS")"
+    choice_line libvirt_config "$(yes_no "$CONFIGURE_LIBVIRT")"
+    choice_line systemd "$(yes_no "$USE_SYSTEMD")"
+    choice_line ceph_cluster "$(yes_no "$CEPH_CLUSTER")"
+    choice_line sandbox_guest "$(yes_no "$sandbox_guest")"
+    choice_line guest_identity "$(yes_no "$ENABLE_GUEST_IDENTITY")"
+    choice_line telemetry "$(yes_no "$CHOSE_TELEMETRY")"
+    choice_line trust_bundle "$(yes_no "$trust_bundle")"
+    choice_line ingest_url "$INGEST_URL"
+    choice_line repository "$REPO" "$DEFAULT_REPO"
+    choice_line spire_version "$SPIRE_VERSION" "$PINNED_SPIRE_VERSION"
+    choice_line alloy_version "$ALLOY_VERSION" "$PINNED_ALLOY_VERSION"
+    choice_line spiffe_helper_version "$SPIFFE_HELPER_VERSION" "$PINNED_SPIFFE_HELPER_VERSION"
+    choice_line applied_version "$APPLIED_VERSION"
+    # What a newer release wrote.
+    printf '%s\n' "$EARLIER_CHOICES" | grep -vE "^[[:space:]]*(#|\$|($known)[[:space:]]*=)" || true
+  } > "$tmp"
+  chmod 0644 "$tmp"
+  mv -f "$tmp" "$HOST_SETUP_FILE"
+}
+
+case " $* " in
+  *" --reset-options "*|*" --renew-credentials "*|*" -h "*|*" --help "*) ;;
+  *" --upgrade-spire-agent "*)
+    load_earlier_choices
+    # Upgrading is choosing: the version given now, or else the pinned one.
+    SPIRE_VERSION=$PINNED_SPIRE_VERSION
+    ;;
+  *)
+    load_earlier_choices
+    if [ -n "$EARLIER_CHOICES" ]; then
+      log "Keeping the choices this host was set up with (--reset-options forgets them):"
+      printf '%s\n' "$EARLIER_CHOICES" | sed -n '/^[^#]/s/^/      /p'
+    fi
+    ;;
+esac
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --enrollment-token)   ENROLLMENT_TOKEN="$2"; shift 2 ;;
@@ -241,7 +408,7 @@ while [ $# -gt 0 ]; do
     --spire-join-token)      JOIN_TOKEN="$2"; EXPLICIT_BOOTSTRAP_VALUES=1; shift 2 ;;
     --spire-server-address)  SPIRE_SERVER_ADDRESS="$2"; EXPLICIT_BOOTSTRAP_VALUES=1; shift 2 ;;
     --trust-domain)          TRUST_DOMAIN="$2"; EXPLICIT_BOOTSTRAP_VALUES=1; shift 2 ;;
-    --trust-bundle)          TRUST_BUNDLE="$2"; shift 2 ;;
+    --trust-bundle)          TRUST_BUNDLE="$2"; EARLIER_TRUST_BUNDLE=0; shift 2 ;;
     --enable-guest-identity) ENABLE_GUEST_IDENTITY=1; shift ;;
     --control-plane-spiffe-id) CONTROL_PLANE_SPIFFE_ID="$2"; EXPLICIT_BOOTSTRAP_VALUES=1; shift 2 ;;
     --no-telemetry)          INSTALL_TELEMETRY=0; shift ;;
@@ -249,15 +416,23 @@ while [ $# -gt 0 ]; do
     --spire-version)         SPIRE_VERSION="${2#v}"; shift 2 ;;
     --alloy-version)         ALLOY_VERSION="$2"; shift 2 ;;
     --spiffe-helper-version) SPIFFE_HELPER_VERSION="$2"; shift 2 ;;
+    --reset-options)         shift ;;
     -h|--help)          grep '^#' "$0" | cut -c 3-; exit 0 ;;
     *)                  die "unknown option: $1 (see --help)" ;;
   esac
 done
 
+CHOSE_TELEMETRY="$INSTALL_TELEMETRY"
+
 # Agent-only main prereleases have no sandbox guest assets. Reject before
 # redeeming enrollment or changing the host, rather than failing halfway through.
-if [[ "$VERSION" =~ ^main-[0-9a-f]{12}$ ]] && [ "$INSTALL_SANDBOX_GUEST" -eq 1 ]; then
-  die "--sandbox-guest is unavailable for agent-only main prereleases; add --version with a release (vX.Y.Z), which has them"
+if [[ "$VERSION" =~ ^main-[0-9a-f]{12}$ ]]; then
+  [ "$INSTALL_SANDBOX_GUEST" -eq 0 ] \
+    || die "--sandbox-guest is unavailable for agent-only main prereleases; add --version with a release (vX.Y.Z), which has them"
+  [ "$EARLIER_SANDBOX_GUEST" -eq 0 ] \
+    || log "Keeping the sandbox guest image this host has, because main prereleases come without one"
+elif [ "$EARLIER_SANDBOX_GUEST" -eq 1 ]; then
+  INSTALL_SANDBOX_GUEST=1
 fi
 
 # These end up in the agent's config, which checks what they mean. Here they only
@@ -567,6 +742,19 @@ if [ -n "$ENROLLMENT_TOKEN" ]; then
   check_bootstrap_values
 fi
 
+# The first run's trust bundle is for the first run's trust domain. In another
+# one, spire-agent would trust nobody.
+drop_outdated_trust_bundle() {
+  local domain
+  [ "$EARLIER_TRUST_BUNDLE" -eq 1 ] || return 0
+  domain="$(sed -n 's/^[[:space:]]*trust_domain[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' \
+    "$SPIRE_CONF_DIR/agent.conf" 2>/dev/null | head -1)"
+  [ -n "$domain" ] && [ "$domain" != "$TRUST_DOMAIN" ] || return 0
+  warn "this host moves from trust domain $domain to $TRUST_DOMAIN, so its earlier --trust-bundle no longer fits; add --trust-bundle with one for $TRUST_DOMAIN"
+  TRUST_BUNDLE=""
+}
+[ "$UPGRADE_SPIRE_AGENT" -eq 1 ] || drop_outdated_trust_bundle
+
 # --- credential renewal ------------------------------------------------------
 
 # A spire-agent that has already attested keeps its SVID and private key in
@@ -772,6 +960,7 @@ upgrade_spire_agent() {
 
 if [ "$UPGRADE_SPIRE_AGENT" -eq 1 ]; then
   upgrade_spire_agent
+  if [ -f "$HOST_SETUP_FILE" ]; then save_choices; fi
   exit 0
 fi
 
@@ -826,6 +1015,9 @@ install_binary() {
   log "Installed strato-agent to ${STRATO_AGENT_BIN}"
   "$STRATO_AGENT_BIN" --version 2>/dev/null | head -n1 || true
 }
+
+# Before the first change, so that a run that fails doesn't forget them either.
+save_choices
 
 if [ -n "$HOST_MEMORY_PROFILE" ]; then
   python3 "$HOST_MEMORY_TOOL" install --config "$HOST_MEMORY_PROFILE"
@@ -1562,7 +1754,7 @@ setup_spire() {
 
   local bootstrap_line guest_identity_config
   if [ -n "$TRUST_BUNDLE" ]; then
-    cp "$TRUST_BUNDLE" "$SPIRE_CONF_DIR/bundle.pem"
+    [ "$TRUST_BUNDLE" -ef "$SPIRE_CONF_DIR/bundle.pem" ] || cp "$TRUST_BUNDLE" "$SPIRE_CONF_DIR/bundle.pem"
     bootstrap_line='trust_bundle_path = "'"$SPIRE_CONF_DIR"'/bundle.pem"'
   else
     log "No --trust-bundle given; using insecure_bootstrap (trust-on-first-use)"
@@ -2149,6 +2341,11 @@ if [ -w "$STRATO_STATE_DIR" ]; then
   printf '%s\n' "$AGENT_NAME" > "$AGENT_NAME_FILE"
 fi
 
+record_applied_version() {
+  APPLIED_VERSION="$("$STRATO_AGENT_BIN" --version 2>/dev/null | awk '{ print $1; exit }')" || true
+  save_choices
+}
+
 if [ "$USE_SYSTEMD" -eq 1 ]; then
   # `enable --now` only *starts* a unit, so on a rerun an already-active agent
   # keeps running the old binary against the previous control_plane_url — and
@@ -2167,3 +2364,5 @@ else
   log "  ${STRATO_AGENT_BIN} run --config-file ${CONFIG_FILE} --agent-id ${AGENT_NAME}"
   log "spire-agent must be running first — it supplies the agent's SVID."
 fi
+
+record_applied_version

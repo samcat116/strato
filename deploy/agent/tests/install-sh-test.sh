@@ -78,6 +78,17 @@ HARNESS="$WORK_DIR/harness.sh"
   extract_function install_alloy
   extract_function install_spiffe_helper
   extract_function install_coredns
+  extract_function yes_no
+  extract_function holds
+  extract_function derive_choices
+  extract_function package_installed
+  extract_function earlier_choice
+  extract_function take_choice
+  extract_function take_yes_no
+  extract_function load_earlier_choices
+  extract_function choice_line
+  extract_function save_choices
+  extract_function drop_outdated_trust_bundle
 } > "$HARNESS"
 # shellcheck source=/dev/null
 . "$HARNESS"
@@ -693,6 +704,96 @@ check "with a trust bundle that isn't there" "trust bundle not found: /nonexiste
 check "with an unknown network mode" "--network-mode must be 'ovn' or 'user' (got 'bridge')" \
   "$(refusal --network-mode bridge)"
 unset LIBVIRT REQUESTS
+
+# --- choices from earlier runs -------------------------------------------------
+# A second run without options must not bring back what the first one left out.
+
+FIXTURES="$SCRIPT_DIR/fixtures"
+# with_host <directory> <command...>: runs it with that directory as the host's /
+with_host() (
+  root="$1"; shift
+  # shellcheck disable=SC2034  # read by the functions under test
+  {
+    CONFIG_FILE="$root/etc/strato/config.toml" STRATO_CONF_DIR="$root/etc/strato"
+    HOST_SETUP_FILE="$root/etc/strato/host-setup.conf" STRATO_STATE_DIR="$root/var/lib/strato"
+    SPIRE_CONF_DIR="$root/etc/spire" LIBVIRT_QEMU_CONF="$root/etc/libvirt/qemu.conf"
+    UNIT_FILE="$root/etc/systemd/system/strato-agent.service"
+    SPIRE_UNIT_FILE="$root/etc/systemd/system/spire-agent.service"
+    ALLOY_UNIT_FILE="$root/etc/systemd/system/strato-alloy.service" ALLOY_BIN="$root/usr/local/lib/strato/alloy"
+    OLD_ALLOY_UNIT_FILE="$root/etc/systemd/system/alloy.service"
+    NETWORK_MODE=ovn BIN_DIR=/usr/local/bin INSTALL_DEPS=1 CONFIGURE_LIBVIRT=1 USE_SYSTEMD=1 CEPH_CLUSTER=0
+    INSTALL_SANDBOX_GUEST=0 ENABLE_GUEST_IDENTITY=0 INSTALL_TELEMETRY=1 TRUST_BUNDLE="" INGEST_URL=""
+    REPO=samcat116/strato DEFAULT_REPO=samcat116/strato APPLIED_VERSION=""
+    SPIRE_VERSION=2.0.0 PINNED_SPIRE_VERSION=2.0.0 ALLOY_VERSION=v2.0.0 PINNED_ALLOY_VERSION=v2.0.0
+    SPIFFE_HELPER_VERSION=v2.0.0 PINNED_SPIFFE_HELPER_VERSION=v2.0.0
+    EARLIER_CHOICES="" EARLIER_SANDBOX_GUEST=0 EARLIER_TRUST_BUNDLE=0
+  }
+  package_installed() { case " ${HOST_PACKAGES-libvirt-daemon-system} " in *" $1 "*) ;; *) return 1 ;; esac; }
+  "$@"
+)
+choice() { sed -n "s/^$1 = //p"; }
+
+echo "derive_choices: a host from before the choices were written down"
+check "everything that shows on it" "" \
+  "$(diff "$FIXTURES/host-v0.1.6-choices.conf" <(with_host "$FIXTURES/host-v0.1.6" derive_choices))"
+OLD_HOST="$WORK_DIR/old-host"
+cp -r "$FIXTURES/host-v0.1.6" "$OLD_HOST"
+rm "$OLD_HOST/etc/systemd/system/alloy.service"
+sed -i.bak -e '/admin_socket_path/d' -e '/trust_bundle_path/d' "$OLD_HOST/etc/spire/agent.conf"
+sed -i.bak 's/network_mode = "ovn"/network_mode = "user"/' "$OLD_HOST/etc/strato/config.toml"
+printf 'user = "libvirt-qemu"\n' > "$OLD_HOST/etc/libvirt/qemu.conf"
+sed -i.bak 's|^ExecStart=/usr/local/bin/|ExecStart=/opt/strato/bin/|' "$OLD_HOST/etc/systemd/system/spire-agent.service"
+sed -i.bak 's|samcat116/strato|someone/fork|' "$OLD_HOST/etc/systemd/system/strato-agent.service"
+DERIVED="$(HOST_PACKAGES="cephadm" with_host "$OLD_HOST" derive_choices)"
+check "--no-telemetry" no "$(choice telemetry <<< "$DERIVED")"
+check "--network-mode user" user "$(choice network_mode <<< "$DERIVED")"
+check "--no-deps" no "$(choice packages <<< "$DERIVED")"
+check "--no-libvirt-config" no "$(choice libvirt_config <<< "$DERIVED")"
+check "--ceph-cluster" yes "$(choice ceph_cluster <<< "$DERIVED")"
+check "--bin-dir" /opt/strato/bin "$(choice bin_dir <<< "$DERIVED")"
+check "--repo" someone/fork "$(choice repository <<< "$DERIVED")"
+check "without --enable-guest-identity" no "$(choice guest_identity <<< "$DERIVED")"
+check "without --trust-bundle" no "$(choice trust_bundle <<< "$DERIVED")"
+rm "$OLD_HOST/etc/systemd/system/spire-agent.service"
+check "--no-systemd" no "$(with_host "$OLD_HOST" derive_choices | choice systemd)"
+check "a host that wasn't set up yet has none" "" "$(with_host "$WORK_DIR/nothing" derive_choices)"
+
+echo "load_earlier_choices and save_choices: a second run"
+NEW_HOST="$WORK_DIR/new-host"
+first_run() {
+  # shellcheck disable=SC2034  # read by save_choices
+  CHOSE_TELEMETRY=0 NETWORK_MODE=user ENABLE_GUEST_IDENTITY=1 INSTALL_SANDBOX_GUEST=1 \
+    TRUST_BUNDLE=/tmp/bundle.pem ALLOY_VERSION=v1.0.0 APPLIED_VERSION=v0.1.7
+  save_choices
+}
+second_run() {
+  load_earlier_choices
+  echo "$INSTALL_TELEMETRY $NETWORK_MODE $ENABLE_GUEST_IDENTITY $EARLIER_SANDBOX_GUEST ${TRUST_BUNDLE#"$SPIRE_CONF_DIR"/}"
+  echo "$SPIRE_VERSION $ALLOY_VERSION $APPLIED_VERSION"
+}
+with_host "$NEW_HOST" first_run
+check "keeps the first one's choices" "0 user 1 1 bundle.pem" "$(with_host "$NEW_HOST" second_run | head -1)"
+check "and a version only if it was chosen" "2.0.0 v1.0.0 v0.1.7" "$(with_host "$NEW_HOST" second_run | tail -1)"
+echo "from_a_newer_release = 1" >> "$NEW_HOST/etc/strato/host-setup.conf"
+cp "$NEW_HOST/etc/strato/host-setup.conf" "$WORK_DIR/first-choices"
+save_again() { load_earlier_choices; CHOSE_TELEMETRY="$INSTALL_TELEMETRY"; save_choices; }
+with_host "$NEW_HOST" save_again
+check "saving them again changes nothing" "" "$(diff "$WORK_DIR/first-choices" "$NEW_HOST/etc/strato/host-setup.conf")"
+check "and leaves nothing else behind" host-setup.conf "$(ls "$NEW_HOST/etc/strato")"
+echo "telemetry = maybe" >> "$NEW_HOST/etc/strato/host-setup.conf"
+check "a choice that can't be understood stops it" 1 \
+  "$(with_host "$NEW_HOST" load_earlier_choices 2>&1 | grep -c "telemetry in .* must be yes or no (got 'maybe')")"
+
+echo "drop_outdated_trust_bundle: another trust domain"
+# bundle_for <trust domain of the new enrollment>
+bundle_for() {
+  # shellcheck disable=SC2034  # read by the function under test
+  EARLIER_TRUST_BUNDLE=1 TRUST_BUNDLE=bundle.pem TRUST_DOMAIN="$1"
+  drop_outdated_trust_bundle
+  echo "$TRUST_BUNDLE"
+}
+check "the same one keeps the bundle" bundle.pem "$(with_host "$FIXTURES/host-v0.1.6" bundle_for org.example.com)"
+check "another one doesn't" "" "$(with_host "$FIXTURES/host-v0.1.6" bundle_for other.example.com)"
 
 # --- protect_host_services ---------------------------------------------------
 
