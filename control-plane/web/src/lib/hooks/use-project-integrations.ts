@@ -3,6 +3,7 @@ import {
   registryCredentialsApi,
   serviceAccountsApi,
   type CreateRegistryPullSecretRequest,
+  type CreateServiceAccountOIDCTrustRequest,
   type UpdateRegistryPullSecretRequest,
 } from "@/lib/api/platform-services";
 import { useInvalidatingMutation } from "./use-invalidating-mutation";
@@ -93,5 +94,26 @@ export function useDeleteServiceAccountRegistration(accountId: string) {
     (registrationId: string) =>
       serviceAccountsApi.deleteRegistration(accountId, registrationId),
     () => [["service-account-registrations", accountId], ["workload-identities"]]
+  );
+}
+
+export function useServiceAccountOIDCTrusts(accountId: string) {
+  return useQuery({
+    queryKey: ["service-account-oidc-trusts", accountId],
+    queryFn: ({ signal }) => serviceAccountsApi.listOIDCTrusts(accountId, signal),
+  });
+}
+
+export function useCreateServiceAccountOIDCTrust(accountId: string) {
+  return useInvalidatingMutation(
+    (data: CreateServiceAccountOIDCTrustRequest) => serviceAccountsApi.createOIDCTrust(accountId, data),
+    () => [["service-account-oidc-trusts", accountId]]
+  );
+}
+
+export function useDeleteServiceAccountOIDCTrust(accountId: string) {
+  return useInvalidatingMutation(
+    (trustId: string) => serviceAccountsApi.deleteOIDCTrust(accountId, trustId),
+    () => [["service-account-oidc-trusts", accountId]]
   );
 }

@@ -44,7 +44,7 @@ export function ServiceAccountsSection({
 }: {
   projectId: string;
   canCreate: boolean;
-  /** Whether the user may change the accounts' SPIFFE IDs. */
+  /** Whether the user may change the accounts' identities. */
   canManageIdentities: boolean;
 }) {
   const router = useRouter();
@@ -75,7 +75,7 @@ export function ServiceAccountsSection({
   const handleDelete = async (account: ServiceAccount) => {
     const confirmed = await confirmAction({
       title: "Delete service account",
-      description: `Delete "${account.name}" and all its SPIFFE IDs? Workloads that use it lose access immediately.`,
+      description: `Delete "${account.name}" and all its identities? Workloads and CI jobs that use it lose access immediately.`,
       confirmLabel: "Delete",
     });
     if (!confirmed) return;
@@ -158,8 +158,8 @@ export function ServiceAccountsSection({
                       {canManageIdentities && isOpen(account) && (
                         <RowAction
                           icon={Fingerprint}
-                          label={`SPIFFE IDs of ${account.name}`}
-                          title="SPIFFE IDs"
+                          label={`Identities of ${account.name}`}
+                          title="Identities"
                           onClick={() => setOpenAccountId(account.id)}
                         />
                       )}
@@ -204,10 +204,11 @@ export function ServiceAccountsSection({
           onOpenChange={(open) => !open && setEditing(null)}
         />
       )}
-      {openAccount && canManageIdentities && (
+      {openAccount && (
         <ServiceAccountIdentitiesDialog
           key={openAccount.id}
           account={openAccount}
+          canManage={canManageIdentities}
           onOpenChange={(open) => !open && setOpenAccountId("")}
         />
       )}

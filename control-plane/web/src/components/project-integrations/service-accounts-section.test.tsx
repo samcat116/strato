@@ -36,6 +36,9 @@ vi.mock("@/lib/hooks/use-project-integrations", () => ({
     isPending: false,
   }),
   useDeleteServiceAccountRegistration: () => ({ isPending: false }),
+  useServiceAccountOIDCTrusts: () => ({ data: [] }),
+  useCreateServiceAccountOIDCTrust: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useDeleteServiceAccountOIDCTrust: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 function openIdentities() {
@@ -43,7 +46,7 @@ function openIdentities() {
     <ServiceAccountsSection projectId="p-1" canCreate canManageIdentities />
   );
   fireEvent.click(
-    screen.getByRole("button", { name: "SPIFFE IDs of deploy-bot" })
+    screen.getByRole("button", { name: "Identities of deploy-bot" })
   );
 }
 
@@ -76,6 +79,7 @@ describe("ServiceAccountsSection", () => {
       screen.getByRole("button", { name: "Filter by Label" }),
       screen.getByRole("button", { name: "Labels and annotations of deploy-bot" }),
       screen.getByRole("button", { name: "Policies for deploy-bot" }),
+      screen.getByRole("button", { name: "Identities of deploy-bot" }),
     ]);
   });
 
