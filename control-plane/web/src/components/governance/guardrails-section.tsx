@@ -49,11 +49,11 @@ export function GuardrailsSection({
   );
   // As on the server: a guardrail that blocks changing policies at its own
   // place can still be undone from above, and by system administrators.
-  const canChange = ({ node }: Guardrail) =>
-    !!user?.isSystemAdmin ||
-    places
-      .slice(places.findIndex(({ id }) => id === node.id))
-      .some(({ id }) => permissions[id]);
+  const canChange = ({ node }: Guardrail) => {
+    if (user?.isSystemAdmin) return true;
+    const own = places.findIndex(({ id }) => id === node.id);
+    return own >= 0 && places.slice(own).some(({ id }) => permissions[id]);
+  };
 
   const handleDelete = async (guardrail: Guardrail) => {
     const inherited = guardrail.node.type !== "project";

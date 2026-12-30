@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { organizationsApi } from "@/lib/api/organizations";
 import type { AddOrganizationMemberRequest } from "@/types/api";
 import { useInvalidatingMutation } from "./use-invalidating-mutation";
+import { useSettled } from "./use-settled";
 
 export function useOrganizationMembers(orgId: string) {
   return useQuery({
@@ -14,11 +14,7 @@ export function useOrganizationMembers(orgId: string) {
 
 /** The account an email address belongs to, looked up shortly after typing ends. */
 export function useInvitableAccount(orgId: string, email: string) {
-  const [settled, setSettled] = useState(email);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(email), 400);
-    return () => clearTimeout(timer);
-  }, [email]);
+  const settled = useSettled(email, 400);
   const query = useQuery({
     queryKey: ["organization-invitable-account", orgId, settled],
     queryFn: ({ signal }) => organizationsApi.invitableAccount(orgId, settled, signal),
