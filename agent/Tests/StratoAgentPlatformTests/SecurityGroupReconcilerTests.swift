@@ -202,7 +202,10 @@ struct SecurityGroupReconcilerTests {
                 "outport == @\(pgDrop) && ip",
             ])
 
-        let allows = acls.filter { $0.action != "drop" }
+        // The router's own ICMP replies are asserted on their own below.
+        let allows = acls.filter {
+            $0.action != "drop" && $0 != SecurityGroupACLBuilder.routerReplyACL()
+        }
         #expect(allows.allSatisfy { $0.tier == StratoACLTier.system })
         // Every carve-out except metadata egress (asserted on its own below,
         // and deliberately a priority above the rest).
@@ -238,6 +241,23 @@ struct SecurityGroupReconcilerTests {
         // Infra carve-outs are never logged: they would drown the log in
         // per-guest DHCP and multicast chatter nobody asked to see.
         #expect(acls.allSatisfy { !$0.log })
+    }
+
+    @Test("The router's ping replies and TTL errors get in, but only without a conntrack verdict")
+    func routerRepliesReachTheGuest() throws {
+        let drop = SecurityGroupACLBuilder.dropGroupACLs()
+        let acl = try #require(drop.first { $0.match.contains("icmp4.type == {0, 11}") })
+
+        #expect(
+            acl.match
+                == "outport == @\(OVNNaming.dropPortGroupName) "
+                + "&& (icmp4.type == {0, 11} || icmp6.type == {3, 129}) "
+                + "&& (!ct.trk || (!ct.inv && !ct.rel && !ct.rpl))")
+        #expect(acl.direction == "to-lport")
+        #expect(acl.action == "allow")
+        // Above the default drop, and after network ACLs, which can still deny it.
+        #expect(acl.tier == StratoACLTier.securityGroup)
+        #expect(acl.priority > SecurityGroupACLBuilder.dropPriority)
     }
 
     @Test("Bumping the drop-group revision forces existing deployments to rewrite it")
@@ -838,7 +858,7 @@ struct ResolverEgressACLTests {
         // Without the bump the carve-out would sit unapplied until some
         // unrelated rule edit happened to bump the group — which on a network
         // with a restrictive policy means DNS stays broken indefinitely.
-        #expect(SecurityGroupACLBuilder.dropGroupRevision == 6)
+        #expect(SecurityGroupACLBuilder.dropGroupRevision == 7)
     }
 
     @Test("The metadata carve-out is still there beside it")

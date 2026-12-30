@@ -669,10 +669,15 @@ groups.
   at 1002. MLD is asymmetric: a port may send Reports and Dones (ICMPv6 types
   131, 132, 143) and may only receive Queries (130), so no guest can win querier
   election on the shared segment.
+- **ICMP from the router itself.** OVS loses the connection state of echo replies
+  and TTL-exceeded errors that a logical router makes, so they would hit the
+  default drop. A tier-2 `allow` on `pg_strato_drop` at 1002 lets them in only when
+  conntrack hasn't classified them. Unsolicited ones from the network always are,
+  so they stay blocked.
 - **Logging.** A rule with `log` sets the ACL's `log`, `severity` (`info`), and
   `name` (from the rule ID). The drop group's ACLs are never logged. There is no
   ACL meter, so a chatty logged rule has no rate limit.
-- **Revisions.** `dropGroupRevision` (6) and `aclSchemaRevision` (3) are stamped
+- **Revisions.** `dropGroupRevision` (7) and `aclSchemaRevision` (3) are stamped
   on the rows. When the code's value differs from the stored one, the authority
   rewrites the ACLs without waiting for a rule edit. `needsACLRewrite` never
   replaces an observed generation newer than its plan.
