@@ -718,7 +718,8 @@ stops a workload for this. You see what can't move, and why, before anything
 starts:
 
 - VMs with a volume that isn't in Ceph, and Firecracker VMs
-- VMs for which no other host has room, or [is suitable](#live-migration-between-hosts)
+- VMs for which no other host has room, or [is suitable](#live-migration-between-hosts).
+  Strato still tries these for ten minutes
 - VMs that you aren't allowed to move (`vm:migrate`)
 - sandboxes
 

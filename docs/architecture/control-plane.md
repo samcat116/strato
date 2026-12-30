@@ -619,7 +619,8 @@ Locking differs by sweep:
 - **Live migration** takes no sweep lock: it changes a migration only under
   that row's lock, so a second replica finds nothing left to do.
 - **Emptying hosts** takes no sweep lock: a VM can only be in one active
-  migration, and a replica that finds one adopts it.
+  migration, a replica that finds one adopts it, and the limit of moves at a time
+  is checked in the transaction that starts one, under the host's drain lock.
 - **Steady-state divergence** takes no lock. Its count is harmless to repeat
   and its warning is claimed through `divergence_detected_at`.
 - **Image object cleanup and import recovery** take no lock: they claim rows

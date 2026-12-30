@@ -86,7 +86,7 @@ struct AgentDrainService {
         let items = vms.compactMap { vm -> (vmID: UUID, stays: String?)? in
             guard let vmID = vm.id, !vm.isOff else { return nil }
             let refusal = allowed.contains(vmID) ? refusals[vmID] : .notAllowed
-            return (vmID, refusal.flatMap { $0.cause == .passing ? nil : $0.detail })
+            return (vmID, refusal.flatMap { $0.cause == .vm ? $0.detail : nil })
         }
 
         try await locked(agentID, on: db) { agent, tx in
@@ -113,6 +113,8 @@ struct AgentDrainService {
         let now = try await ClusterClock.read(on: db).date
         try await locked(agentID, on: db) { agent, tx in
             guard agent.drainStatus == .running else { return }
+            // After a move that is just starting, or before it is admitted.
+            try await AdvisoryLock.acquireTransactionLock(.object(.agentDrain, id: agentID), on: tx)
             agent.drainStatus = .stopped
             agent.drainEndedAt = now
             try await agent.save(on: tx)
@@ -290,10 +292,28 @@ struct AgentDrainService {
             guard free > 0 else { return }
             // Asked before each one, because a start takes its time.
             guard let agent = try await Agent.find(agentID, on: app.db), agent.drainStatus == .running else { return }
-            try await tryMove(item, from: agent, at: now)
+            do {
+                try await tryMove(item, from: agent, at: now)
+            } catch is NoFreePlace {
+                return
+            }
             try await save(item, was: .waiting)
             if item.status == .moving { free -= 1 }
         }
+    }
+
+    /// Others started enough moves in the meantime, or somebody stopped the drain.
+    private struct NoFreePlace: Error {}
+
+    /// Keeps to `parallelMoves` also when replicas start moves at the same time.
+    private static func admitMove(from agentID: UUID, on tx: any Database) async throws {
+        try await AdvisoryLock.acquireTransactionLock(.object(.agentDrain, id: agentID), on: tx)
+        let isRunning =
+            try await Agent.query(on: tx).filter(\.$id == agentID).filter(\.$drainStatus == .running)
+            .count() == 1
+        let active = try await VMMigration.query(on: tx).filter(\.$sourceAgentID == agentID)
+            .filter(\.$status ~~ VMMigrationStatus.active).count()
+        guard isRunning, active < parallelMoves else { throw NoFreePlace() }
     }
 
     private func tryMove(_ item: AgentDrainItem, from agent: Agent, at now: Date) async throws {
@@ -313,7 +333,10 @@ struct AgentDrainService {
         do {
             item.follow(
                 try await VMMigrationService(app: app).start(
-                    vmID: item.$vm.id, targetAgentID: nil, requestedByID: agent.drainRequestedByID, on: app.db))
+                    vmID: item.$vm.id, targetAgentID: nil, requestedByID: agent.drainRequestedByID, on: app.db,
+                    admit: { try await Self.admitMove(from: agentID, on: $0) }))
+        } catch let error as NoFreePlace {
+            throw error
         } catch {
             let refusal = error as? VMMoveRefusal
             // Somebody else, or another replica, was a moment faster.

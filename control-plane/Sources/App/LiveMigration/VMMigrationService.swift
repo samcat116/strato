@@ -12,8 +12,11 @@ struct VMMigrationService {
 
     /// Picks a target, reserves room there and records the migration. Both
     /// agents learn about it from desired state.
+    ///
+    /// - Parameter admit: throws to call the move off, in the transaction that records it.
     func start(
-        vmID: UUID, targetAgentID: UUID?, requestedByID: UUID?, on database: any Database
+        vmID: UUID, targetAgentID: UUID?, requestedByID: UUID?, on database: any Database,
+        admit: @escaping @Sendable (any Database) async throws -> Void = { _ in }
     ) async throws -> VMMigration {
         // One placement attempt per VM at a time, as everywhere else.
         let migration = try await AdvisoryLock.withSessionLock(
@@ -23,14 +26,15 @@ struct VMMigrationService {
         ) { connection in
             try await place(
                 vmID: vmID, targetAgentID: targetAgentID, requestedByID: requestedByID,
-                on: PinnedTransactionConnection(connection))
+                on: PinnedTransactionConnection(connection), admit: admit)
         }
         await ringDoorbells(migration)
         return migration
     }
 
     private func place(
-        vmID: UUID, targetAgentID: UUID?, requestedByID: UUID?, on db: any Database
+        vmID: UUID, targetAgentID: UUID?, requestedByID: UUID?, on db: any Database,
+        admit: @escaping @Sendable (any Database) async throws -> Void
     ) async throws -> VMMigration {
         guard let vm = try await VM.find(vmID, on: db) else { throw Abort(.notFound, reason: "VM not found") }
         let subject = try await Subject.load(vm, on: db)
@@ -73,6 +77,7 @@ struct VMMigrationService {
                 else {
                     throw VMMoveRefusal.changedMeanwhile
                 }
+                try await admit(tx)
                 let now = try await ClusterClock.read(on: tx).date
                 let migration = VMMigration(
                     id: id, vmID: vmID, sourceAgentID: subject.sourceID, targetAgentID: targetID,

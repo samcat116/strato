@@ -279,6 +279,36 @@ struct AgentDrainTests {
         }
     }
 
+    @Test("A VM that no host takes when the drain starts moves once one does")
+    func hostComesBack() async throws {
+        try await withLiveMigrationLab { lab in
+            _ = try await send(.POST, "actions/cordon", on: lab, agent: lab.target)
+            #expect(outcomes(try await drain(.GET, "drain", on: lab)) == ["traveller": .stays])
+            let started = try await drain(.POST, "actions/drain", on: lab)
+            #expect(started.status == .running)
+            #expect(outcomes(started) == ["traveller": .moves])
+            #expect(started.workloads.first?.reason?.contains("No other host") == true)
+            _ = try await send(.POST, "actions/uncordon", on: lab, agent: lab.target)
+            try await step(lab)
+            #expect(outcomes(try await drain(.GET, "drain", on: lab)) == ["traveller": .moving])
+        }
+    }
+
+    @Test("Replicas that go on with a drain at the same time keep to two moves")
+    func simultaneousSteps() async throws {
+        try await withLiveMigrationLab { lab in
+            for name in ["b", "c", "d", "e"] { _ = try await lab.addVM(name) }
+            let agentID = try #require(UUID(uuidString: lab.source))
+            let service = AgentDrainService(app: lab.app)
+            let everything = try await VM.query(on: lab.app.db).all().compactMap(\.id)
+            try await service.start(agentID: agentID, requestedByID: nil, on: lab.app.db) { _ in Set(everything) }
+            await withTaskGroup(of: Void.self) { group in
+                for _ in 0..<4 { group.addTask { await service.advance(agentID: agentID) } }
+            }
+            #expect(try await activeMoves(lab).count == 2)
+        }
+    }
+
     @Test("A VM that was stopped, moved by hand or deleted in the meantime needs nothing more")
     func overtakenByEvents() async throws {
         try await withLiveMigrationLab { lab in
@@ -328,7 +358,7 @@ struct AgentDrainTests {
                 let closing = Task { try await service.setCordoned(true, agentID: agentID, on: lab.app.db) }
                 try await Task.sleep(for: .milliseconds(300))
                 // It waits for the placement, which can still commit.
-                #expect(try await Agent.query(on: lab.app.db).filter(\.$cordoned == true).count() == 0)
+                #expect(try await Agent.query(on: placement).filter(\.$cordoned == true).count() == 0)
                 _ = closing
             }
             for _ in 0..<100 where try await !agent(lab.target, lab).cordoned {
