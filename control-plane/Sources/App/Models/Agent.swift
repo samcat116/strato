@@ -591,14 +591,19 @@ extension Agent {
     /// while the rollout waits for it and for no other host. Only where automatic
     /// updates are on: a manual update of another agent changes only the agent.
     var hostSetupPermission: HostSetupPermission? {
-        guard autoUpdate, updateFailureReason == nil, updateAttemptedAt != nil, let assignedAt = updateAssignedAtMs
+        guard autoUpdate, updateFailureReason == nil,
+            updateHealthBaseline?.hasHostSetupTurn ?? (updateAttemptedAt != nil), let assignedAt = updateAssignedAtMs
         else { return nil }
         return HostSetupPermission(assignedAtMs: assignedAt)
     }
 
     /// Whether this host still lacks changes that its agent makes by itself. The
-    /// agent looks a few seconds after it starts, and again after it made them.
-    var awaitsHostSetup: Bool { autoUpdate && hostSetup?.automaticChanges.isEmpty == false }
+    /// agent looks a few seconds after it starts, and again after it made them. An
+    /// update that has no turn for them doesn't wait, and the host gets one later.
+    var awaitsHostSetup: Bool {
+        autoUpdate && updateHealthBaseline?.hasHostSetupTurn != false
+            && hostSetup?.automaticChanges.isEmpty == false
+    }
 
     /// Gives an agent that already runs `version` its turn to set its host up, as
     /// after an update by an agent that couldn't do it. Callers save.
@@ -1166,6 +1171,10 @@ struct AgentUpdateHealthBaseline: Codable, Sendable {
     /// Whether the agent was changing its host when last seen. Setup has its own
     /// budget, and the health budget starts over after it.
     var isSettingUpHost: Bool?
+    /// Set once the assignment was parked. The rollout goes on without a parked
+    /// agent, so it may change its host only while no other agent does. Nil until
+    /// then, because the rollout waits for this one.
+    var hasHostSetupTurn: Bool?
     /// Set with the reason of the failure. A name that this version doesn't know
     /// must not keep the row from loading.
     private var failureCauseName: String?

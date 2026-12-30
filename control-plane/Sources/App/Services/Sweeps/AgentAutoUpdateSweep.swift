@@ -126,9 +126,11 @@ extension AgentMaintenanceLoop {
                 }
             }
 
-            guard canAdvance else { return }
             // Bookkeeping is done; advancing the fleet needs a target version.
-            guard let target else { return }
+            guard canAdvance, let target else {
+                try await shareHostSetupTurn(assigning: false)
+                return
+            }
 
             // Nothing in flight and nothing failed: assign the next agent.
             // Eligibility mirrors the update endpoint's checks, minus the
@@ -168,6 +170,8 @@ extension AgentMaintenanceLoop {
                     ])
                 return
             }
+
+            guard try await shareHostSetupTurn(assigning: true) else { return }
 
             // Artifact resolution suspends while operator actions and reports
             // keep committing. Lock and reload before assigning: fresh time
@@ -214,7 +218,11 @@ extension AgentMaintenanceLoop {
             agent.awaitsHostSetup && agent.updateDesiredVersion == nil && agent.isOnline(at: instant)
                 && !AgentVersionTarget.updateAvailable(agentVersion: agent.version, target: target)
         }
-        guard let next = candidates.first(where: { isEligible($0, at: instant) }), let id = next.id else { return }
+        guard let next = candidates.first(where: { isEligible($0, at: instant) }), let id = next.id else {
+            try await shareHostSetupTurn(assigning: false)
+            return
+        }
+        guard try await shareHostSetupTurn(assigning: true) else { return }
         let assigned = try await app.db.transaction { transaction -> Agent? in
             let sql = try transaction.requireSQL()
             try await sql.raw("SELECT id FROM agents WHERE id = \(bind: id) FOR UPDATE").run()
@@ -233,6 +241,53 @@ extension AgentMaintenanceLoop {
                 "changes": .array((assigned.hostSetup?.automaticChanges ?? []).map { .string($0.id) }),
             ])
         await app.agentService.syncDesiredState(agentId: id.uuidString)
+    }
+
+    /// Lets one agent whose assignment was parked change its host, as long as the
+    /// rollout waits for no other. Only one host changes at a time.
+    ///
+    /// - Parameter assigning: Whether another agent is about to get its turn.
+    /// - Returns: Whether it can. An agent that has just started on its host holds
+    ///   the rollout again.
+    @discardableResult
+    private func shareHostSetupTurn(assigning: Bool) async throws -> Bool {
+        let assigned = try await Agent.query(on: app.db).filter(\.$updateDesiredVersion != nil).sort(\.$name).all()
+        let parked = assigned.filter { $0.updateHealthBaseline?.hasHostSetupTurn != nil }
+        let othersHoldRollout = assigned.contains { agent in
+            agent.updateFailureReason == nil
+                ? agent.updateAttemptedAt != nil && agent.updateHealthBaseline?.hasHostSetupTurn == nil
+                : agent.updateAssignmentSource != .manual
+        }
+        let contenders = parked.filter { $0.autoUpdate && $0.updateFailureReason == nil }
+        let next =
+            contenders.first { $0.updateAttemptedAt != nil && $0.updateHealthBaseline?.hasHostSetupTurn == true }
+            ?? contenders.first { $0.updateAttemptedAt != nil } ?? contenders.first
+        // One that is at work already keeps its turn, or it would be left half done.
+        let isAtWork = next?.updateAttemptedAt != nil && next?.updateHealthBaseline?.hasHostSetupTurn == true
+        let free = isAtWork || (!assigning && !othersHoldRollout)
+        var canAssign = !contenders.contains { $0.updateAttemptedAt != nil }
+        for agent in parked {
+            let mayChange = free && agent.id == next?.id
+            guard agent.updateHealthBaseline?.hasHostSetupTurn != mayChange else { continue }
+            let id = try agent.requireID()
+            let changed = try await app.db.transaction { transaction -> Bool in
+                let sql = try transaction.requireSQL()
+                try await sql.raw("SELECT id FROM agents WHERE id = \(bind: id) FOR UPDATE").run()
+                guard let current = try await Agent.find(id, on: transaction),
+                    current.updateHealthBaseline?.assignedAt == agent.updateHealthBaseline?.assignedAt,
+                    current.updateAttemptedAt == agent.updateAttemptedAt
+                else { return false }
+                current.updateHealthBaseline?.hasHostSetupTurn = mayChange
+                try await current.save(on: transaction)
+                return true
+            }
+            guard changed else {
+                canAssign = false
+                continue
+            }
+            await app.agentService.syncDesiredState(agentId: id.uuidString)
+        }
+        return canAssign
     }
 
     private enum UpdateDisposition { case cleared, wait, skip }
@@ -342,6 +397,7 @@ extension AgentMaintenanceLoop {
         // An agent that changes its host goes on to restart, so it is never parked.
         if !isSettingUpHost, let blocked = agent.updateBlockedReason {
             agent.updateAttemptedAt = nil
+            agent.updateHealthBaseline?.hasHostSetupTurn = false
             try await agent.save(on: db)
             Telemetry.agentAutoUpdateParked()
             logger.notice(

@@ -151,14 +151,15 @@ public struct AgentUpdater: Sendable {
     private let runSubprocess: SubprocessRunner
     private let hostCheck: AgentUpdateHostCheck?
     private let rollback: AgentUpdateRollback?
-    private let willSetUpHost: (@Sendable () async -> Void)?
+    private let willSetUpHost: (@Sendable () async -> Bool)?
     /// Replaced by tests that check what reaches the disk before the swap.
     var durableFiles = DurableFileWriter()
     /// Replaced by tests.
     var hostCheckRetryDelay: Duration = .seconds(5)
 
     /// - Parameter willSetUpHost: Called before the new version makes the changes
-    ///   to this host that nobody notices (#2134). Nil when it may not.
+    ///   to this host that nobody notices (#2134), and says whether it still may.
+    ///   Nil when it may not.
     public init(
         logger: Logger,
         installMode: AgentInstallMode = .detect(),
@@ -168,7 +169,7 @@ public struct AgentUpdater: Sendable {
         runSubprocess: SubprocessRunner? = nil,
         hostCheck: AgentUpdateHostCheck? = nil,
         rollback: AgentUpdateRollback? = nil,
-        willSetUpHost: (@Sendable () async -> Void)? = nil
+        willSetUpHost: (@Sendable () async -> Bool)? = nil
     ) {
         self.logger = logger
         self.installMode = installMode
@@ -290,8 +291,7 @@ public struct AgentUpdater: Sendable {
                 contract = try await self.contract(of: stagedBinary)
             }
             // Before the check, which can be about something that this installs.
-            if let willSetUpHost, contract.setsUpHost {
-                await willSetUpHost()
+            if let willSetUpHost, contract.setsUpHost, await willSetUpHost() {
                 try await setUpHost(with: stagedBinary)
             }
             if let hostCheck {

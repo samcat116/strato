@@ -34,9 +34,11 @@ struct AgentUpdaterHostCheckTests {
     ///   - contract: What `update-contract` does.
     ///   - check: What `check-host` does. `$n` counts its calls.
     ///   - setup: What `host setup` does. The control plane doesn't allow it if nil.
+    ///   - maySetUpHost: Whether it still allows it after the download.
     private func update(
         _ host: Host, contract: String = #"echo '{"checksHost":true}'"#, check: String,
-        currentProblems: [HostRequirementReport.Problem] = [], setup: String? = nil
+        currentProblems: [HostRequirementReport.Problem] = [], setup: String? = nil,
+        maySetUpHost: Bool = true
     ) async throws {
         let staged = """
             #!/bin/sh
@@ -51,9 +53,11 @@ struct AgentUpdaterHostCheckTests {
             """
         let artifact = host.directory + "/artifact"
         try staged.write(toFile: artifact, atomically: true, encoding: .utf8)
-        var willSetUpHost: (@Sendable () async -> Void)?
+        var willSetUpHost: (@Sendable () async -> Bool)?
         if setup != nil {
-            willSetUpHost = { _ = FileManager.default.createFile(atPath: host.directory + "/told", contents: nil) }
+            willSetUpHost = {
+                FileManager.default.createFile(atPath: host.directory + "/told", contents: nil) && maySetUpHost
+            }
         }
         var updater = AgentUpdater(
             logger: Logger(label: "test.agent-updater"), installMode: .supervisedBinary, binaryPath: host.binary,
@@ -138,6 +142,16 @@ struct AgentUpdaterHostCheckTests {
 
     private static let setsUpHost = #"echo '{"checksHost":true,"setsUpHost":true}'"#
     private static let ready = "echo '{\"schemaVersion\":1,\"problems\":[]}'"
+
+    @Test("A host stays as it is when the permission went during the download, and the agent is updated all the same")
+    func permissionWithdrawn() async throws {
+        try await withHost { host in
+            try await update(
+                host, contract: Self.setsUpHost, check: Self.ready, setup: "exit 1", maySetUpHost: false)
+            #expect(!host.calls().contains { $0.hasPrefix("host setup") })
+            #expect(try host.current().hasPrefix("#!/bin/sh"))
+        }
+    }
 
     @Test("The new agent sets the host up before it checks it, and only when it may and can")
     func setsUpHost() async throws {

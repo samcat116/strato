@@ -49,6 +49,7 @@ extension Agent {
     /// resource run in arrival order; frames for unrelated resources run concurrently.
     func routeInboundMessage(_ envelope: MessageEnvelope, inventorySessionID: String? = nil) async {
         let heardAt = ContinuousClock.now
+        noteHostSetupPermission(in: envelope)
         await messageQueue.enqueue(keys: envelope.serializationKeys) { [weak self] in
             guard let self else { return }
             await self.handleMessage(envelope, heardAt: heardAt, inventorySessionID: inventorySessionID)

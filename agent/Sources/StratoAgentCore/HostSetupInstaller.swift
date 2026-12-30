@@ -94,6 +94,22 @@ public struct HostSetupInstaller: Sendable {
         return await planner.report()
     }
 
+    /// The plan for a run that nobody watches.
+    ///
+    /// - Returns: nil on a host that the installer didn't set up, or not
+    ///   completely. Its agent works all the same, so that is no reason to keep it
+    ///   from being updated. The Agents page shows it.
+    /// - Throws: When the written down choices can't be read. Nobody knows then
+    ///   whether Strato may change this host.
+    public func automaticPlan() async throws -> HostSetupReport? {
+        do {
+            return try await plan()
+        } catch let error where error as? Failure == .notSetUp || error is HostSetupIncomplete {
+            log("Leaving this host as it is: \(error)")
+            return nil
+        }
+    }
+
     /// Gets apt's current lists, without which it can't find newer packages.
     public func refreshPackageLists() async {
         do {
