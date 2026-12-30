@@ -124,5 +124,5 @@ extension Request {
         set { storage[AuthenticatedWorkloadKey.self] = newValue }
     }
 
-    var isWorkloadAuthenticated: Bool { authenticatedWorkload != nil }
+    var isWorkloadAuthenticated: Bool { authenticatedWorkload != nil || serviceAccountToken != nil }
 }

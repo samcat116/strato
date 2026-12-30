@@ -23,6 +23,7 @@ extension Request {
         if let user = auth.get(User.self), let userID = user.id {
             return .user(userID)
         }
+        if let accountID = serviceAccountToken?.$serviceAccount.id { return .serviceAccount(accountID) }
         return authenticatedWorkload?.principal
     }
 
@@ -51,13 +52,20 @@ extension Request {
     /// machine authenticated with.
     var auditUsername: String? {
         auth.get(User.self)?.username ?? authenticatedWorkload?.spiffeID.uri
+            ?? serviceAccountToken?.trust.subject
     }
 
     /// What an audit record of this request adds about the machine that made
     /// it. Empty for a person.
     func auditActorMetadata() async -> [String: String] {
-        guard auth.get(User.self) == nil, let principal = authenticatedWorkload?.principal else { return [:] }
-        return await MachinePrincipalNames.auditMetadata(for: principal, on: db)
+        guard auth.get(User.self) == nil, let principal = actingPrincipal else { return [:] }
+        var metadata = await MachinePrincipalNames.auditMetadata(for: principal, on: db)
+        if let token = serviceAccountToken {
+            metadata["trustId"] = token.$trust.id.uuidString
+            metadata["issuer"] = token.trust.issuer
+            metadata["subject"] = token.trust.subject
+        }
+        return metadata
     }
 
     /// Reject a machine principal on a surface that structurally needs a human

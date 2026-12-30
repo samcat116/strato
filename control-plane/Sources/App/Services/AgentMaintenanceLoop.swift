@@ -174,6 +174,13 @@ actor AgentMaintenanceLoop {
             } catch {
                 app.logger.error("Organization invitation cleanup failed: \(error)")
             }
+            do {
+                try await ServiceAccountAccessToken.query(on: app.db)
+                    .filter(\.$expiresAt <= instant.date)
+                    .delete()
+            } catch {
+                app.logger.error("Service account token cleanup failed: \(error)")
+            }
         }
 
         try checkTickPreconditions()

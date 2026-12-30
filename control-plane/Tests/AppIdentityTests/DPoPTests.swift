@@ -10,7 +10,7 @@ import VaporTesting
 @testable import App
 
 /// A client that holds a key, as RFC 9449 describes it.
-private struct KeyHolder {
+struct KeyHolder {
     let key = P256.Signing.PrivateKey()
     var origin = "https://strato.example"
 
