@@ -260,6 +260,8 @@ PostgreSQL's two-`int4` advisory-lock space:
 | 8 | `resolver_index` | 17 | `agent_placement` |
 |   |   | 18 | `security_group_admission` |
 |   |   | 19 | `scim_external_id` |
+|   |   | 20 | `system_admins` |
+|   |   | 21 | `agent_drain` |
 
 List held and waiting Strato locks with signed digests that match the
 application's logs:

@@ -1,4 +1,3 @@
-import Crypto
 import Fluent
 import Foundation
 import StratoShared
@@ -13,160 +12,10 @@ import AppTestSupport
 /// move, what each agent is told, and when the VM changes hands.
 @Suite("VM live migration", .serialized, .postgresFixture)
 final class VMLiveMigrationTests {
-    private struct Lab {
-        let app: Application
-        let builder: TestDataBuilder
-        let fixture: ProjectFixture
-        let user: User
-        let site: Site
-        let source: String
-        let target: String
-        let vm: VM
-        let volume: Volume
-        let reservations: InMemoryCoordinationStore
+    private typealias Lab = LiveMigrationLab
 
-        var vmID: UUID { get throws { try vm.requireID() } }
-        var service: VMMigrationService { VMMigrationService(app: app) }
-        func currentVM() async throws -> VM { try #require(await VM.find(vm.id, on: app.db)) }
-        func currentVolume() async throws -> Volume { try #require(await Volume.find(volume.id, on: app.db)) }
-        /// What the VM holds on the target while it is on its way.
-        func reservedOnTarget() async -> Int {
-            await reservations.reservedTotal(agentKey: CoordinationService.reservationKey(agentId: target)).cpu
-        }
-        func current(_ migration: VMMigration) async throws -> VMMigration {
-            try #require(await VMMigration.find(migration.id, on: app.db))
-        }
-        func start(to target: String? = nil) async throws -> VMMigration {
-            try await service.start(
-                vmID: vmID, targetAgentID: target.flatMap(UUID.init(uuidString:)), requestedByID: user.requireID(),
-                on: app.db)
-        }
-        func desired(_ agent: String) async throws -> DesiredStateMessage {
-            try await app.desiredStateAssembler.assemble(agentId: agent)
-        }
-        func directive(_ agent: String) async throws -> VMMigrationDirective? {
-            try await desired(agent).migrations.values.first?.directive
-        }
-
-        @discardableResult
-        func report(
-            _ agent: String, _ migration: VMMigration? = nil, _ phase: VMMigrationPhase = .preparing,
-            error: String? = nil, vmStatus: VMStatus? = nil, unrecognized: [UnrecognizedWorkload] = [],
-            holdsVolume: Bool = false
-        ) async throws -> ObservedStateApplier.UnrecognizedOutcome {
-            var message = ObservedStateReport(
-                agentId: agent,
-                vms: try vmStatus.map {
-                    [ObservedVMState(vmId: try vmID, status: $0, observedGeneration: 1)]
-                } ?? [],
-                resources: VMLiveMigrationTests.resources,
-                unrecognized: unrecognized,
-                volumes: holdsVolume
-                    ? [ObservedVolumeState(volumeId: try volume.requireID(), present: true, observedGeneration: 0)]
-                    : [])
-            if let migration {
-                var side = ObservedVMMigration()
-                side.migrationID = try migration.requireID().uuidString
-                side.vmID = try vmID.uuidString
-                side.role = migration.sourceAgentID.uuidString == agent ? .source : .target
-                side.phase = phase
-                if let error { side.lastError = error }
-                message.migrations.values = [side]
-            }
-            return try await app.observedStateApplier.apply(message, at: .testing(Date()))
-        }
-    }
-
-    static let resources = AgentResources(
-        totalCPU: 16, availableCPU: 16, totalMemory: 1 << 34, availableMemory: 1 << 34,
-        totalDisk: 1 << 40, availableDisk: 1 << 40)
-
-    private static func registerHost(
-        _ name: String, on app: Application, builder: TestDataBuilder, siteID: UUID,
-        cpuModel: String = "EPYC 9354", cpuVendor: String = "AuthenticAMD", cpuTypes: [String]? = nil,
-        accelerated: Bool = true, endpoint: String? = "host:16510", ceph: Bool = true
-    ) async throws -> String {
-        let checkedAt = Date()
-        func healthy(
-            _ id: NodeDependencyID, _ role: NodeDependencyRole, _ capabilities: [NodeCapability]
-        ) -> NodeDependencyObservation {
-            NodeDependencyObservation(
-                id: id, role: role, desiredState: .required, ownership: .observeOnly,
-                supervisorState: .active, compatibility: .compatible, functionalState: .healthy,
-                checkedAt: checkedAt, lastHealthyAt: checkedAt, affectedCapabilities: capabilities)
-        }
-        return try await builder.registerAgent(
-            on: app, named: name,
-            hypervisors: [
-                HypervisorSupport(
-                    type: .qemu, available: true, accelerated: accelerated, supportsVolumeIOLimits: true,
-                    supportsLiveMigration: endpoint != nil, liveMigrationEndpoint: endpoint,
-                    cpuTypes: cpuTypes)
-            ],
-            hostInfo: HostInfo(cpuModel: cpuModel, cpuVendor: cpuVendor),
-            dependencyObservations: [
-                healthy(.libvirt, .compute, [.qemuPlacement]),
-                healthy(.ovnOvs, .networking, [.overlayNetworking, .networkResolver]),
-            ] + (ceph ? [healthy(.cephClient, .storage, [.cephVolumes])] : []),
-            siteID: siteID)
-    }
-
-    /// Two alike hosts in one site, and a running VM on Ceph on the first.
     private func withLab(_ test: (Lab) async throws -> Void) async throws {
-        try await withProjectApp(prefix: "move") { app, builder, fixture in
-            let reservations = InMemoryCoordinationStore()
-            app.coordination = CoordinationService(store: reservations, logger: app.logger)
-            app.secretsEncryption = SecretsEncryptionService(key: SymmetricKey(size: .bits256))
-            let site = try await builder.placementSite(for: fixture.project)
-            let siteID = try site.requireID()
-            let source = try await Self.registerHost("source", on: app, builder: builder, siteID: siteID)
-            let target = try await Self.registerHost("target", on: app, builder: builder, siteID: siteID)
-
-            func secret(_ purpose: StoredSecretPurpose) async throws -> UUID {
-                let secret = StoredSecret(
-                    purpose: purpose, encryptedValue: try app.secretsEncryption.encrypt("[client.x]\nkey = k\n"))
-                try await secret.create(on: app.db)
-                return try secret.requireID()
-            }
-            let cluster = CephCluster(
-                siteID: siteID, fsid: UUID().uuidString.lowercased(), monEndpoints: ["v2:mon:3300"],
-                clientName: "client.observer", keyringSecretRef: try await secret(.cephClusterObserverKeyring))
-            try await cluster.create(on: app.db)
-            let access = CephProjectAccess(
-                clusterID: try cluster.requireID(), projectID: try fixture.project.requireID(),
-                clientName: "client.x", keyringSecretRef: try await secret(.cephProjectKeyring))
-            try await access.create(on: app.db)
-            let pool = StoragePool(
-                name: "shared", mode: .ceph, backing: .filesystem, siteID: siteID,
-                cephClusterID: try cluster.requireID(),
-                cephProjectAccessID: try access.requireID(), cephPoolName: "rbd", cephNamespace: "x")
-            try await pool.create(on: app.db)
-
-            let vm = try await builder.createVM(name: "traveller", project: fixture.project)
-            vm.hypervisorId = source
-            vm.setStatus(.running)
-            vm.desiredStatus = .running
-            vm.generation = 1
-            vm.observedGeneration = 1
-            try await vm.save(on: app.db)
-            let volume = try await builder.createVolume(
-                name: "root", project: fixture.project, format: .raw, volumeType: .boot, status: .attached,
-                generation: 1, observedGeneration: 1, poolID: try pool.requireID(), vmID: try vm.requireID(),
-                deviceName: "disk0", bootOrder: 0, attachedAgentID: source, createdBy: fixture.user)
-            volume.reconcilerAgentId = source
-            let clusterID = try cluster.requireID()
-            let credentialID = access.$keyringSecret.id
-            volume.diskAttachment = .rbd(
-                pool: "rbd", image: CephVolumeStorage.imageName(volumeId: try volume.requireID()), namespace: "x",
-                user: "x", monEndpoints: ["v2:mon:3300"], clusterId: clusterID, credentialId: credentialID,
-                configPath: CephVolumeStorage.configPath(clusterId: clusterID, credentialId: credentialID))
-            try await volume.save(on: app.db)
-
-            try await test(
-                Lab(
-                    app: app, builder: builder, fixture: fixture, user: fixture.user, site: site, source: source,
-                    target: target, vm: vm, volume: volume, reservations: reservations))
-        }
+        try await withLiveMigrationLab(test)
     }
 
     private func expectConflict(
@@ -176,7 +25,7 @@ final class VMLiveMigrationTests {
         do {
             try await body()
             Issue.record("Expected a conflict naming '\(fragment)'", sourceLocation: sourceLocation)
-        } catch let abort as Abort {
+        } catch let abort as any AbortError {
             #expect(abort.status == .conflict, sourceLocation: sourceLocation)
             #expect(abort.reason.contains(fragment), "\(abort.reason)", sourceLocation: sourceLocation)
         } catch {
@@ -471,7 +320,7 @@ final class VMLiveMigrationTests {
     func rolesAreChecked() async throws {
         try await withLab { lab in
             let migration = try await lab.start()
-            let outsider = try await Self.registerHost(
+            let outsider = try await Lab.registerHost(
                 "outsider", on: lab.app, builder: lab.builder, siteID: lab.site.requireID())
             try await lab.report(outsider, migration, .arrived)
             #expect(try await lab.currentVM().hypervisorId == lab.source)
@@ -493,7 +342,7 @@ final class VMLiveMigrationTests {
     func absenceWhileMoving() async throws {
         try await withLab { lab in
             _ = try await lab.start()
-            let report = ObservedStateReport(agentId: lab.source, vms: [], resources: Self.resources, volumes: [])
+            let report = ObservedStateReport(agentId: lab.source, vms: [], resources: Lab.resources, volumes: [])
             let counts = try await ObservedInventoryGuard.counts(for: report, on: lab.app.db)
             #expect(counts.values.allSatisfy { $0.placed == 0 && $0.destructiveAbsences == 0 })
             try await lab.app.observedStateApplier.apply(report, at: .testing(Date()))
@@ -715,18 +564,18 @@ final class VMLiveMigrationTests {
             let siteID = try lab.site.requireID()
             await expectConflict("already runs there") { _ = try await lab.start(to: lab.source) }
 
-            let otherCPU = try await Self.registerHost(
+            let otherCPU = try await Lab.registerHost(
                 "other-cpu", on: lab.app, builder: lab.builder, siteID: siteID, cpuModel: "Xeon 6")
             await expectConflict("CPU model") { _ = try await lab.start(to: otherCPU) }
-            let closed = try await Self.registerHost(
+            let closed = try await Lab.registerHost(
                 "closed", on: lab.app, builder: lab.builder, siteID: siteID, endpoint: nil)
             await expectConflict("not enabled") { _ = try await lab.start(to: closed) }
-            let noCeph = try await Self.registerHost(
+            let noCeph = try await Lab.registerHost(
                 "no-ceph", on: lab.app, builder: lab.builder, siteID: siteID, ceph: false)
             await expectConflict("Ceph pool") { _ = try await lab.start(to: noCeph) }
             let elsewhere = try await lab.builder.createSite(
                 name: "Elsewhere", organizationScope: .organization(try lab.fixture.organization.requireID()))
-            let remote = try await Self.registerHost(
+            let remote = try await Lab.registerHost(
                 "remote", on: lab.app, builder: lab.builder, siteID: try elsewhere.requireID())
             await expectConflict("another site") { _ = try await lab.start(to: remote) }
 
@@ -743,20 +592,20 @@ final class VMLiveMigrationTests {
             // The host with the same CPU has an agent that predates CPU types.
             await expectConflict("CPU type 'x86-64-v3'") { _ = try await lab.start(to: lab.target) }
 
-            let old = try await Self.registerHost(
+            let old = try await Lab.registerHost(
                 "old", on: lab.app, builder: lab.builder, siteID: siteID, cpuTypes: ["x86-64-v2"])
             await expectConflict("CPU type 'x86-64-v3'") { _ = try await lab.start(to: old) }
-            let intel = try await Self.registerHost(
+            let intel = try await Lab.registerHost(
                 "intel", on: lab.app, builder: lab.builder, siteID: siteID, cpuModel: "Xeon 6",
                 cpuVendor: "GenuineIntel", cpuTypes: ["x86-64-v2", "x86-64-v3"])
             await expectConflict("another vendor") { _ = try await lab.start(to: intel) }
             // Emulation builds the same level from another QEMU model.
-            let emulated = try await Self.registerHost(
+            let emulated = try await Lab.registerHost(
                 "emulated", on: lab.app, builder: lab.builder, siteID: siteID, cpuTypes: ["x86-64-v3"],
                 accelerated: false)
             await expectConflict("hardware acceleration") { _ = try await lab.start(to: emulated) }
 
-            let milan = try await Self.registerHost(
+            let milan = try await Lab.registerHost(
                 "milan", on: lab.app, builder: lab.builder, siteID: siteID, cpuModel: "EPYC 7763",
                 cpuTypes: ["x86-64-v2", "x86-64-v3"])
             #expect(try await lab.start().targetAgentID.uuidString == milan)

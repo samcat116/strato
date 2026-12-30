@@ -50,6 +50,8 @@ enum AdvisoryLockNamespace: Int32, CaseIterable, Sendable {
     case scimExternalID = 19
     // Who is system admin, so that the last one can't be removed.
     case systemAdmins = 20
+    // Moves off a host that is being emptied. Nothing else is locked while holding it.
+    case agentDrain = 21
 
     /// Stable, bounded label used in logs, metrics, and operator tooling.
     var name: String {
@@ -75,6 +77,7 @@ enum AdvisoryLockNamespace: Int32, CaseIterable, Sendable {
         case .securityGroupAdmission: "security_group_admission"
         case .scimExternalID: "scim_external_id"
         case .systemAdmins: "system_admins"
+        case .agentDrain: "agent_drain"
         }
     }
 }

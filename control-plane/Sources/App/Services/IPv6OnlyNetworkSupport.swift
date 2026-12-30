@@ -50,17 +50,40 @@ enum IPv6OnlyNetworkSupport {
         }
     }
 
-    /// The hosts that can't take a workload on these networks. Throws when the
-    /// site's network controller is one of them, because no host would do then.
-    static func unusableHosts(forNetworkIDs ids: [UUID], on db: any Database) async throws -> [Host] {
-        guard !ids.isEmpty,
-            let network = try await networks(on: db).filter(\.$id ~~ Set(ids)).with(\.$site).first()
-        else { return [] }
-        let outdated = try await outdatedHosts(at: network.$site.id, on: db)
-        if let controller = outdated.first(where: { $0.id == network.site.$networkControllerAgent.id }) {
-            throw Abort(.conflict, reason: reason([controller.name], consequence: "Update the agent"))
+    /// What the agents of a site mean for a network without IPv4.
+    struct Limit: Sendable {
+        /// The hosts that can't take a workload on it.
+        let outdated: [Host]
+        /// Set when the site's network controller is one of them, because no
+        /// host would do then.
+        let controllerRefusal: String?
+    }
+
+    /// The limits of those of these networks that need newer agents.
+    static func limits(ofNetworkIDs ids: Set<UUID>, on db: any Database) async throws -> [UUID: Limit] {
+        guard !ids.isEmpty else { return [:] }
+        var sites: [UUID: Limit] = [:]
+        var limits: [UUID: Limit] = [:]
+        for network in try await networks(on: db).filter(\.$id ~~ ids).with(\.$site).all() {
+            let siteID = network.$site.id
+            if sites[siteID] == nil {
+                let outdated = try await outdatedHosts(at: siteID, on: db)
+                let controller = outdated.first { $0.id == network.site.$networkControllerAgent.id }
+                sites[siteID] = Limit(
+                    outdated: outdated,
+                    controllerRefusal: controller.map { reason([$0.name], consequence: "Update the agent") })
+            }
+            limits[try network.requireID()] = sites[siteID]
         }
-        return outdated
+        return limits
+    }
+
+    /// The hosts that can't take a workload on these networks. Throws when the
+    /// site's network controller is one of them.
+    static func unusableHosts(forNetworkIDs ids: [UUID], on db: any Database) async throws -> [Host] {
+        guard let limit = try await limits(ofNetworkIDs: Set(ids), on: db).values.first else { return [] }
+        if let refusal = limit.controllerRefusal { throw Abort(.conflict, reason: refusal) }
+        return limit.outdated
     }
 
     static func reason(_ names: [String], consequence: String) -> String {

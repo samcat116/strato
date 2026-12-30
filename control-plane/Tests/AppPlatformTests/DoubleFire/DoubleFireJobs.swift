@@ -127,6 +127,14 @@ struct DoubleFireJob: Sendable, CustomTestStringConvertible {
             """
         ) { loop, instant in await VMMigrationService(app: loop.app).sweep(at: instant) },
         sweep(
+            "job: empty hosts",
+            """
+            UPDATE agents SET cordoned = true, drain_status = 'running' WHERE id = '{host}';
+            INSERT INTO agent_drain_items (id, agent_id, vm_id, status, failed_moves, next_try_at)
+            VALUES (gen_random_uuid(), '{host}', '{movableVM}', 'waiting', 0, \(past))
+            """
+        ) { loop, _ in await AgentDrainService(app: loop.app).sweep() },
+        sweep(
             "job: end overdue commands",
             """
             INSERT INTO vm_command_executions (id, vm_id, actor_type, actor_id, agent_key, status, deadline,

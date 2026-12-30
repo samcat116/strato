@@ -201,6 +201,14 @@ def check(binary, server, home):
     assert run(["audit", "org", PROJECT], dict(events=[], total=0, limit=500, offset=0)) == []
     assert run(["quota", "delete", ID], status=204)["quotaID"] == ID
     assert run(["agent", "resume", ID], status=204)["agentId"] == ID
+    assert run(["agent", "cordon", ID], status=204)["agentId"] == ID
+    assert run(["agent", "uncordon", ID], status=204)["agentId"] == ID
+    drain = dict(agentId=ID, cordoned=True, status="running", workloads=[
+        dict(kind="virtual_machine", id=PROJECT, name="web", outcome="moving", migrationId=ID),
+        dict(kind="sandbox", id=ID, outcome="stays", reason="Sandboxes cannot move to another host.")])
+    assert run(["agent", "drain", ID, "--yes"], drain, 202) == drain
+    assert run(["agent", "drain-status", ID], drain) == drain
+    assert run(["agent", "stop-drain", ID], drain) == drain
     report = dict(disconnectConfirmed=False, message="Disconnect unconfirmed")
     assert run(["agent", "force-offline", ID], report, 202) == dict(agentId=ID, **report)
     assert run(["agent", "deregister", ID], status=204)["disconnectConfirmed"] is True

@@ -385,7 +385,9 @@ struct VolumeController: RouteCollection {
                 try await volume.save(labelsBy: actor, authorized: labels, on: db)
                 let volumeID = try volume.requireID()
                 if let preselectedLocalAgentID {
-                    try await Agent.requirePlacementTarget(preselectedLocalAgentID, on: db)
+                    guard try await Agent.acceptsNewWork(preselectedLocalAgentID, on: db) else {
+                        throw Agent.stoppedTakingNewWork
+                    }
                     try await VolumeReplica(
                         volumeID: volumeID,
                         agentId: preselectedLocalAgentID,
@@ -468,7 +470,9 @@ struct VolumeController: RouteCollection {
                     }
                     do {
                         try await db.transaction { tx in
-                            try await Agent.requirePlacementTarget(agentId, on: tx)
+                            guard try await Agent.acceptsNewWork(agentId, on: tx) else {
+                                throw Agent.stoppedTakingNewWork
+                            }
                             try await VolumeReplica(
                                 volumeID: volumeId, agentId: agentId, state: .provisioning
                             ).create(on: tx)

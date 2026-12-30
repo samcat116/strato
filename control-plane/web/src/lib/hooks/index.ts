@@ -53,6 +53,10 @@ export {
   useRemoveAgent,
   useRenewAgentCredentials,
   useResumeAgent,
+  useAgentDrain,
+  useCordonAgent,
+  useDrainAgent,
+  useStopAgentDrain,
 } from "./use-agents";
 export {
   useImages,

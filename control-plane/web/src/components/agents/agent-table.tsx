@@ -154,6 +154,11 @@ export function AgentTable({ agents, allItems, isLoading }: AgentTableProps) {
           </TableCell>
           <TableCell>
             <AgentStatusBadge status={agent.status} />
+            {agent.cordoned && (
+              <p className="mt-1 text-xs text-warning">
+                {agent.drainStatus === "running" ? "Being emptied" : "Takes no new work"}
+              </p>
+            )}
             <AgentProblem agent={agent} />
             <AgentUpdateFailure agent={agent} />
           </TableCell>

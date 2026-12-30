@@ -272,6 +272,8 @@ Use the following commands to find the relevant scope and inspect existing setti
 
 `site update` requires `--replace` because it replaces descriptive fields and the network controller. Omitted values for those settings are cleared. Omitted labels and annotations are kept; an empty object clears them. To change only burstable settings, use [resource class configuration](./getting-started.md#edit-a-resource-class).
 
+`strato agent drain "$AGENT"` moves the running VMs off a host before work that interrupts them. It shows first what has to stay, and asks; `--yes` skips the question. See [emptying a host](../deployment/agents.md#emptying-a-host).
+
 When an agent removal or offline request reports `disconnectConfirmed: false`, the server saved the change but could not confirm the socket closed. Check agent state before taking further action.
 
 For `site uplink-update` and `site addresses-update`, include both address families in the request file. Use `--clear-ipv6` with an IPv4-only file to remove IPv6, or `--clear` alone to remove both. For `floating-ip pool-update`, include the gateway or explicitly pass `--clear-gateway`. See [networking](../architecture/networking.md) for replacement examples.

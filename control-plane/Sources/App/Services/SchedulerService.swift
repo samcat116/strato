@@ -348,8 +348,8 @@ enum SchedulerError: Error, CustomStringConvertible, Sendable {
         switch self {
         case .resourceClassAdmissionRefused(let reason): return reason
         case .noAvailableAgents:
-            return "No online agent serves this project. Agents only take workloads from the organization or folder "
-                + "they are enrolled for"
+            return "No online agent that takes new work serves this project. Agents only take workloads from the "
+                + "organization or folder they are enrolled for, and none while they are cordoned"
         case .unsupportedHypervisor(let required, let onlineAgents, let agentsWithoutHypervisors):
             var message =
                 "No online agent supports the \(required.displayName) hypervisor (\(onlineAgents) online agent(s) checked)"
@@ -651,7 +651,7 @@ final class SchedulerService: Sendable {
     /// first. Throws a stage-specific error when a stage leaves no candidates,
     /// so a Firecracker VM on a QEMU-only fleet fails with "unsupported
     /// hypervisor" rather than a generic resource error.
-    private func filterEligibleAgents(
+    func filterEligibleAgents(
         _ agents: [SchedulableAgent],
         for requirements: VMPlacementRequirements
     ) throws -> [SchedulableAgent] {

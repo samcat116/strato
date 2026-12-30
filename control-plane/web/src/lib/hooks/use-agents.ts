@@ -118,6 +118,43 @@ export function useResumeAgent() {
   );
 }
 
+export function useCordonAgent() {
+  return useInvalidatingMutation(
+    ({ id, cordoned }: { id: string; cordoned: boolean }) =>
+      cordoned ? agentsApi.cordon(id) : agentsApi.uncordon(id),
+    ({ id }) => [["agents"], ["agent-drain", id]],
+  );
+}
+
+/** What emptying a host would do, or how far it has got. */
+export function useAgentDrain(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["agent-drain", id],
+    queryFn: ({ signal }) => agentsApi.getDrain(id, signal),
+    enabled,
+    // Moves that had started go on after the drain was stopped.
+    refetchInterval: ({ state }) =>
+      state.data?.status === "running" ||
+      state.data?.workloads.some(({ outcome }) => outcome === "moving")
+        ? 3000
+        : 15_000,
+  });
+}
+
+export function useDrainAgent() {
+  return useInvalidatingMutation(
+    (id: string) => agentsApi.drain(id),
+    (id) => [["agents"], ["agent-drain", id], ["vms"]],
+  );
+}
+
+export function useStopAgentDrain() {
+  return useInvalidatingMutation(
+    (id: string) => agentsApi.stopDrain(id),
+    (id) => [["agents"], ["agent-drain", id]],
+  );
+}
+
 export function useRenewAgentCredentials() {
   return useMutation({
     mutationFn: (id: string) => agentsApi.renewCredentials(id),

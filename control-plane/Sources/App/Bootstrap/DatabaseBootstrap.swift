@@ -396,5 +396,7 @@ extension Application {
         // #1961: what setting a host up again would change.
         migrations.add(AddAgentHostSetup())
         migrations.add(MakeNetworkIPv4Optional())
+        // #2133: hosts that take no new work, and emptying them.
+        migrations.add(AddAgentDrains())
     }
 }

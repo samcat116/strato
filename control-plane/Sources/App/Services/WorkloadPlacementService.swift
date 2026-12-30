@@ -227,6 +227,10 @@ actor WorkloadPlacementService {
                     throw PlacementInputsChanged()
                 }
                 let bootVolume = currentBootVolume
+                guard try await Agent.acceptsNewWork(selectedAgentId, on: tx) else {
+                    if attemptsRemaining > 1 { throw PlacementInputsChanged() }
+                    throw Agent.stoppedTakingNewWork
+                }
                 try await self.requireNetworkAuthority(
                     forAgentId: selectedAgentId, workloadId: vmId,
                     consequence: "the VM's network would never be realized and it would never boot", on: tx)
@@ -447,6 +451,7 @@ actor WorkloadPlacementService {
                     vmId: sandboxId, from: placementCandidates, coordination: self.app.coordination,
                     vmName: sandbox.name)
                 reservedAgent.withLockedValue { $0 = selected }
+                guard try await Agent.acceptsNewWork(selected, on: tx) else { throw Agent.stoppedTakingNewWork }
                 try await self.requireNetworkAuthority(
                     forAgentId: selected, workloadId: sandboxId,
                     consequence: "the sandbox's network would never be realized and it would never start", on: tx)
@@ -491,7 +496,6 @@ actor WorkloadPlacementService {
     private func requireNetworkAuthority(
         forAgentId agentId: String, workloadId: String, consequence: String, on db: Database
     ) async throws {
-        try await Agent.requirePlacementTarget(agentId, on: db)
         guard let agentUUID = UUID(uuidString: agentId),
             let agent = try await Agent.find(agentUUID, on: db)
         else { return }
@@ -561,6 +565,7 @@ actor WorkloadPlacementService {
         do {
             async let onlineAgents = Agent.query(on: db)
                 .filter(\.$status == .online)
+                .filter(\.$cordoned == false)
                 .all()
             async let groupedCounts = runningVMCountsFromDatabase(on: db)
             async let clusterInstant = ClusterClock.read(on: db)
