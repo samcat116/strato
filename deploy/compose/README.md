@@ -20,8 +20,9 @@ it.
 To set up a fresh deployment from a terminal, run
 `docker compose run --rm bootstrap bootstrap --admin-email you@example.com --env production`.
 It makes you the administrator and prints a link for registering your passkey.
-To update an existing stack, use
-`./redeploy.sh`.
+
+`./update.sh` updates the stack to the newest version. It checks the agents and
+backs up first, and says how to go back if something fails.
 
 Run `strato login`, then `./smoke-test.sh` after deployment to verify the assembled
 proxy, API, image download, and agent-mTLS paths.

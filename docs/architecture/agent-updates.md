@@ -461,6 +461,9 @@ Use this to cross a protocol major.
    assignment health budget. Agents still on the old build obtain their staged
    assignment through the bridge; already-updated agents register once majors
    match.
+   On Docker Compose, [`./update.sh`](../deployment/docker-compose.md#updating)
+   asks the new version about every agent first (`App update-check`), and stops
+   if one speaks another major and isn't assigned this version yet.
 4. **Verify** each agent re-registers at the target. A skewed node logs that it
    is in update-only mode; the server logs its identity, both majors, and
    whether an assignment is available. A missing assignment, failed

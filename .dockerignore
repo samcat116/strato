@@ -15,5 +15,7 @@ Dockerfile*
 docker-compose*
 skaffold.yaml
 deploy/helm/
+deploy/compose/backups/
+deploy/compose/.update/
 .gitignore
 README*
