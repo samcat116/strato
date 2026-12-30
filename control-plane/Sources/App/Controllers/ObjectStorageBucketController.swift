@@ -69,7 +69,7 @@ struct ObjectStorageBucketController: RouteCollection {
                 reason: "The organization already has a bucket named '\(input.name)' on this site. A deleted "
                     + "bucket's name is free again once the gateway has deleted it")
         }
-        await sync(gateway, req)
+        await gateway.syncManagingAgent(req)
         return try ObjectStorageBucketResponse(from: bucket, on: gateway)
     }
 
@@ -138,12 +138,7 @@ struct ObjectStorageBucketController: RouteCollection {
         for bucket: ObjectStorageBucket, syncing: Bool = false, _ req: Request
     ) async throws -> ObjectStorageBucketResponse {
         let gateway = try await bucket.$gateway.get(on: req.db)
-        if syncing { await sync(gateway, req) }
+        if syncing { await gateway.syncManagingAgent(req) }
         return try ObjectStorageBucketResponse(from: bucket, on: gateway)
-    }
-
-    private func sync(_ gateway: ObjectStorageGateway, _ req: Request) async {
-        guard let agent = gateway.$managingAgent.id else { return }
-        await req.agentService.syncDesiredState(agentId: agent.uuidString)
     }
 }

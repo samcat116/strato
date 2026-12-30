@@ -36,7 +36,7 @@ struct ObjectStorageAccountController: RouteCollection {
         let account = try await DatabaseTransactionRetry.run(on: req.db) { db in
             try await ObjectStorageAccounts.reserve(input.bytes, for: project, on: gatewayID, in: db)
         }
-        await sync(gateway, req)
+        await gateway.syncManagingAgent(req)
         return ObjectStorageAccountResponse(from: account, on: gateway)
     }
 
@@ -48,7 +48,7 @@ struct ObjectStorageAccountController: RouteCollection {
         let account = try await DatabaseTransactionRetry.run(on: req.db) { db in
             try await ObjectStorageAccounts.requestDeletion(of: projectID, on: gatewayID, in: db)
         }
-        await sync(gateway, req)
+        await gateway.syncManagingAgent(req)
         return try await ObjectStorageAccountResponse(from: account, on: gateway)
             .encodeResponse(status: .accepted, for: req)
     }
@@ -80,10 +80,5 @@ struct ObjectStorageAccountController: RouteCollection {
             try await NetworkController.siteScopeContains(project: project, site: site, on: db)
         else { throw Abort(.notFound, reason: "Site not found") }
         return gateway
-    }
-
-    private func sync(_ gateway: ObjectStorageGateway, _ req: Request) async {
-        guard let agent = gateway.$managingAgent.id else { return }
-        await req.agentService.syncDesiredState(agentId: agent.uuidString)
     }
 }

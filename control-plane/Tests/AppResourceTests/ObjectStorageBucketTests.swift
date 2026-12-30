@@ -140,6 +140,8 @@ struct ObjectStorageBucketTests {
             #expect(
                 try await space.send(.PUT, "/api/buckets/\(bucket.id)", #"{"versioning":false}"#).status
                     == .badRequest)
+            let refused = try await space.send(.PUT, "/api/buckets/\(bucket.id)", #"{"expirationDays":-1}"#)
+            #expect(refused.body.string.contains("between 0 and"))
         }
     }
 
