@@ -77,3 +77,18 @@ test("a failed sign-in does not follow the link again", async ({ page }) => {
   ).toBeVisible();
   await expect(page.getByLabel("Organization")).toHaveValue("Identity lab");
 });
+
+test("a sign-in link leaves someone who is already signed in where they are", async ({ page }) => {
+  let lookups = 0;
+  page.on("request", (request) => {
+    if (request.url().includes("/api/public/sso/lookup")) lookups += 1;
+  });
+  await mockSSO(page, ["p1"]);
+  await page.context().addCookies([
+    { name: "strato-e2e", value: "terminal", url: `http://127.0.0.1:${process.env.E2E_APP_PORT ?? 3100}` },
+  ]);
+  await page.goto("/login?org=Identity+lab&next=%2Fvms");
+
+  await expect(page).toHaveURL(/\/vms$/);
+  expect(lookups).toBe(0);
+});
