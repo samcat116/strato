@@ -103,7 +103,8 @@ extension SCIMExternalID {
     /// Create or update an external ID mapping. A resource has one external ID, so
     /// the one it had before stops finding it: OIDC sign-in goes by it too.
     ///
-    /// Part of the caller's transaction, if there is one.
+    /// Part of the caller's transaction, if there is one. The lock is for callers
+    /// that don't hold it yet; taking it again in the same transaction is free.
     static func upsert(
         organizationID: UUID,
         resourceType: ResourceType,

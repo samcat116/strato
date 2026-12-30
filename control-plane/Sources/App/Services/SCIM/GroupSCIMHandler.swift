@@ -89,6 +89,7 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
         // design and are swept by principal — across every org, since a group
         // may hold cross-org bindings (issue #485).
         try await db.transaction { transaction in
+            try await SCIMExternalID.lock(organizationID: organizationID, on: transaction)
             let group = try await lockGroup(id: id, on: transaction)
             try await requireMatch(group, context: context, on: transaction)
             let uuid = try group.requireID()

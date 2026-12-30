@@ -289,6 +289,7 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
         // Together, so that nobody stays a member of an organization whose
         // directory switched them off for good.
         try await db.transaction { transaction in
+            try await SCIMExternalID.lock(organizationID: organizationID, on: transaction)
             let membership = try await ownedMembership(id: id, on: transaction)
             let user = membership.user
             let uuid = membership.$user.id

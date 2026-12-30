@@ -80,17 +80,6 @@ enum SystemAdmins {
         throw noneLeft
     }
 
-    /// Saves a person whom their organization's directory switches off, unless they
-    /// are system admin: no directory decides about those.
-    static func saveUnlessAdmin(_ user: User, on db: any Database) async throws -> Bool {
-        try await db.transaction { db in
-            try await lock(on: db)
-            guard try await !contains(user.requireID(), on: db) else { return false }
-            try await user.save(on: db)
-            return true
-        }
-    }
-
     // MARK: - Adding
 
     /// Makes someone system admin without an end date, unless they are.
