@@ -10,9 +10,7 @@ struct AddExternalCephStorage: AsyncMigration {
     var name: String { "App.AddExternalCephStorage" }
 
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            throw AddExternalCephStorageError.sqlDatabaseRequired
-        }
+        let sql = try database.requireSQL()
 
         try await sql.raw(
             """
@@ -175,8 +173,4 @@ struct AddExternalCephStorage: AsyncMigration {
     /// compatible nullable columns is safer than dropping objects the baseline
     /// may have created before this migration was logged.
     func revert(on database: any Database) async throws {}
-}
-
-private enum AddExternalCephStorageError: Error {
-    case sqlDatabaseRequired
 }

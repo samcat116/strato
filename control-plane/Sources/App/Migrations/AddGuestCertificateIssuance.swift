@@ -13,7 +13,7 @@ struct AddGuestCertificateIssuance: AsyncMigration {
     private static let guestTables = ["vms", "sandboxes"]
 
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
 
         try await sql.raw(
             """
@@ -61,7 +61,7 @@ struct AddGuestCertificateIssuance: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             "ALTER TABLE org_trust_domains DROP COLUMN bundle_pem, DROP COLUMN bundle_sequence"
         ).run()

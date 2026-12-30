@@ -10,13 +10,7 @@ struct AddWebhookDeliveryClaimLease: AsyncMigration, UntransactedMigration {
     }
 
     func prepare(on database: Database) async throws {
-        guard let sql = database as? SQLDatabase else {
-            try await database.schema("webhook_deliveries")
-                .field("claimed_until", .datetime)
-                .field("enqueued_at", .datetime)
-                .update()
-            return
-        }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE webhook_deliveries
@@ -97,13 +91,7 @@ struct AddWebhookDeliveryClaimLease: AsyncMigration, UntransactedMigration {
     }
 
     func revert(on database: Database) async throws {
-        guard let sql = database as? SQLDatabase else {
-            try await database.schema("webhook_deliveries")
-                .deleteField("enqueued_at")
-                .deleteField("claimed_until")
-                .update()
-            return
-        }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             DROP INDEX CONCURRENTLY IF EXISTS idx_webhook_deliveries_terminal_updated

@@ -71,7 +71,7 @@ final class LabelChange: Model, @unchecked Sendable {
         guard db.inTransaction else {
             throw Abort(.internalServerError, reason: "Naming who changes labels takes a transaction")
         }
-        guard let sql = db as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try db.requireSQL()
         let value = [actor.type.rawValue, actor.id?.uuidString].compactMap(\.self).joined(separator: ":")
         try await sql.raw("SELECT set_config('strato.label_actor', \(bind: value), true)").run()
     }

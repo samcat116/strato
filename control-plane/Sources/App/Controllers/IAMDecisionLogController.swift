@@ -121,9 +121,7 @@ struct IAMDecisionLogController: RouteCollection {
     func summary(req: Request) async throws -> [DecisionSummaryDTO] {
         try await requireDecisionLogRead(req)
 
-        guard let sql = req.db as? SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Decision-log summary requires an SQL database")
-        }
+        let sql = try req.db.requireSQL()
 
         let sinceHours = try req.intQuery("sinceHours", default: 24, in: 1...(24 * 90))
         let limit = try req.intQuery("limit", default: 200, in: 1...1000)

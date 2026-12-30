@@ -1,3 +1,4 @@
+import Fluent
 import Foundation
 import NIOConcurrencyHelpers
 import SQLKit
@@ -483,7 +484,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         }
         guard !leases.isEmpty else { return }
         do {
-            guard let sql = app.db as? any SQLDatabase else { throw Abort(.internalServerError) }
+            let sql = try app.db.requireSQL()
             let renewed = try await VMExecSessionLimits.renew(leases.map(\.renewal), on: sql)
             for lease in leases where !renewed.contains(lease.renewal.id) {
                 requestTermination(

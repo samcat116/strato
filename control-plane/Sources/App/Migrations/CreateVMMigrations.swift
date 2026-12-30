@@ -6,7 +6,7 @@ import Vapor
 /// which the database enforces.
 struct CreateVMMigrations: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             CREATE TABLE vm_migrations (
@@ -53,7 +53,7 @@ struct CreateVMMigrations: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP TABLE IF EXISTS vm_migrations").run()
     }
 }

@@ -4,7 +4,7 @@ import SQLKit
 /// Which buckets VMs may use without a key (#1682).
 struct CreateObjectStorageRoles: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             CREATE TABLE object_storage_roles (
@@ -39,7 +39,7 @@ struct CreateObjectStorageRoles: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP TABLE object_storage_role_buckets").run()
         try await sql.raw("DROP TABLE object_storage_roles").run()
     }

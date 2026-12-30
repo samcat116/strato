@@ -339,9 +339,7 @@ enum RuleConversion {
     /// provider, keeps its row first. The rows come before the tables here, because
     /// a grant takes them in that order.
     private static func holdRules(on db: any Database) async throws {
-        guard let sql = db as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Converting rules requires a SQL database")
-        }
+        let sql = try db.requireSQL()
         try await sql.raw("SELECT id FROM iam_roles WHERE NOT managed ORDER BY id FOR UPDATE").run()
         try await sql.raw(
             """

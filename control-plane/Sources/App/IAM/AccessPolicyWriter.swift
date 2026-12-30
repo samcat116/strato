@@ -503,9 +503,7 @@ struct AccessPolicyWriter {
             chain.contains { $0.type == .organizationalUnit } && !chain.contains { $0.type == .project }
         }
         try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
-            guard let sql = db as? any SQLDatabase else {
-                throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
-            }
+            let sql = try db.requireSQL()
             // First, as for a move, which then changes folders and projects.
             if let organizationID, !inFolders.isEmpty {
                 try await FolderTreeService.lockFolderTree(organizationID: organizationID, on: db)
@@ -660,9 +658,7 @@ struct AccessPolicyWriter {
     /// began before that must not give it back.
     private static func keepMembers(_ userIDs: Set<UUID>, of organizationID: UUID, on db: any Database) async throws {
         guard !userIDs.isEmpty else { return }
-        guard let sql = db as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
-        }
+        let sql = try db.requireSQL()
         let kept = try await sql.raw(
             """
             SELECT id FROM user_organizations
@@ -679,9 +675,7 @@ struct AccessPolicyWriter {
     /// The policy as it was when the caller read it, held until the write is done.
     private static func locked(_ current: Current, on db: any Database) async throws -> AccessPolicy {
         let id = current.id
-        guard let sql = db as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
-        }
+        let sql = try db.requireSQL()
         try await sql.raw("SELECT id FROM policies WHERE id = \(bind: id) FOR UPDATE").run()
         guard let policy = try await AccessPolicy.find(id, on: db) else {
             throw Abort(.notFound, reason: "Policy not found")

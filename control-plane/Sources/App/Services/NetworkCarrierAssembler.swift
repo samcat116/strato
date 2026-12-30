@@ -125,7 +125,7 @@ extension DesiredStateAssembler {
     /// could not tell such a sync from a correct one.
     func networkSnapshot(ids: Set<UUID>, siteID: UUID, on db: any Database) async throws -> NetworkSnapshot {
         try await db.transaction { db in
-            guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+            let sql = try db.requireSQL()
             // A read-only snapshot is never refused, so this needs no retry.
             try await sql.raw("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").run()
             let networks = try await logicalNetworks(ids: ids, on: db)

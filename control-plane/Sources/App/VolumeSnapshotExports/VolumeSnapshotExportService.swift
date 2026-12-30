@@ -485,9 +485,7 @@ enum VolumeSnapshotExportService {
     }
 
     private static func sql(_ db: any Database) throws -> any SQLDatabase {
-        guard let sql = db as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Snapshot exports require a SQL database")
-        }
+        let sql = try db.requireSQL()
         return sql
     }
 }

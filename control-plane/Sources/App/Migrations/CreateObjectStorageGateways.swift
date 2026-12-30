@@ -4,7 +4,7 @@ import SQLKit
 /// The S3 gateways that operators registered for their sites (#1676).
 struct CreateObjectStorageGateways: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         try await Self.setPurposes(
             ["ceph_cluster_observer_keyring", "ceph_project_keyring", "object_storage_gateway_key"], on: sql)
         try await sql.raw(
@@ -32,7 +32,7 @@ struct CreateObjectStorageGateways: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP TABLE object_storage_gateways").run()
         try await sql.raw("DELETE FROM stored_secrets WHERE purpose = 'object_storage_gateway_key'").run()
         try await Self.setPurposes(["ceph_cluster_observer_keyring", "ceph_project_keyring"], on: sql)

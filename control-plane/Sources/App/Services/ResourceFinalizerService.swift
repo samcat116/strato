@@ -122,9 +122,7 @@ enum ResourceFinalizerService {
         guard resource.isTerminating else { return .notTerminating }
         let id = try resource.requireID()
 
-        guard let sql = db as? any SQLDatabase else {
-            throw FinalizerError.unsupportedDatabase
-        }
+        let sql = try db.requireSQL()
 
         let row: RemainingFinalizers?
         switch R.operationResourceKind {
@@ -182,9 +180,7 @@ enum ResourceFinalizerService {
                 || R.operationResourceKind == .sandbox
                 || R.operationResourceKind == .volume
         else { return }
-        guard let sql = db as? any SQLDatabase else {
-            throw FinalizerError.unsupportedDatabase
-        }
+        let sql = try db.requireSQL()
         let id = try resource.requireID()
         try await sql.raw(
             "UPDATE \(ident: R.schema) SET updated_at = now() WHERE id = \(bind: id)"
@@ -289,9 +285,7 @@ enum ResourceFinalizerService {
     static func reapClaim<R: FinalizableResource>(
         _ type: R.Type, id: UUID, in tx: any Database
     ) async throws -> Bool {
-        guard let sql = tx as? any SQLDatabase else {
-            throw FinalizerError.unsupportedDatabase
-        }
+        let sql = try tx.requireSQL()
         return try await sql.raw(
             "SELECT id FROM \(ident: R.schema) WHERE id = \(bind: id) FOR UPDATE"
         ).first() != nil
@@ -303,13 +297,10 @@ enum ResourceFinalizerService {
     }
 
     enum FinalizerError: Error, CustomStringConvertible {
-        case unsupportedDatabase
         case invalidBootVolumeCount(vmID: UUID, count: Int)
 
         var description: String {
             switch self {
-            case .unsupportedDatabase:
-                return "Finalizer bookkeeping requires an SQL database"
             case .invalidBootVolumeCount(let vmID, let count):
                 return "VM \(vmID) has \(count) canonical boot volumes during deletion"
             }
@@ -461,9 +452,7 @@ extension Volume: FinalizableResource {
             let request = try await ResourceFinalizerService.recordDeletionCompleted(volume, in: tx)
             try await volume.delete(on: tx)
             if let parentVMID {
-                guard let sql = tx as? any SQLDatabase else {
-                    throw ResourceFinalizerService.FinalizerError.unsupportedDatabase
-                }
+                let sql = try tx.requireSQL()
                 // Removing the child row and acknowledging its absence on the
                 // parent are one commit. A crash after this transaction cannot
                 // strand a VM behind a token whose only future trigger was the

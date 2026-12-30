@@ -212,7 +212,7 @@ final class WebhookDeliveryService: Sendable {
     }
 
     func claimDueDeliveries(on db: Database) async throws -> [ClaimedDelivery] {
-        guard let sql = db as? SQLDatabase else { return [] }
+        let sql = try db.requireSQL()
         return try await sql.raw(
             """
             WITH due_subscriptions AS MATERIALIZED (
@@ -531,8 +531,9 @@ final class WebhookDeliveryService: Sendable {
         delivery.lastError = nil
         delivery.claimedUntil = nil
         do {
+            let sql = try db.requireSQL()
             try await delivery.save(on: db)
-            await recordSuccess(subscriptionID: delivery.$subscription.id, on: db)
+            await recordSuccess(subscriptionID: delivery.$subscription.id, on: sql)
             return AttemptResult(httpAttempted: true, outcome: .succeeded)
         } catch {
             logger.error(
@@ -611,8 +612,7 @@ final class WebhookDeliveryService: Sendable {
         return mac.map { String(format: "%02x", $0) }.joined()
     }
 
-    private func recordSuccess(subscriptionID: UUID, on db: Database) async {
-        guard let sql = db as? SQLDatabase else { return }
+    private func recordSuccess(subscriptionID: UUID, on sql: any SQLDatabase) async {
         let automaticReason =
             "Automatically disabled after \(autoDisableDays) day(s) of failed deliveries"
         try? await sql.raw(
@@ -642,6 +642,7 @@ final class WebhookDeliveryService: Sendable {
         httpAttempted: Bool,
         on db: Database
     ) async throws -> AttemptResult {
+        let sql = try db.requireSQL()
         delivery.lastError = error
         let outcome: AttemptOutcome
         if delivery.attempts >= Self.maxAttempts {
@@ -667,9 +668,6 @@ final class WebhookDeliveryService: Sendable {
         }
         try await delivery.save(on: db)
 
-        guard let sql = db as? SQLDatabase else {
-            return AttemptResult(httpAttempted: httpAttempted, outcome: outcome)
-        }
         let cutoff = now.addingTimeInterval(-Double(autoDisableDays) * 86_400)
         let disabledReason =
             "Automatically disabled after \(autoDisableDays) day(s) of failed deliveries"
@@ -722,7 +720,7 @@ final class WebhookDeliveryService: Sendable {
     /// backlog that is newly marked dropped: its history must not disappear in
     /// the same pass merely because the original event is old.
     private func pruneHistory(on db: Database) async throws {
-        guard let sql = db as? SQLDatabase else { return }
+        let sql = try db.requireSQL()
         let cutoff = Date().addingTimeInterval(-Double(Self.historyRetentionDays) * 86_400)
         // Keep the terminal predicate literal so PostgreSQL can use the
         // matching partial retention index even after choosing a generic plan.
@@ -746,8 +744,8 @@ final class WebhookDeliveryService: Sendable {
     /// Queue telemetry is diagnostic only: an exporter or measurement-query
     /// failure must never stop the durable drain. Internal so tests can read it.
     func recordQueueTelemetry(on db: Database, factory: (any MetricsFactory)? = nil) async {
-        guard let sql = db as? SQLDatabase else { return }
         do {
+            let sql = try db.requireSQL()
             let rows = try await sql.raw(
                 """
                 SELECT subscription.id AS "subscriptionID",

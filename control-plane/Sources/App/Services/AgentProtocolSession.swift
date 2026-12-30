@@ -17,7 +17,7 @@ struct AgentProtocolSession: Sendable {
         localOffer: Strato_Agent_V1_ProtocolOffer = AgentProtocolCompatibility.localOffer,
         on database: any Database
     ) async throws -> Self {
-        guard let sql = database as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try database.requireSQL()
         guard
             let row = try await sql.raw(
                 """
@@ -56,7 +56,7 @@ struct AgentProtocolSession: Sendable {
     ) async throws {
         let agreement = try AgentProtocolCompatibility.negotiate(
             local: AgentProtocolCompatibility.localOffer, remote: offer, inventorySessionID: sessionID)
-        guard let sql = database as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try database.requireSQL()
         let capabilities = String(decoding: try JSONEncoder().encode(offer.capabilities), as: UTF8.self)
         let agreedCapabilities = String(decoding: try JSONEncoder().encode(agreement.capabilities), as: UTF8.self)
         let updated = try await sql.raw(

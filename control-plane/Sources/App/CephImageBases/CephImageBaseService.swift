@@ -260,9 +260,7 @@ struct CephImageBaseService: Sendable {
     }
 
     private func sql(_ db: any Database) throws -> any SQLDatabase {
-        guard let sql = db as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Ceph image bases require a SQL database")
-        }
+        let sql = try db.requireSQL()
         return sql
     }
 }

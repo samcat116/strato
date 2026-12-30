@@ -520,7 +520,7 @@ enum ManagedCephCluster {
     }
 
     static func locked(_ clusterID: UUID, on db: any Database) async throws -> CephCluster? {
-        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try db.requireSQL()
         try await sql.raw("SELECT id FROM ceph_clusters WHERE id = \(bind: clusterID) FOR UPDATE").run()
         return try await CephCluster.find(clusterID, on: db)
     }

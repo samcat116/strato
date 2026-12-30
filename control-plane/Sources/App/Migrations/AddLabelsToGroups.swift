@@ -10,14 +10,14 @@ struct AddLabelsToGroups: AsyncMigration {
     static let historyType = "group"
 
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await AddLabelsAndAnnotations.addColumn("labels", to: Group.schema, on: sql)
         try await AddLabelsAndAnnotations.addColumn("annotations", to: Group.schema, on: sql)
         try await RecordLabelChanges.record(on: Group.schema, named: Self.historyType, in: sql)
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await RecordLabelChanges.stopRecording(on: Group.schema, in: sql)
         try await sql.raw("ALTER TABLE groups DROP COLUMN annotations, DROP COLUMN labels").run()
     }

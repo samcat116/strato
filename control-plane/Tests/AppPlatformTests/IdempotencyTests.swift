@@ -149,7 +149,7 @@ struct IdempotencyTests {
         try await app.shutdownForTesting()
     }
 
-    @Test("the same key belongs independently to each authenticated principal")
+    @Test("the same key belongs independently to each user and the system")
     func keysArePrincipalScoped() async throws {
         let app = try await Application.makeForTesting()
         do {
@@ -157,9 +157,8 @@ struct IdempotencyTests {
             try await app.autoMigrate()
 
             let key = UUID().uuidString
-            let firstActor = MutationActor.user(UUID())
-            let secondActor = MutationActor.user(UUID())
-            for actor in [firstActor, secondActor] {
+            let actors: [MutationActor] = [.user(UUID()), .user(UUID()), .system]
+            for actor in actors {
                 let context = IdempotencyRequestContext(
                     actor: actor, key: key, requestDigest: Data(repeating: 9, count: 32))
                 try await app.db.transaction { db in
@@ -174,7 +173,7 @@ struct IdempotencyTests {
                 }
             }
 
-            #expect(try await IdempotencyKey.query(on: app.db).count() == 2)
+            #expect(try await IdempotencyKey.query(on: app.db).count() == actors.count)
         } catch {
             try await app.shutdownForTesting()
             throw error

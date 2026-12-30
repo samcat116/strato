@@ -5,7 +5,7 @@ import SQLKit
 /// ones it already knew.
 struct AddManagedCephClusters: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE ceph_clusters
@@ -51,7 +51,7 @@ struct AddManagedCephClusters: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP TABLE ceph_cluster_hosts").run()
         // Fails when a managed cluster exists, which the older schema can't hold.
         try await sql.raw(

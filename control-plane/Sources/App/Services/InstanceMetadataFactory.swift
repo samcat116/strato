@@ -80,7 +80,7 @@ extension InstanceMetadata {
             // (see `InstanceMetadata.sshAuthorizedKeys`): the spec copy
             // provisions at boot, while this copy is what IMDS serves if a
             // guest re-reads metadata after an operator rotates it.
-            sshAuthorizedKeys: vm.effectiveSSHAuthorizedKeys,
+            sshAuthorizedKeys: vm.sshAuthorizedKeys,
             userData: vm.userData,
             vendorData: nil,
             guestAgentRelease: vm.guestAgentEnabled ? GuestAgentBootstrap.defaultRelease : nil,

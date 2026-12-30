@@ -105,11 +105,8 @@ final class DatabaseIAMDecisionBackend: IAMDecisionBackend, Sendable {
                 metadata: ["count": .stringConvertible(entries.count)])
             return false
         }
-        guard let sql = db as? any SQLDatabase else {
-            app.logger.error("IAM decision-log idempotency requires a SQL database")
-            return false
-        }
         do {
+            let sql = try db.requireSQL()
             let insert = sql.insert(into: IAMDecisionLog.schema)
                 .columns(
                     "id", "request_id", "path", "method", "subject", "action", "node_type",

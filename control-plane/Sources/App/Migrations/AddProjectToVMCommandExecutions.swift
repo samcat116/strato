@@ -6,7 +6,7 @@ import SQLKit
 /// while it still exists. No foreign key, like the row's other snapshots.
 struct AddProjectToVMCommandExecutions: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE vm_command_executions ADD COLUMN project_id uuid").run()
         try await sql.raw(
             """
@@ -19,7 +19,7 @@ struct AddProjectToVMCommandExecutions: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE vm_command_executions DROP COLUMN project_id").run()
     }
 }

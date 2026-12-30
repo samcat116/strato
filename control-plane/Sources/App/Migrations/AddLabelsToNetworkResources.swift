@@ -13,7 +13,7 @@ struct AddLabelsToNetworkResources: AsyncMigration {
     ]
 
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         for table in Self.tables {
             try await AddLabelsAndAnnotations.addColumn("labels", to: table, on: sql)
             try await AddLabelsAndAnnotations.addColumn("annotations", to: table, on: sql)
@@ -42,7 +42,7 @@ struct AddLabelsToNetworkResources: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE sites DROP COLUMN labels").run()
         try await sql.raw("DROP INDEX idx_sites_annotations").run()
         try await sql.raw("ALTER TABLE sites RENAME COLUMN annotations TO labels").run()

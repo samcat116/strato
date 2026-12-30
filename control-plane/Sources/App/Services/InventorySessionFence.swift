@@ -23,7 +23,7 @@ enum InventorySessionFence {
     }
 
     static func current(agentID: UUID, on db: any Database) async throws -> UUID? {
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         guard
             let row = try await sql.raw(
                 "SELECT inventory_session_id FROM agents WHERE id = \(bind: agentID)"
@@ -33,7 +33,7 @@ enum InventorySessionFence {
     }
 
     static func replace(_ session: UUID, agentID: UUID, on db: any Database) async throws {
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         try await sql.raw(
             "UPDATE agents SET inventory_session_id = \(bind: session) WHERE id = \(bind: agentID)"
         ).run()

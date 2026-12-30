@@ -6,7 +6,6 @@ import Vapor
 
 enum StorageDeviceInventoryError: Error {
     case invalidObservation(String)
-    case unsupportedDatabase
 }
 
 /// Applies one authoritative, successfully enumerated whole-disk snapshot.
@@ -33,9 +32,7 @@ struct StorageDeviceInventoryReconciler: Sendable {
         let agentID = try agent.requireID()
 
         try await database.transaction { transaction in
-            guard let sql = transaction as? any SQLDatabase else {
-                throw StorageDeviceInventoryError.unsupportedDatabase
-            }
+            let sql = try transaction.requireSQL()
             // Serialize inventory merge and operator eligibility mutation for
             // this agent. Fluent reloads the rows below on this transaction.
             try await sql.raw(

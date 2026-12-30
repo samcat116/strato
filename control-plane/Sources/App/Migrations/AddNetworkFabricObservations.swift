@@ -7,9 +7,7 @@ import SQLKit
 /// guarded statements repair preserved databases without a second baseline.
 struct AddNetworkFabricObservations: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            throw ConvergenceWriteError.unsupportedDatabase
-        }
+        let sql = try database.requireSQL()
         for table in ["logical_networks", "security_groups"] {
             try await sql.raw(
                 """

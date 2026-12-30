@@ -4,7 +4,7 @@ import SQLKit
 /// Label keys that are locked at an organization or folder (issue #1842).
 struct CreateLabelKeyLocks: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
 
         try await sql.raw(
             """
@@ -36,7 +36,7 @@ struct CreateLabelKeyLocks: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP TABLE label_key_locks").run()
     }
 }

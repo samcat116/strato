@@ -202,9 +202,7 @@ final class AgentEnrollment: Model, Content, @unchecked Sendable {
         _ token: String, on db: any Database, now: Date = Date()
     ) async throws -> Bool {
         guard token.hasPrefix("enroll_v1_") else { return false }
-        guard let sql = db as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Agent enrollment requires an SQL database")
-        }
+        let sql = try db.requireSQL()
 
         let claimed = try await sql.raw(
             """

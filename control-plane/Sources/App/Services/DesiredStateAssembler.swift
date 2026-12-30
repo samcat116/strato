@@ -611,9 +611,7 @@ struct DesiredStateAssembler {
     private func requestTraces(
         for message: DesiredStateMessage, to agent: Agent, on db: any Database
     ) async -> [WorkloadRequestTrace] {
-        guard app.controlPlaneConfiguration.bool(.otelTracesEnabled), let sql = db as? any SQLDatabase,
-            let agentID = agent.id
-        else { return [] }
+        guard app.controlPlaneConfiguration.bool(.otelTracesEnabled), let agentID = agent.id else { return [] }
         var ids: [OperationResourceKind: [String]] = [
             .virtualMachine: message.vms.values.map(\.vmID),
             .sandbox: message.sandboxes.values.map(\.sandboxID),
@@ -649,7 +647,7 @@ struct DesiredStateAssembler {
             let traceparent: String
         }
         do {
-            return try await sql.raw("\(families.joined(separator: " UNION ALL ")) ORDER BY created_at")
+            return try await db.requireSQL().raw("\(families.joined(separator: " UNION ALL ")) ORDER BY created_at")
                 .all(decoding: Row.self)
                 .map {
                     WorkloadRequestTrace(
@@ -739,13 +737,8 @@ struct DesiredStateAssembler {
                 || resource.desiredStateAssemblyErrorAt == nil
         else { return }
 
-        guard let sql = db as? any SQLDatabase else {
-            app.logger.error(
-                "Could not record the desired-state assembly failure: SQL database required",
-                metadata: ["strato.resource.id": .string(id.uuidString)])
-            return
-        }
         do {
+            let sql = try db.requireSQL()
             let now = Date()
             try await sql.raw(
                 """
@@ -781,8 +774,8 @@ struct DesiredStateAssembler {
     private func clearAssemblyFailure<R: ConvergingResource & DesiredStateAssemblyFailureObservable>(
         _ resource: R, id: UUID, on db: any Database
     ) async {
-        guard let sql = db as? any SQLDatabase else { return }
         do {
+            let sql = try db.requireSQL()
             try await sql.raw(
                 """
                 UPDATE \(ident: R.schema)

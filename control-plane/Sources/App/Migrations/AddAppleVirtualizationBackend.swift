@@ -5,7 +5,7 @@ import Vapor
 /// Expands the durable backend identity without rewriting existing VMs.
 struct AddAppleVirtualizationBackend: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE vms
@@ -17,7 +17,7 @@ struct AddAppleVirtualizationBackend: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try database.requireSQL()
         // PostgreSQL refuses rollback while Apple VMs exist; never rename or delete them.
         try await sql.raw(
             """

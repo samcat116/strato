@@ -7,7 +7,7 @@ import SQLKit
 /// null until the project first announces a network at the site.
 struct AddNetworkAnnouncements: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE logical_networks ADD COLUMN announcement text").run()
         try await sql.raw(
             """
@@ -19,7 +19,7 @@ struct AddNetworkAnnouncements: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE site_uplink_addresses DROP COLUMN route_table").run()
         try await sql.raw("ALTER TABLE logical_networks DROP COLUMN announcement").run()
     }

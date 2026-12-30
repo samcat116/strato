@@ -14,9 +14,10 @@ struct PinnedTransactionConnection: Database, SQLDatabase {
     let inTransaction: Bool
 
     init(_ connection: any Database) throws {
-        guard let sql = connection as? any SQLDatabase,
-            let control = connection as? any TransactionControlDatabase
-        else { throw Abort(.internalServerError, reason: "Transaction fencing requires a pinned SQL connection") }
+        let sql = try connection.requireSQL()
+        guard let control = connection as? any TransactionControlDatabase else {
+            throw Abort(.internalServerError, reason: "Transaction fencing requires a pinned SQL connection")
+        }
         self.init(connection: connection, sql: sql, control: control, inTransaction: false)
     }
 

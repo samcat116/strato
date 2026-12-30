@@ -222,9 +222,7 @@ struct StorageDeviceController: RouteCollection {
         let (response, isReplanned) = try await req.db.transaction { transaction in
             // Before the disk, in the order in which agents' reports lock them.
             let cluster = try await ManagedCephCluster.locked(at: siteID, on: transaction)
-            guard let sql = transaction as? any SQLDatabase else {
-                throw Abort(.internalServerError, reason: "Storage device updates require SQL")
-            }
+            let sql = try transaction.requireSQL()
             _ = try await sql.raw(
                 "SELECT id FROM storage_devices WHERE id = \(bind: deviceID) FOR UPDATE"
             ).all()

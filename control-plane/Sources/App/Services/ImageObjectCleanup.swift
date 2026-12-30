@@ -61,7 +61,7 @@ enum ImageObjectCleanup {
     /// writing cannot leave bytes behind after the last attempt. Returns nil
     /// when the row has no stored key.
     static func recordArtifactDeletion(artifactID: UUID, on db: any Database) async throws -> Intent? {
-        let sql = try requireSQL(db)
+        let sql = try db.requireSQL()
         // Lock the row first and keep the lock through the caller's delete.
         // A recovery claim rewrites `storage_path` under the same lock, so
         // without it the intent could name the key from before a reclaim
@@ -92,7 +92,7 @@ enum ImageObjectCleanup {
     static func recordImageDeletion(
         imageID: UUID, prefix: String, on db: any Database
     ) async throws -> Intent {
-        let sql = try requireSQL(db)
+        let sql = try db.requireSQL()
         // As for one artifact: no claim may start a lease the deadline below
         // would miss while the image's rows are being removed.
         try await sql.raw(
@@ -124,7 +124,7 @@ enum ImageObjectCleanup {
     static func recordKeyDeletion(
         key: String, isPrefix: Bool = false, delaySeconds: Int, on db: any Database
     ) async throws -> Intent {
-        let sql = try requireSQL(db)
+        let sql = try db.requireSQL()
         guard
             let intent = try await sql.raw(
                 """
@@ -144,7 +144,7 @@ enum ImageObjectCleanup {
     /// a row names the key now. Run in the transaction that writes that row.
     /// False when the intent is due: the bytes may already be gone.
     static func keepObject(of intent: Intent, on db: any Database) async throws -> Bool {
-        try await requireSQL(db).raw(
+        try await db.requireSQL().raw(
             """
             DELETE FROM image_object_deletions
             WHERE id = \(bind: intent.id) AND next_attempt_at > now() AND claimed_until IS NULL
@@ -156,7 +156,7 @@ enum ImageObjectCleanup {
     /// Carries out such an intent early, once nothing writes its key any more.
     static func discardObject(of intent: Intent, app: Application) async {
         do {
-            try await requireSQL(app.db).raw(
+            try await app.db.requireSQL().raw(
                 "UPDATE image_object_deletions SET next_attempt_at = now() WHERE id = \(bind: intent.id)"
             ).run()
         } catch {
@@ -198,7 +198,7 @@ enum ImageObjectCleanup {
         }
 
         do {
-            let sql = try requireSQL(db)
+            let sql = try db.requireSQL()
             // Only a due intent is finished by a success. One that follows a
             // live fetch lease must run again after it.
             try await sql.raw(
@@ -243,7 +243,7 @@ enum ImageObjectCleanup {
             logger.warning("Image byte cleanup failed; will retry: \(error)", metadata: metadata)
         }
         do {
-            let sql = try requireSQL(db)
+            let sql = try db.requireSQL()
             try await sql.raw(
                 """
                 UPDATE image_object_deletions
@@ -287,7 +287,7 @@ enum ImageObjectCleanup {
     }
 
     static func claimDue(on db: any Database) async throws -> [Intent] {
-        let sql = try requireSQL(db)
+        let sql = try db.requireSQL()
         return try await sql.raw(
             """
             WITH due AS (
@@ -316,8 +316,8 @@ enum ImageObjectCleanup {
     }
 
     private static func recordBacklogTelemetry(on db: any Database) async {
-        guard let sql = db as? any SQLDatabase,
-            let backlog = try? await sql.raw(
+        guard
+            let backlog = try? await db.requireSQL().raw(
                 """
                 SELECT count(*)::bigint AS pending,
                        count(*) FILTER (WHERE attempts > 0)::bigint AS failing
@@ -326,12 +326,5 @@ enum ImageObjectCleanup {
             ).first(decoding: Backlog.self)
         else { return }
         Telemetry.recordImageObjectDeletionBacklog(pending: backlog.pending, failing: backlog.failing)
-    }
-
-    private static func requireSQL(_ db: any Database) throws -> any SQLDatabase {
-        guard let sql = db as? any SQLDatabase else {
-            throw ImageError.storageFailed("Image byte cleanup requires an SQL database")
-        }
-        return sql
     }
 }

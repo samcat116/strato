@@ -48,7 +48,7 @@ enum StorageControllerAuthority {
 
     /// The agents of the site that agreed to `capability`.
     static func agents(siteID: UUID, supporting capability: String, on db: any Database) async throws -> Set<UUID> {
-        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try db.requireSQL()
         struct Row: Decodable { let id: UUID }
         return Set(
             try await sql.raw(

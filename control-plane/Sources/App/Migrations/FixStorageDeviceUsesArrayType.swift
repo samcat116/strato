@@ -7,9 +7,7 @@ struct FixStorageDeviceUsesArrayType: AsyncMigration {
     var name: String { "App.FixStorageDeviceUsesArrayType" }
 
     func prepare(on database: Database) async throws {
-        guard let sql = database as? any SQLDatabase, sql.dialect.name == "postgresql" else {
-            throw FixStorageDeviceUsesArrayTypeError.postgresRequired
-        }
+        let sql = try database.requireSQL()
 
         let columnType = try await sql.raw(
             """
@@ -63,13 +61,10 @@ struct FixStorageDeviceUsesArrayType: AsyncMigration {
 }
 
 private enum FixStorageDeviceUsesArrayTypeError: Error, CustomStringConvertible {
-    case postgresRequired
     case unexpectedColumnType(String?)
 
     var description: String {
         switch self {
-        case .postgresRequired:
-            return "The storage-device usage array migration requires PostgreSQL"
         case .unexpectedColumnType(let type):
             return "storage_devices.uses must be jsonb[] or text[], not \(type ?? "a missing column")"
         }

@@ -8,7 +8,7 @@ import Vapor
 /// agent row. Callers use a transaction; no expiring key is a source of truth.
 enum ResourceAdmissionService {
     static func lockedState(agentID: UUID, on db: any Database) async throws -> (Agent, AgentResourceAdmission) {
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         try await sql.raw("SELECT id FROM agents WHERE id = \(bind: agentID) FOR UPDATE").run()
         guard let agent = try await Agent.find(agentID, on: db) else { throw Abort(.notFound) }
         let row = try await AgentResourceAdmission.find(agentID, on: db) ?? AgentResourceAdmission(agentID: agentID)

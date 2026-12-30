@@ -611,9 +611,7 @@ actor WorkloadPlacementService {
     }
 
     private static func agents(offering capability: String, on db: any Database) async throws -> Set<UUID> {
-        guard let sql = db as? SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Scheduler placement requires an SQL database")
-        }
+        let sql = try db.requireSQL()
         struct Row: Decodable { let id: UUID }
         let rows = try await sql.raw(
             """
@@ -626,9 +624,7 @@ actor WorkloadPlacementService {
 
     /// Count placed VMs per agent without hydrating every VM in the cluster.
     private func runningVMCountsFromDatabase(on db: any Database) async throws -> [String: Int] {
-        guard let sql = db as? SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Scheduler placement requires an SQL database")
-        }
+        let sql = try db.requireSQL()
 
         struct Row: Decodable {
             let hypervisor_id: String

@@ -59,7 +59,7 @@ final class CephImageBase: Model, @unchecked Sendable {
 
 struct CreateCephImageBases: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             CREATE TABLE ceph_image_bases (
@@ -82,7 +82,7 @@ struct CreateCephImageBases: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP TABLE ceph_image_bases").run()
     }
 }

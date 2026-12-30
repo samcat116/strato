@@ -114,7 +114,7 @@ struct KeyServiceCertificateAuthority: GuestCertificateAuthority {
             lifetime: Self.rootLifetime)
         let root = try Certificate(pemEncoded: issuer.certificate).serializeAsPEM().pemString
 
-        guard let sql = db as? any SQLDatabase else { throw GuestCertificateAuthorityError.noSigner }
+        let sql = try db.requireSQL()
         // Two statements, because the name is unique too: an upsert on the
         // organization alone fails when another replica inserts at the same time.
         struct Inserted: Decodable { let id: UUID }

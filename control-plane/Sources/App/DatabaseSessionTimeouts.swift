@@ -30,10 +30,11 @@ struct DatabaseSessionTimeouts: Sendable, Equatable {
     }
 
     func apply(on database: any Database, migration: Bool = false) -> EventLoopFuture<Void> {
-        guard let sql = database as? any SQLDatabase else {
-            return database.eventLoop.makeFailedFuture(DatabaseStatementTimeoutConfigurationError.postgresRequired)
+        do {
+            return try apply(on: database.requireSQL(), migration: migration)
+        } catch {
+            return database.eventLoop.makeFailedFuture(error)
         }
-        return apply(on: sql, migration: migration)
     }
 
     func apply(on database: any SQLDatabase, migration: Bool = false) -> EventLoopFuture<Void> {

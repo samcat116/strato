@@ -316,11 +316,7 @@ struct WebAuthnService {
             throw WebAuthnError.challengeNotFound
         }
 
-        guard let sql = database as? SQLDatabase else {
-            // Non-SQL backends can't perform the atomic RETURNING claim. Fail
-            // closed rather than falling back to a racy read-then-delete.
-            throw WebAuthnError.invalidConfiguration
-        }
+        let sql = try database.requireSQL()
 
         // Atomically remove the row and confirm we were the ones who removed it.
         let claimed = try await sql.raw(

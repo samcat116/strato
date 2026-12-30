@@ -18,7 +18,7 @@ import SQLKit
 /// come out ahead of the old site's last epoch.
 struct AddSiteNetworkControllerEpoch: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("CREATE SEQUENCE site_network_controller_epoch_seq AS bigint MINVALUE 1").run()
         try await sql.raw(
             """
@@ -52,7 +52,7 @@ struct AddSiteNetworkControllerEpoch: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP TRIGGER advance_site_network_controller_epoch ON sites").run()
         try await sql.raw("DROP FUNCTION advance_site_network_controller_epoch()").run()
         try await sql.raw("ALTER TABLE sites DROP COLUMN network_controller_epoch").run()

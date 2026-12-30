@@ -10,9 +10,7 @@ struct AddVolumeBlockPolicy: AsyncMigration {
     var name: String { "App.AddVolumeBlockPolicy" }
 
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            throw AddVolumeBlockPolicyError.sqlDatabaseRequired
-        }
+        let sql = try database.requireSQL()
         try await sql.raw(
             "ALTER TABLE volumes ADD COLUMN IF NOT EXISTS block_mode text NOT NULL DEFAULT 'conservative'"
         ).run()
@@ -32,8 +30,4 @@ struct AddVolumeBlockPolicy: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {}
-}
-
-private enum AddVolumeBlockPolicyError: Error {
-    case sqlDatabaseRequired
 }

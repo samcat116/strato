@@ -8,7 +8,7 @@ struct AllowMachineGuestSessions: AsyncMigration {
     private static let tables = ["vm_exec_sessions", "vm_fleet_runs"]
 
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         for table in Self.tables {
             // The default also covers rows an older replica writes during the upgrade.
             try await sql.raw(
@@ -29,7 +29,7 @@ struct AllowMachineGuestSessions: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         // What a machine ran can't be recorded in the older schema.
         try await sql.raw("DELETE FROM vm_command_executions WHERE actor_type <> 'user'").run()
         try await sql.raw(

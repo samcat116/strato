@@ -131,7 +131,7 @@ struct RuleConversionCheck: Sendable {
 
     private static func sample(_ place: IAMNode, limit: Int, on db: any Database) async throws -> [IAMNode] {
         struct Row: Decodable { let id: UUID }
-        guard let sql = db as? any SQLDatabase else { return [] }
+        let sql = try db.requireSQL()
         var nodes: [IAMNode] = []
         for rows in try await LabeledRows.of(place, on: db) {
             let found = try await sql.raw(

@@ -14,7 +14,7 @@ import SQLKit
 /// is refused until they are (`GroupSCIMHandler.adopt`).
 struct RecordGroupMemberSource: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE user_groups ADD COLUMN source text
@@ -33,7 +33,7 @@ struct RecordGroupMemberSource: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE user_groups DROP COLUMN source").run()
     }
 }

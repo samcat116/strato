@@ -57,7 +57,7 @@ enum ObjectStorageAuthority {
     /// Takes the gateways from an agent that is about to be forgotten. The next one
     /// has to wait as if this one had gone silent.
     static func release(from agent: Agent, on db: any Database) async throws {
-        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try db.requireSQL()
         let until = agent.lastHeartbeat?.addingTimeInterval(SiteNetworkAuthority.controllerOfflineGrace)
         try await sql.raw(
             """
@@ -116,7 +116,7 @@ enum ObjectStorageAuthority {
     }
 
     static func locked(_ id: UUID, on db: any Database) async throws -> ObjectStorageGateway? {
-        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try db.requireSQL()
         try await sql.raw("SELECT id FROM object_storage_gateways WHERE id = \(bind: id) FOR UPDATE").run()
         return try await ObjectStorageGateway.find(id, on: db)
     }

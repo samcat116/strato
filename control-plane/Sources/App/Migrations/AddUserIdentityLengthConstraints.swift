@@ -8,9 +8,7 @@ struct AddUserIdentityLengthConstraints: AsyncMigration {
     var name: String { "App.AddUserIdentityLengthConstraints" }
 
     func prepare(on database: Database) async throws {
-        guard let sql = database as? any SQLDatabase, sql.dialect.name == "postgresql" else {
-            throw Abort(.internalServerError, reason: "User identity constraints require PostgreSQL")
-        }
+        let sql = try database.requireSQL()
         let invalid = try await sql.raw(
             """
             SELECT id FROM users

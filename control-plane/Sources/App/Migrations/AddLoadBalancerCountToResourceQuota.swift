@@ -6,9 +6,7 @@ import Vapor
 /// can't use the model, which knows columns that later migrations add.
 struct AddLoadBalancerCountToResourceQuota: AsyncMigration {
     func prepare(on database: Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Load-balancer quota migration requires SQL")
-        }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE resource_quotas ADD COLUMN max_load_balancers integer").run()
         try await sql.raw("UPDATE resource_quotas SET max_load_balancers = max_vms").run()
         try await sql.raw("ALTER TABLE resource_quotas ALTER COLUMN max_load_balancers SET NOT NULL").run()

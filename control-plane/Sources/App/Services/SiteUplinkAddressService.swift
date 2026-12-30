@@ -252,7 +252,7 @@ enum SiteUplinkAddressService {
             throw Abort(.conflict, reason: "The site has no network controller to move its project routers.")
         }
         // All of them, because each can become the network controller.
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         let outdated = try await sql.raw(
             """
             SELECT name FROM agents
@@ -279,7 +279,7 @@ enum SiteUplinkAddressService {
     static func record(
         _ observed: ObservedUplinkSwitch, siteID: UUID, projectID: UUID, on db: any Database
     ) async throws {
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         let failedAttempt = observed.optionalFailedMoveAttempt.map(Int.init)
         let error = observed.optionalMoveError
         try await sql.raw(
@@ -351,7 +351,7 @@ enum SiteUplinkAddressService {
     private static func outdatedControllers(
         siteIDs: [UUID], on db: any Database
     ) async throws -> [UUID: String] {
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         struct Row: Decodable {
             let id: UUID
             let name: String

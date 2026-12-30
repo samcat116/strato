@@ -30,9 +30,7 @@ enum MACAddressAudit {
     }
 
     static func assignments(on database: any Database) async throws -> [Assignment] {
-        guard let sql = database as? any SQLDatabase else {
-            throw MACAddressAuditError.sqlDatabaseRequired
-        }
+        let sql = try database.requireSQL()
         let rows = try await sql.raw(
             """
             SELECT 'vm' AS interface_kind, id AS interface_id, mac_address
@@ -56,9 +54,7 @@ enum MACAddressAudit {
     /// PostgreSQL performs the fleet-wide grouping so the recurring startup
     /// audit does not transfer or retain the ordinary unique-address inventory.
     static func duplicateAssignments(on database: any Database) async throws -> [Assignment] {
-        guard let sql = database as? any SQLDatabase else {
-            throw MACAddressAuditError.sqlDatabaseRequired
-        }
+        let sql = try database.requireSQL()
         let rows = try await sql.raw(
             """
             WITH assignments AS (
@@ -129,8 +125,4 @@ enum MACAddressAudit {
             )
         }
     }
-}
-
-private enum MACAddressAuditError: Error {
-    case sqlDatabaseRequired
 }

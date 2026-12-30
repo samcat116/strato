@@ -4,7 +4,7 @@ import SQLKit
 /// Puts a volume back to one of its snapshots (STR-12).
 struct AddVolumeRestores: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE volumes
@@ -23,7 +23,7 @@ struct AddVolumeRestores: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             "ALTER TABLE volumes DROP COLUMN restore_snapshot_id, DROP COLUMN restore_generation"
         ).run()

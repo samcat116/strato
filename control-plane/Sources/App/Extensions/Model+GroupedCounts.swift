@@ -39,9 +39,7 @@ extension Model {
         on db: any Database
     ) async throws -> [Key: Int] {
         guard !keys.isEmpty else { return [:] }
-        guard let sql = db as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Grouped counts require an SQL database")
-        }
+        let sql = try db.requireSQL()
 
         let rows = try await sql.select()
             .column(SQLColumn(column), as: "group_key")

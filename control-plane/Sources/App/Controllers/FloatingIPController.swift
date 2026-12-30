@@ -248,9 +248,7 @@ struct FloatingIPController: RouteCollection {
             // Lock the destination admission scope before the row: requests
             // entering that site must see each other's committed CIDRs.
             try await AdvisoryLock.acquireTransactionLock(.object(.floatingIPSiteAdmission, id: siteId), on: db)
-            guard let sql = db as? any SQLDatabase else {
-                throw Abort(.internalServerError, reason: "Pool admission requires PostgreSQL")
-            }
+            let sql = try db.requireSQL()
             try await sql.raw("SELECT id FROM \(ident: FloatingIPPool.schema) WHERE id = \(bind: poolID) FOR UPDATE")
                 .run()
             guard let current = try await FloatingIPPool.find(poolID, on: db) else {
@@ -761,9 +759,7 @@ struct FloatingIPController: RouteCollection {
     /// so a concurrent egress change cannot slip between check and save.
     private static func lockedFloatingIP(_ id: UUID, projectID: UUID, on db: any Database) async throws -> FloatingIP {
         try await QuotaEnforcementService.lockProjectNetworkMutations(projectID: projectID, on: db)
-        guard let sql = db as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Floating IP mutation requires PostgreSQL")
-        }
+        let sql = try db.requireSQL()
         try await sql.raw("SELECT id FROM \(ident: FloatingIP.schema) WHERE id = \(bind: id) FOR UPDATE").run()
         guard let current = try await FloatingIP.find(id, on: db) else {
             throw Abort(.notFound, reason: "Floating IP not found")

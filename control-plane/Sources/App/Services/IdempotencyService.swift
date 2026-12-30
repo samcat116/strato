@@ -70,9 +70,7 @@ enum IdempotencyService {
                 .internalServerError,
                 reason: "The idempotency principal did not match the mutation actor")
         }
-        guard let sql = database as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Idempotency requires a SQL database")
-        }
+        let sql = try database.requireSQL()
 
         let now = Date()
         let expiresAt = now.addingTimeInterval(retention)
@@ -148,9 +146,7 @@ enum IdempotencyService {
                 .internalServerError,
                 reason: "The idempotency principal did not match the mutation actor")
         }
-        guard let sql = database as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Idempotency requires a SQL database")
-        }
+        let sql = try database.requireSQL()
 
         let completedIDs = try await sql.raw(
             """
@@ -200,9 +196,7 @@ enum IdempotencyService {
         for context: IdempotencyRequestContext,
         on database: any Database
     ) async throws -> Bool {
-        guard let sql = database as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Idempotency requires a SQL database")
-        }
+        let sql = try database.requireSQL()
 
         let updatedIDs = try await sql.raw(
             """
@@ -220,7 +214,7 @@ enum IdempotencyService {
 
     @discardableResult
     static func sweepExpired(on database: any Database, now: Date = Date()) async throws -> Int {
-        guard let sql = database as? any SQLDatabase else { return 0 }
+        let sql = try database.requireSQL()
         struct DeletedCount: Decodable { let count: Int }
         let result = try await sql.raw(
             """

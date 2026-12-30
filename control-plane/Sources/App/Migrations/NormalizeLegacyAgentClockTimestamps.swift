@@ -7,9 +7,7 @@ import SQLKit
 /// agent cannot remain eligible while the database clock catches up.
 struct NormalizeLegacyAgentClockTimestamps: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            throw ClusterClockError.sqlDatabaseRequired
-        }
+        let sql = try database.requireSQL()
 
         try await sql.raw(
             """

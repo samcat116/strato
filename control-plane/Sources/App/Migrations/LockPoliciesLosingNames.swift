@@ -6,7 +6,7 @@ import SQLKit
 /// triggers of `CreatePolicies` now lock the policy before they look (#2002).
 struct LockPoliciesLosingNames: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
 
         // Each statement of a function sees what was committed before it began,
         // so the DELETE sees what the transaction it waited for has removed.

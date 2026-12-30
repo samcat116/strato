@@ -15,7 +15,7 @@ import SQLKit
 /// The release after this one drops the column and the triggers.
 struct MoveSystemAdminsToPolicies: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
 
         try await sql.raw(
             """
@@ -100,7 +100,7 @@ struct MoveSystemAdminsToPolicies: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         // The flags already say who has no end date. Deleting the policies must
         // not clear them.
         for trigger in Self.triggers {

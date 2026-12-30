@@ -233,7 +233,7 @@ struct PolicyNameLookup {
     private func candidates(
         for who: Set<Reference>, places: Set<Reference>
     ) async throws -> [Field: [String: [Candidate]]] {
-        guard let sql = req.db as? any SQLDatabase else { return [:] }
+        let sql = try req.db.requireSQL()
         let names = { (references: Set<Reference>) -> [String: Set<String>] in
             references.filter { $0.label == nil && UUID(uuidString: $0.rest) == nil }
                 .reduce(into: [:]) { $0[$1.type, default: []].formUnion($1.names) }

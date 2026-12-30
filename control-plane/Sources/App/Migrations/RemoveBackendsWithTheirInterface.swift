@@ -13,9 +13,7 @@ struct RemoveBackendsWithTheirInterface: AsyncMigration {
     private static let constraint = "load_balancer_backends_interface_id_fkey"
 
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("RemoveBackendsWithTheirInterface requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         // The rule changes first: a replica that still runs during the upgrade
         // can then no longer leave a row behind after the cleanup.
         try await Self.setDeleteRule("CASCADE", on: sql)
@@ -28,9 +26,7 @@ struct RemoveBackendsWithTheirInterface: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("RemoveBackendsWithTheirInterface requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         try await Self.setDeleteRule("SET NULL", on: sql)
     }
 

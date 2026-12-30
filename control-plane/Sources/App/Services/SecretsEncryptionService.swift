@@ -235,11 +235,7 @@ struct SecretsEncryptionService: @unchecked Sendable {
         on db: Database,
         logger: Logger
     ) async throws -> SecretsEncryptionSealReport {
-        guard let sql = db as? SQLDatabase else {
-            throw Abort(
-                .internalServerError,
-                reason: "Stored-secret sealing requires a SQL database")
-        }
+        let sql = try db.requireSQL()
 
         let loaded = try await StoredSecretTable.loadAll(on: sql)
         let hasStoredRows = loaded.values.contains { !$0.isEmpty }
