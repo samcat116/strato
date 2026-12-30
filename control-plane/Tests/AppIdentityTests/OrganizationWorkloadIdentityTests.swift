@@ -241,21 +241,20 @@ struct OrganizationWorkloadIdentityTests {
             #expect(item.roles.first?.nodeName == nil)
 
             // Its registration still names the old organization, but the new one
-            // is who gives it roles now.
-            let path = "/api/projects/\(try f.web.requireID())/workload-grants/\(vm.principal)"
-            let otherToken = try await otherAdmin.generateAPIKey(on: f.app.db)
-            try await f.app.test(.PUT, path) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: otherToken)
-                try req.content.encode(["role": "viewer"])
-            } afterResponse: { res in
-                #expect(res.status == .ok, "\(res.body.string)")
-            }
-            let oldPath = "/api/projects/\(try f.data.requireID())/workload-grants/\(vm.principal)"
-            try await f.app.test(.PUT, oldPath) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: f.admin)
-                try req.content.encode(["role": "editor"])
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
+            // is who gives it access now, and for the old one it is an outsider.
+            let given = try await f.app.send(
+                .POST, "/api/policies",
+                json: [
+                    "name": "moved", "effect": "allow", "permissions": ["viewer"],
+                    "who": [["type": "workload", "id": "\(vm.principal)"]],
+                    "where": [["type": "project", "id": "\(f.web.requireID())"]],
+                ], token: otherAdmin.generateAPIKey(on: f.app.db))
+            #expect(given.status == .created, "\(given.body.string)")
+            for (organization, external) in [(other, false), (f.organization, true)] {
+                #expect(
+                    try await CrossOrgBindingGate.isExternal(
+                        principalType: .workload, principalID: vm.principal,
+                        organizationID: organization.requireID(), on: f.app.db) == external)
             }
         }
     }

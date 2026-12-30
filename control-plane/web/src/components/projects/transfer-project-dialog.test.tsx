@@ -12,14 +12,12 @@ vi.mock("@/providers", () => ({
       id: "org-1",
       name: "Source Org",
       description: "",
-      userRole: "00000000-0000-0000-0000-000000000001",
     },
     organizations: [
       {
         id: "org-1",
         name: "Source Org",
         description: "",
-        userRole: "00000000-0000-0000-0000-000000000001",
       },
     ],
   }),
@@ -32,7 +30,6 @@ vi.mock("@/lib/api/organizations", () => ({
         id: "org-1",
         name: "Source Org",
         description: "",
-        userRole: "00000000-0000-0000-0000-000000000001",
       },
       {
         id: "org-2",

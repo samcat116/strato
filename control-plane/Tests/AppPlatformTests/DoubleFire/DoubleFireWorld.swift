@@ -213,7 +213,6 @@ final class DoubleFireWorldBuilder {
         values["lowerOrg"] = fixture.organization.id!.uuidString.lowercased()
         set("project", fixture.project.id)
         values["adminToken"] = fixture.token
-        for role in [IAMRole.viewer, .operator, .editor, .admin] { set("\(role)Role", role.seededID) }
 
         defer { values["lowerOutsider"] = values["outsider"]?.lowercased() }
         for name in ["member", "outsider", "grouped", "leaver", "invitee"] {
@@ -529,17 +528,6 @@ final class DoubleFireWorldBuilder {
     // MARK: - Access
 
     private func buildAccess() async throws {
-        let viewer = #""role":"{viewerRole}""#
-        for node in ["/api/organizations/{org}/ous/{folder}", "/api/projects/{project}"] {
-            try await api(.POST, "\(node)/members", #"{"userID":"{grouped}",\#(viewer)}"#)
-            try await api(.POST, "\(node)/groups", #"{"groupID":"{spareGroup}",\#(viewer)}"#)
-        }
-        values["resourceBinding"] = UUID().uuidString
-        try await sql(
-            """
-            INSERT INTO role_bindings (id, principal_type, principal_id, node_type, node_id, created_at, role_id)
-            VALUES ('{resourceBinding}', 'user', '{member}', 'virtual_machine', '{runningVM}', now(), '{viewerRole}')
-            """)
         try await api(.POST, "/api/api-keys", #"{"name":"spare"}"#, as: "apiKey")
         try await api(
             .POST, "/api/projects/{project}/service-accounts", #"{"name":"robot"}"#, as: "serviceAccount")
@@ -559,8 +547,21 @@ final class DoubleFireWorldBuilder {
         try await api(
             .POST, "/api/workload-registrations",
             #"{"spiffeId":"spiffe://strato.local/workload/job","organizationId":"{org}"}"#, as: "registration")
+        // What deleting any of these has to clean up.
         try await api(
-            .PUT, "/api/projects/{project}/workload-grants/{registration}", #"{"role":"viewer"}"#)
+            .POST, "/api/policies",
+            """
+            {"name":"readers","effect":"allow","permissions":["viewer"],
+             "who":[{"type":"user","id":"{grouped}"},{"type":"group","id":"{spareGroup}"},
+                    {"type":"workload","id":"{registration}"}],
+             "where":[{"type":"organizational_unit","id":"{folder}"},{"type":"project","id":"{project}"}]}
+            """)
+        try await api(
+            .POST, "/api/policies",
+            """
+            {"name":"one-machine","effect":"allow","permissions":["viewer"],
+             "who":[{"type":"user","id":"{member}"}],"where":[{"type":"virtual_machine","id":"{runningVM}"}]}
+            """)
         try await api(
             .POST, "/api/projects/{project}/registry-credentials",
             #"{"registry":"ghcr.io","username":"u","secret":"s"}"#, as: "registryCredential")

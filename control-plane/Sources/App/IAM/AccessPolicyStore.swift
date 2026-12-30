@@ -411,10 +411,9 @@ enum AccessPolicyStore {
 
 /// Gives every role binding that has no policy one of its own.
 ///
-/// Runs at startup, so that access from before policies becomes policies, and
-/// again from the maintenance loop, for rows a server from before the upgrade
-/// writes while both run. The policy gives exactly the role the row gave, until
-/// the same time, so nobody's access changes.
+/// Runs at startup, so that access from before policies becomes policies. The
+/// policy gives exactly the role the row gave, until the same time, so nobody's
+/// access changes.
 enum PolicyLinker {
     @discardableResult
     static func linkBindings(on db: any Database, logger: Logger) async throws -> Int {

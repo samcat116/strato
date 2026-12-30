@@ -80,14 +80,13 @@ enum ProjectTransferIAM {
         else { throw changedParent }
         guard source != organizationID else { return }
 
-        if try await RoleBinding.query(on: db).active()
-            .filter(\.$nodeType == IAMNodeType.project.rawValue)
-            .filter(\.$nodeID == id).first() != nil
-        {
-            throw conflict("active role bindings on the project")
-        }
-        if try await RoleBindingService.activeResourceBindings(in: id, on: db).first() != nil {
-            throw conflict("active resource role bindings listed at /api/projects/\(id)/resource-bindings")
+        let binding = try await RoleBinding.query(on: db).active()
+            .filter(.sql(embed: "\(places(in: id, typeColumn: "node_type", idColumn: "node_id"))")).first()
+        if let binding {
+            guard let policy = try await AccessPolicy.find(binding.policyID, on: db) else {
+                throw conflict("the access that \(binding.principalType) \(binding.principalID) has to it")
+            }
+            throw namedBy(policy.name)
         }
         let namedPlaces = AccessPolicyEntry.query(on: db)
             .join(AccessPolicy.self, on: \AccessPolicyEntry.$policyID == \AccessPolicy.$id)
@@ -98,7 +97,7 @@ enum ProjectTransferIAM {
             }
             .filter(.sql(embed: "\(places(in: id, typeColumn: "entity_type", idColumn: "entity_id"))"))
         if let block = try await namedPlaces.first() {
-            throw conflict("the project or its resources from the policy '\(try block.joined(AccessPolicy.self).name)'")
+            throw namedBy(try block.joined(AccessPolicy.self).name)
         }
         // Include disabled rows. A future enable must not revive a source grant.
         if try await IAMPolicy.query(on: db)
@@ -157,6 +156,10 @@ enum ProjectTransferIAM {
         return """
             ((\(ident: typeColumn) = 'project' AND \(ident: idColumn) = \(bind: projectID)) OR \(resources))
             """
+    }
+
+    private static func namedBy(_ policy: String) -> Abort {
+        conflict("the project and its resources from the policy '\(policy)'")
     }
 
     private static func conflict(_ reason: String) -> Abort {

@@ -412,43 +412,6 @@ struct AccessPolicyTests {
 
     // MARK: - The endpoints that know roles
 
-    @Test("An endpoint for roles refuses to change a policy that says more")
-    func roleEndpoints() async throws {
-        try await withTree { tree in
-            let app = tree.app
-            let policy = try await tree.add(
-                .allow, ["viewer"], who: [tree.personID, tree.accountID], places: [tree.projectNode],
-                name: "readers")
-            let member = "/api/projects/\(tree.projectNode.id)/members/\(tree.personID.id)"
-            try await app.test(.DELETE, member) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: tree.home.token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-                #expect(res.body.string.contains("readers"))
-            }
-            try await app.test(.PATCH, member) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: tree.home.token)
-                try req.content.encode(["role": IAMRole.editor.seededID.uuidString])
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-            }
-            #expect(try await RoleBinding.query(on: app.db).filter(\.$policyID == policy.requireID()).count() == 2)
-        }
-    }
-
-    @Test("The members list shows a policy that is no single role")
-    func membersList() async throws {
-        try await withTree { tree in
-            try await tree.add(.allow, ["vm:read"], who: [tree.personID], places: [tree.projectNode])
-            try await tree.app.test(.GET, "/api/projects/\(tree.projectNode.id)/members") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: tree.home.token)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                #expect(res.body.string.contains(RoleDisplayNames.policyPlaceholder))
-            }
-        }
-    }
-
     @Test("The last lasting admin counts policies that include admin, and nobody who can't sign in")
     func lastAdmin() async throws {
         try await withTree { tree in

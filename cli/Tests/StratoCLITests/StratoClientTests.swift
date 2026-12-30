@@ -189,24 +189,6 @@ struct StratoClientTests {
         }
     }
 
-    @Test("Says so when the server marks an endpoint as deprecated")
-    func deprecatedEndpoint() async throws {
-        let notices = Mutex(0)
-        let middleware = DeprecationMiddleware { notices.withLock { $0 += 1 } }
-        for value in [nil, "@1798502400"] {
-            let (response, _) = try await middleware.intercept(
-                HTTPRequest(method: .get, scheme: nil, authority: nil, path: "/api/projects/one/members"), body: nil,
-                baseURL: baseURL, operationID: "listProjectMembers"
-            ) { _, _, _ in
-                var response = HTTPResponse(status: .ok)
-                response.headerFields[HTTPField.Name("Deprecation")!] = value
-                return (response, nil)
-            }
-            #expect(response.status == .ok)
-            #expect(notices.withLock { $0 } == (value == nil ? 0 : 1))
-        }
-    }
-
     @Test("Query parameters from the spec reach the wire")
     func testListQuery() async throws {
         try await withTemporaryDirectoryAsync { directory in

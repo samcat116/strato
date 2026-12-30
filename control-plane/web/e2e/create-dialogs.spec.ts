@@ -68,7 +68,7 @@ const buckets = ["assets", "backups", "logs"].map((name) => ({
   objectLock: false,
   publicRead: false,
 }));
-const organization = { id: "e2e-org", name: "Dialog tests", description: "", userRole: "admin" };
+const organization = { id: "e2e-org", name: "Dialog tests", description: "" };
 
 async function fixture(page: Page) {
   const url = `http://127.0.0.1:${process.env.E2E_APP_PORT ?? 3100}`;

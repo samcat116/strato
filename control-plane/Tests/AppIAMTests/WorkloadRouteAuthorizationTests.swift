@@ -34,7 +34,6 @@ struct WorkloadRouteAuthorizationTests {
             "PUT \(vm)": .only("vm:update"),
             "PATCH \(vm)": .only("vm:update"),
             "DELETE \(vm)": .only("vm:delete"),
-            "GET \(vm)/project-grant": .read("vm"),
             "GET \(vm)/guest-config": .only("vm:configureGuest"),
             "PUT \(vm)/guest-config": .only("vm:configureGuest"),
             "PUT \(vm)/certificate-issuance": .only("vm:update"),

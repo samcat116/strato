@@ -21,7 +21,7 @@ vi.mock("@/lib/hooks", () => ({ usePermissions: () => ({ permissions }) }));
 vi.mock("@/lib/hooks/use-project-integrations", () => ({
   useServiceAccounts: () => ({
     data: [
-      { id: "sa-1", name: "deploy-bot", description: "Deploys", projectId: "p-1", projectRoles: [] },
+      { id: "sa-1", name: "deploy-bot", description: "Deploys", projectId: "p-1" },
     ],
   }),
   useUpdateServiceAccount: () => ({ mutateAsync: updateAccount }),

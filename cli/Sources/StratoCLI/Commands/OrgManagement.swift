@@ -91,10 +91,8 @@ extension OrgCommand {
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
             try await client.addOrganizationMember(
-                path: .init(organizationID: org),
-                body: .json(requestDocument(file, optionalNullableIDs: ["role"]))
-            )
-            .created.body.json
+                path: .init(organizationID: org), body: .json(requestDocument(file))
+            ).created.body.json
         }
     }
 
@@ -107,25 +105,6 @@ extension OrgCommand {
         func request(_ client: any APIProtocol) async throws -> some Encodable {
             _ = try await client.removeOrganizationMember(path: .init(organizationID: org, userID: user)).noContent
             return ["status": "completed", "organizationID": org, "userID": user]
-        }
-    }
-
-    struct MemberUpdate: APIResultCommand {
-        static let configuration = CommandConfiguration(
-            commandName: "member-update", abstract: "Change a member's organization role (deprecated, use policy).")
-        @OptionGroup var global: GlobalOptions
-        @Argument(help: "Org id.") var org: String
-        @Argument(help: "User id.") var user: String
-        @Option(
-            name: .long,
-            help: "UpdateOrganizationMemberRoleRequest JSON file. Supply role (a UUID or null to remove the role).")
-        var file: String
-        var requiredNullableIDs: [String] { ["role"] }
-        func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.updateOrganizationMemberRole(
-                path: .init(organizationID: org, userID: user),
-                body: .json(requestDocument(file, requiredNullableIDs: requiredNullableIDs))
-            ).ok.body.json
         }
     }
 

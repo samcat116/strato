@@ -261,23 +261,12 @@ all write the same objects. The [authored policies](#authored-policies) under
 - **Bootstrap** makes the first user an administrator of the first organization
   and project.
 
-**Deprecated endpoints** give or list roles: members and groups of a project,
-members and groups of a folder, `resource-bindings`, `workload-grants`, a service
-account's `project-role`, a VM's `project-grant`, `PATCH` on an organization's
-members, and `role` in an invitation. They work for one more release, and answer
-with a `Deprecation` header and a `Link` to `/api/policies`
-(`DeprecatedEndpointMiddleware`). They change a policy only when it is exactly one
-role for one principal in one place. For any other they answer `409` and name it.
-
-**Servers from before policies** can run next to newer ones. They read the
-bindings. A policy that is one whole role is that role to them. Any other row
-carries `RoleBinding.noRoleID` and a `condition`, and they skip it: they allow
-less, never more. `PolicyLinker` gives a policy to each binding that such a
-server wrote, at startup and in the maintenance loop. For a block,
+**Servers from before policies** (v0.1.6 and older) don't work on this database:
+`DropColumnsOfOlderAccess` removed what they read. `PolicyLinker` turns the
+bindings they left into policies at startup. For a block,
 `PolicyBlockMirror` writes a guardrail for each of its places, with the block's
 Cedar text and `iam_guardrails.policy_id`. Newer servers skip those rows, also in
-the guardrail endpoints. Guardrails have no end date, so an older server goes on
-blocking after the policy has ended.
+the guardrail endpoints.
 
 **Reading** a policy takes `iam:readPolicy` at one of its places, or above it. The
 other places are only counted (`hiddenPlaces`). A policy that the caller can't
@@ -435,9 +424,7 @@ to no organization.
 - **Role identity is always a UUID.** `role_id` names an `iam_roles` row and
   request DTOs accept UUIDs only. Role names are display data.
 - `user_organizations` records bare organization membership, which is an
-  identity fact and never an authorization input. The deprecated `role` in the
-  member list comes from the policies (`OrganizationRoles`). The `role_id` column
-  is unused, and stays for one release because older servers read it.
+  identity fact and never an authorization input.
 - **Membership.** Inviting someone takes `org:manageMembers`, and `iam:setPolicy`
   too when the invitation gives access. Removing a member takes both, because their name
   goes from every policy in the organization. An OIDC provider that hands out
@@ -847,11 +834,6 @@ files can make anyone system admin.
   date. A transaction lock keeps two admins from removing each other. SCIM and
   shared signals can still disable the last one, since the identity provider's
   word counts. `grant-platform-admin` is the way back in.
-- **`users.is_system_admin`** remains for one release, for servers that aren't
-  updated yet. Database triggers keep it and the policies in step both ways. No
-  code reads it. Those servers don't know end dates, so the flag is false for
-  someone who is system admin until a date. `IAMNode.platform` has an ID that they
-  don't know, because their checks would fail on a policy without an organization.
 - **The audit log** gets `iam.platform_admin_granted` and
   `iam.platform_admin_revoked` for each person, whichever way it changed.
 
@@ -938,16 +920,11 @@ another organization while any of the following remain:
 - Source organization policies, custom roles or authored guardrails that
   reference the project or its resources, including guardrails on folders.
 
-To review active grants on individual resources, call
-`GET /api/projects/{projectID}/resource-bindings`. The paged response identifies
-each binding, resource, principal and role. It requires `iam:readPolicy` on
-the project and filters out resources where you lack that permission.
-Use the binding's `id` with
-`DELETE /api/projects/{projectID}/resource-bindings/{bindingID}` to revoke that
-grant and keep the resource. This requires `iam:setPolicy` on both the project
-and the resource. Project membership is managed separately.
+The answer names the first policy that covers something in the project. Delete it,
+or take the project's places out of it. `GET /api/policies?where=project/{projectID}`
+lists the ones on the project, and `where` takes a resource too.
 
-Remove blocking grants before moving and grant access under the destination
+Then move the project and give access under the destination
 organization's rules afterward. Disabled rules still count. Expired bindings
 and rules inherited solely through the source hierarchy do not block the move.
 Moving between folders in the same organization preserves the existing grants.

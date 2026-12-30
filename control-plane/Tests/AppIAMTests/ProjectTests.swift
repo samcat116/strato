@@ -631,7 +631,7 @@ final class ProjectTests {
                     try req.content.encode(TransferProjectRequest(organizationId: org.id, organizationalUnitId: nil))
                 } afterResponse: { res in
                     #expect(res.status == status, "\(res.body.string)")
-                    if status == .conflict { #expect(res.body.string.contains("role bindings")) }
+                    if status == .conflict { #expect(res.body.string.contains("remove the access that")) }
                 }
             }
 
@@ -658,7 +658,7 @@ final class ProjectTests {
         }
     }
 
-    @Test("An administrator can revoke a creator grant from an older release and transfer the intact project")
+    @Test("An administrator can delete the policy that keeps a project from moving, and move it intact")
     func transferAfterRevokingResourceGrant() async throws {
         try await withProjectTestApp { app, user, source, _, token in
             let builder = TestDataBuilder(db: app.db)
@@ -690,32 +690,17 @@ final class ProjectTests {
                         TransferProjectRequest(organizationId: destination.id, organizationalUnitId: nil))
                 } afterResponse: { res in
                     #expect(res.status == status, "\(res.body.string)")
-                    if status == .conflict { #expect(res.body.string.contains("resource-bindings")) }
+                    if status == .conflict { #expect(res.body.string.contains("from the policy '")) }
                 }
             }
 
             try await transfer(expecting: .conflict)
-            var bindingID: UUID?
-            try await app.test(.GET, "\(path)/resource-bindings") { req in
-                req.headers.bearerAuthorization = auth
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let page = try res.content.decode(PagedResponse<ProjectMemberController.ResourceBinding>.self)
-                #expect(page.total == 1)
-                let binding = try #require(page.items.first)
-                #expect(binding.node == IAMNode(type: .securityGroup, id: group.id))
-                #expect(binding.principal.type == .user)
-                #expect(binding.principal.id == user.id)
-                #expect(binding.roleId == IAMRole.admin.seededID)
-                bindingID = binding.id
-            }
-            let id = try #require(bindingID)
-            try await app.test(.DELETE, "\(path)/resource-bindings/\(id)") { req in
-                req.headers.bearerAuthorization = auth
-            } afterResponse: { res in
-                #expect(res.status == .noContent)
-            }
-            #expect(try await RoleBinding.find(id, on: app.db) == nil)
+            let list = try await app.send(.GET, "/api/policies?where=security_group/\(group.id)", token: token)
+            let policies = try list.content.decode(PagedResponse<AccessPolicyController.Policy>.self).items
+            let policy = try #require(policies.first)
+            #expect(policies.count == 1)
+            let deleted = try await app.send(.DELETE, "/api/policies/\(policy.id)", token: token)
+            #expect(deleted.status == .noContent, "\(deleted.body.string)")
             try await transfer(expecting: .ok)
             #expect(try await Project.find(projectID, on: app.db)?.$organization.id == destination.id)
             #expect(try await SecurityGroup.find(group.id, on: app.db)?.$project.id == projectID)
@@ -821,14 +806,6 @@ final class ProjectTests {
                         prepared: prepared, createdBy: nil, enabled: true, on: db)
                 }
                 Issue.record("Stale policy accepted")
-            } catch let error as Abort {
-                #expect(error.status == .conflict)
-            }
-            do {
-                try await RoleBindingService.insertExclusiveGrant(
-                    principalType: .user, principalID: try user.requireID(), roleID: IAMRole.viewer.seededID,
-                    node: node, createdBy: nil, authorization: cache, on: app.db)
-                Issue.record("Stale membership accepted")
             } catch let error as Abort {
                 #expect(error.status == .conflict)
             }

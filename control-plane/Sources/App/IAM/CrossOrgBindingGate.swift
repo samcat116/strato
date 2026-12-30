@@ -79,28 +79,6 @@ enum CrossOrgBindingGate {
             organizationID: organizationID, on: db)
     }
 
-    /// Gate a proposed grant. When the principal is external to the node's
-    /// root org, the actor needs `iam:grantExternal` on the node — through the
-    /// evaluator like everything else, so guardrails and custom roles apply.
-    ///
-    /// Returns whether the grant crosses an org boundary, so the caller can
-    /// make the successful write loud with `recordCrossOrgEvent` after its
-    /// transaction commits. Call before opening that transaction.
-    static func requireGrantPermitted(
-        principalType: IAMPrincipalType, principalID: UUID, node: IAMNode, req: Request
-    ) async throws -> Bool {
-        guard
-            try await isCrossOrg(
-                principalType: principalType, principalID: principalID, node: node, on: req.db)
-        else { return false }
-        try await req.authorize(
-            "iam:grantExternal", on: node,
-            "The principal is outside this resource's organization; granting it a role requires the iam:grantExternal permission on the resource",
-            hint: "Whom you named is from outside the organization."
-        )
-        return true
-    }
-
     /// Record the distinct audit event that makes a cross-org grant (or the
     /// revoke that ends one) visible in the trail. Call after the binding
     /// write commits; audit backends never fail the request.
