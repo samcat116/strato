@@ -196,7 +196,7 @@ function bootstrapSourceInfo({
     return "Apple Virtualization always uses the seed ISO for the hostname, SSH keys, and user data.";
   }
   if (isFirecracker) {
-    return "Firecracker has no seed disk. It serves EC2-compatible metadata from MMDS, so a selected network must have both metadata and DHCP on.";
+    return "Firecracker has no seed disk. It serves EC2-compatible metadata from MMDS, so a selected network needs metadata, DHCP and an IPv4 subnet.";
   }
   if (!metadataEnabled) {
     return "The seed ISO is used while instance metadata is off for this VM.";

@@ -924,21 +924,12 @@ struct NetworkController: RouteCollection {
     /// Refuses a network without IPv4 at a site with an agent that wouldn't give
     /// it a router. Every host counts, because each sets up its own guests.
     static func requireIPv6OnlySupport(siteID: UUID, on db: any Database) async throws {
-        let sql = try db.requireSQL()
-        // Null capabilities: the agent has not registered yet.
-        let outdated = try await sql.raw(
-            """
-            SELECT name FROM agents
-            WHERE site_id = \(bind: siteID) AND NOT protocol_capabilities::jsonb
-                @> to_jsonb(\(bind: AgentProtocolCompatibility.ipv6OnlyNetworks)::text)
-            ORDER BY name
-            """
-        ).all(decodingColumn: "name", as: String.self)
+        let outdated = try await IPv6OnlyNetworkSupport.outdatedHosts(at: siteID, on: db)
         guard outdated.isEmpty else {
             throw Abort(
                 .conflict,
-                reason: "\(outdated.joined(separator: ", ")) runs an agent that is too old for networks without IPv4. "
-                    + "Update the agent, or add an IPv4 subnet")
+                reason: IPv6OnlyNetworkSupport.reason(
+                    outdated.map(\.name), consequence: "Update the agent, or add an IPv4 subnet"))
         }
     }
 

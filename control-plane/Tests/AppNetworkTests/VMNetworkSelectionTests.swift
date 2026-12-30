@@ -797,6 +797,24 @@ final class VMNetworkSelectionTests {
                 #expect(res.body.string.contains("DHCP"))
             }
 
+            // MMDS answers on IPv4 only.
+            let six = LogicalNetwork(
+                name: "six", subnet: nil, gateway: nil, subnet6: "fd00:66::/64", gateway6: "fd00:66::1",
+                projectID: project.id!, siteID: try await placementSiteID(for: project, on: app.db))
+            try await six.save(on: app.db)
+            try await app.test(.POST, "/api/vms") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try req.content.encode(
+                    CreateVMBody(
+                        name: "fc-userdata-six", imageId: image.id, projectId: project.id,
+                        environment: "development", cpu: 1, memory: gb(1), disk: gb(10),
+                        networkId: six.id, networkName: nil,
+                        userData: userData, hypervisorType: "firecracker"))
+            } afterResponse: { res in
+                #expect(res.status == .badRequest)
+                #expect(res.body.string.contains("IPv4"))
+            }
+
             #expect(
                 try await VM.query(on: app.db)
                     .filter(\.$name == "fc-userdata-disabled-vm").first() == nil)

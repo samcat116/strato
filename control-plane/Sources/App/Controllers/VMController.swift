@@ -222,6 +222,13 @@ struct VMController: RouteCollection {
                         .conflict,
                         reason: "This network is pinned to a different site than the VM's agent")
                 }
+                if try await IPv6OnlyNetworkSupport.unusableHosts(
+                    forNetworkIDs: [network.requireID()], on: db
+                ).contains(where: { $0.id == agent.id }) {
+                    throw Abort(
+                        .conflict,
+                        reason: IPv6OnlyNetworkSupport.reason([agent.name], consequence: "Update the agent"))
+                }
                 if let mtu = request.mtu, network.subnet6 != nil, mtu < 1_280 {
                     throw Abort(.badRequest, reason: "interface.mtu must be at least 1280 on an IPv6 network")
                 }

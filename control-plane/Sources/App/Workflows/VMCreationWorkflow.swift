@@ -525,7 +525,7 @@ enum VMCreationWorkflow {
                     // injection path: cloud-init reads the EC2 document from
                     // MMDS. Accepting the payload while either policy layer
                     // makes MMDS unreachable would return 202 for data the
-                    // guest can never retrieve.
+                    // guest can never retrieve. MMDS answers on IPv4 only.
                     if vm.hypervisorType == .firecracker, vm.userData != nil {
                         guard vm.metadataEnabled else {
                             throw Abort(
@@ -535,13 +535,13 @@ enum VMCreationWorkflow {
                         }
                         guard
                             resolvedInterfaces.contains(where: {
-                                $0.network.metadataEnabled && $0.network.dhcpEnabled
+                                $0.network.metadataEnabled && $0.network.dhcpEnabled && $0.network.subnet != nil
                             })
                         else {
                             throw Abort(
                                 .badRequest,
                                 reason: "'userData' for firecracker VMs requires at least one selected network "
-                                    + "with metadata and DHCP enabled")
+                                    + "with metadata, DHCP and an IPv4 subnet")
                         }
                     }
 

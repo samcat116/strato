@@ -304,6 +304,12 @@ enum SiteNetworkAuthority {
                     let member = try await Agent.find(agentID, on: tx),
                     member.$site.id == siteID, canAuthorTopology(member, at: instant)
                 else { return nil }
+                guard try await !IPv6OnlyNetworkSupport.isOutdated(agentID: agentID, for: siteID, on: tx) else {
+                    logger.warning(
+                        "Not designating a network controller whose agent is too old for the site's networks",
+                        metadata: ["strato.agent.name": .string(agent.name), "site": .string(site.name)])
+                    return nil
+                }
                 site.$networkControllerAgent.id = agentID
                 try await site.save(on: tx)
                 return site
@@ -358,13 +364,25 @@ enum SiteNetworkAuthority {
             else {
                 return false
             }
-            guard let fault = capabilityFault(agent, at: instant) else { return false }
+            let fault: String
+            if let missing = capabilityFault(agent, at: instant) {
+                fault = missing.phrase
+            } else if try await IPv6OnlyNetworkSupport.isOutdated(agentID: agentID, for: siteID, on: db) {
+                fault = "re-registered with an agent that is too old for the site's networks without IPv4"
+            } else {
+                return false
+            }
 
+            let outdated =
+                try await IPv6OnlyNetworkSupport.siteHasIPv6OnlyNetwork(siteID, on: db)
+                ? Set(IPv6OnlyNetworkSupport.outdatedHosts(at: siteID, on: db).map(\.id)) : []
             let eligiblePeers = try await Agent.query(on: db)
                 .filter(\.$site.$id == siteID)
                 .filter(\.$id != agentID)
                 .all()
-                .filter { canAuthorTopology($0, at: instant) }
+                .filter { peer in
+                    canAuthorTopology(peer, at: instant) && peer.id.map(outdated.contains) != true
+                }
 
             logger.warning(
                 "Site network controller re-registered unable to author topology",
@@ -372,7 +390,7 @@ enum SiteNetworkAuthority {
                     "strato.agent.name": .string(agent.name),
                     "strato.agent.id": .string(agentID.uuidString),
                     "site": .string(site.name),
-                    "fault": .string(fault.phrase),
+                    "fault": .string(fault),
                     "eligiblePeers": .stringConvertible(eligiblePeers.count),
                 ])
             guard !eligiblePeers.isEmpty else { return false }

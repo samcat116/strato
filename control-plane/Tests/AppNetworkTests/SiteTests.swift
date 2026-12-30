@@ -1004,6 +1004,78 @@ final class SiteTests {
         }
     }
 
+    @Test("A site with a network without IPv4 keeps outdated agents from running it")
+    func outdatedAgentsAndIPv6OnlyNetworks() async throws {
+        try await withSiteTestApp { app, _, project, token in
+            let builder = TestDataBuilder(db: app.db)
+            let site = try await self.makeSite(app: app, name: "dc-six")
+            let siteID = try site.requireID()
+            let network = LogicalNetwork(
+                name: "six", subnet: nil, gateway: nil, subnet6: "fd00:66::/64", gateway6: "fd00:66::1",
+                projectID: try project.requireID(), siteID: siteID)
+            try await network.save(on: app.db)
+            let current = [AgentProtocolCompatibility.ipv6OnlyNetworks]
+            func controller() async throws -> String? {
+                try await Site.find(siteID, on: app.db)?.$networkControllerAgent.id?.uuidString
+            }
+            func designate(_ agentID: String) async throws -> TestingHTTPResponse {
+                try await app.sendRequest(
+                    .PUT, "/api/sites/\(siteID.uuidString)",
+                    headers: ["Authorization": "Bearer \(token)", "Content-Type": "application/json"],
+                    body: ByteBuffer(string: #"{"networkControllerAgentId": "\#(agentID)"}"#))
+            }
+
+            // An outdated agent joins first and doesn't become the controller.
+            let old = try await builder.registerAgent(on: app, named: "old-host", siteID: siteID)
+            #expect(try await controller() == nil)
+            let refused = try await designate(old)
+            #expect(refused.status == .conflict)
+            #expect(refused.body.string.contains("old-host"))
+
+            // It gets no VM on the network either, also when it is the only host.
+            let vm = try await builder.createVM(name: "six-vm", project: project)
+            try await attachBootVolume(to: vm, on: nil, using: app.db)
+            try await VMNetworkInterface(
+                vmID: try vm.requireID(), logicalNetworkID: try network.requireID(),
+                macAddress: MACAllocator.generateCandidate().description
+            ).save(on: app.db)
+            await #expect {
+                try await app.workloadPlacement.createVM(vm: vm, db: app.db)
+            } throws: { "\($0)".contains("too old for networks without IPv4") }
+
+            let new = try await builder.registerAgent(
+                on: app, named: "new-host", protocolCapabilities: current, siteID: siteID)
+            #expect(try await controller() == new)
+            try await app.workloadPlacement.createVM(vm: vm, db: app.db)
+            #expect(try await VM.find(vm.id, on: app.db)?.hypervisorId == new)
+
+            // An outdated agent can't move here from another site.
+            let elsewhere = try await self.makeSite(app: app, name: "dc-four").requireID()
+            _ = try await builder.registerAgent(on: app, named: "other-controller", siteID: elsewhere)
+            let mover = try await builder.registerAgent(on: app, named: "mover", siteID: elsewhere)
+            try await app.test(.POST, "/api/sites/\(siteID.uuidString)/agents/\(mover)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .conflict)
+                #expect(res.body.string.contains("mover"))
+            }
+            _ = try await builder.registerAgent(on: app, named: "mover", siteID: siteID)
+            #expect(try await Agent.find(UUID(uuidString: mover), on: app.db)?.$site.id == elsewhere)
+
+            // A controller that goes back to an older agent gives up the job
+            // once another host can take it.
+            _ = try await builder.registerAgent(on: app, named: "new-host", siteID: siteID)
+            #expect(try await controller() == new)
+            _ = try await builder.registerAgent(
+                on: app, named: "old-host", protocolCapabilities: current, siteID: siteID)
+            _ = try await builder.registerAgent(on: app, named: "new-host", siteID: siteID)
+            #expect(try await controller() == nil)
+            _ = try await builder.registerAgent(
+                on: app, named: "old-host", protocolCapabilities: current, siteID: siteID)
+            #expect(try await controller() == old)
+        }
+    }
+
     @Test("Assigning the first agent through the sites API designates it too")
     func assignEndpointDesignatesController() async throws {
         try await withSiteTestApp { app, _, _, token in

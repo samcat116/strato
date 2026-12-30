@@ -13966,7 +13966,7 @@ components:
             header cloud-init recognizes. QEMU delivers it through the selected
             NoCloud bootstrap source. Firecracker delivers it through MMDS and
             requires the VM metadata service plus at least one selected network
-            with metadata and DHCP enabled. The Firecracker rootfs must include
+            with metadata, DHCP and an IPv4 subnet. The Firecracker rootfs must include
             cloud-init with its Ec2 datasource enabled, and its kernel command
             line must not disable cloud-init.
         hypervisorType:

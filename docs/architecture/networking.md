@@ -228,10 +228,13 @@ re-designated.
   because guests' IPv6 default route leads to the link-local address made from it.
 - **Metadata** is at `fd00:ec2::254` only. A VM with `metadataSource: imds` whose
   NICs all lack IPv4 includes its user data from that address. Firecracker's MMDS
-  answers over IPv4 only, so Firecracker VMs need IPv4 for metadata.
+  answers over IPv4 only, so Firecracker VMs need IPv4 for metadata, and one with
+  user data is refused without it.
 - **Agents** need the `network/ipv6-only-v1` capability. An older agent would leave
   the network without a router, so creating one is a `409` that names the hosts to
-  update. Existing networks are not affected.
+  update. At a site that has such a network, a host with an older agent can't be
+  moved in or become the network controller, and gets no workloads on that
+  network. Existing networks are not affected.
 
 A network without IPv6 is still possible in the API and the CLI
 (`ipv6Enabled: false` with a `subnet`).

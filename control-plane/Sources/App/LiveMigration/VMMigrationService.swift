@@ -222,6 +222,12 @@ struct VMMigrationService {
         guard !subject.hasInterfaces || target.supportsInterVMNetworking(at: instant) else {
             return "it cannot provide the VM's network"
         }
+        let networkIDs = try await VMNetworkInterface.query(on: db)
+            .filter(\.$vm.$id == subject.vm.requireID()).all().map(\.logicalNetworkID)
+        guard
+            try await !IPv6OnlyNetworkSupport.unusableHosts(forNetworkIDs: networkIDs, on: db)
+                .contains(where: { $0.id == targetID })
+        else { return "its agent is too old for the VM's network, which has no IPv4" }
         for volume in subject.volumes {
             guard
                 StoragePool.agentCanReach(agent: target, pool: volume.pool, replicaAgentIds: [], at: instant)

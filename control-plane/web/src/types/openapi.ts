@@ -8003,7 +8003,7 @@ export interface components {
             /** @description Interfaces to create in stable slot order. Do not combine this with `networkId`, `networkName`, or scalar `securityGroupIds`. Creation requires either this array or the legacy scalar network form. */
             networkInterfaces?: components["schemas"]["CreateVMNetworkInterfaceRequest"][];
             sshPublicKey?: string;
-            /** @description cloud-init user data, capped at 64 KiB and beginning with a format header cloud-init recognizes. QEMU delivers it through the selected NoCloud bootstrap source. Firecracker delivers it through MMDS and requires the VM metadata service plus at least one selected network with metadata and DHCP enabled. The Firecracker rootfs must include cloud-init with its Ec2 datasource enabled, and its kernel command line must not disable cloud-init. */
+            /** @description cloud-init user data, capped at 64 KiB and beginning with a format header cloud-init recognizes. QEMU delivers it through the selected NoCloud bootstrap source. Firecracker delivers it through MMDS and requires the VM metadata service plus at least one selected network with metadata, DHCP and an IPv4 subnet. The Firecracker rootfs must include cloud-init with its Ec2 datasource enabled, and its kernel command line must not disable cloud-init. */
             userData?: string;
             hypervisorType?: components["schemas"]["HypervisorType"];
             /**
