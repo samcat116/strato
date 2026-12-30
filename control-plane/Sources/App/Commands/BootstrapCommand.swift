@@ -1,52 +1,33 @@
 import Fluent
 import Vapor
 
-/// `App bootstrap` — seed a first admin user, organization, and project, and
-/// print an API key once, so a fresh deployment can be driven programmatically
-/// (CI, end-to-end tests, IaC) without a human completing the WebAuthn
-/// first-user flow in a browser.
+/// `App bootstrap` — seed the first administrator, organization, and project of
+/// a fresh deployment, and print the claim link where that person registers a
+/// passkey.
 ///
 /// Guard: refuses outright when any user already exists. This is the same
 /// trust-on-first-use model as the web flow (the first registrant becomes
 /// system admin), so the command needs no extra "I really mean it" flag — on a
 /// deployment that has any user at all it does nothing.
 ///
-/// Two shapes, chosen by `--admin-email` (STR-178):
-///
-/// - **With `--admin-email`** the seeded account belongs to a *person*. It gets
-///   an `AccountClaimToken`, and the command prints the claim link they open in
-///   a browser to enroll a passkey. This is the recommended path for an
-///   interactive install: the operator ends up administering the deployment as
-///   themselves, rather than through a second account.
-/// - **Without it** the seeded account is a headless automation identity with
-///   no WebAuthn credential, reachable only through the printed API key — the
-///   original behaviour, kept for CI and IaC.
-///
-/// Either way it consumes the first-user slot, so a person who self-registers
-/// in the browser afterwards does NOT become system admin. That is why the
-/// human path exists at all: before it, a fresh deployment's only admin was an
-/// account nobody could log in as. Runs after `configure`, so migrations and
-/// the IAM role registry are already in place.
+/// The administrator is always a person (STR-178), and the command creates no
+/// other credential: an API key printed here would be a permanent one with full
+/// access. Scripts sign in with `strato login` and use `strato api`. Runs after
+/// `configure`, so migrations and the IAM role registry are already in place.
 struct BootstrapCommand: AsyncCommand {
     struct Signature: CommandSignature {
         @Option(
             name: "admin-email",
             help: """
-                Email of the person who will administer this deployment. Seeds them as the \
-                first admin and prints a one-time claim link for enrolling a passkey. \
-                Recommended for interactive installs; mutually exclusive with --email.
+                Email of the person who will administer this deployment. Required. Seeds them as \
+                the first admin and prints a one-time claim link for registering a passkey.
                 """)
         var adminEmail: String?
 
         @Option(
             name: "username",
-            help: "Username for the seeded admin user (default: bootstrap, or the local part of --admin-email)")
+            help: "Username for the seeded admin user (default: the local part of --admin-email)")
         var username: String?
-
-        @Option(
-            name: "email",
-            help: "Email for the seeded headless automation user (default: bootstrap@localhost.invalid)")
-        var email: String?
 
         @Option(name: "org-name", help: "Organization name (default: Default Organization)")
         var orgName: String?
@@ -54,22 +35,12 @@ struct BootstrapCommand: AsyncCommand {
         @Option(name: "project-name", help: "Project name (default: Default Project)")
         var projectName: String?
 
-        @Option(name: "key-name", help: "Name of the created API key (default: bootstrap)")
-        var keyName: String?
-
-        @Flag(
-            name: "no-api-key",
-            help: "Skip the admin-scoped API key. Useful with --admin-email, where the passkey is the credential.")
-        var noAPIKey: Bool
-
-        @Flag(
-            name: "quiet", short: "q",
-            help: "Print only the secrets on stdout, one per line: the API key, then the claim URL if minted")
+        @Flag(name: "quiet", short: "q", help: "Print only the claim link on stdout")
         var quiet: Bool
     }
 
     var help: String {
-        "Seed a first admin user + organization + project and print an API key once. Refuses if any user exists."
+        "Seed the first admin + organization + project and print the admin's claim link. Refuses if any user exists."
     }
 
     struct RefusedError: Error, CustomStringConvertible {
@@ -78,21 +49,11 @@ struct BootstrapCommand: AsyncCommand {
         }
     }
 
-    struct ConflictingEmailError: Error, CustomStringConvertible {
+    struct MissingAdminEmailError: Error, CustomStringConvertible {
         var description: String {
             """
-            bootstrap refused: pass either --admin-email (a person who claims the account \
-            in a browser) or --email (a headless automation identity), not both.
-            """
-        }
-    }
-
-    struct UnreachableSeedError: Error, CustomStringConvertible {
-        var description: String {
-            """
-            bootstrap refused: --no-api-key without --admin-email would seed an administrator with \
-            neither a passkey nor a key — nothing could reach it. Pass --admin-email, or keep the \
-            API key.
+            bootstrap refused: pass --admin-email with the address of the person who will \
+            administer this deployment. They register a passkey in a browser.
             """
         }
     }
@@ -118,18 +79,9 @@ struct BootstrapCommand: AsyncCommand {
             throw RefusedError()
         }
 
-        // Both flags address the same column. Reject ambiguous input; the
-        // reserved headless default also follows the shared email grammar.
-        guard signature.adminEmail == nil || signature.email == nil else { throw ConflictingEmailError() }
-        // Dropping the key is only safe when something else can reach the
-        // account. Without `--admin-email` there is no passkey either, and the
-        // seeded admin would be unreachable by construction — the exact failure
-        // STR-178 is about, made worse.
-        guard !signature.noAPIKey || signature.adminEmail != nil else { throw UnreachableSeedError() }
-        let adminEmail = try signature.adminEmail.map { try UserController.validateEmail($0) }
-
-        let username = try Self.resolveUsername(signature.username, adminEmail: adminEmail)
-        let email = try UserController.validateEmail(adminEmail ?? signature.email ?? "bootstrap@localhost.invalid")
+        guard let adminEmail = signature.adminEmail else { throw MissingAdminEmailError() }
+        let email = try UserController.validateEmail(adminEmail)
+        let username = try Self.resolveUsername(signature.username, adminEmail: email)
         let orgName = signature.orgName ?? "Default Organization"
         // A label, not a role: nothing resolves a project by name (issue #1059),
         // so `--project-name` is free to be anything. It did matter once — VM
@@ -138,24 +90,16 @@ struct BootstrapCommand: AsyncCommand {
         // an installation where those two endpoints refused and the other five
         // quietly worked.
         let projectName = signature.projectName ?? "Default Project"
-        let keyName = signature.keyName ?? "bootstrap"
 
         // Mirrors UserController.finishRegistration (first user ⇒ system admin)
         // followed by OrganizationController.create — but as ONE transaction
-        // covering every relational row including the API key. A failure at any
-        // point rolls everything back, keeping `isFirstUser` true so the
-        // command can simply be re-run.
+        // covering every relational row. A failure at any point rolls everything
+        // back, keeping `isFirstUser` true so the command can simply be re-run.
         let user = User(username: username, email: email, displayName: username)
         let organization = Organization(name: orgName, description: "Created by `App bootstrap`")
-        // A permanent admin-scoped credential in terminal scrollback is exactly
-        // what the headless path needs and what the human path usually does not
-        // — there, the passkey is the credential. Opt-out rather than opt-in so
-        // existing automation keeps working unchanged.
-        let fullKey = signature.noAPIKey ? nil : APIKey.generateAPIKey()
-        // Minted outside the transaction like the API key, so the raw value
-        // survives for printing; only its hash is ever stored. Nil on the
-        // headless path, which seeds no credential of any kind.
-        let claimToken = adminEmail == nil ? nil : AccountClaimToken.generateToken()
+        // Minted outside the transaction, so the raw value survives for
+        // printing; only its hash is ever stored.
+        let claimToken = AccountClaimToken.generateToken()
         let claimExpiresAt = Date().addingTimeInterval(UserController.claimTokenTTL)
 
         let project = try await app.db.transaction { db -> Project in
@@ -175,16 +119,14 @@ struct BootstrapCommand: AsyncCommand {
             // `UserController.create` relies on to keep a racing
             // /auth/register/begin from attaching a passkey to an unclaimed
             // account.
-            if let claimToken {
-                let claim = AccountClaimToken(
-                    userID: userID,
-                    tokenHash: AccountClaimToken.hashToken(claimToken),
-                    tokenPrefix: AccountClaimToken.extractPrefix(claimToken),
-                    expiresAt: claimExpiresAt,
-                    createdByID: userID
-                )
-                try await claim.save(on: db)
-            }
+            let claim = AccountClaimToken(
+                userID: userID,
+                tokenHash: AccountClaimToken.hashToken(claimToken),
+                tokenPrefix: AccountClaimToken.extractPrefix(claimToken),
+                expiresAt: claimExpiresAt,
+                createdByID: userID
+            )
+            try await claim.save(on: db)
 
             try await organization.save(on: db)
             let orgID = try organization.requireID()
@@ -228,16 +170,6 @@ struct BootstrapCommand: AsyncCommand {
             // A default site (availability zone) so the seeded org can enroll
             // agents immediately — enrollment requires a site.
             try await Site.createDefault(forOrganization: orgID, named: orgName, on: db)
-
-            if let fullKey {
-                let apiKey = APIKey(
-                    userID: userID,
-                    name: keyName,
-                    keyHash: APIKey.hashAPIKey(fullKey),
-                    keyPrefix: String(fullKey.prefix(12)) + "..."
-                )
-                try await apiKey.save(on: db)
-            }
             return project
         }
 
@@ -245,16 +177,9 @@ struct BootstrapCommand: AsyncCommand {
         let orgID = try organization.requireID()
         let projectID = try project.requireID()
 
+        let claimURL = UserController.claimURL(for: claimToken, configuration: app.controlPlaneConfiguration)
         if signature.quiet {
-            // One secret per line, in a fixed order. The extra lines appear
-            // only in flag combinations that did not exist before, so no script
-            // reading the first line can break.
-            if let fullKey { console.print(fullKey) }
-            if let claimToken {
-                console.print(
-                    UserController.claimURL(
-                        for: claimToken, configuration: app.controlPlaneConfiguration))
-            }
+            console.print(claimURL)
             return
         }
 
@@ -264,44 +189,25 @@ struct BootstrapCommand: AsyncCommand {
         console.print("  Organization: \(orgName) (id \(orgID.uuidString))")
         console.print("  Project:      \(projectName) (id \(projectID.uuidString))")
         console.print("  Site:         \(Site.defaultName(forOrganizationNamed: orgName))")
-        if let fullKey {
-            console.print()
-            console.print("  API key (unrestricted — shown once, store it now):")
-            console.print()
-            console.print("    \(fullKey)")
-            console.print()
-            console.print("  Use it as:  Authorization: Bearer <key>")
-        }
-
-        guard let claimToken else {
-            console.warning("The seeded user has no passkey and cannot log in to the UI, and the")
-            console.warning("first-user-becomes-admin slot is now used: users registering in the")
-            console.warning("browser get no special privileges. Manage them with this API key, or")
-            console.warning("re-run with --admin-email to seed a person who can sign in instead.")
-            return
-        }
-
         console.print()
         console.success("  Next: open this link in a browser to register your passkey.")
         console.print("  Single use, valid until \(Self.expiryFormatter.string(from: claimExpiresAt)).")
         console.print()
-        let claimURL = UserController.claimURL(
-            for: claimToken,
-            configuration: app.controlPlaneConfiguration)
         console.print("    \(claimURL)")
+        console.print()
+        console.print("  Then sign in from a terminal with: strato login --server <url>")
         console.print()
         console.warning("The link's origin comes from WEBAUTHN_RELYING_PARTY_ORIGIN and must match")
         console.warning("the URL you browse to, or the passkey ceremony will fail.")
     }
 
-    /// The seeded account's username: the flag when given, `bootstrap` for the
-    /// headless identity, otherwise the admin email's local part.
+    /// The seeded account's username: the flag when given, otherwise the admin
+    /// email's local part.
     ///
     /// Derived local parts and explicit flags follow the same identity grammar.
     /// Invalid local parts require an explicit conforming --username.
-    private static func resolveUsername(_ explicit: String?, adminEmail: String?) throws -> String {
+    private static func resolveUsername(_ explicit: String?, adminEmail: String) throws -> String {
         if let explicit { return try UserController.validateUsername(explicit) }
-        guard let adminEmail else { return "bootstrap" }
 
         let localPart = String(adminEmail.prefix { $0 != "@" })
         guard localPart.unicodeScalars.allSatisfy(UserController.usernameAllowedCharacters.contains) else {

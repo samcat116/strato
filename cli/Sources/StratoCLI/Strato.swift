@@ -11,6 +11,7 @@ struct Strato: AsyncParsableCommand {
             Login.self,
             Logout.self,
             ContextCommand.self,
+            APICommand.self,
             VMCommand.self,
             SandboxCommand.self,
             VolumeCommand.self,

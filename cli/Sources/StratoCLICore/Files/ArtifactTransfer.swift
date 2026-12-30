@@ -157,7 +157,7 @@ func withStagedUpload<Result>(
     return try await send(upload)
 }
 
-private func stagingFile(in parent: URL) throws -> URL {
+func stagingFile(in parent: URL) throws -> URL {
     let dir = parent.appendingPathComponent(".strato-\(UUID().uuidString)", isDirectory: true)
     let files = FileManager.default
     try files.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

@@ -9,8 +9,6 @@
 # 1 vCPU.
 set -euo pipefail
 
-ORIGIN="${ORIGIN:-}"
-API_KEY="${STRATO_API_KEY:-}"
 PROJECT_ID=""
 NETWORK_ID=""
 IMAGE_ID=""
@@ -21,17 +19,17 @@ usage() {
   sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
   cat <<'EOF'
 
-Usage: vcpu-shrink-test.sh --origin URL --api-key KEY --project UUID \
-         --network UUID --image UUID [--libvirt-uri URI] [--timeout SECONDS]
+Usage: vcpu-shrink-test.sh --project UUID --network UUID --image UUID \
+         [--context NAME] [--libvirt-uri URI] [--timeout SECONDS]
 
 Run it on the libvirt agent host as an account that can read qemu:///system.
+Requests use the strato CLI's login. Sign in there first with 'strato login'.
 EOF
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --origin) ORIGIN="$2"; shift 2 ;;
-    --api-key) API_KEY="$2"; shift 2 ;;
+    --context) export STRATO_CONTEXT="$2"; shift 2 ;;
     --project) PROJECT_ID="$2"; shift 2 ;;
     --network) NETWORK_ID="$2"; shift 2 ;;
     --image) IMAGE_ID="$2"; shift 2 ;;
@@ -42,14 +40,12 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-for command in curl python3 virsh; do
+for command in python3 virsh; do
   command -v "$command" >/dev/null 2>&1 || {
     echo "Error: required command not found: $command" >&2
     exit 2
   }
 done
-[[ -n "$ORIGIN" ]] || { echo "Error: --origin is required" >&2; exit 2; }
-[[ -n "$API_KEY" ]] || { echo "Error: --api-key or STRATO_API_KEY is required" >&2; exit 2; }
 [[ -n "$PROJECT_ID" ]] || { echo "Error: --project is required" >&2; exit 2; }
 [[ -n "$NETWORK_ID" ]] || { echo "Error: --network is required" >&2; exit 2; }
 [[ -n "$IMAGE_ID" ]] || { echo "Error: --image is required" >&2; exit 2; }
@@ -58,15 +54,16 @@ done
   exit 2
 }
 
-TMP_DIR="$(mktemp -d)"
-VM_ID=""
-AUTH=(-H "Authorization: Bearer ${API_KEY}")
 # shellcheck disable=SC1091
 . "$(dirname "$0")/lib/api.sh"
+require_login || exit 2
+
+TMP_DIR="$(mktemp -d)"
+VM_ID=""
 
 cleanup() {
   if [[ -n "$VM_ID" ]]; then
-    curl -sS -o /dev/null -X DELETE "${AUTH[@]}" "${ORIGIN}/api/vms/${VM_ID}" || true
+    request DELETE "/api/vms/${VM_ID}" /dev/null >/dev/null || true
   fi
   rm -rf "$TMP_DIR"
 }
