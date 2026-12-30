@@ -276,9 +276,8 @@ struct NetworkController: RouteCollection {
 
     // MARK: - Update Network
 
-    /// Update a network. Name and subnet may only change while no VM interface
-    /// references the network; the gateway may change anytime but only affects
-    /// future allocations (existing NICs carry a denormalized copy).
+    /// Update a network. Subnet and gateway may only change while nothing has an
+    /// address in the network; the name may change anytime.
     /// PUT /api/networks/:networkId
     @Sendable
     func updateNetwork(req: Request) async throws -> NetworkResponse {

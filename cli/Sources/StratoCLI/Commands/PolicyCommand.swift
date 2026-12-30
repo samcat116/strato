@@ -191,7 +191,7 @@ struct PolicyCommand: AsyncParsableCommand {
                   --who user/bob@example.com --where vm/web-1 --until 30d
                 strato policy create no-deletes --block vm:delete --who everyone \\
                   --except group/platform --where folder/production
-                strato policy create payments-machines --allow vm:operator \
+                strato policy create payments-machines --allow vm:operator \\
                   --who label/team=payments --where folder/production --label team=payments
                 """)
         @OptionGroup var scope: Scope
