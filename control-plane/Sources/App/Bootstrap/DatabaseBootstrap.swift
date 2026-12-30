@@ -407,5 +407,7 @@ extension Application {
         migrations.add(DropOlderRules())
         // #2197: names as SCIM sent them.
         migrations.add(AddSCIMProfile())
+        // #2200: how a provider takes the client secret.
+        migrations.add(AddOIDCTokenEndpointAuthMethods())
     }
 }

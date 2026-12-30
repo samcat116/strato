@@ -93,6 +93,7 @@ struct CurrentSchemaBaselineTests {
             // sweep predicate indexes, the certificate health of hosts, the size of a
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces, the
             // site of a host's OVN database and the STR-465 labels.
+            try await AddOIDCTokenEndpointAuthMethods().revert(on: app.db)
             try await AddSCIMProfile().revert(on: app.db)
             try await DropOlderRules().revert(on: app.db)
             try await DropColumnsOfOlderAccess().revert(on: app.db)
@@ -266,6 +267,7 @@ struct CurrentSchemaBaselineTests {
             try await DropColumnsOfOlderAccess().prepare(on: app.db)
             try await DropOlderRules().prepare(on: app.db)
             try await AddSCIMProfile().prepare(on: app.db)
+            try await AddOIDCTokenEndpointAuthMethods().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -372,8 +374,9 @@ struct CurrentSchemaBaselineTests {
             // four triggers and two functions of the first.
             // #2011 drops the custom roles, the guardrails and the custom policies.
             // #2197 adds a users column.
+            // #2200 adds an oidc_providers column.
             #expect(upgradedCounts.tables == 107)
-            #expect(upgradedCounts.columns == 1440)
+            #expect(upgradedCounts.columns == 1441)
             #expect(upgradedCounts.constraints == 555)
             #expect(upgradedCounts.indexes == 385)
             #expect(upgradedCounts.enums == baselineCounts.enums)
@@ -425,6 +428,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await AddOIDCTokenEndpointAuthMethods().revert(on: app.db)
             try await AddSCIMProfile().revert(on: app.db)
             try await DropOlderRules().revert(on: app.db)
             try await DropColumnsOfOlderAccess().revert(on: app.db)
@@ -541,6 +545,7 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await AddOIDCTokenEndpointAuthMethods().revert(on: app.db)
             try await AddSCIMProfile().revert(on: app.db)
             try await DropOlderRules().revert(on: app.db)
             try await DropColumnsOfOlderAccess().revert(on: app.db)
@@ -620,6 +625,7 @@ struct CurrentSchemaBaselineTests {
             try await AddAgentUpdatePreview().prepare(on: app.db)
             try await CreateServiceAccountOIDCTrusts().prepare(on: app.db)
             try await AddSCIMProfile().prepare(on: app.db)
+            try await AddOIDCTokenEndpointAuthMethods().prepare(on: app.db)
             let preserved = try await Agent.find(agent.requireID(), on: app.db)
             #expect(preserved?.updateDesiredVersion == "next-version")
             #expect(preserved?.updateAssignmentSource == .manual)
