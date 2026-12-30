@@ -4,28 +4,31 @@ import Logging
 import StratoAgentCore
 
 extension HostRequirementCheck {
-    /// The programs whose version ``version(of:firecrackerBinaryPath:)``
-    /// can read. A minimum in the catalog for anything else would never be checked.
-    static let readableVersions: Set<String> = ["libvirt", "ovs", "ovn-host", "frr", "firecracker"]
+    /// The programs in the catalog whose version this can read. A minimum for
+    /// anything else would never be checked.
+    enum ReadableProgram: String {
+        case libvirt, ovs, frr, firecracker
+        case ovnHost = "ovn-host"
+    }
 
     /// The version that runs, or the installed one when the running one can't be read.
     @Sendable static func version(of id: String, firecrackerBinaryPath: String) async -> String? {
-        switch id {
-        case "libvirt":
+        switch ReadableProgram(rawValue: id) {
+        case .libvirt:
             guard case .reachable(let version) = await LibvirtProbe.probe() else { return nil }
             return version.description
-        case "ovs":
+        case .ovs:
             if let running = await DependencyDaemonVersionProbe.appctlVersion(.ovs) { return running }
             return await DependencyVersionProbe.version(candidates: DependencyVersionProbe.ovsCandidates)
-        case "ovn-host":
+        case .ovnHost:
             if let running = await DependencyDaemonVersionProbe.appctlVersion(.ovn) { return running }
             return await DependencyVersionProbe.version(candidates: DependencyVersionProbe.ovnCandidates)
-        case "frr":
+        case .frr:
             if let running = await FRRHost().runningVersion() { return running }
             return await DependencyVersionProbe.version(candidates: DependencyVersionProbe.frrCandidates)
-        case "firecracker":
+        case .firecracker:
             return await HypervisorProbe.firecrackerVersion(binaryPath: firecrackerBinaryPath)
-        default:
+        case nil:
             return nil
         }
     }

@@ -372,8 +372,9 @@ struct AgentDrainTests {
             let gone = try await lab.addVM("gone")
             let migration = try await lab.service.start(
                 vmID: byHand.requireID(), targetAgentID: nil, requestedByID: nil, on: lab.app.db)
+            _ = try await lab.start()
+            // Those that were under way take both places, so the drain hasn't got to the others.
             _ = try await drain(.POST, "actions/drain", on: lab)
-            // The one that was under way takes one of the two places.
             #expect(try await activeMoves(lab).count == 2)
             off.setStatus(.shutdown)
             off.desiredStatus = .shutdown
@@ -382,12 +383,11 @@ struct AgentDrainTests {
             try await gone.delete(on: lab.app.db)
             for move in try await activeMoves(lab) { try await lab.arrive(move) }
             try await step(lab)
-            for move in try await activeMoves(lab) { try await lab.arrive(move) }
-            try await step(lab)
             let done = try await drain(.GET, "drain", on: lab)
             #expect(done.status == .finished)
             #expect(outcomes(done)["by-hand"] == .moved)
-            #expect(outcomes(done)["off"] != .stays)
+            #expect(outcomes(done)["off"] == .off)
+            #expect(try await VMMigration.query(on: lab.app.db).filter(\.$vm.$id == off.requireID()).count() == 0)
             #expect(try await lab.current(migration).status == .succeeded)
         }
     }
