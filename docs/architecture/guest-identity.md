@@ -259,7 +259,9 @@ them: they start before it at every boot.
 A release publishes `strato-guest-identity-<arch>.tar.gz` and
 `guest-identity-manifest.json`. `GuestIdentityBootstrap` renders the installer,
 which verifies the SHA-256 for a pinned release and never updates the daemon
-afterwards.
+afterwards. It takes the package from the VM's seed disk, where the host puts it,
+and downloads it only if it isn't there
+([details](./agent.md#strato-guest-agent-opt-in)).
 
 `guestIdentityEnabled` on a VM installs the daemon at first boot. It is off by
 default, fixed when the VM is created (it adds a fixed-CID virtio-vsock device),
