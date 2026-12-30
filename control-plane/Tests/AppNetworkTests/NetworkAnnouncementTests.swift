@@ -135,6 +135,15 @@ struct NetworkAnnouncementTests {
             let sent = try #require(try await fixture.desired().first)
             #expect(sent.subnet.isEmpty && sent.subnet6 == "fd20::/64")
             #expect(sent.nextHop6 == (try await fixture.address(of: fixture.project).address6))
+
+            // Losing the IPv6 uplink would silently withdraw its only route.
+            try expectRefusal(try await fixture.setRange("203.0.113.16/28"), "'six', which has only IPv6")
+            try expectRefusal(
+                try await fixture.send(
+                    .PUT, "sites/\(fixture.site.requireID())/uplink",
+                    body: UpdateSiteUplinkRequest(type: .bgp, gateway: "203.0.113.1/24", asNumber: 64512)),
+                "Turn off the announcement of those networks first")
+            #expect(try await fixture.desired().count == 1)
         }
     }
 
