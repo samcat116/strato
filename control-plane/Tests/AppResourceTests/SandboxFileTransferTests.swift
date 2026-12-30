@@ -148,6 +148,67 @@ struct SandboxFileTransferTests {
         }
     }
 
+    @Test("a file that hides its size has a length, unless it is long")
+    func hiddenSize() async throws {
+        try await withServer { server in
+            let limit = SandboxFileTransfer.maxBytesToMeasure
+            for count in [0, 5, limit, limit + 1, limit * 3] {
+                let contents = Data(repeating: 7, count: count)
+                server.sandbox { _, flow in
+                    try await flow.write(
+                        SandboxFileTransferReply.content(isArchive: false, size: nil, mode: 0o644).encodedLine())
+                    if !contents.isEmpty { try await flow.write(contents) }
+                    try await flow.endWriting()
+                }
+                let response = try await server.get("/proc/f".path)
+                #expect(response.status == .ok)
+                #expect(response.headers.first(name: "Content-Length") == (count <= limit ? "\(count)" : nil))
+                #expect(try await response.data() == contents)
+            }
+
+            server.sandbox { _, flow in
+                try await flow.write(
+                    SandboxFileTransferReply.content(isArchive: false, size: nil, mode: 0o644).encodedLine())
+                try await flow.write(Data("half".utf8))
+                try await Task.sleep(for: .milliseconds(50))
+                throw SandboxStreamError(.failed)
+            }
+            #expect(try await server.get("/proc/f".path).status == .badGateway)
+
+            server.app.sandboxFileTransferLimits = .init(maxBytes: 1000)
+            server.sandbox { _, flow in
+                try await flow.write(
+                    SandboxFileTransferReply.content(isArchive: false, size: nil, mode: 0o644).encodedLine())
+                try await flow.write(Data(count: 1001))
+                try await flow.endWriting()
+            }
+            #expect(try await server.get("/proc/f".path).status == .payloadTooLarge)
+        }
+    }
+
+    @Test("an archive that breaks never gets its end, even if the sandbox sent one")
+    func brokenArchiveEnd() async throws {
+        try await withServer { server in
+            let entries = Data(repeating: 7, count: 5000)
+            server.sandbox { _, flow in
+                try await flow.write(
+                    SandboxFileTransferReply.content(isArchive: true, size: 5000, mode: 0o755).encodedLine())
+                try await flow.write(entries)
+                // In pieces, as it may arrive.
+                for _ in 0..<4 { try await flow.write(Data(count: 256)) }
+                try await Task.sleep(for: .milliseconds(50))
+                throw SandboxStreamError(.failed)
+            }
+            let response = try await server.get("/dir".path)
+            #expect(response.status == .ok)
+            var received = Data()
+            await #expect(throws: (any Error).self) {
+                for try await buffer in response.body { received.append(contentsOf: buffer.readableBytesView) }
+            }
+            #expect(received == entries.prefix(received.count))
+        }
+    }
+
     @Test("what the sandbox can't send has a status and a reason")
     func refusedDownload() async throws {
         try await withServer { server in

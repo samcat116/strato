@@ -23,21 +23,36 @@ public struct SandboxFileClient: Sendable {
     private let credentials: CredentialSession
     private let sandboxID: String
     private let patience: Duration
+    private let noticesEveryCut: Bool
     private let onWait: @Sendable (String) -> Void
 
     /// - Parameters:
     ///   - patience: How long to keep asking a sandbox that is starting or
     ///     waking up.
+    ///   - noticesEveryCut: Whether `URLSession` fails when a download without a
+    ///     length is cut off. If not, a file without one is refused.
     ///   - onWait: Called with the server's reason before the first wait.
     public init(
         serverURL: URL, credentials: CredentialSession, sandboxID: String, patience: Duration = .seconds(120),
+        noticesEveryCut: Bool = Self.sessionNoticesEveryCut,
         onWait: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.serverURL = serverURL
         self.credentials = credentials
         self.sandboxID = sandboxID
         self.patience = patience
+        self.noticesEveryCut = noticesEveryCut
         self.onWait = onWait
+    }
+
+    /// Apple's `URLSession` takes a chunked body that ends early for a complete
+    /// one (#2172). The one on Linux reports it.
+    public static var sessionNoticesEveryCut: Bool {
+        #if canImport(FoundationNetworking)
+        true
+        #else
+        false
+        #endif
     }
 
     /// Stores `file` at `path`, or unpacks it there if it is a tar archive.
@@ -52,6 +67,7 @@ public struct SandboxFileClient: Sendable {
         }
     }
 
+    /// An archive may still have been cut off: see ``TarArchive/isComplete(_:)``.
     public func download(_ path: String) async throws -> Download {
         let (file, response) = try await send(try request(.get, path: path)) { request, finish in
             URLSession.shared.downloadTask(with: request) { location, response, error in
@@ -69,9 +85,16 @@ public struct SandboxFileClient: Sendable {
             defer { try? FileManager.default.removeItem(at: file) }
             return (try? Data(contentsOf: file, options: .mappedIfSafe)) ?? Data()
         }
+        let isArchive = response.value(forHTTPHeaderField: "Content-Type") == "application/x-tar"
+        guard isArchive || noticesEveryCut || response.value(forHTTPHeaderField: "Content-Length") != nil else {
+            try? FileManager.default.removeItem(at: file)
+            throw CLIError.network(
+                "The server didn't say how long '\(path)' is, so there is no telling whether all of it arrived. "
+                    + "Try 'strato sandbox exec \(sandboxID) -- cat <path>' instead")
+        }
         return Download(
             file: file,
-            isArchive: response.value(forHTTPHeaderField: "Content-Type") == "application/x-tar",
+            isArchive: isArchive,
             mode: response.value(forHTTPHeaderField: "X-File-Mode").flatMap { Int($0, radix: 8) } ?? 0o644)
     }
 

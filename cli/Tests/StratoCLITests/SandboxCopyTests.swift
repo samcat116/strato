@@ -307,6 +307,93 @@ struct SandboxCopyTests {
         }
     }
 
+    @Test("A file without a length is refused where a cut would go unnoticed", arguments: [true, false])
+    func unknownLength(noticesEveryCut: Bool) async throws {
+        try await withServer(noticesEveryCut: noticesEveryCut) { _, _ in
+            FileServer.Answer(body: Data("new".utf8), missingBytes: nil)
+        } _: { copy, _, directory in
+            let file = directory.appendingPathComponent("file")
+            try Data("old".utf8).write(to: file)
+            if noticesEveryCut {
+                _ = try await copy.download("/file", to: file.path)
+            } else {
+                await #expect(throws: CLIError.self) { try await copy.download("/file", to: file.path) }
+            }
+            #expect(try Data(contentsOf: file) == Data((noticesEveryCut ? "new" : "old").utf8))
+        }
+    }
+
+    @Test("An empty file arrives", arguments: [true, false])
+    func emptyFile(noticesEveryCut: Bool) async throws {
+        try await withServer(noticesEveryCut: noticesEveryCut) { _, _ in
+            FileServer.Answer()
+        } _: { copy, _, directory in
+            let file = directory.appendingPathComponent("file")
+            let received = try await copy.download("/file", to: file.path)
+            #expect(received.sizeBytes == 0)
+            #expect(try Data(contentsOf: file).isEmpty)
+        }
+    }
+
+    /// Three files of two empty blocks each, which look like the end of an archive.
+    private static let archive =
+        ["a", "b", "c"].map { tarHeader($0, size: 1024) + Data(count: 1024) }.reduce(Data(), +) + Data(count: 1024)
+
+    @Test(
+        "A directory that was cut off changes nothing, wherever the cut is",
+        arguments: [0, 100, 512, 1000, 1536, 3072, 4608, 5120])
+    func cutOffDirectory(length: Int) async throws {
+        // The answer itself ends properly, as it seems to on macOS.
+        try await withServer { _, _ in
+            FileServer.Answer(headers: ["Content-Type": "application/x-tar"], body: Self.archive.prefix(length))
+        } _: { copy, _, directory in
+            let (old, new) = (directory.appendingPathComponent("old"), directory.appendingPathComponent("new"))
+            try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+            try Data("old".utf8).write(to: old.appendingPathComponent("a"))
+            for destination in [old, new] {
+                await #expect(throws: CLIError.self) { try await copy.download("/work", to: destination.path) }
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: old.path) == ["a"])
+            #expect(try Data(contentsOf: old.appendingPathComponent("a")) == Data("old".utf8))
+            #expect(!FileManager.default.fileExists(atPath: new.path))
+        }
+    }
+
+    @Test("A whole directory of files that look like the end of an archive arrives")
+    func directoryOfEmptyBlocks() async throws {
+        try await withServer { _, _ in
+            FileServer.Answer(headers: ["Content-Type": "application/x-tar"], body: Self.archive)
+        } _: { copy, _, directory in
+            let new = directory.appendingPathComponent("new")
+            _ = try await copy.download("/work", to: new.path)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: new.path).sorted() == ["a", "b", "c"])
+        }
+    }
+
+    @Test("Sizes in an archive are read in both of their forms")
+    func archiveSizes() throws {
+        try withTemporaryDirectory { (directory: URL) throws in
+            let file = directory.appendingPathComponent("archive")
+            func isComplete(_ archive: Data) throws -> Bool {
+                try archive.write(to: file)
+                return try TarArchive.isComplete(file)
+            }
+            let end = Data(count: 1024)
+            var binary = Self.tarHeader("a", size: 0)
+            binary.replaceSubrange(124..<136, with: [0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1])
+            #expect(try isComplete(end))
+            #expect(try isComplete(Self.tarHeader("a", size: 513) + Data(repeating: 1, count: 1024) + end))
+            #expect(try isComplete(binary + Data(repeating: 1, count: 1024) + end))
+            #expect(try isComplete(binary + Data(repeating: 1, count: 1024)) == false)
+            for nonsense in [[UInt8](repeating: 0xFF, count: 12), Array("not a number".utf8)] {
+                binary.replaceSubrange(124..<136, with: nonsense)
+                #expect(try isComplete(binary + end) == false)
+            }
+            binary.replaceSubrange(124..<136, with: [0x80, 0, 0, 0] + [UInt8](repeating: 0xFF, count: 8))
+            #expect(try isComplete(binary + end) == false)
+        }
+    }
+
     @Test("Uploads replay all bytes after a retry, including empty files", arguments: [0, 130_000])
     func uploadRetry(size: Int) async throws {
         try await withServer { _, attempt in
@@ -397,7 +484,27 @@ struct SandboxCopyTests {
         (try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber)?.intValue
     }
 
+    private static func tarHeader(_ name: String, size: Int) -> Data {
+        var header = Data(count: 512)
+        func put(_ text: String, at offset: Int) {
+            header.replaceSubrange(offset..<(offset + text.utf8.count), with: Data(text.utf8))
+        }
+        put(name, at: 0)
+        put("0000644", at: 100)
+        let octal = String(size, radix: 8)
+        put(String(repeating: "0", count: 11 - octal.count) + octal, at: 124)
+        put("00000000000", at: 136)
+        put("0", at: 156)
+        put("ustar\u{0}00", at: 257)
+        // The checksum counts itself as spaces.
+        put("        ", at: 148)
+        let sum = String(header.reduce(0) { $0 + Int($1) }, radix: 8)
+        put(String(repeating: "0", count: 6 - sum.count) + sum + "\u{0}", at: 148)
+        return header
+    }
+
     private func withServer(
+        noticesEveryCut: Bool = SandboxFileClient.sessionNoticesEveryCut,
         _ answer: @escaping FileServer.Handler,
         _ test: (SandboxCopy, FileServer, URL) async throws -> Void
     ) async throws {
@@ -415,7 +522,9 @@ struct SandboxCopyTests {
             do {
                 try await test(
                     SandboxCopy(
-                        client: SandboxFileClient(serverURL: url, credentials: credentials, sandboxID: Self.id)),
+                        client: SandboxFileClient(
+                            serverURL: url, credentials: credentials, sandboxID: Self.id,
+                            noticesEveryCut: noticesEveryCut)),
                     server, work)
             } catch {
                 try? await server.stop()
