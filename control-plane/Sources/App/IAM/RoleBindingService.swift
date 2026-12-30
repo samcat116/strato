@@ -78,7 +78,6 @@ enum RoleBindingService {
         roleID: UUID?,
         node: IAMNode,
         createdBy: UUID?,
-        origin: AccessPolicyOrigin = .manual,
         authorization: IAMRequestCache? = nil,
         on db: Database
     ) async throws {
@@ -92,7 +91,7 @@ enum RoleBindingService {
             if let roleID {
                 try await grant(
                     principalType: principalType, principalID: principalID, roleID: roleID,
-                    nodeType: node.type, nodeID: node.id, createdBy: createdBy, origin: origin, on: transaction)
+                    nodeType: node.type, nodeID: node.id, createdBy: createdBy, on: transaction)
             }
         }
     }
