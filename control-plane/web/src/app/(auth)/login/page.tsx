@@ -18,7 +18,9 @@ export default function LoginPage() {
     }
   }, [isAuthenticated, isLoading, router]);
 
-  if (isLoading) {
+  // Someone who is signed in is on the way out. The form must not mount for
+  // them: a sign-in link would send them through the identity provider again.
+  if (isLoading || isAuthenticated) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-muted-foreground">Loading...</div>
