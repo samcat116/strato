@@ -333,6 +333,14 @@ if [[ "$BUILD" == 1 ]]; then
   say "source-build override present"
 fi
 
+# Signing in replaces what a context holds, so never do that to one for another
+# server. Checked before anything is built or wiped.
+CONTEXT_SERVER="$(context_server 2>/dev/null)"
+CONTEXT_SERVER="${CONTEXT_SERVER%/}"
+[[ -z "$CONTEXT_SERVER" || "$CONTEXT_SERVER" == "${ORIGIN%/}" ]] \
+  || die "the strato context '$STRATO_CONTEXT' is for $CONTEXT_SERVER, not $ORIGIN.
+       Pass --context with another name."
+
 # --- 1. Stack ------------------------------------------------------------------
 if [[ "$FRESH" == 1 ]]; then
   bold "Tearing down (--fresh)"
@@ -377,8 +385,7 @@ command -v "$STRATO_CLI" >/dev/null 2>&1 \
   || die "strato CLI not found. Build it: swiftly run +6.4.0 swift build --package-path cli"
 
 signed_in() {
-  [[ "$(context_server 2>/dev/null)" == "$ORIGIN" ]] \
-    && strato_api /api/projects --file /dev/null 2>/dev/null
+  [[ -n "$CONTEXT_SERVER" ]] && strato_api /api/projects --file /dev/null 2>/dev/null
 }
 
 # Makes ADMIN_EMAIL the first administrator. An existing deployment refuses,
