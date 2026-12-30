@@ -254,6 +254,18 @@ struct GuestExecutionAuditTests {
             #expect(stored.organizationID == execution.organizationID)
             #expect(stored.sourceIP == "198.51.100.7")
             #expect(stored.adminBypass)
+
+            let trustID = UUID()
+            let outside = VMCommandExecution(
+                vmID: UUID(), actor: .serviceAccount(UUID()), agentKey: "spiffe://example.test/agent/audit",
+                deadline: Date().addingTimeInterval(60), actorTrustID: trustID,
+                actorIssuer: "https://issuer.example", actorSubject: "repo:owner/repo:ref:refs/heads/main")
+            try await outside.create(command: ["/usr/bin/true"], on: app.db)
+            let reloaded = try #require(try await VMCommandExecution.find(outside.requireID(), on: app.db))
+            let actor = await reloaded.auditActorMetadata(on: app.db)
+            #expect(actor["actorTrustId"] == trustID.uuidString)
+            #expect(actor["actorIssuer"] == "https://issuer.example")
+            #expect(actor["actorSubject"] == "repo:owner/repo:ref:refs/heads/main")
         }
     }
 }

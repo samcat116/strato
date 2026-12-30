@@ -409,5 +409,6 @@ extension Application {
         migrations.add(AddSCIMProfile())
         // #2200: how a provider takes the client secret.
         migrations.add(AddOIDCTokenEndpointAuthMethods())
+        migrations.add(CreateServiceAccountAccessTokens())
     }
 }

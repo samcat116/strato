@@ -80,7 +80,9 @@ extension Request {
     /// When a token that runs out by itself does so. What such a token gets
     /// must not outlive it. API keys are looked up again instead, because they
     /// can also be revoked.
-    var tokenExpiresAt: Date? { cliSession?.accessTokenExpiresAt ?? authenticatedWorkload?.expiresAt }
+    var tokenExpiresAt: Date? {
+        cliSession?.accessTokenExpiresAt ?? serviceAccountToken?.expiresAt ?? authenticatedWorkload?.expiresAt
+    }
 
     /// What this request's credential permits (STR-115). `.unrestricted` when
     /// there is no credential to narrow — the authenticators already hold the
@@ -102,10 +104,12 @@ struct BearerAuthorizationHeaderAuthenticator: AsyncMiddleware {
         if let authorization = request.headers.bearerAuthorization {
             try await APIKeyAuthenticator().authenticate(bearer: authorization, for: request)
             try await OAuthTokenAuthenticator().authenticate(bearer: authorization, for: request)
+            try await ServiceAccountTokenAuthenticator().authenticate(bearer: authorization, for: request)
             try await JWTSVIDAuthenticator().authenticate(bearer: authorization, for: request)
         } else if let token = request.headers.dpopAuthorization {
             do {
                 try await OAuthTokenAuthenticator().authenticate(dpopToken: token, for: request)
+                try await ServiceAccountTokenAuthenticator().authenticate(dpopToken: token, for: request)
             } catch let error as InvalidDPoPProof {
                 throw error.abort
             }

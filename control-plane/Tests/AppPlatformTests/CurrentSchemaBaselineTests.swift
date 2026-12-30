@@ -28,6 +28,15 @@ struct CurrentSchemaBaselineTests {
     // on PostgreSQL and independently checked by the migration round trip below.
     private static let expectedPrePoolCleanupCatalogMD5 = "8287eceaa2414b3e58b08809ffb74c9f"
 
+    private static func revertOutsideOIDC(on database: any Database) async throws {
+        try await CreateServiceAccountAccessTokens().revert(on: database)
+        try await AddOIDCTokenEndpointAuthMethods().revert(on: database)
+        try await AddSCIMProfile().revert(on: database)
+        try await DropOlderRules().revert(on: database)
+        try await DropColumnsOfOlderAccess().revert(on: database)
+        try await CreateServiceAccountOIDCTrusts().revert(on: database)
+    }
+
     @Test("A fresh database reaches the reviewed schema from one migration")
     func freshDatabaseMatchesReviewedCatalog() async throws {
         let app = try await Application.makeForBareDatabaseTesting()
@@ -93,11 +102,7 @@ struct CurrentSchemaBaselineTests {
             // sweep predicate indexes, the certificate health of hosts, the size of a
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces, the
             // site of a host's OVN database and the STR-465 labels.
-            try await AddOIDCTokenEndpointAuthMethods().revert(on: app.db)
-            try await AddSCIMProfile().revert(on: app.db)
-            try await DropOlderRules().revert(on: app.db)
-            try await DropColumnsOfOlderAccess().revert(on: app.db)
-            try await CreateServiceAccountOIDCTrusts().revert(on: app.db)
+            try await Self.revertOutsideOIDC(on: app.db)
             try await AddAgentUpdatePreview().revert(on: app.db)
             try await AddAgentDrains().revert(on: app.db)
             try await MakeNetworkIPv4Optional().revert(on: app.db)
@@ -268,6 +273,7 @@ struct CurrentSchemaBaselineTests {
             try await DropOlderRules().prepare(on: app.db)
             try await AddSCIMProfile().prepare(on: app.db)
             try await AddOIDCTokenEndpointAuthMethods().prepare(on: app.db)
+            try await CreateServiceAccountAccessTokens().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -375,10 +381,11 @@ struct CurrentSchemaBaselineTests {
             // #2011 drops the custom roles, the guardrails and the custom policies.
             // #2197 adds a users column.
             // #2200 adds an oidc_providers column.
-            #expect(upgradedCounts.tables == 107)
-            #expect(upgradedCounts.columns == 1441)
-            #expect(upgradedCounts.constraints == 555)
-            #expect(upgradedCounts.indexes == 385)
+            // #2179 adds short-lived tokens tied to one account and trust.
+            #expect(upgradedCounts.tables == 108)
+            #expect(upgradedCounts.columns == 1452)
+            #expect(upgradedCounts.constraints == 563)
+            #expect(upgradedCounts.indexes == 389)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 52)
             #expect(upgradedCounts.functions == baselineCounts.functions + 10)
@@ -428,11 +435,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
-            try await AddOIDCTokenEndpointAuthMethods().revert(on: app.db)
-            try await AddSCIMProfile().revert(on: app.db)
-            try await DropOlderRules().revert(on: app.db)
-            try await DropColumnsOfOlderAccess().revert(on: app.db)
-            try await CreateServiceAccountOIDCTrusts().revert(on: app.db)
+            try await Self.revertOutsideOIDC(on: app.db)
             try await AddAgentUpdatePreview().revert(on: app.db)
             try await AddAgentDrains().revert(on: app.db)
             try await MakeNetworkIPv4Optional().revert(on: app.db)
@@ -510,6 +513,7 @@ struct CurrentSchemaBaselineTests {
     @Test("Update verification migration round trips without rewriting existing assignments")
     func updateHealthMigrationRoundTrip() async throws {
         try await withTestApp { app in
+            try await CreateServiceAccountAccessTokens().revert(on: app.db)
             // This historical fixture predates image storage durability, protocol
             // metadata, pool cleanup, and the Apple backend constraint; and the
             // STR-166 sandbox registration, STR-167 certificate and STR-413 CPU type

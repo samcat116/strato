@@ -23,6 +23,11 @@ final class VMCommandExecution: Model, @unchecked Sendable {
     /// Nil for a row whose VM was gone before the column existed.
     @OptionalField(key: "project_id") var projectID: UUID?
     @OptionalField(key: "source_ip") var sourceIP: String?
+    /// The outside trust used at request time. Keep these values when the
+    /// trust is later removed so completion events retain their origin.
+    @OptionalField(key: "actor_trust_id") var actorTrustID: UUID?
+    @OptionalField(key: "actor_issuer") var actorIssuer: String?
+    @OptionalField(key: "actor_subject") var actorSubject: String?
     @Field(key: "admin_bypass") var adminBypass: Bool
     @Field(key: "agent_key") var agentKey: String
     @Enum(key: "status") var status: VMOperationStatus
@@ -44,6 +49,9 @@ final class VMCommandExecution: Model, @unchecked Sendable {
         organizationID: UUID? = nil,
         projectID: UUID? = nil,
         sourceIP: String? = nil,
+        actorTrustID: UUID? = nil,
+        actorIssuer: String? = nil,
+        actorSubject: String? = nil,
         adminBypass: Bool = false
     ) {
         self.id = id
@@ -55,6 +63,9 @@ final class VMCommandExecution: Model, @unchecked Sendable {
         self.organizationID = organizationID
         self.projectID = projectID
         self.sourceIP = sourceIP
+        self.actorTrustID = actorTrustID
+        self.actorIssuer = actorIssuer
+        self.actorSubject = actorSubject
         self.adminBypass = adminBypass
         self.agentKey = agentKey
         self.status = .pending
@@ -69,7 +80,11 @@ final class VMCommandExecution: Model, @unchecked Sendable {
     /// it. Empty for a person.
     func auditActorMetadata(on db: any Database) async -> [String: String] {
         guard let machine = actor.machine else { return [:] }
-        return await MachinePrincipalNames.auditMetadata(for: machine, on: db)
+        var metadata = await MachinePrincipalNames.auditMetadata(for: machine, on: db)
+        if let actorTrustID { metadata["actorTrustId"] = actorTrustID.uuidString }
+        if let actorIssuer { metadata["actorIssuer"] = actorIssuer }
+        if let actorSubject { metadata["actorSubject"] = actorSubject }
+        return metadata
     }
 }
 

@@ -1,4 +1,5 @@
 import AppTestSupport
+import Crypto
 import Fluent
 import Foundation
 import StratoShared
@@ -24,7 +25,9 @@ struct MachineAPIAccessTests {
         let project: Project
         let signer: TestJWTSVIDSigner
 
-        func machine(_ name: String, role: IAMRole?, on node: IAMNode? = nil) async throws -> Machine {
+        func machine(
+            _ name: String, role: IAMRole?, on node: IAMNode? = nil, outsideToken: Bool = false
+        ) async throws -> Machine {
             let account = ServiceAccount(name: name, projectID: try project.requireID())
             try await account.save(on: app.db)
             let id = try account.requireID()
@@ -37,8 +40,27 @@ struct MachineAPIAccessTests {
                     principalType: .serviceAccount, principalID: id, role: role, nodeType: node.type, nodeID: node.id
                 ).save(on: app.db)
             }
-            let token = try await signer.sign(
-                subject: "spiffe://strato.local/ci/\(name)", audience: ["spiffe://strato.local/control-plane"])
+            let token: String
+            if outsideToken {
+                let trust = ServiceAccountOIDCTrust()
+                trust.$serviceAccount.id = id
+                trust.name = "ci"
+                trust.issuer = "https://issuer.example"
+                trust.audience = "https://strato.example"
+                trust.subject = "repo:example/\(name):ref:refs/heads/main"
+                trust.claims = [:]
+                trust.createdBy = "user:test"
+                try await trust.save(on: app.db)
+                token = ServiceAccountAccessToken.generate()
+                try await ServiceAccountAccessToken(
+                    serviceAccountID: id, trustID: try trust.requireID(),
+                    tokenHash: ServiceAccountAccessToken.hash(token),
+                    expiresAt: Date().addingTimeInterval(ServiceAccountAccessToken.lifetime)
+                ).save(on: app.db)
+            } else {
+                token = try await signer.sign(
+                    subject: "spiffe://strato.local/ci/\(name)", audience: ["spiffe://strato.local/control-plane"])
+            }
             return Machine(id: id, token: token)
         }
 
@@ -61,6 +83,7 @@ struct MachineAPIAccessTests {
 
     private func withFixture(_ test: (Fixture) async throws -> Void) async throws {
         try await withProjectApp(prefix: "machine-api") { app, builder, project in
+            app.logger.logLevel = .error
             let signer = try TestJWTSVIDSigner()
             app.jwtSVIDAuthorityStore = JWTSVIDAuthorityStore(
                 source: MutableJWTAuthoritySource(trustDomain: "strato.local", jwks: signer.jwks),
@@ -77,6 +100,128 @@ struct MachineAPIAccessTests {
         let id: UUID?
         let resource: Resource?
         let operationId: UUID?
+    }
+
+    @Test("An outside-issued service token stops at expiry and when its trust or account is deleted")
+    func outsideTokenLifetime() async throws {
+        try await withFixture { fixture in
+            let machine = try await fixture.machine("temporary", role: .viewer, outsideToken: true)
+            let path = "/api/projects"
+            #expect(try await fixture.send(.GET, path, as: machine).status == .ok)
+
+            let row = try #require(try await ServiceAccountAccessToken.query(on: fixture.app.db).first())
+            let tooLong = ServiceAccountAccessToken(
+                serviceAccountID: machine.id, trustID: row.$trust.id,
+                tokenHash: ServiceAccountAccessToken.hash(ServiceAccountAccessToken.generate()),
+                expiresAt: Date().addingTimeInterval(7200))
+            await #expect(throws: (any Error).self) { try await tooLong.save(on: fixture.app.db) }
+            let signIn = RequestSignIn(
+                principalType: .serviceAccount, principalID: machine.id, sessionEpoch: nil,
+                source: .serviceAccountToken(id: try row.requireID()))
+            let node = IAMNode(type: .project, id: try fixture.project.requireID())
+            #expect(try await signIn.allows("project:read", on: node, path: path, app: fixture.app))
+            let past = Date().addingTimeInterval(-7200)
+            row.createdAt = past
+            row.expiresAt = past.addingTimeInterval(120)
+            try await row.save(on: fixture.app.db)
+            #expect(try await fixture.send(.GET, path, as: machine).status == .unauthorized)
+            #expect(try await !signIn.allows("project:read", on: node, path: path, app: fixture.app))
+
+            row.createdAt = Date()
+            row.expiresAt = row.createdAt!.addingTimeInterval(120)
+            try await row.save(on: fixture.app.db)
+            #expect(try await fixture.send(.GET, path, as: machine).status == .ok)
+            try await ServiceAccountOIDCTrust.query(on: fixture.app.db)
+                .filter(\.$id == row.$trust.id).delete()
+            #expect(try await fixture.send(.GET, path, as: machine).status == .unauthorized)
+            #expect(try await !signIn.allows("project:read", on: node, path: path, app: fixture.app))
+            #expect(try await ServiceAccountAccessToken.query(on: fixture.app.db).count() == 0)
+
+            let second = try await fixture.machine("deleted-account", role: .viewer, outsideToken: true)
+            #expect(try await fixture.send(.GET, path, as: second).status == .ok)
+            let anotherTrust = try #require(try await ServiceAccountAccessToken.query(on: fixture.app.db).first())
+            let mismatched = ServiceAccountAccessToken(
+                serviceAccountID: machine.id, trustID: anotherTrust.$trust.id,
+                tokenHash: ServiceAccountAccessToken.hash(ServiceAccountAccessToken.generate()),
+                expiresAt: Date().addingTimeInterval(120))
+            await #expect(throws: (any Error).self) { try await mismatched.save(on: fixture.app.db) }
+            try await ServiceAccount.query(on: fixture.app.db).filter(\.$id == second.id).delete()
+            #expect(try await fixture.send(.GET, path, as: second).status == .unauthorized)
+        }
+    }
+
+    @Test("A key-bound service token is refused without its DPoP proof")
+    func outsideTokenRequiresKey() async throws {
+        try await withFixture { fixture in
+            let machine = try await fixture.machine("key-bound", role: .viewer, outsideToken: true)
+            let holder = KeyHolder()
+            let publicKey = holder.key.publicKey.rawRepresentation
+            let row = try #require(try await ServiceAccountAccessToken.query(on: fixture.app.db).first())
+            row.dpopKeyThumbprint = DPoPProof.thumbprint(
+                x: Data(publicKey.prefix(32)), y: Data(publicKey.suffix(32)))
+            row.dpopServer = holder.origin
+            try await row.save(on: fixture.app.db)
+            #expect(try await fixture.send(.GET, "/api/projects", as: machine).status == .unauthorized)
+
+            var status = HTTPStatus.internalServerError
+            try await fixture.app.test(.GET, "/api/projects") { request in
+                request.headers.replaceOrAdd(name: "Authorization", value: "DPoP \(machine.token)")
+                request.headers.replaceOrAdd(
+                    name: "DPoP", value: try holder.proof(.GET, "/api/projects", token: machine.token))
+            } afterResponse: { response in
+                status = response.status
+            }
+            #expect(status == .ok)
+        }
+    }
+
+    @Test("Audit attribution names the service account and the outside trust")
+    func outsideTokenAudit() async throws {
+        try await withFixture { fixture in
+            fixture.app.testOnlyLoginRoutePrefixes = ["/test-machine-audit"]
+            fixture.app.get("test-machine-audit") { request async -> [String: String] in
+                var metadata = await request.auditActorMetadata()
+                metadata["username"] = request.auditUsername
+                metadata["principal"] = request.actingPrincipal?.subject
+                metadata["hasSignIn"] = request.signIn == nil ? "false" : "true"
+                return metadata
+            }
+            let machine = try await fixture.machine("audited", role: .viewer, outsideToken: true)
+            let answer = try await fixture.send(.GET, "/test-machine-audit", as: machine)
+            #expect(answer.status == .ok)
+            let metadata = try JSONDecoder().decode([String: String].self, from: Data(answer.body.utf8))
+            #expect(metadata["actorType"] == "service_account")
+            #expect(metadata["actorId"] == machine.id.uuidString)
+            #expect(metadata["actorName"] == "audited")
+            #expect(metadata["actorIssuer"] == "https://issuer.example")
+            #expect(metadata["actorSubject"] == "repo:example/audited:ref:refs/heads/main")
+            #expect(metadata["username"] == metadata["actorSubject"])
+            #expect(metadata["actorTrustId"] != nil)
+            #expect(metadata["hasSignIn"] == "true")
+        }
+    }
+
+    @Test("Changing a trust keeps the target and the outside actor distinct in audit")
+    func outsideTokenTrustAudit() async throws {
+        try await withFixture { fixture in
+            let machine = try await fixture.machine("policy-writer", role: .admin, outsideToken: true)
+            let response = try await fixture.send(
+                .POST, "/api/service-accounts/\(machine.id)/oidc-trusts", as: machine,
+                json: """
+                    {"name":"target","issuer":"https://token.actions.githubusercontent.com",\
+                    "subject":"repo:owner@1/repo@2:ref:refs/heads/main",\
+                    "claims":{"repository_id":"2"}}
+                    """)
+            #expect(response.status == .created)
+            let event = try #require(
+                try await AuditEvent.query(on: fixture.app.db)
+                    .filter(\.$eventType == AuditEventType.oidcTrustCreated.rawValue).first())
+            #expect(event.metadata?["issuer"] == "https://token.actions.githubusercontent.com")
+            #expect(event.metadata?["subject"] == "repo:owner@1/repo@2:ref:refs/heads/main")
+            #expect(event.metadata?["actorIssuer"] == "https://issuer.example")
+            #expect(event.metadata?["actorSubject"] == "repo:example/policy-writer:ref:refs/heads/main")
+            #expect(event.metadata?["actorTrustId"] != nil)
+        }
     }
 
     @Test("A machine may label what it creates with the labels that its groups have")
@@ -347,14 +492,17 @@ struct MachineAPIAccessTests {
 
     /// Walks the whole API, so a new route that asks for a person has to be
     /// listed above with a reason.
-    @Test("No route refuses an admin machine for being a machine, except the ones about a person")
-    func everyRoute() async throws {
+    @Test(
+        "No route refuses an admin machine for being a machine, except the ones about a person",
+        arguments: [false, true])
+    func everyRoute(outsideToken: Bool) async throws {
         try await withFixture { fixture in
             let organizationID = try fixture.organization.requireID()
             let builder = fixture.builder
             let machine = try await fixture.machine(
-                "walker", role: .admin, on: IAMNode(type: .organization, id: organizationID))
-            let nobody = try await fixture.machine("walker-without-role", role: nil)
+                "walker", role: .admin, on: IAMNode(type: .organization, id: organizationID),
+                outsideToken: outsideToken)
+            let nobody = try await fixture.machine("walker-without-role", role: nil, outsideToken: outsideToken)
             let known: [String: UUID] = [
                 "organizationID": organizationID,
                 "projectID": try fixture.project.requireID(),

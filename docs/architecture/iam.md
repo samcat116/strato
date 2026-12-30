@@ -967,8 +967,17 @@ after five minutes or when it sees an unknown key ID. Concurrent requests
 share the fetch. An unknown key or a failed refresh starts a ten-second
 cooldown. During an outage, cached keys expire 15 minutes after retrieval.
 
-The verifier returns a matching trust ID. Token exchange is a separate step
-and is not available yet. An outside token alone cannot authenticate an API request.
+The verifier returns a matching trust ID. `service_account_access_tokens`
+can hold a Strato `sat_` token for that account and trust. It stores only a
+hash, expires within one hour, and has no refresh token. The two foreign keys
+also require the trust to belong to that account; deleting either row ends the
+token. A bound token needs a DPoP proof on every request. The request acts as
+the service account's ordinary Cedar principal, and audit records name its
+trust, issuer and subject. Open sessions recheck the token row, while preview
+passes cannot outlast its expiry. Maintenance removes expired rows.
+
+Token exchange is a separate step and is not available yet. Tests insert
+`sat_` rows directly; an outside token alone cannot authenticate an API request.
 
 ### JWT-SVIDs as programmatic credentials
 
@@ -999,7 +1008,8 @@ accepted.
 - **Agents are refused** (`403`). Agents authenticate with mTLS and are not
   Cedar request principals.
 
-`Request.actingPrincipal` is the seam: `req.can`, `req.authorize`,
+`Request.actingPrincipal` is the seam for both JWT-SVIDs and `sat_` tokens:
+`req.can`, `req.authorize`,
 `req.canFilter`, and the default-deny middleware ask for it rather than for a
 `User`.
 
@@ -1021,7 +1031,7 @@ is closed to it:
 Such a handler calls `requireActingUser` and refuses with a `403` naming the
 reason, never a `401`: a client that answers `401` by minting a fresh token
 would retry forever. `AuthorizationMiddleware` translates a handler's `401` for
-a request carrying a verified JWT-SVID. `MachineAPIAccessTests` walks every
+a request carrying a verified JWT-SVID or `sat_` token. `MachineAPIAccessTests` walks every
 route as a machine with the admin role, so a new route that asks for a person
 needs a line there.
 

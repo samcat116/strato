@@ -1512,6 +1512,9 @@ struct VMController: RouteCollection {
                 organizationID: auditContext.organizationID,
                 projectID: vm.$project.id,
                 sourceIP: auditContext.sourceIP,
+                actorTrustID: auditContext.actorMetadata["actorTrustId"].flatMap(UUID.init(uuidString:)),
+                actorIssuer: auditContext.actorMetadata["actorIssuer"],
+                actorSubject: auditContext.actorMetadata["actorSubject"],
                 adminBypass: auditContext.adminBypass)
             try await execution.create(command: run.command, on: db)
             if let idempotency {

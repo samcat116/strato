@@ -13,6 +13,7 @@ struct RequestSignIn: Hashable, Sendable {
         case session(id: String)
         case apiKey(id: UUID)
         case cliSession(id: UUID)
+        case serviceAccountToken(id: UUID)
         case workload(spiffeID: String)
     }
 
@@ -73,6 +74,10 @@ struct RequestSignIn: Hashable, Sendable {
             else { return false }
             restriction = session.restriction
             credential = CredentialReference(kind: .cliSession, id: id)
+        case .serviceAccountToken(let id):
+            guard let token = try await ServiceAccountAccessToken.find(id, on: db),
+                token.expiresAt > Date(), token.$serviceAccount.id == principal.id
+            else { return false }
         }
         try Task.checkCancellation()
         return try await IAMAuthorizer.authorize(
@@ -128,6 +133,7 @@ extension Request {
             guard hasSession, session.authenticated(User.self) == user.id else { return nil }
             return session.id.map { .session(id: $0.string) }
         }
+        if let id = serviceAccountToken?.id { return .serviceAccountToken(id: id) }
         return authenticatedWorkload.map { .workload(spiffeID: $0.spiffeID.uri) }
     }
 
