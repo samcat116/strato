@@ -5,6 +5,7 @@ import NIOPosix
 import PostgresNIO
 import SQLKit
 import StratoShared
+import Testing
 import Vapor
 import VaporTesting
 
@@ -426,6 +427,26 @@ package func withTestApp(
     }
 
     try await app.shutdownForTesting()
+}
+
+extension Application {
+    /// Sends a request as whoever holds the API key.
+    package func send(
+        _ method: HTTPMethod, _ path: String, json body: [String: Any]? = nil, token: String
+    ) async throws -> TestingHTTPResponse {
+        var response: TestingHTTPResponse?
+        let data = try body.map { try JSONSerialization.data(withJSONObject: $0) }
+        try await test(method, path) { req in
+            req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            if let data {
+                req.headers.contentType = .json
+                req.body = ByteBuffer(data: data)
+            }
+        } afterResponse: {
+            response = $0
+        }
+        return try #require(response)
+    }
 }
 
 extension User {

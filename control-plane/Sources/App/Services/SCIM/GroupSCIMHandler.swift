@@ -228,7 +228,7 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
         guard let uuid = UUID(uuidString: id) else {
             throw SCIMServerError.notFound(resourceType: "Group", id: id)
         }
-        try await sql(transaction).raw("SELECT id FROM groups WHERE id = \(bind: uuid) FOR UPDATE").run()
+        try await transaction.requireSQL().raw("SELECT id FROM groups WHERE id = \(bind: uuid) FOR UPDATE").run()
         guard
             let group = try await App.Group.query(on: transaction)
                 .filter(\.$id == uuid)
@@ -325,11 +325,6 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
             .filter(\.$group.$id == groupID)
             .filter(\.$user.$id ~~ userIDs)
             .delete()
-    }
-
-    private func sql(_ database: any Database) throws -> any SQLDatabase {
-        let sql = try database.requireSQL()
-        return sql
     }
 
     /// - Parameter externalID: Set when the operation gives the group a new one.

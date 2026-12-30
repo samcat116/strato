@@ -27,7 +27,7 @@ enum PrivateObjectStorage {
         }.map { try $0.requireID() }.filter { !excluded.contains($0) }
         guard !wanted.isEmpty,
             let gateway = try await ObjectStorageGateway.query(on: db).filter(\.$site.$id == siteID).first(),
-            hasName(gateway.endpoint)
+            ObjectGatewayAddress(gateway.endpoint) != nil
         else { return nil }
         return DesiredPrivateObjectStorage(
             endpoint: gateway.endpoint, networkIds: wanted.sorted { $0.uuidString < $1.uuidString })
@@ -58,14 +58,6 @@ enum PrivateObjectStorage {
         return Set(rows)
     }
 
-    /// Guests find the way by the gateway's name, so an address can't have one.
-    static func hasName(_ endpoint: String) -> Bool {
-        guard var host = URLComponents(string: endpoint)?.host else { return false }
-        // A complete name may end with the dot of the root. Agents take it off too.
-        if host.hasSuffix(".") { host.removeLast() }
-        return DNSNameSyntax.isValidDomainName(host) && !IPFamily.ipv4.matches(host)
-    }
-
     /// Everything that `warning(for:)` goes by, read once for a list of networks.
     struct Index: Sendable {
         /// By site.
@@ -90,7 +82,7 @@ enum PrivateObjectStorage {
             guard let endpoint = endpoints[siteID] else {
                 return "The network's site has no S3 gateway yet, so there is no object storage to reach."
             }
-            guard PrivateObjectStorage.hasName(endpoint) else {
+            guard ObjectGatewayAddress(endpoint) != nil else {
                 return "Private object storage needs an S3 gateway with a DNS name, and the endpoint of this site's "
                     + "is \(endpoint)."
             }

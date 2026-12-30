@@ -35,19 +35,7 @@ struct AccessPolicyEndpointTests {
         func send(
             _ method: HTTPMethod, _ path: String = "", _ body: [String: Any]? = nil, as token: String? = nil
         ) async throws -> TestingHTTPResponse {
-            var response: TestingHTTPResponse?
-            let data = try body.map { try JSONSerialization.data(withJSONObject: $0) }
-            let token = token ?? organizationAdmin.token
-            try await app.test(method, "/api/policies\(path)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                if let data {
-                    req.headers.contentType = .json
-                    req.body = ByteBuffer(data: data)
-                }
-            } afterResponse: {
-                response = $0
-            }
-            return try #require(response)
+            try await app.send(method, "/api/policies\(path)", json: body, token: token ?? organizationAdmin.token)
         }
 
         func add(_ body: [String: Any], as token: String? = nil) async throws -> Policy {
@@ -285,7 +273,7 @@ struct AccessPolicyEndpointTests {
         }
     }
 
-    @Test("A role somebody holds can be changed as the policy it is, and sign-in's can't")
+    @Test("A role somebody holds can be changed as the policy it is")
     func editRoles() async throws {
         try await withFixture { fixture in
             let list = try await fixture.send(.GET, "?who=user/\(fixture.projectAdmin.user.id!)")
@@ -298,7 +286,6 @@ struct AccessPolicyEndpointTests {
             let row = try #require(
                 try await RoleBinding.query(on: fixture.app.db).filter(\.$policyID == policy.id).first())
             #expect(row.roleID == IAMRole.editor.seededID && row.condition == nil)
-
         }
     }
 

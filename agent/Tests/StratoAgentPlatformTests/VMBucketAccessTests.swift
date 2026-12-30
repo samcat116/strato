@@ -11,16 +11,10 @@ import Testing
 
 @Suite("Managing VMs' roles on an S3 gateway")
 struct ObjectStorageRoleTests {
-    private static let gatewayID = UUID()
     private static let issuer = "https://strato.example.com/api/public/identity"
     private let clock = ManualClock()
     private let id = UUID()
     private var name: String { "vm-\(id.uuidString.lowercased())" }
-
-    private func manager(_ gateway: BucketGateway) -> ObjectStorageManager {
-        ObjectStorageManager(
-            makeTransport: { _ in gateway }, now: { [clock] in clock.now }, logger: Logger(label: "test"))
-    }
 
     private func role(
         generation: Int64 = 1, spiffeID: String? = "spiffe://strato.local/vm/1", reads: [String] = ["assets"],
@@ -35,16 +29,9 @@ struct ObjectStorageRoleTests {
     ) async throws -> ObservedObjectAccount {
         let buckets = buckets.map { DesiredObjectBucket(bucketId: UUID(), name: $0, generation: 1) }
         await manager.apply(
-            DesiredObjectStorage(
-                gatewayId: Self.gatewayID, generation: 1, endpoint: "https://s3.example.com",
-                adminEndpoint: "http://10.0.0.9:7480", accessKey: "AK", secretKey: "very-secret",
-                clusterId: "cluster-1",
-                accounts: [
-                    DesiredObjectAccount(
-                        accountId: "RGW00000000000000001", tenant: "k3mt9", name: "strato-p", generation: 1,
-                        maxBytes: 1 << 30, isDeleted: accountDeleted, buckets: accountDeleted ? [] : buckets,
-                        roles: roles)
-                ], identityIssuer: issuer))
+            .test(
+                buckets: accountDeleted ? [] : buckets, roles: roles, accountDeleted: accountDeleted,
+                identityIssuer: issuer))
         await manager.settle()
         return try #require(await manager.observed?.accounts.values.first)
     }
@@ -52,7 +39,7 @@ struct ObjectStorageRoleTests {
     @Test("A role trusts one VM alone, opens its buckets, and goes")
     func lifecycle() async throws {
         let gateway = BucketGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         let done = { (generation: Int64) in
             [ObservedObjectRole(roleId: self.id.uuidString, generation: generation)]
         }
@@ -87,7 +74,7 @@ struct ObjectStorageRoleTests {
             $0.roles = ["vm-gone": ("", "old"), "somebody": ("", nil)]
             $0.issuers = ["arn:aws:iam::RGW00000000000000001:oidc-provider/old.example.com"]
         }
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         _ = try await report(manager, [role()])
         #expect(Set(gateway.state.withLock { $0.roles }.keys) == [name, "somebody"])
         let issuers = gateway.state.withLock { $0.issuers }
@@ -101,7 +88,7 @@ struct ObjectStorageRoleTests {
     @Test("A VM without an identity can't use its role")
     func revoked() async throws {
         let gateway = BucketGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         _ = try await report(manager, [role()])
         _ = try await report(manager, [role(spiffeID: nil)])
         #expect(gateway.state.withLock { $0.roles.isEmpty })
@@ -111,7 +98,7 @@ struct ObjectStorageRoleTests {
     @Test("The report says what the installation or the gateway lacks, and buckets are still made")
     func missing() async throws {
         let gateway = BucketGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         var report = try await report(manager, [role()], issuer: nil)
         #expect(report.roles.values.first?.lastError.contains("publishes no keys") == true)
         #expect(gateway.state.withLock { $0.roles.isEmpty })
@@ -132,7 +119,7 @@ struct ObjectStorageRoleTests {
     @Test("An account goes with its roles")
     func accountDeleted() async throws {
         let gateway = BucketGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         _ = try await report(manager, [role()])
         let report = try await report(manager, [], accountDeleted: true)
         #expect(!report.hasLastError)

@@ -658,15 +658,7 @@ struct AccessPolicyWriter {
     /// began before that must not give it back.
     private static func keepMembers(_ userIDs: Set<UUID>, of organizationID: UUID, on db: any Database) async throws {
         guard !userIDs.isEmpty else { return }
-        let sql = try db.requireSQL()
-        let kept = try await sql.raw(
-            """
-            SELECT id FROM user_organizations
-            WHERE organization_id = \(bind: organizationID) AND user_id = ANY(\(bind: Array(userIDs)))
-            ORDER BY id FOR KEY SHARE
-            """
-        ).all()
-        guard kept.count == userIDs.count else {
+        guard try await UserOrganization.keepMembers(Array(userIDs), of: organizationID, on: db) == userIDs else {
             throw Abort(
                 .conflict, reason: "Someone whom this policy names just left the organization. Load the names again")
         }

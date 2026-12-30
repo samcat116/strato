@@ -66,7 +66,7 @@ struct ObjectStorageKeyController: RouteCollection {
             try await ObjectStorageKeys.revoke(id, in: db)
         }
         if isNews { await audit(.objectStorageKeyRevoked, key, in: projectID, req) }
-        await sync(gateway, req)
+        await gateway.syncManagingAgent(req)
         guard let current = try await ObjectStorageKey.query(on: req.db).filter(\.$id == id).with(\.$buckets).first()
         else { return Response(status: .noContent) }
         return try await ObjectStorageKeyResponse(from: current, in: projectID, on: gateway)
@@ -121,7 +121,7 @@ struct ObjectStorageKeyController: RouteCollection {
         with made: ObjectStorageKeys.Made, in projectID: UUID, on gateway: ObjectStorageGateway, _ req: Request
     ) async throws -> Response {
         await audit(.objectStorageKeyCreated, made.key, in: projectID, req)
-        await sync(gateway, req)
+        await gateway.syncManagingAgent(req)
         let response = try await ObjectStorageKeyResponse(
             from: made.key, in: projectID, on: gateway, secret: made.secret
         ).encodeResponse(status: .created, for: req)
@@ -150,10 +150,5 @@ struct ObjectStorageKeyController: RouteCollection {
                     "projectId": projectID.uuidString,
                     "buckets": key.buckets.map(\.name).sorted().joined(separator: ", "),
                 ].merging(await req.auditActorMetadata()) { $1 }))
-    }
-
-    private func sync(_ gateway: ObjectStorageGateway, _ req: Request) async {
-        guard let agent = gateway.$managingAgent.id else { return }
-        await req.agentService.syncDesiredState(agentId: agent.uuidString)
     }
 }

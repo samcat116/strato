@@ -92,26 +92,15 @@ struct GroupController: RouteCollection {
     }
 
     func update(req: Request) async throws -> GroupResponse {
-        let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or group ID")
-        let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization or group ID")
-
         let updateRequest = try req.content.decodeValidated(UpdateGroupRequest.self)
 
         // Whoever manages labels doesn't have to manage groups to change just those.
         let onlyLabels =
             updateRequest.labels != nil && updateRequest.name == nil && updateRequest.description == nil
             && updateRequest.annotations == nil
-        try await Self.requireGroupAction(
-            onlyLabels ? IAMRoleRegistry.labelAction : "group:manage", organizationID: organizationID, on: req)
-
-        guard let group = try await Group.find(groupID, on: req.db) else {
-            throw Abort(.notFound, reason: "Group not found")
-        }
-
-        // Verify group belongs to organization
-        if group.$organization.id != organizationID {
-            throw Abort(.badRequest, reason: "Group does not belong to the specified organization")
-        }
+        let group = try await Self.group(onlyLabels ? IAMRoleRegistry.labelAction : "group:manage", on: req)
+        let groupID = try group.requireID()
+        let organizationID = group.$organization.id
 
         // Update fields
         if let name = updateRequest.name {
@@ -143,19 +132,8 @@ struct GroupController: RouteCollection {
     }
 
     func delete(req: Request) async throws -> HTTPStatus {
-        let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or group ID")
-        let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization or group ID")
-
-        try await Self.requireGroupAction("group:manage", organizationID: organizationID, on: req)
-
-        guard let group = try await Group.find(groupID, on: req.db) else {
-            throw Abort(.notFound, reason: "Group not found")
-        }
-
-        // Verify group belongs to organization
-        if group.$organization.id != organizationID {
-            throw Abort(.badRequest, reason: "Group does not belong to the specified organization")
-        }
+        let group = try await Self.group("group:manage", on: req)
+        let groupID = try group.requireID()
 
         // The members cascade with the group row; role bindings have no FK
         // by design and must be swept by
@@ -241,16 +219,13 @@ struct GroupController: RouteCollection {
 
     /// The group in the path, when the caller may do this to the groups of its
     /// organization.
-    private static func group(_ action: String, on req: Request) async throws -> Group {
+    static func group(_ action: String, on req: Request) async throws -> Group {
         let reason = "Invalid organization or group ID"
         let organizationID = try req.requireUUIDParameter("organizationID", reason: reason)
         let groupID = try req.requireUUIDParameter("groupID", reason: reason)
         try await requireGroupAction(action, organizationID: organizationID, on: req)
-        guard let group = try await Group.find(groupID, on: req.db) else {
+        guard let group = try await Group.find(groupID, on: req.db), group.$organization.id == organizationID else {
             throw Abort(.notFound, reason: "Group not found")
-        }
-        guard group.$organization.id == organizationID else {
-            throw Abort(.badRequest, reason: "Group does not belong to the specified organization")
         }
         return group
     }

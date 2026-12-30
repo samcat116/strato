@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/client";
 import { GuardrailsSection } from "./guardrails-section";
@@ -36,13 +36,13 @@ const guardrail = (name: string, place: number, enabled = true) => ({
 });
 
 function renderSection() {
-  return render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={client}>
       <GuardrailsSection projectId="project" projectName="Edge" />
     </QueryClientProvider>
   );
+  return { ...view, client };
 }
 
 const editable = () =>
@@ -89,9 +89,13 @@ describe("guardrails of a project", () => {
 
   it("say nothing to someone who may not read them, but do show a failure", async () => {
     api.effectiveGuardrails.mockRejectedValueOnce(new ApiError(403, "Forbidden"));
-    const { container } = renderSection();
-    await waitFor(() => expect(api.effectiveGuardrails).toHaveBeenCalled());
-    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    const { container, client } = renderSection();
+    await waitFor(() =>
+      expect(client.getQueryCache().getAll().map(({ state }) => state.status)).toContain("error")
+    );
+    // The query tells its component in a later task.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(container).toBeEmptyDOMElement();
     cleanup();
 
     api.effectiveGuardrails.mockRejectedValueOnce(new ApiError(500, "Broken"));

@@ -86,7 +86,13 @@ extension StratoAgent.Host {
                     return
                 }
             }
-            result.done = try await installer.run(automatic ? .automatic : .everything)
+            do {
+                result.done = try await installer.run(automatic ? .automatic : .everything)
+            } catch let error as HostSetupInstaller.Interrupted {
+                result.done = error.done
+                result.host = try? await installer.plan()
+                throw error
+            }
             result.host = try await installer.plan()
             guard !json, !result.done.isEmpty else { return }
             let left = result.host?.changes.count ?? 0

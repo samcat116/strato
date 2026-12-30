@@ -1,11 +1,5 @@
 import Foundation
 
-#if canImport(Glibc)
-import Glibc
-#else
-import Darwin
-#endif
-
 /// Changes to a host's files that can be taken back.
 extension HostSetupHost {
     /// A file as it was, with its owner.
@@ -78,8 +72,6 @@ extension HostSetupHost {
     func replaceProgram(_ path: String, with staged: String) throws -> @Sendable () async throws -> Void {
         let (program, previous) = (root + path, root + path + ".prev")
         let files = FileManager.default
-        // The rename can reach the disk before the bytes it names.
-        try DurableFileWriter().synchronizeFile(at: staged)
         let wasThere = files.fileExists(atPath: program)
         if wasThere {
             try? files.removeItem(atPath: previous)
@@ -89,24 +81,13 @@ extension HostSetupHost {
                 try files.copyItem(atPath: program, toPath: previous)
             }
         }
-        try Self.rename(staged, to: program)
+        try DurableFileWriter().publish(stagingPath: staged, to: program)
         return {
             if wasThere {
-                try Self.rename(previous, to: program)
+                try DurableFileWriter().publish(stagingPath: previous, to: program)
             } else {
                 try FileManager.default.removeItem(atPath: program)
             }
-        }
-    }
-
-    private static func rename(_ source: String, to destination: String) throws {
-        #if canImport(Glibc)
-        let result = Glibc.rename(source, destination)
-        #else
-        let result = Darwin.rename(source, destination)
-        #endif
-        guard result == 0 else {
-            throw DurableFileWriteError(operation: "rename", path: destination, errorNumber: errno)
         }
     }
 }

@@ -224,16 +224,6 @@ extension Group {
         return try await Int(self.$users.query(on: db).count())
     }
 
-    /// Check if a user is a member of this group
-    func hasMember(_ userID: UUID, on db: Database) async throws -> Bool {
-        let membership = try await UserGroup.query(on: db)
-            .filter(\.$group.$id, .equal, self.id!)
-            .filter(\.$user.$id, .equal, userID)
-            .first()
-
-        return membership != nil
-    }
-
     /// Add a user to this group
     func addMember(_ userID: UUID, source: UserGroup.Source = .manual, on db: Database) async throws {
         try await UserGroup.add(userID: userID, toGroup: self.id!, source: source, on: db)

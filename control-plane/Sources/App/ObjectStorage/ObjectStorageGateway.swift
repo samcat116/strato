@@ -151,6 +151,13 @@ enum ObjectStorageGatewayHealth: String, Codable, Sendable {
     case error
 }
 
+extension ObjectStorageGateway {
+    func syncManagingAgent(_ req: Request) async {
+        guard let agent = $managingAgent.id else { return }
+        await req.agentService.syncDesiredState(agentId: agent.uuidString)
+    }
+}
+
 struct UpsertObjectStorageGatewayRequest: Content, ValidatedRequestBody {
     var endpoint: String
     /// The same as `endpoint` when this is absent.

@@ -60,7 +60,7 @@ enum VolumeSnapshotExportService {
         _ snapshot: VolumeSnapshot, in project: Project, incremental: Bool, on db: any Database
     ) async throws {
         let snapshotID = try snapshot.requireID()
-        let sql = try sql(db)
+        let sql = try db.requireSQL()
         snapshot.exportDesired = true
         let existing = try await sql.raw(
             "SELECT id FROM volume_snapshot_exports WHERE snapshot_id = \(bind: snapshotID)"
@@ -112,7 +112,7 @@ enum VolumeSnapshotExportService {
             let snapshot_id: UUID
             let base_id: UUID
         }
-        let rows = try await sql(db).raw(
+        let rows = try await db.requireSQL().raw(
             """
             SELECT export.snapshot_id, base.snapshot_id AS base_id
             FROM volume_snapshot_exports AS export
@@ -151,7 +151,7 @@ enum VolumeSnapshotExportService {
         snapshotID: UUID, agentID: String, locking: Bool = false, on db: any Database
     ) async throws -> Upload? {
         let lock: SQLQueryString = locking ? "FOR UPDATE OF snapshot" : ""
-        return try await sql(db).raw(
+        return try await db.requireSQL().raw(
             """
             SELECT export.id, export.project_id, export.environment, export.volume_size, export.base_export_id
             FROM volume_snapshots AS snapshot
@@ -212,7 +212,7 @@ enum VolumeSnapshotExportService {
             guard try await ImageObjectCleanup.keepObject(of: part.cleanup, on: db) else {
                 throw Abort(.requestTimeout, reason: "The upload took too long")
             }
-            try await sql(db).raw(
+            try await db.requireSQL().raw(
                 """
                 INSERT INTO volume_snapshot_export_parts
                     (export_id, attempt_id, number, object_id, size_bytes, sha256)
@@ -234,7 +234,7 @@ enum VolumeSnapshotExportService {
         for number: Int, attemptID: UUID, in upload: Upload, on db: any Database
     ) async throws -> (bytes: Int64, replaced: [ImageObjectCleanup.Intent]) {
         guard number < maximumPartCount(volumeSize: upload.volume_size) else { throw tooLarge }
-        let sql = try sql(db)
+        let sql = try db.requireSQL()
         if number > 0 {
             // Only the first file starts an attempt.
             let previous = try await sql.raw(
@@ -282,7 +282,7 @@ enum VolumeSnapshotExportService {
         on db: any Database
     ) async throws {
         let completed = try await db.transaction { db -> Upload? in
-            let sql = try sql(db)
+            let sql = try db.requireSQL()
             guard
                 let upload = try await upload(
                     snapshotID: snapshotID, agentID: agentID, locking: true, on: db)
@@ -372,7 +372,7 @@ enum VolumeSnapshotExportService {
     /// The files of an export and of everything it is based on, in the order in
     /// which they have to be applied.
     static func parts(of exportID: UUID, on db: any Database) async throws -> [SourcePart] {
-        try await sql(db).raw(
+        try await db.requireSQL().raw(
             """
             WITH RECURSIVE layers AS (
                 SELECT id, project_id, attempt_id, base_export_id, 0 AS depth
@@ -392,7 +392,7 @@ enum VolumeSnapshotExportService {
 
     static func volumeSize(of exportID: UUID, on db: any Database) async throws -> Int64? {
         struct Row: Decodable { let volume_size: Int64 }
-        return try await sql(db).raw(
+        return try await db.requireSQL().raw(
             "SELECT volume_size FROM volume_snapshot_exports WHERE id = \(bind: exportID)"
         ).first(decoding: Row.self)?.volume_size
     }
@@ -400,7 +400,7 @@ enum VolumeSnapshotExportService {
     /// The complete export of a snapshot that is not being deleted.
     static func completedExport(ofSnapshot snapshotID: UUID, on db: any Database) async throws -> UUID? {
         struct Row: Decodable { let id: UUID }
-        return try await sql(db).raw(
+        return try await db.requireSQL().raw(
             """
             SELECT export.id FROM volume_snapshot_exports AS export
             JOIN volume_snapshots AS snapshot ON snapshot.id = export.snapshot_id
@@ -431,7 +431,7 @@ enum VolumeSnapshotExportService {
             var total = 0
             while !Task.isCancelled {
                 let (removed, intents) = try await db.transaction { db in
-                    let removed = try await sql(db).raw(
+                    let removed = try await db.requireSQL().raw(
                         """
                         DELETE FROM volume_snapshot_exports AS export
                         WHERE export.snapshot_id IS NULL
@@ -475,18 +475,13 @@ enum VolumeSnapshotExportService {
     ) async throws {
         let budget = Int(
             OperationResourceKind.volumeSnapshot.completionBudgetSeconds(for: .snapshotExport))
-        try await sql(db).raw(
+        try await db.requireSQL().raw(
             """
             UPDATE \(ident: table)
             SET convergence_deadline = now() + \(bind: budget) * interval '1 second'
             WHERE id = \(bind: id) AND convergence_deadline IS NOT NULL
             """
         ).run()
-    }
-
-    private static func sql(_ db: any Database) throws -> any SQLDatabase {
-        let sql = try db.requireSQL()
-        return sql
     }
 }
 

@@ -41,8 +41,8 @@ export interface NavItem {
   label: string;
   /** Omit for pure grouping toplines (e.g. Storage) that only expand children. */
   href?: string;
-  /** Another route prefix that belongs to this item, besides `href`. */
-  alsoAt?: string;
+  /** Other route prefixes that belong to this item, besides `href`. */
+  alsoAt?: string[];
   icon: LucideIcon;
   /** Only for system administrators. Set it on a topline. */
   adminOnly?: boolean;
@@ -106,10 +106,15 @@ export const navTree: NavItem[] = [
     label: "Access",
     icon: Shield,
     children: [
-      { label: "Projects", href: "/projects", alsoAt: "/folders", icon: FolderKanban },
+      { label: "Projects", href: "/projects", alsoAt: ["/folders"], icon: FolderKanban },
       { label: "Quotas", href: "/quotas", icon: Gauge },
       { label: "Groups", href: "/access/groups", icon: UsersRound },
-      { label: "Policies", href: "/access/policies", icon: Scale },
+      {
+        label: "Policies",
+        href: "/access/policies",
+        alsoAt: ["/access/roles", "/access/custom-policies"],
+        icon: Scale,
+      },
       { label: "Check Access", href: "/access/check", icon: SearchCheck },
       { label: "API Keys", href: "/settings/api-keys", icon: Key },
       { label: "CLI Sessions", href: "/settings/cli-sessions", icon: TerminalSquare },
@@ -162,8 +167,8 @@ export function visibleNav(isSystemAdmin: boolean): NavItem[] {
 }
 
 /** Matches the item's route and any nested route (e.g. /vms/detail highlights Virtual Machines). */
-export function isNavActive(pathname: string, { href, alsoAt }: NavItem): boolean {
-  return [href, alsoAt].some(
+export function isNavActive(pathname: string, { href, alsoAt = [] }: NavItem): boolean {
+  return [href, ...alsoAt].some(
     (prefix) => prefix && (pathname === prefix || pathname.startsWith(`${prefix}/`))
   );
 }

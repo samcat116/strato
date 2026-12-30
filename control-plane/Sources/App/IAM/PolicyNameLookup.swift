@@ -60,11 +60,7 @@ struct PolicyNameLookup {
 
     /// How a type reads in a sentence.
     private static func words(_ type: String) -> String {
-        switch type {
-        case "organizational_unit": "folder"
-        case "virtual_machine": "VM"
-        default: type.replacingOccurrences(of: "_", with: " ")
-        }
+        IAMNodeType(rawValue: type)?.label ?? type.replacingOccurrences(of: "_", with: " ")
     }
 
     private enum Field: String {

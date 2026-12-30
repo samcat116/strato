@@ -86,6 +86,12 @@ final class ScriptedGateway: ObjectGatewayTransport {
     func close() async {}
 }
 
+extension ObjectStorageManager {
+    init(_ gateway: any ObjectGatewayTransport, clock: ManualClock) {
+        self.init(makeTransport: { _ in gateway }, now: { clock.now }, logger: Logger(label: "test"))
+    }
+}
+
 @Suite("Managing a site's object storage gateway")
 struct ObjectStorageManagerTests {
     private let clock = ManualClock()
@@ -93,13 +99,8 @@ struct ObjectStorageManagerTests {
         gatewayId: UUID(), generation: 3, endpoint: "https://s3.example.com", adminEndpoint: "http://10.0.0.9:7480",
         accessKey: "AK", secretKey: "very-secret")
 
-    private func manager(_ gateway: ScriptedGateway) -> ObjectStorageManager {
-        ObjectStorageManager(
-            makeTransport: { _ in gateway }, now: { [clock] in clock.now }, logger: Logger(label: "test"))
-    }
-
     private func outcome(_ change: (inout ScriptedGateway.Script) -> Void) async throws -> ObservedObjectStorage {
-        let manager = manager(ScriptedGateway(change))
+        let manager = ObjectStorageManager(ScriptedGateway(change), clock: clock)
         await manager.apply(desired)
         await manager.settle()
         let observed = try #require(await manager.observed)
@@ -110,7 +111,7 @@ struct ObjectStorageManagerTests {
     @Test("A gateway that works is reported with its release, and looked at once a minute")
     func healthy() async throws {
         let gateway = ScriptedGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         await manager.apply(desired)
         await manager.settle()
         let observed = try #require(await manager.observed)
@@ -178,7 +179,7 @@ struct ObjectStorageManagerTests {
     @Test("An agent that the control plane stopped talking to leaves the gateway alone")
     func lease() async throws {
         let gateway = ScriptedGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         await manager.apply(desired)
         await manager.settle()
         #expect(await manager.observed != nil)
@@ -212,7 +213,7 @@ struct ObjectStorageManagerTests {
     @Test("Accounts are made, resized and deleted, and one that is right is left alone")
     func accounts() async throws {
         let gateway = ScriptedGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         func reported(_ desired: DesiredObjectStorage) async -> [ObservedObjectAccount]? {
             await manager.apply(desired)
             await manager.settle()
@@ -252,7 +253,7 @@ struct ObjectStorageManagerTests {
     func accountProblems() async throws {
         let other = "RGW00000000000000002"
         let gateway = ScriptedGateway { $0.accounts[other] = .init(tenant: "else", name: "theirs", maxSize: 1) }
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         await manager.apply(desired([account(), account(other), account(other, isDeleted: true)]))
         await manager.settle()
         var reports = try #require(await manager.observed?.accounts.values)
@@ -279,7 +280,7 @@ struct ObjectStorageManagerTests {
     @Test("No account is made before the control plane knows the gateway's cluster")
     func unknownCluster() async throws {
         let gateway = ScriptedGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         await manager.apply(desired([account()], cluster: nil))
         await manager.settle()
         #expect(await manager.observed?.clusterID == "cluster-1")
@@ -296,7 +297,7 @@ struct ObjectStorageManagerTests {
     @Test("A gateway of another cluster gets no accounts")
     func otherCluster() async throws {
         let gateway = ScriptedGateway { $0.cluster = "cluster-2" }
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         await manager.apply(desired([account()], cluster: "cluster-1"))
         await manager.settle()
         #expect(await manager.observed?.lastError.contains("another Ceph cluster, cluster-2") == true)
@@ -307,7 +308,7 @@ struct ObjectStorageManagerTests {
     @Test("Polls that bring nothing new keep an agent on the gateway")
     func renewal() async throws {
         let gateway = ScriptedGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         // Nothing to renew before the first sync.
         await manager.renew(at: clock.now)
         await manager.apply(desired)
@@ -332,7 +333,7 @@ struct ObjectStorageManagerTests {
     @Test("A sync that had to wait counts from when it arrived")
     func lateSync() async throws {
         let gateway = ScriptedGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         let heardAt = clock.now
         clock.advance(by: ObjectStorageManager.lease)
         await manager.apply(desired, heardAt: heardAt)

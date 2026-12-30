@@ -13,7 +13,7 @@ struct HostRequirementCommandTests {
     func minimumsAreReadable() {
         let minimums = HostSoftwareCatalog.document.software.filter { $0.versionPolicy.minimum != nil }.map(\.id)
         #expect(!minimums.isEmpty)
-        #expect(HostRequirementCheck.readableVersions.isSuperset(of: minimums))
+        #expect(minimums.allSatisfy { HostRequirementCheck.ReadableProgram(rawValue: $0) != nil })
     }
 
     @Test("The next agent gets the options of this one")

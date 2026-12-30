@@ -44,7 +44,7 @@ public actor ObjectStorageManager {
     /// Since when the gateway is known to give out temporary credentials.
     private var temporaryCredentialsAt: ContinuousClock.Instant?
     private var emptying: [String: Emptying] = [:]
-    /// What was last found in each account..
+    /// What was last found in each account.
     private var measured: [String: (usage: ObjectGatewayClient.Usage?, at: ContinuousClock.Instant)] = [:]
     /// The users that look after the accounts' buckets, for one look.
     private var managers: [String: S3Credentials] = [:]
@@ -406,7 +406,7 @@ public actor ObjectStorageManager {
                     if temporaryCredentialsAt.map(isOld) ?? true {
                         temporaryCredentialsAt = nil
                         try await client.checkTemporaryCredentials(as: manager(of: account, client))
-                        temporaryCredentialsAt = now()
+                        if desired == settings { temporaryCredentialsAt = now() }
                     }
                 }
             } catch ObjectGatewayError.superseded {

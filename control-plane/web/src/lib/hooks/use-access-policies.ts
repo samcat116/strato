@@ -12,9 +12,18 @@ import { useInvalidatingMutation } from "./use-invalidating-mutation";
 
 /**
  * Policies decide what the viewer may do, so a change can move every check. The
- * list of users says who is system admin.
+ * list of users says who is system admin, and that of identities what they may
+ * do. A policy marks the labels it reads, and can lock them.
  */
-const affected = () => [["access-policies"], ["permissions"], ["users"]];
+const affected = () => [
+  ["access-policies"],
+  ["permissions"],
+  ["users"],
+  ["workload-identities"],
+  ["label-keys"],
+  ["label-locks"],
+  ["own-labels"],
+];
 
 /**
  * Whether the viewer is system admin is part of the session, which isn't a query.

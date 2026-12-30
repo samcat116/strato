@@ -69,18 +69,7 @@ struct GroupMachineTests {
         func send(
             _ method: HTTPMethod, _ path: String, _ body: [String: Any]? = nil, as token: String? = nil
         ) async throws -> TestingHTTPResponse {
-            var response: TestingHTTPResponse?
-            let data = try body.map { try JSONSerialization.data(withJSONObject: $0) }
-            try await app.test(method, path) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token ?? self.token)
-                if let data {
-                    req.headers.contentType = .json
-                    req.body = ByteBuffer(data: data)
-                }
-            } afterResponse: {
-                response = $0
-            }
-            return try #require(response)
+            try await app.send(method, path, json: body, token: token ?? self.token)
         }
 
         func add(_ names: Name..., to path: String? = nil, as token: String? = nil) async throws -> TestingHTTPResponse

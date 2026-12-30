@@ -37,7 +37,7 @@ enum VMExecSessionLimits {
     /// Called inside the same transaction that accepts a recorded command.
     /// The project lock serializes the rolling rate window on every replica.
     static func admitRun(projectID: UUID, vmID: UUID, on db: any Database) async throws {
-        let sql = try sql(db)
+        let sql = try db.requireSQL()
         try await lockProjectBudget(projectID: projectID, on: db)
         // Fleet confirmation catches admission refusals inside an outer transaction.
         // Fluent does not provide nested savepoints, so refuse a full VM before charging.
@@ -65,7 +65,7 @@ enum VMExecSessionLimits {
     }
 
     private static func lockProjectBudget(projectID: UUID, on db: any Database) async throws {
-        let sql = try sql(db)
+        let sql = try db.requireSQL()
         try await sql.raw(
             "INSERT INTO vm_run_rate_limits (project_id) VALUES (\(bind: projectID)) ON CONFLICT DO NOTHING"
         ).run()
@@ -75,7 +75,7 @@ enum VMExecSessionLimits {
     }
 
     private static func admitVM(vmID: UUID, on db: any Database) async throws {
-        let sql = try sql(db)
+        let sql = try db.requireSQL()
         let vm = try await sql.raw("SELECT id FROM vms WHERE id = \(bind: vmID) FOR UPDATE").all(decoding: ID.self)
         guard !vm.isEmpty else { throw Abort(.notFound) }
         let result = try await sql.raw(
@@ -97,7 +97,7 @@ enum VMExecSessionLimits {
     ) async throws {
         try await db.transaction { db in
             try await admitVM(vmID: vmID, on: db)
-            try await sql(db).raw(
+            try await db.requireSQL().raw(
                 """
                 INSERT INTO vm_exec_sessions (id, vm_id, actor_type, user_id, username, last_activity_at, expires_at)
                 VALUES (\(bind: id), \(bind: vmID), \(bind: MutationActor(principal: caller).type.rawValue), \(bind: caller.id), \(bind: username), clock_timestamp(), clock_timestamp() + interval '60 seconds')
@@ -107,7 +107,7 @@ enum VMExecSessionLimits {
     }
 
     static func attach(id: UUID, on db: any Database) async throws {
-        let rows = try await sql(db).raw(
+        let rows = try await db.requireSQL().raw(
             """
             UPDATE vm_exec_sessions SET attached_at = clock_timestamp(), last_activity_at = clock_timestamp(), expires_at = clock_timestamp() + interval '60 seconds'
             WHERE id = \(bind: id) AND attached_at IS NULL AND expires_at > clock_timestamp() AND NOT termination_requested
@@ -118,7 +118,7 @@ enum VMExecSessionLimits {
     }
 
     static func list(vmID: UUID, on db: any Database) async throws -> [LiveVMExecSession] {
-        try await sql(db).raw(
+        try await db.requireSQL().raw(
             """
             SELECT id AS "sessionId", actor_type AS "actorType", user_id AS "actorId",
                    CASE WHEN actor_type = 'user' THEN user_id END AS "userId", username, attached_at AS "attachedAt",
@@ -131,7 +131,7 @@ enum VMExecSessionLimits {
     }
 
     static func requestTermination(id: UUID, vmID: UUID, on db: any Database) async throws {
-        let rows = try await sql(db).raw(
+        let rows = try await db.requireSQL().raw(
             """
             UPDATE vm_exec_sessions SET termination_requested = true
             WHERE id = \(bind: id) AND vm_id = \(bind: vmID) AND attached_at IS NOT NULL AND expires_at > clock_timestamp()
@@ -142,7 +142,7 @@ enum VMExecSessionLimits {
     }
 
     static func remove(id: UUID, on db: any Database) async throws {
-        try await sql(db).raw("DELETE FROM vm_exec_sessions WHERE id = \(bind: id)").run()
+        try await db.requireSQL().raw("DELETE FROM vm_exec_sessions WHERE id = \(bind: id)").run()
     }
 
     /// Bounded statements renew the socket owner's live, attached leases without
@@ -174,11 +174,6 @@ enum VMExecSessionLimits {
     }
 
     static func prune(on db: any Database) async throws {
-        try await sql(db).raw("DELETE FROM vm_exec_sessions WHERE expires_at <= clock_timestamp()").run()
-    }
-
-    private static func sql(_ db: any Database) throws -> any SQLDatabase {
-        let sql = try db.requireSQL()
-        return sql
+        try await db.requireSQL().raw("DELETE FROM vm_exec_sessions WHERE expires_at <= clock_timestamp()").run()
     }
 }

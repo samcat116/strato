@@ -38,7 +38,7 @@ struct GroupMachineController: RouteCollection {
     // MARK: - Routes
 
     func list(req: Request) async throws -> [Machine] {
-        let group = try await Self.group("group:read", on: req)
+        let group = try await GroupController.group("group:read", on: req)
         let rows = try await GroupMachine.query(on: req.db).filter(\.$group.$id == group.requireID()).all()
         let joined = rows.reduce(into: [IAMPrincipal: Date?]()) { joined, row in
             if let machine = row.machine { joined[machine] = row.createdAt }
@@ -55,7 +55,7 @@ struct GroupMachineController: RouteCollection {
 
     func add(req: Request) async throws -> HTTPStatus {
         let payload = try req.content.decodeValidated(AddRequest.self)
-        let group = try await Self.group("group:manage", on: req)
+        let group = try await GroupController.group("group:manage", on: req)
         let groupID = try group.requireID()
         let organizationID = group.$organization.id
         let principals = try await AccessPolicyController.principals(payload.machines, on: req.db)
@@ -84,7 +84,7 @@ struct GroupMachineController: RouteCollection {
         }
         try Self.requireMachine(type)
         let name = Name(type: type, id: try req.requireUUIDParameter("machineID", reason: "Invalid machine ID"))
-        let group = try await Self.group("group:manage", on: req)
+        let group = try await GroupController.group("group:manage", on: req)
         guard let machine = try await AccessPolicyController.principals([name], on: req.db)[name] else {
             return .noContent
         }
@@ -103,18 +103,6 @@ struct GroupMachineController: RouteCollection {
         guard type != .user, type != .group else {
             throw Abort(.badRequest, reason: "A \(type.rawValue) isn't a machine. Add people under 'members'")
         }
-    }
-
-    /// The group in the path, when the caller may do this to the groups of its
-    /// organization.
-    private static func group(_ action: String, on req: Request) async throws -> Group {
-        let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
-        let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid group ID")
-        try await GroupController.requireGroupAction(action, organizationID: organizationID, on: req)
-        guard let group = try await Group.find(groupID, on: req.db), group.$organization.id == organizationID else {
-            throw Abort(.notFound, reason: "Group not found")
-        }
-        return group
     }
 
     /// Holds the machine and the place of its project, so that neither a delete

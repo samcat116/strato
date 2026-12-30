@@ -1,4 +1,5 @@
 import Foundation
+import StratoShared
 
 /// Host-side defaults for the per-network DNS resolver (STR-40).
 ///

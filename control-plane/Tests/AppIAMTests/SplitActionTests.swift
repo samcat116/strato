@@ -245,21 +245,13 @@ struct SplitActionTests {
     private func policy(
         _ fixture: Fixture, _ effect: String, _ permissions: [String], for user: User, as admin: String
     ) async throws {
-        var status: HTTPStatus?
         let body: [String: Any] = [
             "name": "\(effect)-\(UUID().uuidString.lowercased())", "effect": effect, "permissions": permissions,
             "who": [["type": "user", "id": try user.requireID().uuidString]],
             "where": [["type": "organization", "id": fixture.organizationID.uuidString]],
         ]
-        let data = try JSONSerialization.data(withJSONObject: body)
-        try await fixture.app.test(.POST, "/api/policies") { req in
-            req.headers.bearerAuthorization = BearerAuthorization(token: admin)
-            req.headers.contentType = .json
-            req.body = ByteBuffer(data: data)
-        } afterResponse: {
-            status = $0.status
-        }
-        try #require(status == .created)
+        let response = try await fixture.app.send(.POST, "/api/policies", json: body, token: admin)
+        try #require(response.status == .created)
     }
 
     @Test("Someone whose only policy allows one job can do that job and no other")

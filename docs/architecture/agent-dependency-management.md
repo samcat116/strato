@@ -183,10 +183,10 @@ doesn't look at it. A host that the installer didn't set up reports nothing, and
 
 - It installs missing packages first and compares again, because a package can
   bring files that other steps look at.
-- It downloads and checks every program before it changes anything. A version
-  without a known checksum is refused. Strato has the checksums of the versions it
-  chose itself. For a version that an operator chose it uses the published one, and
-  such a step needs an operator.
+- It then downloads and checks every program before it changes anything else. A
+  version without a known checksum is refused. Strato has the checksums of the
+  versions it chose itself. For a version that an operator chose it uses the
+  published one, and such a step needs an operator.
 - A step that something is in the way of has a `conflict`. A run that includes
   such a step stops before its first change.
 - Steps that share a service are one group. If a group fails, or its service

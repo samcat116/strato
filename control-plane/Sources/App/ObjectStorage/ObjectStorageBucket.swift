@@ -161,8 +161,9 @@ enum ObjectStorageBucketRules {
 
     static func validate(days: Int?, _ field: String, orZero: Bool = false) throws {
         guard let days else { return }
-        guard ((orZero ? 0 : 1)...maxDays).contains(days) else {
-            throw Abort(.badRequest, reason: "'\(field)' must be between 1 and \(maxDays)")
+        let least = orZero ? 0 : 1
+        guard (least...maxDays).contains(days) else {
+            throw Abort(.badRequest, reason: "'\(field)' must be between \(least) and \(maxDays)")
         }
     }
 }

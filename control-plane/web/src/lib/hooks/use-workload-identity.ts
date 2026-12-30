@@ -11,21 +11,19 @@ const PAGE_SIZE = 100;
 const REFRESH_MS = 30_000;
 
 /** What SPIRE reports. System administrators only. */
-export function useWorkloadIdentity(enabled: boolean) {
+export function useWorkloadIdentity() {
   return useQuery({
     queryKey: ["workload-identity"],
     queryFn: ({ signal }) => workloadIdentityApi.overview(signal),
-    enabled,
     refetchInterval: REFRESH_MS,
   });
 }
 
 /** How the guests of every host are doing. System administrators only. */
-export function useWorkloadIdentityHosts(enabled: boolean) {
+export function useWorkloadIdentityHosts() {
   return useQuery({
     queryKey: ["workload-identity", "hosts"],
     queryFn: ({ signal }) => workloadIdentityApi.hosts(signal),
-    enabled,
     refetchInterval: REFRESH_MS,
   });
 }

@@ -35,18 +35,7 @@ struct SystemAdminPolicyTests {
             _ method: HTTPMethod, _ path: String, _ body: [String: Any]? = nil, as person: Person? = nil,
             token: String? = nil
         ) async throws -> TestingHTTPResponse {
-            var response: TestingHTTPResponse?
-            let data = try body.map { try JSONSerialization.data(withJSONObject: $0) }
-            try await app.test(method, path) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token ?? (person ?? root).token)
-                if let data {
-                    req.headers.contentType = .json
-                    req.body = ByteBuffer(data: data)
-                }
-            } afterResponse: {
-                response = $0
-            }
-            return try #require(response)
+            try await app.send(method, path, json: body, token: token ?? (person ?? root).token)
         }
 
         func body(

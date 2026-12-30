@@ -10,8 +10,9 @@ import Darwin
 /// Makes a host what the installer of this release would make of it (#1965).
 ///
 /// Only what differs changes, so it can run again after a failure and does
-/// nothing on a host that is up to date. Whatever can be found out before the
-/// first change is: conflicts, downloads, and whether a program runs here.
+/// nothing on a host that is up to date. Missing packages come first, because the
+/// files that they bring decide what is left to do. Whatever can be found out
+/// before any other change is: conflicts, downloads, and whether a program runs here.
 ///
 /// The steps of one group succeed together. When one fails, or a service doesn't
 /// come back, the files of the group are put back as they were and its services
@@ -21,9 +22,9 @@ public struct HostSetupInstaller: Sendable {
         case notSetUp
         case external
         case alreadyRunning
-        /// Something is in the way. Nothing has changed.
+        /// Something is in the way of these.
         case conflicts([HostSetupChange])
-        /// A download or a check failed. Nothing that was planned has changed.
+        /// A download or a check failed.
         case notStarted(String)
         case failed(step: String, reason: String, wasUndone: Bool)
 
@@ -36,7 +37,7 @@ public struct HostSetupInstaller: Sendable {
                     + "nothing here"
             case .alreadyRunning: "this host is being set up already"
             case .conflicts(let changes):
-                "nothing was changed, because something is in the way:\n"
+                "stopped, because something is in the way:\n"
                     + changes.map { "- \($0.summary) \($0.conflict)" }.joined(separator: "\n")
             case .notStarted(let reason): reason
             case .failed(let step, let reason, let wasUndone):
@@ -46,6 +47,14 @@ public struct HostSetupInstaller: Sendable {
                         : "It couldn't be undone completely. Run this again once that is fixed.")
             }
         }
+    }
+
+    /// What stopped a run that had already done something, which stays.
+    public struct Interrupted: Error, CustomStringConvertible {
+        public let done: [HostSetupChange]
+        public let reason: any Error
+
+        public var description: String { "\(reason)" }
     }
 
     /// Which steps to do.
@@ -143,7 +152,7 @@ public struct HostSetupInstaller: Sendable {
     // MARK: - Doing it
 
     /// - Returns: The steps that were done.
-    /// - Throws: ``Failure``.
+    /// - Throws: ``Failure``, or ``Interrupted`` once a step is done.
     public func run(_ scope: Scope) async throws -> [HostSetupChange] {
         // Before the lock, so that a host that isn't Strato's gets no new files.
         _ = try await planner()
@@ -151,6 +160,15 @@ public struct HostSetupInstaller: Sendable {
         defer { withExtendedLifetime(lock) {} }
 
         var done: [HostSetupChange] = []
+        do {
+            try await carryOut(scope, done: &done)
+        } catch let error where !done.isEmpty {
+            throw Interrupted(done: done, reason: error)
+        }
+        return done
+    }
+
+    private func carryOut(_ scope: Scope, done: inout [HostSetupChange]) async throws {
         var steps = try await steps(scope)
         if steps.contains(where: { $0.group == .packages }) {
             // The files that the packages bring decide what is left to do.
@@ -162,13 +180,13 @@ public struct HostSetupInstaller: Sendable {
 
         let workspaces = Workspaces(host: host)
         defer { workspaces.remove() }
-        let programs = try await prepare(steps, in: workspaces)
+        let programs = try await prepare(
+            steps, in: workspaces, orElse: done.isEmpty ? "Nothing was changed" : "Nothing else was changed")
         for group in HostSetupStep.Group.allCases {
             done += try await apply(steps.filter { $0.group == group }, programs: programs, scope)
         }
         // With steps left for an operator, this isn't the setup of this release yet.
         if await (try await planner()).steps().isEmpty { try recordVersion(try await planner().options) }
-        return done
     }
 
     /// An operator hears at once that somebody else is at it. Strato waits, because
@@ -191,8 +209,11 @@ public struct HostSetupInstaller: Sendable {
 
     /// Downloads and checks everything first, because these are what fails most.
     ///
+    /// - Parameter outcome: What a failure here means for the host.
     /// - Returns: The new programs by the path that they go to.
-    private func prepare(_ steps: [HostSetupStep], in workspaces: Workspaces) async throws -> [String: String] {
+    private func prepare(
+        _ steps: [HostSetupStep], in workspaces: Workspaces, orElse outcome: String
+    ) async throws -> [String: String] {
         var programs: [String: String] = [:]
         for case .install(let download) in steps.flatMap(\.actions) {
             log("Downloading \(download.asset.name)")
@@ -200,7 +221,7 @@ public struct HostSetupInstaller: Sendable {
                 programs[download.path] = try await download.fetch(
                     into: try workspaces.directory(for: download), host: host)
             } catch {
-                throw Failure.notStarted("Nothing was changed, because \(error)")
+                throw Failure.notStarted("\(outcome), because \(error)")
             }
         }
         guard steps.contains(where: { $0.restarts.contains(HostSetupService.spire) }) else { return programs }
@@ -210,7 +231,7 @@ public struct HostSetupInstaller: Sendable {
             let isRunning = host.exists(path) && host.exists(HostSetupPaths.unit(HostSetupService.spire))
             if isRunning, await !isSPIREHealthy(path) {
                 throw Failure.notStarted(
-                    "Nothing was changed, because spire-agent isn't healthy. Fix that first: "
+                    "\(outcome), because spire-agent isn't healthy. Fix that first: "
                         + "journalctl -u spire-agent. A host that was offline for too long needs its credentials renewed"
                 )
             }
@@ -218,7 +239,7 @@ public struct HostSetupInstaller: Sendable {
                 try await host.run(new, ["validate", "-config", host.root + HostSetupPaths.spireConfig])
             } catch {
                 throw Failure.notStarted(
-                    "Nothing was changed, because the new spire-agent refuses its config. \(error)")
+                    "\(outcome), because the new spire-agent refuses its config. \(error)")
             }
         }
         return programs

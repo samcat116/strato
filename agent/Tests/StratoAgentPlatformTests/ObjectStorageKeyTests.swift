@@ -12,11 +12,6 @@ struct ObjectStorageKeyTests {
     private let id = UUID()
     private var user: String { "k3mt9$key-\(id.uuidString.lowercased())" }
 
-    private func manager(_ gateway: BucketGateway) -> ObjectStorageManager {
-        ObjectStorageManager(
-            makeTransport: { _ in gateway }, now: { [clock] in clock.now }, logger: Logger(label: "test"))
-    }
-
     private func key(
         generation: Int64 = 1, isDeleted: Bool = false, secret: String? = nil, writes: Bool = false,
         buckets: [String] = ["assets"], expiresAt: Date? = nil
@@ -26,22 +21,11 @@ struct ObjectStorageKeyTests {
             writes: writes, buckets: buckets, expiresAt: expiresAt)
     }
 
-    private static let gatewayID = UUID()
-
     private func report(
         _ manager: ObjectStorageManager, _ key: DesiredObjectKey, buckets: [DesiredObjectBucket] = [],
         accountDeleted: Bool = false
     ) async throws -> ObservedObjectAccount {
-        await manager.apply(
-            DesiredObjectStorage(
-                gatewayId: Self.gatewayID, generation: 1, endpoint: "https://s3.example.com",
-                adminEndpoint: "http://10.0.0.9:7480", accessKey: "AK", secretKey: "very-secret",
-                clusterId: "cluster-1",
-                accounts: [
-                    DesiredObjectAccount(
-                        accountId: "RGW00000000000000001", tenant: "k3mt9", name: "strato-p", generation: 1,
-                        maxBytes: 1 << 30, isDeleted: accountDeleted, buckets: buckets, keys: [key])
-                ]))
+        await manager.apply(.test(buckets: buckets, keys: [key], accountDeleted: accountDeleted))
         await manager.settle()
         return try #require(await manager.observed?.accounts.values.first)
     }
@@ -49,7 +33,7 @@ struct ObjectStorageKeyTests {
     @Test("A key is made with its secret, kept without it, and revoked")
     func lifecycle() async throws {
         let gateway = BucketGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         var report = try await report(manager, key(secret: "S3CRET"))
         #expect(report.keys.values == [ObservedObjectKey(keyId: id.uuidString, generation: 1)])
         let state = gateway.state.withLock { $0 }
@@ -89,7 +73,7 @@ struct ObjectStorageKeyTests {
     @Test("A key that the gateway lost isn't made again without its secret")
     func lost() async throws {
         let gateway = BucketGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         let report = try await report(manager, key())
         #expect(report.keys.values.first?.lastError.contains("Revoke it and make another one") == true)
         #expect(gateway.state.withLock { $0.policies.isEmpty })
@@ -99,7 +83,7 @@ struct ObjectStorageKeyTests {
     @Test("No bucket is made while a key may still name an earlier one")
     func keysFirst() async throws {
         let gateway = BucketGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         let bucket = DesiredObjectBucket(bucketId: UUID(), name: "assets", generation: 1)
         var report = try await report(manager, key(), buckets: [bucket])
         #expect(report.buckets.values.first?.lastError.contains("waits until all") == true)
@@ -113,7 +97,7 @@ struct ObjectStorageKeyTests {
     @Test("The keys of an account go before the account does")
     func accountDeleted() async throws {
         let gateway = BucketGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         _ = try await report(manager, key(secret: "S3CRET"))
         let report = try await report(manager, key(generation: 2, isDeleted: true), accountDeleted: true)
         #expect(!report.hasLastError)

@@ -236,15 +236,29 @@ final class BucketGateway: ObjectGatewayTransport {
     }
 }
 
+extension DesiredObjectStorage {
+    private static let testGatewayID = UUID()
+
+    /// A gateway with one account, which holds these.
+    static func test(
+        buckets: [DesiredObjectBucket] = [], keys: [DesiredObjectKey] = [], roles: [DesiredObjectRole] = [],
+        accountDeleted: Bool = false, identityIssuer: String? = nil
+    ) -> DesiredObjectStorage {
+        DesiredObjectStorage(
+            gatewayId: testGatewayID, generation: 1, endpoint: "https://s3.example.com",
+            adminEndpoint: "http://10.0.0.9:7480", accessKey: "AK", secretKey: "very-secret", clusterId: "cluster-1",
+            accounts: [
+                DesiredObjectAccount(
+                    accountId: "RGW00000000000000001", tenant: "k3mt9", name: "strato-p", generation: 1,
+                    maxBytes: 1 << 30, isDeleted: accountDeleted, buckets: buckets, keys: keys, roles: roles)
+            ], identityIssuer: identityIssuer)
+    }
+}
+
 @Suite("Managing projects' buckets")
 struct ObjectStorageBucketTests {
     private let clock = ManualClock()
     private let id = UUID()
-
-    private func manager(_ gateway: BucketGateway) -> ObjectStorageManager {
-        ObjectStorageManager(
-            makeTransport: { _ in gateway }, now: { [clock] in clock.now }, logger: Logger(label: "test"))
-    }
 
     private func bucket(
         generation: Int64 = 1, isDeleted: Bool = false, objectLock: Bool = false, versioning: Bool = false,
@@ -256,26 +270,11 @@ struct ObjectStorageBucketTests {
             noncurrentExpirationDays: noncurrentDays, emptying: emptying)
     }
 
-    private static let gatewayID = UUID()
-
-    private func desired(_ buckets: [DesiredObjectBucket], accountDeleted: Bool = false) -> DesiredObjectStorage {
-        DesiredObjectStorage(
-            gatewayId: Self.gatewayID, generation: 1, endpoint: "https://s3.example.com",
-            adminEndpoint: "http://10.0.0.9:7480",
-            accessKey: "AK", secretKey: "very-secret",
-            clusterId: "cluster-1",
-            accounts: [
-                DesiredObjectAccount(
-                    accountId: "RGW00000000000000001", tenant: "k3mt9", name: "strato-p", generation: 1,
-                    maxBytes: 1 << 30, isDeleted: accountDeleted, buckets: buckets)
-            ])
-    }
-
     /// What the manager says about the bucket once it has acted on this.
     private func report(
         _ manager: ObjectStorageManager, _ bucket: DesiredObjectBucket
     ) async throws -> ObservedObjectBucket {
-        await manager.apply(desired([bucket]))
+        await manager.apply(.test(buckets: [bucket]))
         await manager.settle()
         return try #require(await manager.observed?.accounts.values.first?.buckets.values.first)
     }
@@ -283,7 +282,7 @@ struct ObjectStorageBucketTests {
     @Test("A bucket is made, changed and deleted, and one that is right is left alone")
     func lifecycle() async throws {
         let gateway = BucketGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         var report = try await report(manager, bucket(days: 30))
         #expect(report == ObservedObjectBucket(bucketId: id.uuidString, generation: 1))
         #expect(gateway.state.withLock { $0.users } == ["k3mt9$strato-00000000000000001"])
@@ -321,7 +320,7 @@ struct ObjectStorageBucketTests {
         report = try await self.report(manager, bucket(generation: 4, isDeleted: true))
         #expect(report == ObservedObjectBucket(bucketId: id.uuidString, generation: 4))
         #expect(gateway.state.withLock { $0.buckets.isEmpty })
-        await manager.apply(desired([], accountDeleted: true))
+        await manager.apply(.test(buckets: [], accountDeleted: true))
         await manager.settle()
         #expect(gateway.state.withLock { $0.users.isEmpty })
         await manager.stop()
@@ -330,7 +329,7 @@ struct ObjectStorageBucketTests {
     @Test("A bucket with objects isn't deleted, and nothing deletes them unasked")
     func notEmpty() async throws {
         let gateway = BucketGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         _ = try await report(manager, bucket())
         gateway.state.withLock { $0.buckets["assets"]?.objects = ["a"] }
         let refused = try await report(manager, bucket(generation: 2, isDeleted: true))
@@ -344,7 +343,7 @@ struct ObjectStorageBucketTests {
         // Each page takes longer than one look has for it.
         let clock = clock
         let gateway = BucketGateway { clock.advance(by: ObjectStorageManager.emptyingTime) }
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         _ = try await report(manager, bucket())
         gateway.state.withLock { $0.buckets["assets"]?.objects = ["a", "b", "c", "d", "e"] }
         gateway.state.withLock { $0.buckets["assets"]?.uploads = ["f", "g", "h"] }
@@ -375,7 +374,7 @@ struct ObjectStorageBucketTests {
     @Test("What is in buckets is measured every five minutes")
     func usage() async throws {
         let gateway = BucketGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         #expect(try await !report(manager, bucket()).hasUsage)
         func look(after time: Duration) async throws -> ObservedObjectAccount {
             clock.advance(by: time)
@@ -423,7 +422,7 @@ struct ObjectStorageBucketTests {
     @Test("What others changed on a bucket is put right, without opening it further on the way")
     func drift() async throws {
         let gateway = BucketGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         _ = try await report(manager, bucket(days: 30))
         // The rule keeps its name, and says something else.
         gateway.state.withLock {
@@ -461,10 +460,10 @@ struct ObjectStorageBucketTests {
     @Test("An account goes without a user of the same name who isn't its own")
     func foreignUser() async throws {
         let gateway = BucketGateway()
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         _ = try await report(manager, bucket())
         gateway.state.withLock { $0.usersAccount = "RGW00000000000000002" }
-        await manager.apply(desired([], accountDeleted: true))
+        await manager.apply(.test(buckets: [], accountDeleted: true))
         await manager.settle()
         #expect(await manager.observed?.accounts.values.first?.hasLastError == false)
         #expect(gateway.state.withLock { $0.users.count } == 1)
@@ -475,7 +474,7 @@ struct ObjectStorageBucketTests {
     func foreign() async throws {
         let gateway = BucketGateway()
         gateway.state.withLock { $0.buckets["assets"] = .init(objectLock: true) }
-        let manager = manager(gateway)
+        let manager = ObjectStorageManager(gateway, clock: clock)
         #expect(try await report(manager, bucket()).lastError.contains("another object lock setting"))
         #expect(gateway.state.withLock { $0.changes.isEmpty })
         await manager.stop()

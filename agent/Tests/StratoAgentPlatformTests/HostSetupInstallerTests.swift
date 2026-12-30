@@ -193,7 +193,9 @@ struct HostSetupInstallerTests {
         await #expect {
             try await installer(setup).run(.everything)
         } throws: { error in
-            guard case .failed(let step, let reason, let wasUndone) = error as? HostSetupInstaller.Failure else {
+            let error = error as? HostSetupInstaller.Interrupted
+            guard case .failed(let step, let reason, let wasUndone) = error?.reason as? HostSetupInstaller.Failure
+            else {
                 return false
             }
             return step.hasPrefix("Move Strato's Alloy") && reason.contains("journalctl -u strato-alloy.service")
@@ -275,6 +277,22 @@ struct HostSetupInstallerTests {
                 "systemctl reset-failed frr.service", "systemctl restart frr.service",
             ])
         #expect(try setup.text(HostSetupPaths.frrDaemons) == "bgpd=yes\nbfdd=yes\nvrrpd=yes\n")
+    }
+
+    @Test("A download that fails after the packages were installed says what is done")
+    func failsAfterPackages() async throws {
+        var setup = try upToDateHost()
+        defer { setup.remove() }
+        setup.packages.subtract(["swtpm"])
+        // The test's release doesn't match the checksum of the real one.
+        setup.versions["/usr/local/bin/spiffe-helper"] = "0.10.0"
+        await #expect {
+            try await installer(setup).run(.everything)
+        } throws: { error in
+            #expect("\(error)".hasPrefix("Nothing else was changed, because"))
+            return (error as? HostSetupInstaller.Interrupted)?.done.map(\.id) == ["packages"]
+        }
+        #expect(setup.commands == ["apt-get -o DPkg::Lock::Timeout=300 -q install -y swtpm"])
     }
 
     @Test("The SPIRE agent is replaced without restarting the agent, and goes back if it doesn't work")

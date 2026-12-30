@@ -217,7 +217,7 @@ function EditNetworkForm({
               <Field
                 id="editGateway"
                 label="IPv4 gateway"
-                hint="A change only affects VMs created afterward."
+                hint="Can't be changed while VMs use the network."
               >
                 <Input
                   id="editGateway"

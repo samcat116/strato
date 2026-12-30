@@ -3,6 +3,7 @@ import Logging
 import NIOConcurrencyHelpers
 import NIOCore
 import NIOPosix
+import StratoShared
 import Testing
 
 @testable import StratoAgentCore
@@ -175,16 +176,5 @@ struct ObjectGatewayProxyTests {
         #expect(ObjectGatewayProxy.Limits.fitting(descriptors: 1024) == .init(total: 256, perNetwork: 128))
         #expect(ObjectGatewayProxy.Limits.fitting(descriptors: 100) == .init(total: 64, perNetwork: 32))
         #expect(ObjectGatewayProxy.Limits.fitting(descriptors: .max) == .init(total: 2048, perNetwork: 1024))
-    }
-
-    @Test(
-        "An endpoint gives a name and a port",
-        arguments: [
-            ("https://S3.example.com", ObjectGatewayAddress(host: "s3.example.com", port: 443)),
-            ("http://s3.example.com.:7480/", ObjectGatewayAddress(host: "s3.example.com", port: 7480)),
-            ("https://192.0.2.1", nil), ("https://[2001:db8::1]:443", nil), ("s3.example.com", nil),
-        ])
-    func addresses(endpoint: String, expected: ObjectGatewayAddress?) {
-        #expect(ObjectGatewayAddress(endpoint) == expected)
     }
 }

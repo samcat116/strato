@@ -22,13 +22,13 @@ export interface GuardrailMatchDraft {
   environment: string;
 }
 
-export function guardrailMatchDraft(guardrail?: Guardrail): GuardrailMatchDraft {
+export function guardrailMatchDraft(guardrail: Guardrail): GuardrailMatchDraft {
   return {
-    actions: guardrail?.actions.join(", ") ?? "",
-    principalKind: guardrail?.principalMatch.kind ?? "any",
-    principalId: guardrail?.principalMatch.id ?? "",
-    resourceKind: guardrail?.resourceMatch.kind ?? "any",
-    environment: guardrail?.resourceMatch.value ?? "",
+    actions: guardrail.actions.join(", "),
+    principalKind: guardrail.principalMatch.kind,
+    principalId: guardrail.principalMatch.id ?? "",
+    resourceKind: guardrail.resourceMatch.kind,
+    environment: guardrail.resourceMatch.value ?? "",
   };
 }
 
