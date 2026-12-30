@@ -326,6 +326,7 @@ struct OIDCController: RouteCollection {
                 let discovery = try await fetchDiscoveryDocument(url: discoveryURL, on: req)
                 // Discovered values get the same HTTPS validation as manual
                 // ones before anything is stored or reported valid.
+                try OIDCValidation.validateIssuer(of: discovery, fetchedFrom: discoveryURL)
                 try OIDCValidation.validateDiscoveredEndpoints(discovery)
                 // Persist the discovered endpoints: the login flow builds its
                 // redirect from the STORED fields, so a passing test must
@@ -723,6 +724,7 @@ struct OIDCController: RouteCollection {
         provider.authorizationEndpoint = discovery.authorizationEndpoint
         provider.tokenEndpoint = discovery.tokenEndpoint
         provider.jwksURI = discovery.jwksURI
+        provider.tokenEndpointAuthMethodsArray = discovery.tokenEndpointAuthMethodsSupported
         // The allow-listed discovery host vouches for the endpoint hosts it
         // names, so they become fetchable for this provider only (Google serves
         // JWKS from www.googleapis.com, not accounts.google.com). Recorded from
@@ -752,6 +754,7 @@ struct OIDCController: RouteCollection {
 
             // Same HTTPS validation as manual fields — checked before any
             // assignment so a bad document leaves the provider untouched.
+            try OIDCValidation.validateIssuer(of: discovery, fetchedFrom: discoveryURL)
             try OIDCValidation.validateDiscoveredEndpoints(discovery)
 
             applyDiscoveredConfiguration(
@@ -819,26 +822,44 @@ struct OIDCController: RouteCollection {
         let redirectURI = try oidcRedirectURI(
             organizationID: organizationID, providerID: providerID, on: req)
 
-        var body = [
+        var form = [
             "grant_type": "authorization_code",
-            "client_id": provider.clientID,
-            "client_secret": try req.secretsEncryption.decrypt(provider.clientSecret),
             "code": code,
             "redirect_uri": redirectURI,
         ]
         if let codeVerifier {
-            body["code_verifier"] = codeVerifier
+            form["code_verifier"] = codeVerifier
         }
+        let secret = try req.secretsEncryption.decrypt(provider.clientSecret)
 
-        var request = ClientRequest(method: .POST, url: URI(string: tokenEndpoint))
-        try request.content.encode(body, as: .urlEncodedForm)
-        let response = try await req.guardedHTTPClient.send(request)
+        for method in OIDCClientAuthentication.toTry(supported: provider.tokenEndpointAuthMethodsArray) {
+            var request = ClientRequest(method: .POST, url: URI(string: tokenEndpoint))
+            var body = form
+            switch method {
+            case .post:
+                body["client_id"] = provider.clientID
+                body["client_secret"] = secret
+            case .basic:
+                request.headers.replaceOrAdd(
+                    name: .authorization,
+                    value: OIDCClientAuthentication.basicHeader(clientID: provider.clientID, secret: secret))
+            }
+            try request.content.encode(body, as: .urlEncodedForm)
+            let response = try await req.guardedHTTPClient.send(request)
+            if response.status == .ok { return try response.content.decode(OIDCTokenResponse.self) }
 
-        guard response.status == .ok else {
-            throw Abort(.badGateway, reason: "Token exchange failed")
+            // A refused code is refused for good. Anything else can be about how the
+            // client showed its secret, and providers name that in different ways.
+            let error = (try? response.content.decode(OIDCTokenError.self, using: JSONDecoder()))?.error
+            req.logger.warning(
+                "An OIDC provider refused the token request",
+                metadata: [
+                    "provider_id": .string(providerID.uuidString), "status": .stringConvertible(response.status.code),
+                    "method": .string(method.rawValue), "error": .string(String((error ?? "").prefix(64))),
+                ])
+            guard (400..<500).contains(response.status.code), error != "invalid_grant" else { break }
         }
-
-        return try response.content.decode(OIDCTokenResponse.self)
+        throw Abort(.badGateway, reason: "Token exchange failed")
     }
 
     private func extractUserInfo(

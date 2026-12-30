@@ -19,6 +19,7 @@ struct OIDCDiscoveryDocument: Content {
     let responseTypesSupported: [String]
     let subjectTypesSupported: [String]
     let idTokenSigningAlgValuesSupported: [String]
+    var tokenEndpointAuthMethodsSupported: [String]?
 
     private enum CodingKeys: String, CodingKey {
         case issuer
@@ -30,7 +31,55 @@ struct OIDCDiscoveryDocument: Content {
         case responseTypesSupported = "response_types_supported"
         case subjectTypesSupported = "subject_types_supported"
         case idTokenSigningAlgValuesSupported = "id_token_signing_alg_values_supported"
+        case tokenEndpointAuthMethodsSupported = "token_endpoint_auth_methods_supported"
     }
+}
+
+// MARK: - Client authentication
+
+/// How Strato shows its client secret to a provider's token endpoint.
+enum OIDCClientAuthentication: String, Codable, Sendable {
+    /// In the form, as `client_id` and `client_secret`.
+    case post = "client_secret_post"
+    /// In an HTTP Basic header.
+    case basic = "client_secret_basic"
+
+    /// The methods to try, in order.
+    ///
+    /// Providers that take both keep getting the form, as they always did. One that
+    /// doesn't say what it takes should take Basic (OpenID Connect Discovery 1.0,
+    /// section 3), but not everyone keeps to that, so the form comes first and Basic
+    /// follows if the provider refuses it.
+    static func toTry(supported: [String]?) -> [OIDCClientAuthentication] {
+        let supported = (supported ?? []).compactMap(OIDCClientAuthentication.init)
+        if supported.contains(.post) { return [.post] }
+        return supported.contains(.basic) ? [.basic] : [.post, .basic]
+    }
+
+    /// The name and password of HTTP Basic are form-encoded first (RFC 6749, section
+    /// 2.3.1), so that a colon in the client ID doesn't end it.
+    static func basicHeader(clientID: String, secret: String) -> String {
+        let credentials = [clientID, secret].map(formEncode).joined(separator: ":")
+        return "Basic " + Data(credentials.utf8).base64EncodedString()
+    }
+
+    private static func formEncode(_ text: String) -> String {
+        text.utf8.map { byte in
+            switch byte {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+                UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "-"), UInt8(ascii: "."),
+                UInt8(ascii: "_"), UInt8(ascii: "*"):
+                String(UnicodeScalar(byte))
+            case UInt8(ascii: " "): "+"
+            default: String(format: "%%%02X", byte)
+            }
+        }.joined()
+    }
+}
+
+/// What a token endpoint says when it refuses (RFC 6749, section 5.2).
+struct OIDCTokenError: Content {
+    let error: String
 }
 
 // MARK: - OIDC Authentication Data Structures
