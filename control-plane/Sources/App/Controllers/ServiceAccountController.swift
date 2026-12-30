@@ -25,6 +25,9 @@ struct ServiceAccountController: RouteCollection {
         accounts.get("registrations", use: listRegistrations)
         accounts.post("registrations", use: createRegistration)
         accounts.delete("registrations", ":registrationID", use: deleteRegistration)
+        accounts.get("oidc-trusts", use: listOIDCTrusts)
+        accounts.post("oidc-trusts", use: createOIDCTrust)
+        accounts.delete("oidc-trusts", ":trustID", use: deleteOIDCTrust)
     }
 
     // MARK: - DTOs
@@ -210,7 +213,7 @@ struct ServiceAccountController: RouteCollection {
             guard try await ServiceAccount.lockRow(accountID, on: db) else {
                 throw Abort(.notFound, reason: "Service account not found")
             }
-            // Registrations cascade with the row; the bindings need explicit
+            // Registrations and OIDC trusts cascade with the row; the bindings need explicit
             // cleanup on both sides — those attached *to* the account (it is
             // a node) and those *held by* it (it is a principal). Leaving the
             // held bindings behind would let a recreated principal id (never,
@@ -407,7 +410,7 @@ struct ServiceAccountController: RouteCollection {
         return roles.mapValues { $0.sorted() }
     }
 
-    private func loadAccount(_ req: Request) async throws -> ServiceAccount {
+    func loadAccount(_ req: Request) async throws -> ServiceAccount {
         let accountID = try req.requireUUIDParameter("serviceAccountID", reason: "Invalid service account ID")
         guard let account = try await ServiceAccount.find(accountID, on: req.db) else {
             throw Abort(.notFound, reason: "Service account not found")

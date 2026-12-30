@@ -312,6 +312,11 @@ Architecture maps live in `docs/architecture/` and decisions in
 
 ## Identity
 
+- **OIDC trust** — a rule on one service account that identifies an outside
+  workload by its issuer, audience, subject and any required extra claims.
+  All conditions must match the same signed token. The service account's
+  role bindings determine its permissions.
+
 - **Device-bound browser session** — a browser session that has completed
   Device Bound Session Credentials (DBSC) enrollment. The session cookie
   identifies the session. A second, short-lived cookie authorizes requests.

@@ -9282,7 +9282,7 @@ paths:
       summary: Delete a service account
       description: >-
         Requires `serviceaccount:delete` on the account. Deletes its workload
-        registrations and every role binding it holds or that is attached to
+        registrations, OIDC trusts and every role binding it holds or that is attached to
         it.
       tags: [Service Accounts]
       responses:
@@ -9390,6 +9390,68 @@ paths:
     delete:
       operationId: deleteServiceAccountRegistration
       summary: Remove a SPIFFE identity registration from a service account
+      description: Requires `iam:setPolicy` on the account's project.
+      tags: [Service Accounts]
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/service-accounts/{serviceAccountID}/oidc-trusts:
+    parameters:
+      - $ref: "#/components/parameters/ServiceAccountID"
+    get:
+      operationId: listServiceAccountOIDCTrusts
+      summary: List OIDC trusts for a service account
+      description: Requires `serviceaccount:read` on the account.
+      tags: [Service Accounts]
+      responses:
+        "200":
+          description: The account's OIDC trusts in name order.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ServiceAccountOIDCTrust"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      operationId: createServiceAccountOIDCTrust
+      summary: Trust an outside OIDC identity for a service account
+      description: >-
+        Requires `iam:setPolicy` on the account's project. Each account can
+        have up to 20 trusts with distinct names. Delete and recreate a
+        trust to change it. All conditions are exact, without wildcards.
+      tags: [Service Accounts]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateServiceAccountOIDCTrustRequest"
+      responses:
+        "201":
+          description: The created trust.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceAccountOIDCTrust"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/service-accounts/{serviceAccountID}/oidc-trusts/{trustID}:
+    parameters:
+      - $ref: "#/components/parameters/ServiceAccountID"
+      - $ref: "#/components/parameters/OIDCTrustID"
+    delete:
+      operationId: deleteServiceAccountOIDCTrust
+      summary: Remove an OIDC trust from a service account
       description: Requires `iam:setPolicy` on the account's project.
       tags: [Service Accounts]
       responses:
@@ -12638,6 +12700,12 @@ components:
       schema:
         type: string
         format: uuid
+    OIDCTrustID:
+      name: trustID
+      in: path
+      required: true
+      description: The service account's OIDC trust ID.
+      schema: { type: string, format: uuid }
     WorkloadRegistrationID:
       name: registrationID
       in: path
@@ -20212,6 +20280,57 @@ components:
             The canonical id of a role returned by
             `GET /api/iam/roles/bindable` for the project. Seeded role names
             remain accepted for compatibility with older clients.
+
+    CreateServiceAccountOIDCTrustRequest:
+      type: object
+      required: [name, issuer, subject]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128 }
+        issuer:
+          type: string
+          maxLength: 4096
+          description: Exact HTTPS issuer URL on an operator-allowed host, without credentials, query or fragment.
+        audience:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: Required token audience. Defaults to the control plane's public origin.
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: >-
+            Exact subject. GitHub Actions requires numeric owner and repository IDs
+            in the subject (`repo:owner@123/repo@456:ref:refs/heads/main`) or a
+            numeric `repository_id` condition in claims.
+        claims:
+          $ref: "#/components/schemas/OIDCTrustClaims"
+
+    OIDCTrustClaims:
+      type: object
+      description: >-
+        Additional string claims that must match exactly. Names can have up to
+        128 characters. The iss, aud, sub, exp, nbf and iat claims are checked separately.
+      maxProperties: 16
+      additionalProperties: { type: string, minLength: 1, maxLength: 4096 }
+
+    ServiceAccountOIDCTrust:
+      type: object
+      required: [id, serviceAccountId, name, issuer, audience, subject, claims, createdBy]
+      properties:
+        id: { type: string, format: uuid }
+        serviceAccountId: { type: string, format: uuid }
+        name: { type: string }
+        issuer: { type: string }
+        audience: { type: string }
+        subject: { type: string }
+        claims:
+          $ref: "#/components/schemas/OIDCTrustClaims"
+        createdBy:
+          type: string
+          description: Creator's user UUID or machine principal type and UUID separated by a colon.
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: string, format: date-time }
 
     WorkloadRegistration:
       type: object

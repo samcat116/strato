@@ -400,5 +400,6 @@ extension Application {
         migrations.add(AddAgentDrains())
         // #2136: what an update would do to a host.
         migrations.add(AddAgentUpdatePreview())
+        migrations.add(CreateServiceAccountOIDCTrusts())
     }
 }

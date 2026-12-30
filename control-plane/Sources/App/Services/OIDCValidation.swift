@@ -217,6 +217,7 @@ struct OIDCValidation {
         "okta.com",
         "oauth.reddit.com",
         "github.com",
+        "token.actions.githubusercontent.com",
         "gitlab.com",
         "discord.com",
     ]

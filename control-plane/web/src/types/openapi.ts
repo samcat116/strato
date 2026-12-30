@@ -5956,7 +5956,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a service account
-         * @description Requires `serviceaccount:delete` on the account. Deletes its workload registrations and every role binding it holds or that is attached to it.
+         * @description Requires `serviceaccount:delete` on the account. Deletes its workload registrations, OIDC trusts and every role binding it holds or that is attached to it.
          */
         delete: operations["deleteServiceAccount"];
         options?: never;
@@ -6044,6 +6044,58 @@ export interface paths {
          * @description Requires `iam:setPolicy` on the account's project.
          */
         delete: operations["deleteServiceAccountRegistration"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/service-accounts/{serviceAccountID}/oidc-trusts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The service account's id. */
+                serviceAccountID: components["parameters"]["ServiceAccountID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List OIDC trusts for a service account
+         * @description Requires `serviceaccount:read` on the account.
+         */
+        get: operations["listServiceAccountOIDCTrusts"];
+        put?: never;
+        /**
+         * Trust an outside OIDC identity for a service account
+         * @description Requires `iam:setPolicy` on the account's project. Each account can have up to 20 trusts with distinct names. Delete and recreate a trust to change it. All conditions are exact, without wildcards.
+         */
+        post: operations["createServiceAccountOIDCTrust"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/service-accounts/{serviceAccountID}/oidc-trusts/{trustID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The service account's id. */
+                serviceAccountID: components["parameters"]["ServiceAccountID"];
+                /** @description The service account's OIDC trust ID. */
+                trustID: components["parameters"]["OIDCTrustID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an OIDC trust from a service account
+         * @description Requires `iam:setPolicy` on the account's project.
+         */
+        delete: operations["deleteServiceAccountOIDCTrust"];
         options?: never;
         head?: never;
         patch?: never;
@@ -11306,6 +11358,37 @@ export interface components {
             /** @description The canonical id of a role returned by `GET /api/iam/roles/bindable` for the project. Seeded role names remain accepted for compatibility with older clients. */
             role: string;
         };
+        CreateServiceAccountOIDCTrustRequest: {
+            name: string;
+            /** @description Exact HTTPS issuer URL on an operator-allowed host, without credentials, query or fragment. */
+            issuer: string;
+            /** @description Required token audience. Defaults to the control plane's public origin. */
+            audience?: string;
+            /** @description Exact subject. GitHub Actions requires numeric owner and repository IDs in the subject (`repo:owner@123/repo@456:ref:refs/heads/main`) or a numeric `repository_id` condition in claims. */
+            subject: string;
+            claims?: components["schemas"]["OIDCTrustClaims"];
+        };
+        /** @description Additional string claims that must match exactly. Names can have up to 128 characters. The iss, aud, sub, exp, nbf and iat claims are checked separately. */
+        OIDCTrustClaims: {
+            [key: string]: string;
+        };
+        ServiceAccountOIDCTrust: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            serviceAccountId: string;
+            name: string;
+            issuer: string;
+            audience: string;
+            subject: string;
+            claims: components["schemas"]["OIDCTrustClaims"];
+            /** @description Creator's user UUID or machine principal type and UUID separated by a colon. */
+            createdBy: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            lastUsedAt?: string;
+        };
         /** @description One workload-registry row: a SPIFFE identity and the principal it names. The SPIFFE ID is a lookup key only — nothing is ever parsed out of an SVID. */
         WorkloadRegistration: {
             /** Format: uuid */
@@ -15315,6 +15398,8 @@ export interface components {
         ProjectID: string;
         /** @description The service account's id. */
         ServiceAccountID: string;
+        /** @description The service account's OIDC trust ID. */
+        OIDCTrustID: string;
         /** @description The workload registration's id. */
         WorkloadRegistrationID: string;
         /** @description The image's id. */
@@ -26266,6 +26351,86 @@ export interface operations {
                 serviceAccountID: components["parameters"]["ServiceAccountID"];
                 /** @description The workload registration's id. */
                 registrationID: components["parameters"]["WorkloadRegistrationID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: components["responses"]["NoContent"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listServiceAccountOIDCTrusts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The service account's id. */
+                serviceAccountID: components["parameters"]["ServiceAccountID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account's OIDC trusts in name order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountOIDCTrust"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createServiceAccountOIDCTrust: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The service account's id. */
+                serviceAccountID: components["parameters"]["ServiceAccountID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceAccountOIDCTrustRequest"];
+            };
+        };
+        responses: {
+            /** @description The created trust. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountOIDCTrust"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    deleteServiceAccountOIDCTrust: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The service account's id. */
+                serviceAccountID: components["parameters"]["ServiceAccountID"];
+                /** @description The service account's OIDC trust ID. */
+                trustID: components["parameters"]["OIDCTrustID"];
             };
             cookie?: never;
         };
