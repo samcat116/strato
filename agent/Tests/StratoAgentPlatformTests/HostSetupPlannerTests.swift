@@ -1,0 +1,176 @@
+import Foundation
+import StratoShared
+import Testing
+
+@testable import StratoAgentCore
+
+@Suite("What setting a host up again would change")
+struct HostSetupPlannerTests {
+    private func report(_ setup: HostSetupTestHost) async throws -> HostSetupReport {
+        try #require(await HostSetupPlanner.report(on: setup.host, architecture: .x86_64))
+    }
+
+    private func upToDateHost() throws -> HostSetupTestHost {
+        var setup = try HostSetupTestHost()
+        try setup.bringUpToDate()
+        return setup
+    }
+
+    @Test("A host that today's installer set up is up to date")
+    func upToDate() async throws {
+        let setup = try upToDateHost()
+        defer { setup.remove() }
+        try setup.write("telemetry = yes\napplied_version = v0.1.7\n", to: HostSetupOptions.path)
+        #expect(try await report(setup) == HostSetupReport(mode: "managed", appliedVersion: "v0.1.7"))
+    }
+
+    @Test("A host from an older release is behind, and not broken")
+    func olderRelease() async throws {
+        let setup = try HostSetupTestHost()
+        defer { setup.remove() }
+        let report = try await report(setup)
+        #expect(report.optionalProblem == nil)
+        #expect(report.optionalAppliedVersion == nil)
+        #expect(
+            report.changes.map(\.id) == [
+                "service-protection", "apparmor", "alloy", "strato-agent.service", "spiffe-helper-config",
+                "alloy-service",
+            ])
+        // All of it can happen without anyone noticing on a VM.
+        #expect(report.changes.allSatisfy { !$0.needsOperator })
+        #expect(
+            report.changes.first { $0.id == "strato-agent.service" }?.summary
+                == "Add LimitNOFILE=8192:524288 to /etc/systemd/system/strato-agent.service.")
+        #expect(report.changes.first { $0.id == "alloy" }?.summary == "Install Grafana Alloy 1.17.1.")
+    }
+
+    @Test("What the first run left out isn't missing")
+    func leftOut() async throws {
+        let setup = try upToDateHost()
+        defer { setup.remove() }
+        for path in [
+            HostSetupPaths.unit("strato-alloy.service"), HostSetupPaths.unit("spiffe-helper.service"),
+            HostSetupPaths.helperConfig, HostSetupPaths.alloyConfig, HostSetupPaths.unattendedUpgrades,
+            HostSetupPaths.localAppArmorAbstraction, "/etc/frr/daemons",
+        ] { try setup.delete(path) }
+        try setup.write("", to: HostSetupPaths.qemuConfig)
+        try setup.replace(#"network_mode = "ovn""#, with: #"network_mode = "user""#, in: HostSetupPaths.agentConfig)
+        try setup.write("packages = no\nlibvirt_config = no\ntelemetry = no\n", to: HostSetupOptions.path)
+        var bare = setup
+        bare.packages = []
+        bare.versions = ["/usr/local/bin/spire-agent": "1.16.1"]
+        #expect(try await report(bare).changes.isEmpty)
+    }
+
+    @Test("Updates of what other VMs or sites depend on wait for an operator")
+    func operatorSteps() async throws {
+        var setup = try upToDateHost()
+        defer { setup.remove() }
+        setup.packages.subtract(["swtpm", "frr"])
+        setup.versions["/usr/local/bin/spire-agent"] = "1.15.2"
+        setup.enabledSockets = []
+        setup.defaultNetwork = true
+        try setup.write("bgpd=no\nbfdd=yes\n", to: "/etc/frr/daemons")
+        try setup.replace("dynamic_ownership = 1\n", with: "dynamic_ownership = 0\n", in: HostSetupPaths.qemuConfig)
+        let changes = try await report(setup).changes
+        #expect(
+            changes.map(\.id) == [
+                "packages", "libvirt-config", "libvirt-socket", "libvirt-default-network", "frr-daemons",
+                "spire-agent",
+            ])
+        #expect(changes.allSatisfy { $0.needsOperator })
+        #expect(changes[0].summary.hasPrefix("Install 2 packages: "))
+        #expect(changes[1].summary == "Set dynamic_ownership = 1 in /etc/libvirt/qemu.conf and restart libvirt.")
+        #expect(changes[5].summary == "Update the SPIRE agent from 1.15.2 to 1.16.1.")
+    }
+
+    @Test("A newer program stays, and a version that the operator chose counts instead of the list's")
+    func versions() async throws {
+        var setup = try upToDateHost()
+        defer { setup.remove() }
+        setup.versions["/usr/local/bin/coredns"] = "CoreDNS-1.13.0"
+        setup.versions[HostSetupPaths.alloy] = "alloy, version v1.16.0"
+        setup.versions["/usr/local/bin/spiffe-helper"] = "0.10.0"
+        try setup.write("alloy_version = v1.16.0\n", to: HostSetupOptions.path)
+        #expect(
+            try await report(setup).changes.map(\.summary) == ["Update spiffe-helper from 0.10.0 to 0.11.0."])
+    }
+
+    @Test("CoreDNS from a path in the agent's config is the operator's")
+    func ownCoreDNS() async throws {
+        var setup = try upToDateHost()
+        defer { setup.remove() }
+        setup.versions["/usr/local/bin/coredns"] = nil
+        #expect(try await report(setup).changes.map(\.id) == ["coredns"])
+        try setup.write(
+            try setup.text(HostSetupPaths.agentConfig) + "\n[resolver]\nenabled = true\n"
+                + "coredns_binary_path = \"/opt/coredns/coredns\"\n", to: HostSetupPaths.agentConfig)
+        #expect(try await report(setup).changes.isEmpty)
+    }
+
+    @Test("What an operator changed or added in a service stays, and only what is missing is reported")
+    func editedUnit() async throws {
+        let setup = try upToDateHost()
+        defer { setup.remove() }
+        let path = HostSetupPaths.unit(HostSetupPaths.agentUnit)
+        try setup.replace("RestartSec=10", with: "RestartSec=3\nEnvironment=A=b", in: path)
+        try setup.replace("After=network-online.target", with: "After=my.mount network-online.target", in: path)
+        #expect(try await report(setup).changes.isEmpty)
+        try setup.replace(" frr.service", with: "", in: path)
+        try setup.replace("KillMode=process\n", with: "", in: path)
+        #expect(
+            try await report(setup).changes.map(\.summary) == [
+                "Add After=frr.service, KillMode=process to \(path)."
+            ])
+    }
+
+    @Test("FRR that an operator configured isn't Strato's to change")
+    func ownFRR() async throws {
+        let setup = try upToDateHost()
+        defer { setup.remove() }
+        try setup.write("bgpd=no\n", to: "/etc/frr/daemons")
+        try setup.write("router ospf\n", to: "/etc/frr/frr.conf")
+        #expect(try await report(setup).changes.isEmpty)
+    }
+
+    @Test("The agent's metrics are added to the installer's Alloy config, and not to an operator's")
+    func agentMetrics() async throws {
+        let setup = try upToDateHost()
+        defer { setup.remove() }
+        let config = try setup.text(HostSetupPaths.alloyConfig)
+        let receiver = try #require(config.range(of: "otelcol.receiver.otlp"))
+        let rest = try #require(config.range(of: "prometheus.remote_write \"strato\""))
+        let earlier = config.replacingCharacters(in: receiver.lowerBound..<rest.lowerBound, with: "")
+        try setup.write(earlier, to: HostSetupPaths.alloyConfig)
+        #expect(try await report(setup).changes.map(\.id) == ["agent-metrics"])
+        try setup.write(earlier + "\n// otelcol. is not for me\n", to: HostSetupPaths.alloyConfig)
+        #expect(try await report(setup).changes.isEmpty)
+
+        // The receiver is there, and nothing tells the agent about it.
+        try setup.write(config, to: HostSetupPaths.alloyConfig)
+        try setup.delete(HostSetupPaths.agentDropIns)
+        #expect(try await report(setup).changes.map(\.id) == ["agent-metrics"])
+        try setup.write(
+            try setup.text(HostSetupPaths.agentConfig) + "\n[telemetry]\nmetrics = false\n",
+            to: HostSetupPaths.agentConfig)
+        #expect(try await report(setup).changes.isEmpty)
+    }
+
+    @Test("A host that another tool manages is left alone")
+    func external() async throws {
+        let setup = try HostSetupTestHost()
+        defer { setup.remove() }
+        try setup.write("mode = external\n", to: HostSetupOptions.path)
+        #expect(try await report(setup) == HostSetupReport(mode: "external"))
+    }
+
+    @Test("Choices that can't be read are a problem that says where, and not a list of changes")
+    func unreadableOptions() async throws {
+        let setup = try HostSetupTestHost()
+        defer { setup.remove() }
+        try setup.write("telemetry = maybe\n", to: HostSetupOptions.path)
+        let report = try await report(setup)
+        #expect(report.changes.isEmpty)
+        #expect(report.problem == "telemetry in /etc/strato/host-setup.conf must be yes or no, and is \"maybe\"")
+    }
+}

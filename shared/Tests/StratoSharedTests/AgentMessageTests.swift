@@ -346,6 +346,29 @@ struct AgentMessageTests {
         #expect(try JSONDecoder().decode([HostNetworkPort].self, from: json) == [unused, uplink])
     }
 
+    @Test func agentHeartbeatCarriesHostSetup() throws {
+        let report = HostSetupReport(
+            mode: "managed", appliedVersion: "v0.1.6",
+            changes: [
+                HostSetupChange(id: "coredns", summary: "Update CoreDNS."),
+                HostSetupChange(id: "frr", summary: "Restart FRR.", interrupts: "Sessions drop.", needsOperator: true),
+            ])
+        func decode(_ report: HostSetupReport?) throws -> AgentHeartbeatMessage {
+            try throughEnvelope(
+                AgentHeartbeatMessage(
+                    requestId: Fixtures.requestId, timestamp: Fixtures.timestamp, agentId: "agent-1",
+                    resources: Fixtures.resources, hostSetup: report))
+        }
+        #expect(try decode(report).hostSetup == report)
+        #expect(try !decode(nil).hasHostSetup)
+
+        let unreadable = HostSetupReport(mode: "managed", problem: "A line without a setting.")
+        for report in [report, unreadable] {
+            let json = try JSONEncoder().encode(report)
+            #expect(try JSONDecoder().decode(HostSetupReport.self, from: json) == report)
+        }
+    }
+
     @Test func agentUnregisterRoundTrip() throws {
         let message = AgentUnregisterMessage(
             requestId: Fixtures.requestId,

@@ -1,0 +1,74 @@
+// Written by install.sh; edit freely — re-runs keep your changes.
+//
+// Host telemetry for the Strato control plane. Authentication is SPIFFE mTLS:
+// the cert files below are this node's SVID, kept fresh by spiffe-helper and
+// re-read by Alloy on every TLS handshake, so SVID rotation needs no reload.
+
+prometheus.exporter.unix "host" { }
+
+prometheus.scrape "host" {
+  targets         = prometheus.exporter.unix.host.targets
+  forward_to      = [prometheus.remote_write.strato.receiver]
+  scrape_interval = "15s"
+}
+
+// The agent's own measurements: how long its work takes and how often it fails.
+// The agent sends them here, on this host only, and needs no credentials for it.
+otelcol.receiver.otlp "strato_agent" {
+  http {
+    endpoint = "127.0.0.1:4318"
+  }
+
+  output {
+    metrics = [otelcol.exporter.prometheus.strato_agent.input]
+  }
+}
+
+otelcol.exporter.prometheus "strato_agent" {
+  include_scope_labels = false
+  forward_to           = [prometheus.remote_write.strato.receiver]
+}
+
+prometheus.remote_write "strato" {
+  endpoint {
+    url = "https://agents.example.com:8443/ingest/metrics"
+
+    tls_config {
+      cert_file = "/var/lib/alloy/certs/svid.pem"
+      key_file  = "/var/lib/alloy/certs/svid_key.pem"
+      ca_file   = "/var/lib/alloy/certs/bundle.pem"
+    }
+  }
+
+  external_labels = {
+    agent = "hv-01",
+  }
+}
+
+loki.source.journal "strato_agent" {
+  matches    = "_SYSTEMD_UNIT=strato-agent.service"
+  labels     = { job = "node-journal", unit = "strato-agent" }
+  forward_to = [loki.write.strato.receiver]
+}
+
+loki.source.journal "spire_agent" {
+  matches    = "_SYSTEMD_UNIT=spire-agent.service"
+  labels     = { job = "node-journal", unit = "spire-agent" }
+  forward_to = [loki.write.strato.receiver]
+}
+
+loki.write "strato" {
+  endpoint {
+    url = "https://agents.example.com:8443/ingest/logs"
+
+    tls_config {
+      cert_file = "/var/lib/alloy/certs/svid.pem"
+      key_file  = "/var/lib/alloy/certs/svid_key.pem"
+      ca_file   = "/var/lib/alloy/certs/bundle.pem"
+    }
+  }
+
+  external_labels = {
+    agent = "hv-01",
+  }
+}

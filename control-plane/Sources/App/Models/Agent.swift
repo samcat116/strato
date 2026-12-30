@@ -228,6 +228,12 @@ final class Agent: Model, Content, @unchecked Sendable {
     @OptionalField(key: "network_ports")
     var networkPorts: [HostNetworkPort]?
 
+    /// How the host's setup compares with what the agent's release would set up.
+    /// Nil until this version of the agent has looked, and on hosts that Strato's
+    /// installer didn't set up.
+    @OptionalField(key: "host_setup")
+    var hostSetup: HostSetupReport?
+
     /// How the certificates of the host's guests are doing. Nil while the agent
     /// has nothing to say about them.
     @OptionalField(key: "guest_certificate_health")
@@ -980,6 +986,10 @@ struct AgentResponse: Content {
     /// The network ports of the host's cards. Nil until the agent has reported
     /// them, as with one too old to do it.
     let networkPorts: [HostNetworkPort]?
+    /// How the host's setup compares with what the agent's release would set up.
+    /// Nil until the agent has looked, and on hosts that Strato's installer
+    /// didn't set up.
+    let hostSetup: HostSetupReport?
     /// The addresses of the host's own network devices, with their prefixes.
     let hostAddresses: [String]?
     /// Whether the host's connection to the site's outside network worked when
@@ -1095,6 +1105,7 @@ struct AgentResponse: Content {
         self.resourceTelemetryReceivedAt = agent.resourceTelemetryReceivedAt
         self.hostInfo = agent.hostInfo
         self.networkPorts = agent.networkPorts
+        self.hostSetup = agent.hostSetup
         self.hostAddresses = agent.hostAddresses
         self.uplinkReady = agent.uplinkReady
         self.siteId = agent.$site.id

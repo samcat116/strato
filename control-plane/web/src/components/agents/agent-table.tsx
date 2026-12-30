@@ -8,6 +8,7 @@ import Link from "next/link";
 
 import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { isHostSetupBehind } from "./agent-host-setup";
 import { AgentStatusBadge } from "./agent-status-badge";
 import { dependencyProblem } from "./dependencies";
 import { isPortInUse } from "./host-model";
@@ -144,6 +145,11 @@ export function AgentTable({ agents, allItems, isLoading }: AgentTableProps) {
                 </Badge>
               )}
             </p>
+            {isHostSetupBehind(agent) && (
+              <p className="text-xs text-muted-foreground">
+                Host setup is behind
+              </p>
+            )}
             <LabelBadges labels={agent.labels} />
           </TableCell>
           <TableCell>

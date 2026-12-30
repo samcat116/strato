@@ -20949,6 +20949,8 @@ components:
             Absent until the agent has reported them.
           items:
             $ref: "#/components/schemas/HostNetworkPort"
+        hostSetup:
+          $ref: "#/components/schemas/HostSetupReport"
         hostAddresses:
           type: array
           description: >-
@@ -21546,6 +21548,55 @@ components:
           type: string
           format: date-time
           nullable: true
+
+    HostSetupReport:
+      type: object
+      description: >-
+        How the host's setup compares with what the agent's version would set
+        up today. A host can be behind and work well, so placement does not use
+        it. Absent until the agent has looked, and on hosts that Strato's
+        installer did not set up.
+      required: [mode, changes]
+      properties:
+        mode:
+          type: string
+          description: >-
+            Who installs the host's software: `managed` when Strato does,
+            `external` when another tool does and Strato leaves the host alone.
+        appliedVersion:
+          type: string
+          description: >-
+            The agent version that last set the host up. Absent on hosts from
+            before that was recorded.
+        changes:
+          type: array
+          description: >-
+            What setting the host up again would change. Empty when it is up to
+            date.
+          items:
+            $ref: "#/components/schemas/HostSetupChange"
+        problem:
+          type: string
+          description: Why the agent cannot compare the host, if it cannot.
+
+    HostSetupChange:
+      type: object
+      description: One step of setting a host up.
+      required: [id, summary, needsOperator]
+      properties:
+        id:
+          type: string
+          description: A stable name for the step, such as `coredns`.
+        summary:
+          type: string
+          description: What the step does, in one sentence.
+        interrupts:
+          type: string
+          description: What people or VMs notice while it happens, if anything.
+        needsOperator:
+          type: boolean
+          description: >-
+            Whether the step waits for an operator, because VMs can notice it.
 
     HostNetworkPort:
       type: object
