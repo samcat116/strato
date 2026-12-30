@@ -65,7 +65,8 @@ export function useDeleteGroup(orgId: string) {
   });
 }
 
-// A bulk request may fail after some members have already changed.
+// A bulk request may fail after some members have already changed. Members carry
+// the group's labels, and its policies count for them.
 function useRefreshMembership(orgId: string, groupId: string) {
   const queryClient = useQueryClient();
   return () =>
@@ -73,6 +74,9 @@ function useRefreshMembership(orgId: string, groupId: string) {
       queryClient.invalidateQueries({ queryKey: ["group-members", orgId, groupId] }),
       queryClient.invalidateQueries({ queryKey: ["group-machines", orgId, groupId] }),
       queryClient.invalidateQueries({ queryKey: ["organization-groups", orgId] }),
+      queryClient.invalidateQueries({ queryKey: ["organization-members", orgId] }),
+      queryClient.invalidateQueries({ queryKey: ["access-policies"] }),
+      queryClient.invalidateQueries({ queryKey: ["workload-identities"] }),
     ]);
 }
 
