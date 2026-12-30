@@ -92,7 +92,22 @@ public actor CredentialSession {
     }
 
     private func rotate() async throws -> StoredCredentials {
-        let credentials = try current()
+        let stale = try current()
+        return try await RefreshLock.withLock(in: store.directory) {
+            guard let stored = try store.credentials(for: contextName) else {
+                cached = nil
+                throw CLIError.notLoggedIn("No credentials for context '\(contextName)'.")
+            }
+            // Another process refreshed the login while this one waited.
+            if stored.accessToken != stale.accessToken, stored.expiresAt.map({ $0 > Date() }) ?? true {
+                cached = stored
+                return stored
+            }
+            return try await rotate(stored)
+        }
+    }
+
+    private func rotate(_ credentials: StoredCredentials) async throws -> StoredCredentials {
         let output = try await tokenEndpoint.oauthToken(
             body: .urlEncodedForm(.init(grantType: .refreshToken, refreshToken: credentials.refreshToken)))
 

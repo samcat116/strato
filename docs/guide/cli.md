@@ -224,6 +224,35 @@ Policies written in Cedar are under `strato custom-policy`. Before this release 
 
 You can read, change and delete the ones you have, and also guardrails and custom roles, but not add any. Use a policy instead, with `--when` for a condition in Cedar. An administrator can [turn the old ones into policies](../deployment/iam.md#after-updating-turn-older-rules-into-policies).
 
+## Call any API path
+
+`strato api` sends a request to any path of the [API](../api-reference.md) with your login. Use it in scripts, and for anything that has no command of its own.
+
+```bash
+strato api /api/projects
+strato api "/api/vms?limit=5" | jq -r '.items[].name'
+strato api /api/vms -d @vm.json
+strato api -X PUT "/api/vms/$VM" -d '{"cpu":2}'
+strato api "/api/projects/$PROJECT/images/$IMAGE/artifacts" -F kind=disk-image -F file=@disk.qcow2
+strato api "/api/projects/$PROJECT/images/$IMAGE/download?artifact=disk-image" --file disk.qcow2
+```
+
+The path starts with a slash, and the server comes from the context. The method is GET, or POST with a body. A body from `-d` is JSON unless `-H 'Content-Type: …'` says otherwise. `@file` reads a file and `@-` reads standard input.
+
+The response body goes to standard output, or to `--file`, exactly as the server sent it. A status outside 200 to 299 also prints the reason on standard error and exits nonzero. For scripts that expect such a status, `--status` with `--file` prints only the code and exits 0 whenever the server answered. `--include` prints the status and headers before the body.
+
+```bash
+code=$(strato api "/api/vms/$VM" -X PUT -d '{"cpu":1}' --status --file answer.json)
+```
+
+The command doesn't follow redirects, and it never prints your token. Several commands can run at once: they share one login, and only one of them refreshes it. For a script that should do less than you can, make a limited login in its own context:
+
+```bash
+strato login --context ci-images --server https://strato.example.com \
+  --actions 'image:*' --node-type project --node-id "$PROJECT"
+strato api "/api/projects/$PROJECT/images" --context ci-images
+```
+
 ## Find and change settings
 
 Use the following commands to find the relevant scope and inspect existing settings before a change.

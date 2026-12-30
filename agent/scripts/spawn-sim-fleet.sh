@@ -43,24 +43,23 @@
 #   --count N            Number of agents to launch (default: 10)
 #   --org-id UUID        Organization the agents join (required to start).
 #                        List orgs with:
-#                          curl -s -H "Authorization: Bearer $STRATO_API_KEY" \
-#                            localhost:8080/api/organizations | jq .
+#                          strato org list
+#   --site-id UUID       Site the agents join (default: the organization's
+#                        first site by name)
 #   --svid-dir DIR       Per-agent SVID material (required to start); see
 #                        "Agent identity is SPIFFE-only" above
 #   --agent-ws-url URL   Agent WebSocket endpoint the dummies dial; must be
-#                        wss:// (mTLS). Derived from --control-plane only when
-#                        that is https://, since a plain origin cannot carry a
+#                        wss:// (mTLS). Derived from the context's server only
+#                        when that is https://, since a plain origin cannot carry a
 #                        client certificate. Required otherwise.
 #   --trust-domain TD    SPIFFE trust domain (default: strato.local)
-#   --control-plane URL  Control-plane HTTP base URL (default: http://localhost:8080)
+#   --context NAME       strato CLI context whose control plane and login to use
+#                        (default: the current one). Run `strato login` first.
 #   --name-prefix STR    Agent name prefix (default: sim)
 #   --agent-bin PATH     Path to the built agent binary
 #                        (default: <repo>/agent/.build/debug/StratoAgent)
 #   --base-dir DIR       Where per-agent state/storage/logs live
 #                        (default: /tmp/strato-sim-fleet)
-#   --api-key KEY        Bearer token for the control-plane API, required since
-#                        authentication is always enforced (or set
-#                        STRATO_API_KEY). Create one under your user's API keys.
 #   --profiles LIST      Comma-separated host profiles "cpus:memMB:diskGB"
 #                        cycled across the fleet
 #                        (default: 8:16384:256,16:65536:512,32:131072:1024)
@@ -72,6 +71,8 @@
 #   --stop               Stop all agents recorded for this base-dir
 #   --status             Show running/stopped state for this base-dir
 #   -h, --help           Show this help
+#
+# STRATO_CLI names another CLI than `strato` on PATH.
 #
 # Never mix simulated and real agents in one control plane / org
 #   A simulated agent advertises QEMU, sandbox support, and full capacity, so
@@ -118,11 +119,12 @@ set -euo pipefail
 # --- defaults -----------------------------------------------------------------
 COUNT=10
 ORG_ID=""
-CONTROL_PLANE="http://localhost:8080"
+SITE_ID=""
+CONTEXT=""
+STRATO_CLI="${STRATO_CLI:-strato}"
 NAME_PREFIX="sim"
 AGENT_BIN=""
 BASE_DIR="/tmp/strato-sim-fleet"
-API_KEY="${STRATO_API_KEY:-}"
 SVID_DIR=""
 AGENT_WS_URL=""
 TRUST_DOMAIN="strato.local"
@@ -145,11 +147,11 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --count) COUNT="$2"; shift 2 ;;
     --org-id) ORG_ID="$2"; shift 2 ;;
-    --control-plane) CONTROL_PLANE="$2"; shift 2 ;;
+    --site-id) SITE_ID="$2"; shift 2 ;;
+    --context) CONTEXT="$2"; shift 2 ;;
     --name-prefix) NAME_PREFIX="$2"; shift 2 ;;
     --agent-bin) AGENT_BIN="$2"; shift 2 ;;
     --base-dir) BASE_DIR="$2"; shift 2 ;;
-    --api-key) API_KEY="$2"; shift 2 ;;
     --svid-dir) SVID_DIR="$2"; shift 2 ;;
     --agent-ws-url) AGENT_WS_URL="$2"; shift 2 ;;
     --trust-domain) TRUST_DOMAIN="$2"; shift 2 ;;
@@ -316,21 +318,33 @@ if [[ "$ACTION" == "stop" ]]; then stop_fleet; exit 0; fi
 if [[ "$ACTION" == "status" ]]; then status_fleet; exit 0; fi
 
 # --- start: preconditions -----------------------------------------------------
-command -v curl >/dev/null || { echo "curl is required" >&2; exit 1; }
+command -v "$STRATO_CLI" >/dev/null || { echo "the strato CLI is required" >&2; exit 1; }
 command -v jq   >/dev/null || { echo "jq is required (brew install jq)" >&2; exit 1; }
 
 if [[ -z "$ORG_ID" ]]; then
   echo "error: --org-id is required to start a fleet." >&2
-  echo "Find one with: curl -s -H \"Authorization: Bearer \$STRATO_API_KEY\" \\" >&2
-  echo "  $CONTROL_PLANE/api/organizations | jq ." >&2
+  echo "Find one with: strato org list" >&2
   exit 2
 fi
 
-if [[ -z "$API_KEY" ]]; then
-  echo "error: --api-key (or STRATO_API_KEY) is required — the control-plane API" >&2
-  echo "always enforces authentication. Create a key under your user's API keys." >&2
-  exit 2
-fi
+strato_api() { "$STRATO_CLI" api ${CONTEXT:+--context "$CONTEXT"} "$@"; }
+
+# Every item of a paged list, one JSON object per line.
+list_all() { # list_all <path>
+  local offset=0 page count
+  while :; do
+    page="$(strato_api "$1?organization_id=$ORG_ID&limit=500&offset=$offset")" || return 1
+    echo "$page" | jq -c '.items[]' || return 1
+    count="$(echo "$page" | jq '.items | length')"
+    (( count == 500 )) || return 0
+    offset=$((offset + count))
+  done
+}
+
+CONTROL_PLANE="$("$STRATO_CLI" context show ${CONTEXT:+"$CONTEXT"} | sed -n 's/^server: *//p')"
+CONTROL_PLANE="${CONTROL_PLANE%/}"
+strato_api /api/projects --file /dev/null || {
+  echo "error: the strato CLI is not signed in. Run: strato login --server URL" >&2; exit 2; }
 
 # Agents authenticate only by SVID, and a simulated fleet cannot attest itself
 # (see the header). One SVID per agent, minted out of band, is the only way in.
@@ -364,7 +378,7 @@ if [[ -z "$AGENT_WS_URL" ]]; then
       echo "  --agent-ws-url wss://<agents-host>/agent/ws" >&2
       exit 2
       ;;
-    *) echo "error: --control-plane must start with http:// or https://" >&2; exit 2 ;;
+    *) echo "error: the context's server must start with http:// or https://" >&2; exit 2 ;;
   esac
 else
   case "$AGENT_WS_URL" in
@@ -395,14 +409,6 @@ if [[ "$NUM_PROFILES" -eq 0 ]]; then
   echo "error: no profiles parsed from --profiles" >&2; exit 1
 fi
 
-# NOTE: macOS ships bash 3.2, where `set -u` makes "${arr[@]}" on an EMPTY
-# array abort with "unbound variable". Every optional-array expansion below
-# therefore uses the ${arr[@]+"${arr[@]}"} idiom.
-AUTH_ARGS=()
-if [[ -n "$API_KEY" ]]; then
-  AUTH_ARGS=(-H "Authorization: Bearer $API_KEY")
-fi
-
 # Safety guard: never let a simulated fleet share a control plane with real
 # agents. A simulated agent advertises QEMU and full capacity, so the scheduler
 # and the volume selector treat it as a real host — a real VM can be placed on
@@ -413,50 +419,32 @@ fi
 # fleet (name not prefixed with "$NAME_PREFIX-"); --allow-existing-agents
 # overrides (e.g. two simulated fleets sharing an org on purpose).
 #
-# Best effort: if the list cannot be read (auth, older control plane), warn and
-# proceed rather than block, since the guard is a convenience, not a gate.
 if [[ "$ALLOW_EXISTING_AGENTS" -eq 0 ]]; then
-  agents_json="$(curl -sS "$CONTROL_PLANE/api/agents" \
-    ${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"} 2>/dev/null || true)"
-  if echo "$agents_json" | jq -e 'type == "array"' >/dev/null 2>&1; then
-    foreign="$(echo "$agents_json" | jq -r --arg org "$ORG_ID" --arg pre "$NAME_PREFIX-" \
-      '[.[] | select(.organizationId == $org) | select(.name | startswith($pre) | not) | .name] | .[]' \
-      2>/dev/null || true)"
-    if [[ -n "$foreign" ]]; then
-      echo "error: the target org already has agent(s) that are not part of this fleet:" >&2
-      while IFS= read -r a; do [[ -n "$a" ]] && echo "    $a" >&2; done <<< "$foreign"
-      echo "  A simulated fleet must not share a control plane/org with real agents:" >&2
-      echo "  real workloads could be scheduled onto a dummy, or get volumes with" >&2
-      echo "  paths that do not exist. Use a dedicated org or control plane for" >&2
-      echo "  simulation. If these are also simulated agents, re-run with" >&2
-      echo "  --allow-existing-agents." >&2
-      exit 3
-    fi
-  else
-    echo "warning: could not list existing agents to check for a mixed fleet; proceeding." >&2
-    echo "  Make sure this org has no real agents (see --allow-existing-agents)." >&2
+  agents="$(list_all /api/agents)" || {
+    echo "error: could not list the agents to check for a mixed fleet." >&2; exit 1; }
+  foreign="$(echo "$agents" | jq -r --arg pre "$NAME_PREFIX-" 'select(.name | startswith($pre) | not) | .name')"
+  if [[ -n "$foreign" ]]; then
+    echo "error: the target org already has agent(s) that are not part of this fleet:" >&2
+    while IFS= read -r a; do [[ -n "$a" ]] && echo "    $a" >&2; done <<< "$foreign"
+    echo "  A simulated fleet must not share a control plane/org with real agents:" >&2
+    echo "  real workloads could be scheduled onto a dummy, or get volumes with" >&2
+    echo "  paths that do not exist. Use a dedicated org or control plane for" >&2
+    echo "  simulation. If these are also simulated agents, re-run with" >&2
+    echo "  --allow-existing-agents." >&2
+    exit 3
   fi
 fi
 
-# Enrollments currently known to the control plane, fetched once so an agent
-# that is already enrolled is not enrolled again. Empty when the list is
-# unavailable (auth, or an older control plane).
-ENROLLMENTS_JSON="$(curl -sS "$CONTROL_PLANE/api/agent-enrollments" \
-  ${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"} 2>/dev/null || true)"
-if ! echo "$ENROLLMENTS_JSON" | jq -e 'type == "array"' >/dev/null 2>&1; then
-  ENROLLMENTS_JSON=""
+if [[ -z "$SITE_ID" ]]; then
+  SITE_ID="$(list_all /api/sites | jq -rs '.[0].id // empty')"
+  [[ -n "$SITE_ID" ]] || { echo "error: the organization has no site; pass --site-id" >&2; exit 1; }
 fi
 
-# Whether the control plane already has an enrollment for this name. When the
-# list is unavailable, assume it does not and let the POST below be the
-# authority — a duplicate is rejected server-side, which is a clear error,
-# whereas skipping a needed enrollment strands the agent silently.
-has_enrollment() {
-  local want="$1"
-  [[ -z "$ENROLLMENTS_JSON" ]] && return 1
-  echo "$ENROLLMENTS_JSON" | jq -e --arg n "$want" \
-    'any(.[]; .agentName == $n)' >/dev/null 2>&1
-}
+# Agents already known to the control plane, fetched once so none is enrolled
+# again. A duplicate would be refused.
+ENROLLED="$(list_all /api/agent-enrollments | jq -r '.agentName')" || {
+  echo "error: could not list the agent enrollments." >&2; exit 1; }
+has_enrollment() { grep -qxF -- "$1" <<< "$ENROLLED"; }
 
 # Whether a live process for this agent name is already recorded. Identity, not
 # just liveness: a stale record whose PID was recycled must not make us skip an
@@ -525,11 +513,9 @@ for i in $(seq 1 "$COUNT"); do
     reused=$((reused + 1))
   else
     mode="new"
-    resp="$(curl -sS -X POST "$CONTROL_PLANE/api/agent-enrollments" \
-      -H "Content-Type: application/json" \
-      ${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"} \
-      -d "{\"agentName\":\"$name\",\"organizationId\":\"$ORG_ID\"}")" || {
-        echo "  [$name] enrollment request failed" >&2; continue; }
+    # A refusal is explained below, from the answer.
+    resp="$(strato_api /api/agent-enrollments \
+      -d "{\"agentName\":\"$name\",\"organizationId\":\"$ORG_ID\",\"siteId\":\"$SITE_ID\"}" 2>/dev/null)" || true
 
     if ! echo "$resp" | jq -e '.id // empty' >/dev/null 2>&1; then
       echo "  [$name] enrollment failed. Response:" >&2

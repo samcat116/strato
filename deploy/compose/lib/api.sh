@@ -1,15 +1,39 @@
 #!/usr/bin/env bash
-# Shared API helpers for live Compose contract tests.
+# Shared API helpers for the live Compose scripts.
+#
+# Requests go through `strato api`, so they carry the login of a CLI context
+# instead of an API key. STRATO_CONTEXT names one; otherwise the current context
+# applies. STRATO_CLI picks another CLI than the one built in this repository or
+# the installed one.
+
+if [[ -z "${STRATO_CLI:-}" ]]; then
+  STRATO_CLI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/cli/.build/debug/strato"
+  [[ -x "$STRATO_CLI" ]] || STRATO_CLI=strato
+fi
+
+strato_api() { "$STRATO_CLI" api ${STRATO_CONTEXT:+--context "$STRATO_CONTEXT"} "$@"; }
+
+# The server that the context points at.
+context_server() {
+  "$STRATO_CLI" context show ${STRATO_CONTEXT:+"$STRATO_CONTEXT"} | sed -n 's/^server: *//p'
+}
+
+# Fails with what to do unless the context is signed in.
+require_login() {
+  command -v "$STRATO_CLI" >/dev/null 2>&1 || {
+    echo "Error: strato CLI not found. Install it, or run: swift build --package-path cli" >&2
+    return 1
+  }
+  strato_api /api/projects --file /dev/null || {
+    echo "Sign in first: strato login --server URL${STRATO_CONTEXT:+ --context $STRATO_CONTEXT}" >&2
+    return 1
+  }
+}
 
 # request METHOD PATH OUTPUT [JSON] -- prints only the HTTP status code.
 request() {
   local method="$1" path="$2" output="$3" body="${4:-}"
-  if [[ -n "$body" ]]; then
-    curl -sS -o "$output" -w '%{http_code}' -X "$method" "${AUTH[@]}" \
-      -H 'Content-Type: application/json' -d "$body" "${ORIGIN}${path}"
-  else
-    curl -sS -o "$output" -w '%{http_code}' -X "$method" "${AUTH[@]}" "${ORIGIN}${path}"
-  fi
+  strato_api "$path" --method "$method" --status --file "$output" ${body:+--data "$body"}
 }
 
 json_get() {

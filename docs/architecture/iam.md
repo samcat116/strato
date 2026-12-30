@@ -1294,8 +1294,7 @@ Consequences:
   Synthetic addresses never participate in verified-email linking.
 - SCIM validates creation and replacement and returns protocol `invalidValue`
   errors for malformed input.
-- The headless bootstrap email defaults to `bootstrap@localhost.invalid`.
-  Explicit bootstrap identifiers follow the same grammar.
+- `bootstrap --admin-email` and `--username` follow the same grammar.
 
 ## Architecture: the evaluator is in-process
 

@@ -38,10 +38,9 @@ administrator.
 
 ### Seeding the first administrator from the command line
 
-The `bootstrap` command seeds an admin user, an organization, a project, and an
-admin-scoped API key on an empty deployment. With `--admin-email` the seeded
-account is yours: the command prints a one-time claim link that you open in a
-browser to register your passkey.
+The `bootstrap` command sets up an empty deployment with you as its
+administrator, an organization and a project. It prints a one-time claim link
+that you open in a browser to register your passkey:
 
 ```bash
 docker compose run --rm bootstrap bootstrap \
@@ -49,34 +48,24 @@ docker compose run --rm bootstrap bootstrap \
 ```
 
 Use this instead of browser registration whenever you install from a terminal.
-
-Without `--admin-email`, `bootstrap` seeds a headless account that has no
-passkey and cannot sign in. That is the right shape for CI and IaC, but it also
-takes the first-user-becomes-admin slot: a person who registers in the browser
-afterwards gets no privileges, and the admin surfaces are reachable only
-through the API key.
+Then sign the CLI in, which also goes through your browser:
 
 ```bash
-docker compose run --rm bootstrap        # human-readable
-# key only on stdout, for scripting:
-docker compose run --rm -e LOG_LEVEL=warning bootstrap bootstrap --quiet --env production
+strato login --server https://strato.example.com
+strato api /api/projects
 ```
 
-| Flag | Effect |
-|---|---|
-| `--admin-email <email>` | Seed an account for a person and print a claim link |
-| `--quiet` | Print one secret per line: the API key, then the claim URL if one was minted |
-| `--no-api-key` | Skip the API key. Only with `--admin-email`; without it the seeded admin would have no way in |
+Scripts can use that login with [`strato api`](../guide/cli.md#call-any-api-path).
+`bootstrap` creates no API key.
 
-The command refuses when any user already exists, and prints the key exactly
-once. The claim link is single-use and valid for seven days. Its origin comes
-from `WEBAUTHN_RELYING_PARTY_ORIGIN` and must match the URL you browse to, or
-the passkey ceremony fails.
+The command refuses when any user already exists. The claim link is single-use
+and valid for seven days. Its origin comes from `WEBAUTHN_RELYING_PARTY_ORIGIN`
+and must match the URL you browse to, or the passkey ceremony fails. With
+`--quiet`, the command prints only the link.
 
 ### Recovering a deployment with no reachable administrator
 
-If the admin slot went to a headless account, or an administrator's claim link
-expired, promote an existing account from the control-plane container:
+If the administrator's claim link expired, or nobody can sign in as one, promote an existing account from the control-plane container:
 
 ```bash
 # promote someone who can already sign in
@@ -85,7 +74,7 @@ docker compose run --rm bootstrap grant-platform-admin \
 
 # ...or promote and mint a fresh passkey link for an account that has none
 docker compose run --rm bootstrap grant-platform-admin \
-  --email bootstrap@localhost.invalid --claim --env production
+  --email you@example.com --claim --env production
 ```
 
 `--claim` is refused for an account that already has a passkey, a disabled
@@ -403,7 +392,7 @@ docker compose ps                  # status
 docker compose logs -f control-plane
 ./redeploy.sh                      # pull + redeploy control-plane
 ./redeploy.sh frontend             # just the frontend; `all` for both
-./smoke-test.sh --api-key sk_...   # verify the assembled stack via the proxy
+./smoke-test.sh                    # verify the assembled stack via the proxy
 docker compose down                # stop (data persists)
 docker compose down -v             # stop and WIPE all data
 ```
@@ -416,7 +405,8 @@ redeploys the image that is already present.
 
 `smoke-test.sh` exercises the stack *through* the proxy: health, auth rejection,
 full and ranged image downloads with strict header checks, and the Envoy mTLS
-listener. It needs a write-scoped API key. Run it after every deploy; some
+listener. It uses the login of your current `strato` context (or `--context`), so
+run `strato login` first. Run it after every deploy; some
 faults appear only between the control plane and a strict proxy.
 
 ::: tip Envoy v1.39.0 or newer
