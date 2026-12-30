@@ -1,5 +1,5 @@
 name: Full Test Suite (manual)
-run-name: "${{ inputs.validation_scope == 'agent-artifacts' && 'Agent artifacts' || 'Full suite' }} (${{ github.ref_name }})"
+run-name: "${{ inputs.validation_scope == 'agent-artifacts' && 'Agent artifacts' || inputs.validation_scope == 'oidc-github' && 'GitHub OIDC' || 'Full suite' }} (${{ github.ref_name }})"
 
 # The full Swift test suite, on demand only.
 #
@@ -23,7 +23,7 @@ on:
       validation_scope:
         description: Full suite, or only the exact main agent archives and bare-host probes (never publishes)
         type: choice
-        options: [full, agent-artifacts]
+        options: [full, agent-artifacts, oidc-github]
         default: full
       docker_source_build:
         description: >-
@@ -50,7 +50,7 @@ jobs:
   # arch labels here. See .github/actions/swift-build-env for how the
   # scratch-slot pool and the shared SwiftPM cache work.
   test-packages:
-    if: inputs.validation_scope != 'agent-artifacts'
+    if: inputs.validation_scope == 'full'
     name: Test Swift Packages
     runs-on: swift-runners-strato
     timeout-minutes: 90
@@ -140,7 +140,7 @@ jobs:
   # Control-plane build + test against Postgres — the engine production uses,
   # validating migrations and Postgres-specific SQL (issue #195).
   test-control-plane:
-    if: inputs.validation_scope != 'agent-artifacts'
+    if: inputs.validation_scope == 'full'
     name: Test Control Plane
     runs-on: swift-runners-strato
     timeout-minutes: 90
@@ -267,6 +267,60 @@ jobs:
         if: always()
         run: kill "$BUILD_SCRATCH_HOLDER_PID" 2>/dev/null || true
 
+  # This opt-in job receives an actual GitHub OIDC token. Its Strato app and
+  # PostgreSQL live only in the runner pod; no external deployment is touched.
+  test-github-oidc:
+    if: inputs.validation_scope == 'oidc-github'
+    name: Test GitHub OIDC sign-in
+    runs-on: swift-runners-strato
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare Swift build environment
+        uses: ./.github/actions/swift-build-env
+        with:
+          pool: control-plane-tests
+          scratch-dirs: control-plane
+      - name: Start disposable Postgres
+        run: |
+          docker run -d --name strato-oidc-github-postgres \
+            -p 5432:5432 --tmpfs /var/lib/postgresql/data:rw \
+            -e POSTGRES_DB=strato_test -e POSTGRES_USER=strato \
+            -e POSTGRES_PASSWORD=strato_password postgres:15
+          for _ in $(seq 1 60); do
+            if docker exec strato-oidc-github-postgres pg_isready -U strato -d strato_test; then
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+      - name: Build focused control-plane tests
+        working-directory: control-plane
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/swift-build.sh" "$BUILD_SCRATCH_ROOT/control-plane" --build-tests -j 4 --cache-path "$SWIFTPM_CACHE_PATH" --force-resolved-versions
+      - name: Exchange a real GitHub token and revoke its trust
+        working-directory: control-plane
+        env:
+          STRATO_RUN_REAL_GITHUB_OIDC_TEST: "1"
+          STRATO_TEST_DISPOSABLE_POSTGRES: "1"
+          OIDC_DISCOVERY_ALLOWED_HOSTS: token.actions.githubusercontent.com
+          LOG_LEVEL: error
+          DATABASE_HOST: 127.0.0.1
+          DATABASE_PORT: 5432
+          DATABASE_NAME: strato_test
+          DATABASE_USERNAME: strato
+          DATABASE_PASSWORD: strato_password
+        run: swift test --skip-build --filter githubActionsExchange --scratch-path "$BUILD_SCRATCH_ROOT/control-plane" --cache-path "$SWIFTPM_CACHE_PATH" --force-resolved-versions
+      - name: Stop disposable Postgres
+        if: always()
+        run: docker rm -f strato-oidc-github-postgres || true
+      - name: Release build scratch slot
+        if: always()
+        run: kill "$BUILD_SCRATCH_HOLDER_PID" 2>/dev/null || true
+
   # The Swift Dockerfiles' build-from-source path — the branch taken when
   # PREBUILT_ARTIFACTS is unset (control-plane/Dockerfile:12,34,49,76;
   # agent/Dockerfile:13,43,57,76). Nothing else in CI reaches it: main-build
@@ -280,7 +334,7 @@ jobs:
   # clock is one image, not two.
   docker-source-build:
     name: Docker Source Build (${{ matrix.image }})
-    if: inputs.docker_source_build && inputs.validation_scope != 'agent-artifacts'
+    if: inputs.docker_source_build && inputs.validation_scope == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:

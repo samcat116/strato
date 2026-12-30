@@ -13,6 +13,7 @@ const guideSidebar = [
     items: [
       { text: 'User Guide', link: '/guide/user-guide' },
       { text: 'CLI Workflows', link: '/guide/cli' },
+      { text: 'CI sign-in with OIDC', link: '/guide/ci-oidc' },
       { text: 'Storage from the CLI', link: '/guide/cli-storage' },
       { text: 'Instance Metadata', link: '/guide/instance-metadata' },
       { text: 'Graphics Console', link: '/guide/graphics-console' },
