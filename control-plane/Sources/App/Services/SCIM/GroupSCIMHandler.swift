@@ -188,7 +188,7 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
         try SCIMQueryFilter.sort(groups, by: query, schema: Self.schemaURI) { attribute in
             switch attribute {
             case "id": "groups.id"
-            case "displayname": "LOWER(groups.name)"
+            case "displayname": SCIMQueryFilter.caseExact("groups.name")
             case "externalid":
                 SCIMQueryFilter.externalIDColumn(of: .group, schema: App.Group.schema, in: organizationID)
             case "meta.created": "groups.created_at"

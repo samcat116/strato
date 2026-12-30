@@ -109,16 +109,23 @@ enum SCIMQueryFilter {
         return resources.sort(.custom(order))
     }
 
+    /// Text to sort by. Upper and lower case differ, as `caseExact` in the schemas says,
+    /// whatever language the database is set to.
+    static func caseExact(_ text: SQLQueryString) -> SQLQueryString {
+        "(\(text)) COLLATE \"C\""
+    }
+
     /// The external ID of a resource, to sort by.
     static func externalIDColumn(
         of type: SCIMExternalID.ResourceType, schema: String, in organizationID: UUID
     ) -> SQLQueryString {
-        """
-        (SELECT MAX(external.external_id) FROM scim_external_ids AS external
-            WHERE external.internal_id = \(ident: schema).\(ident: "id")
-              AND external.organization_id = \(bind: organizationID)
-              AND external.resource_type = \(bind: type.rawValue))
-        """
+        caseExact(
+            """
+            SELECT MAX(external.external_id) FROM scim_external_ids AS external
+                WHERE external.internal_id = \(ident: schema).\(ident: "id")
+                  AND external.organization_id = \(bind: organizationID)
+                  AND external.resource_type = \(bind: type.rawValue)
+            """)
     }
 
     /// The attribute's name in lower case, without the schema that may precede it.

@@ -1,3 +1,4 @@
+import Foundation
 import SwiftSCIM
 
 /// What an identity provider says about a person and Strato has no use for itself. It is
@@ -22,10 +23,18 @@ struct SCIMProfile: Codable, Equatable, Sendable {
         ].allSatisfy { Validate.length($0 ?? "") <= Self.maximumLength }
     }
 
-    /// What to call someone whose provider sends no display name.
+    /// What to call someone whose provider sends no display name. Cut to what a display
+    /// name can hold, because the parts of a name can be longer.
     static func derivedDisplayName(name: UserName?, username: String) -> String {
-        let parts = [name?.givenName, name?.familyName].compactMap(\.self).filter { !$0.isEmpty }
-        if let formatted = name?.formatted, !formatted.isEmpty { return formatted }
-        return parts.isEmpty ? username : parts.joined(separator: " ")
+        func text(_ part: String?) -> String? {
+            let trimmed = (part ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        let parts = [text(name?.givenName), text(name?.familyName)].compactMap(\.self)
+        let whole = text(name?.formatted) ?? (parts.isEmpty ? username : parts.joined(separator: " "))
+        let limit = UserController.maximumDisplayNameLength
+        guard Validate.length(whole) > limit else { return whole }
+        return String(String.UnicodeScalarView(whole.unicodeScalars.prefix(limit)))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

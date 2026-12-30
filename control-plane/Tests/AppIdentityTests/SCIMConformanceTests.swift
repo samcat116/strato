@@ -229,6 +229,23 @@ struct SCIMConformanceTests {
         }
     }
 
+    @Test("A name that is too long to show is cut, but kept whole")
+    func longName() async throws {
+        try await withTestApp { app in
+            let directory = try await Directory(app, name: "acme")
+            let given = String(repeating: "g", count: 127), family = String(repeating: "f", count: 200)
+            let ada = try await directory.addUser(
+                "ada", #","name":{"givenName":"\#(given)","familyName":"\#(family)"}"#)
+            #expect(ada["name"]?["familyName"] == .string(family))
+            #expect(ada["displayName"] == nil)
+            // 128 characters would end in the space.
+            #expect(try await directory.user(ada).displayName == given)
+
+            let blank = try await directory.addUser("bob", #","name":{"formatted":" ","givenName":"Bob"}"#)
+            #expect(try await directory.user(blank).displayName == "Bob")
+        }
+    }
+
     @Test("Filters and sorting see the same display name and email type as the answers")
     func derivedValuesInQueries() async throws {
         try await withTestApp { app in
@@ -247,7 +264,7 @@ struct SCIMConformanceTests {
             #expect(try await find(#"displayName co "a""#) == ["cyd"])
             #expect(try await find(#"displayName ne "Bob""#) == ["ada", "cyd"])
             #expect(try await find("displayName pr") == ["bob", "cyd"])
-            #expect(try await directory.send(.GET, "Users?sortBy=displayName").names == ["cyd", "bob", "ada"])
+            #expect(try await directory.send(.GET, "Users?sortBy=displayName").names == ["bob", "cyd", "ada"])
 
             #expect(try await find(#"emails[type eq "work"].value eq "ada@example.com""#).isEmpty)
             #expect(try await find(#"emails[type eq "home"].value eq "ada@example.com""#) == ["ada"])
@@ -347,18 +364,19 @@ struct SCIMConformanceTests {
     func sorting() async throws {
         try await withTestApp { app in
             let directory = try await Directory(app, name: "acme")
-            for (username, family) in [("bob", "Adams"), ("Ada", "Zuse"), ("cyd", nil)] {
+            for (username, family) in [("bob", "Adams"), ("Ada", "Zuse"), ("cyd", nil), ("dee", "adams")] {
                 _ = try await directory.addUser(username, family.map { #","name":{"familyName":"\#($0)"}"# } ?? "")
             }
             func names(_ query: String) async throws -> [String] {
                 try await directory.send(.GET, "Users?\(query)").names
             }
-            #expect(try await names("sortBy=userName") == ["Ada", "bob", "cyd"])
-            #expect(try await names("sortBy=userName&sortOrder=descending") == ["cyd", "bob", "Ada"])
-            #expect(try await names("sortBy=name.familyName") == ["bob", "Ada", "cyd"])
-            #expect(try await names("sortBy=meta.created&sortOrder=descending&count=1") == ["cyd"])
+            #expect(try await names("sortBy=userName") == ["Ada", "bob", "cyd", "dee"])
+            #expect(try await names("sortBy=userName&sortOrder=descending") == ["dee", "cyd", "bob", "Ada"])
+            // Capitals come first, because the schema says that case matters.
+            #expect(try await names("sortBy=name.familyName") == ["bob", "Ada", "dee", "cyd"])
+            #expect(try await names("sortBy=meta.created&sortOrder=descending&count=1") == ["dee"])
             for column in ["id", "displayName", "emails.value", "active", "externalId", "meta.lastModified"] {
-                #expect(try await names("sortBy=\(column)").count == 3)
+                #expect(try await names("sortBy=\(column)").count == 4)
             }
             #expect(try await directory.send(.GET, "Users?sortBy=shoeSize").status == .badRequest)
 
@@ -447,6 +465,38 @@ struct SCIMConformanceTests {
                 return try await group.reduce(into: []) { $0.append($1) }
             }
             #expect(statuses.sorted() == [200, 412, 412, 412])
+        }
+    }
+
+    /// Another group can take a group's external ID, which changes both, and a deletion
+    /// that didn't wait for that would remove a version nobody asked to remove.
+    @Test("A deletion waits for a change to the external ID and is then refused", arguments: ["Users", "Groups"])
+    func deletionDuringChange(endpoint: String) async throws {
+        try await withTestApp { app in
+            let directory = try await Directory(app, name: "acme")
+            let resource =
+                endpoint == "Users"
+                ? try await directory.addUser("ada", #","externalId":"1""#)
+                : try await directory.send(
+                    .POST, "Groups",
+                    #"{"schemas":["urn:ietf:params:scim:schemas:core:2.0:Group"],"displayName":"Ops","externalId":"1"}"#
+                )
+            let version = try #require(resource.etag)
+            let deletion = try await app.db.transaction { transaction in
+                try await SCIMExternalID.lock(organizationID: directory.organizationID, on: transaction)
+                let deletion = Task {
+                    try await directory.send(
+                        .DELETE, "\(endpoint)/\(resource.id)", headers: ["If-Match": version]
+                    ).status
+                }
+                try await waitForLockWaiters(1, on: app.db)
+                try await SCIMExternalID.upsert(
+                    organizationID: directory.organizationID, resourceType: endpoint == "Users" ? .user : .group,
+                    externalId: "1", internalId: UUID(), on: transaction)
+                return deletion
+            }
+            #expect(try await deletion.value == .preconditionFailed)
+            #expect(try await directory.send(.GET, "\(endpoint)/\(resource.id)").status == .ok)
         }
     }
 

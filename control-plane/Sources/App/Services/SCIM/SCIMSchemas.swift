@@ -34,7 +34,7 @@ enum SCIMSchemas {
                 required: false, mutability: "readWrite", returned: "default", uniqueness: "server",
                 subAttributes: [
                     text("value", "The address", required: true, uniqueness: "server"),
-                    text("type", "What the address is for, such as work"),
+                    text("type", "What the address is for, such as work", caseExact: false),
                     SCIMSchemaAttribute(
                         name: "primary", type: "boolean", multiValued: false,
                         description: "Always true, because there is one address",
@@ -63,13 +63,14 @@ enum SCIMSchemas {
                 ]),
         ])
 
-    /// Filters compare text exactly with `eq`, which is what `caseExact` tells a client.
+    /// `eq` and sorting tell upper and lower case apart, which is what `caseExact` tells a
+    /// client. Searches for a part of the text (`co`, `sw`, `ew`) find both on purpose.
     private static func text(
         _ name: String, _ description: String, required: Bool = false, mutability: String = "readWrite",
-        uniqueness: String = "none"
+        uniqueness: String = "none", caseExact: Bool = true
     ) -> SCIMSchemaAttribute {
         SCIMSchemaAttribute(
             name: name, type: "string", multiValued: false, description: description, required: required,
-            caseExact: true, mutability: mutability, returned: "default", uniqueness: uniqueness)
+            caseExact: caseExact, mutability: mutability, returned: "default", uniqueness: uniqueness)
     }
 }

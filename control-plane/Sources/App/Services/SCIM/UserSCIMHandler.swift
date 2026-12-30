@@ -90,8 +90,10 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
         }
     }
 
-    /// Whether this directory made the account, switched it off and took it out of
-    /// the organization.
+    /// Whether this directory made the account and switched it off, and it has left the
+    /// organization. It doesn't matter who took it out: names are unique in a directory
+    /// too, so one that hands this name out again has no use for the old account, which
+    /// nobody can sign in to.
     private func isRemoved(_ user: User, on transaction: any Database) async throws -> Bool {
         let userID = try user.requireID()
         guard user.isProvisionedBySCIM(in: organizationID), !user.scimActive,
@@ -460,14 +462,14 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
         try SCIMQueryFilter.sort(users, by: query, schema: Self.schemaURI) { attribute in
             switch attribute {
             case "id": "users.id"
-            case "username": "LOWER(users.username)"
-            case "displayname": "LOWER(\(Self.sentDisplayName))"
-            case "emails", "emails.value": "LOWER(users.email)"
+            case "username": SCIMQueryFilter.caseExact("users.username")
+            case "displayname": SCIMQueryFilter.caseExact(Self.sentDisplayName)
+            case "emails", "emails.value": SCIMQueryFilter.caseExact("users.email")
             case "active": "users.scim_active"
             case "externalid": SCIMQueryFilter.externalIDColumn(of: .user, schema: User.schema, in: organizationID)
-            case "name.formatted": "LOWER(users.scim_profile->'name'->>'formatted')"
-            case "name.givenname": "LOWER(users.scim_profile->'name'->>'givenName')"
-            case "name.familyname": "LOWER(users.scim_profile->'name'->>'familyName')"
+            case "name.formatted": SCIMQueryFilter.caseExact("users.scim_profile->'name'->>'formatted'")
+            case "name.givenname": SCIMQueryFilter.caseExact("users.scim_profile->'name'->>'givenName'")
+            case "name.familyname": SCIMQueryFilter.caseExact("users.scim_profile->'name'->>'familyName'")
             case "meta.created": "users.created_at"
             case "meta.lastmodified": "users.updated_at"
             default: nil
