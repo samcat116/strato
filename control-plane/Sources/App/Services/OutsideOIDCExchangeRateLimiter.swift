@@ -7,10 +7,15 @@ import Vapor
 struct OutsideOIDCExchangeRateLimiter: Sendable {
     private let enabled: Bool
     private let backend: RateLimitBackend
-    private let window = 60
+    private let window: Int
+    private let addressLimit: Int
+    private let accountLimit: Int
 
     init(config: RateLimitConfig, backend: RateLimitBackend) {
         enabled = config.enabled
+        window = config.oidcExchangeWindow
+        addressLimit = config.oidcExchangeAddressLimit
+        accountLimit = config.oidcExchangeAccountLimit
         self.backend = backend
     }
 
@@ -24,9 +29,9 @@ struct OutsideOIDCExchangeRateLimiter: Sendable {
             let byAccountAndAddress = try await backend.hit(
                 "rl:oidc-exchange:account:\(accountID.uuidString):\(addressKey)", window: window,
                 useValkey: request.application.valkeyEnabled)
-            let addressLimit = FixedWindowRateLimitResult(limit: 60, count: byAddress)
-            let accountLimit = FixedWindowRateLimitResult(limit: 20, count: byAccountAndAddress)
-            return accountLimit.exceeded ? accountLimit : addressLimit
+            let addressResult = FixedWindowRateLimitResult(limit: addressLimit, count: byAddress)
+            let accountResult = FixedWindowRateLimitResult(limit: accountLimit, count: byAccountAndAddress)
+            return accountResult.exceeded ? accountResult : addressResult
         } catch {
             // Rate limiting is coordination data. An outage cannot block sign-in.
             request.logger.error("outside_oidc_exchange_rate_limit_backend_error")

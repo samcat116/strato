@@ -254,27 +254,34 @@ struct OAuthController: RouteCollection {
 
         let verification = try await req.application.externalOIDCVerifier.verifyWithReason(
             token: outsideToken, accountID: accountID, on: req.db, logger: req.logger)
-        guard let trustID = verification.trustID
-        else {
-            Telemetry.outsideOIDCExchangeRefused(reason: verification.reason ?? "verification")
+        let trustID: UUID
+        switch verification {
+        case .accepted(let id): trustID = id
+        case .refused(let reason):
+            Telemetry.outsideOIDCExchangeRefused(reason: reason)
             throw OAuthError.invalidGrant("Outside token was not accepted")
         }
 
         let token = ServiceAccountAccessToken.generate()
         let now = Date()
-        let trust: ServiceAccountOIDCTrust
+        let trust: (issuer: String, subject: String, projectID: UUID)
         do {
             trust = try await req.db.transaction { db in
                 let sql = try db.requireSQL()
-                let rows = try await sql.raw(
-                    """
-                    SELECT id FROM \(ident: ServiceAccountOIDCTrust.schema)
-                    WHERE id = \(bind: trustID) AND service_account_id = \(bind: accountID)
-                    FOR UPDATE
-                    """
-                ).all()
-                guard !rows.isEmpty,
-                    let row = try await ServiceAccountOIDCTrust.find(trustID, on: db)
+                // Match trust deletion's account-then-trust lock order.
+                guard
+                    let account = try await sql.raw(
+                        "SELECT project_id FROM service_accounts WHERE id = \(bind: accountID) FOR UPDATE"
+                    ).first()
+                else { throw OAuthError.invalidGrant("Outside token was not accepted") }
+                guard
+                    let row = try await sql.raw(
+                        """
+                        SELECT issuer, subject FROM \(ident: ServiceAccountOIDCTrust.schema)
+                        WHERE id = \(bind: trustID) AND service_account_id = \(bind: accountID)
+                        FOR UPDATE
+                        """
+                    ).first()
                 else { throw OAuthError.invalidGrant("Outside token was not accepted") }
                 try await ServiceAccountAccessToken(
                     serviceAccountID: accountID, trustID: trustID,
@@ -282,9 +289,14 @@ struct OAuthController: RouteCollection {
                     expiresAt: now.addingTimeInterval(ServiceAccountAccessToken.lifetime),
                     dpopBinding: proof?.binding
                 ).save(on: db)
-                row.lastUsedAt = now
-                try await row.save(on: db)
-                return row
+                try await sql.raw(
+                    "UPDATE service_account_oidc_trusts SET last_used_at = \(bind: now) WHERE id = \(bind: trustID)"
+                ).run()
+                return (
+                    issuer: try row.decode(column: "issuer", as: String.self),
+                    subject: try row.decode(column: "subject", as: String.self),
+                    projectID: try account.decode(column: "project_id", as: UUID.self)
+                )
             }
         } catch let error as OAuthError {
             Telemetry.outsideOIDCExchangeRefused(reason: "trust_removed")
@@ -294,6 +306,8 @@ struct OAuthController: RouteCollection {
             AuditRecord(
                 eventType: AuditEventType.oidcServiceAccountSignIn.rawValue,
                 username: "service_account:\(accountID.uuidString)",
+                organizationID: try? await CrossOrgBindingGate.rootOrganizationID(
+                    of: IAMNode(type: .project, id: trust.projectID), on: req.db),
                 method: req.method.rawValue, path: req.url.path,
                 resourceType: "service-accounts", resourceID: accountID.uuidString,
                 sourceIP: req.auditClientIP,

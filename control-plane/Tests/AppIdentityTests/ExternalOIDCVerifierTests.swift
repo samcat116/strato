@@ -294,6 +294,7 @@ struct ExternalOIDCVerifierTests {
                 .filter(\.$eventType == AuditEventType.oidcServiceAccountSignIn.rawValue).all()
             #expect(signIns.count == 1)
             #expect(signIns.first?.resourceID == f.accountID.uuidString)
+            #expect(signIns.first?.organizationID != nil)
             let second = try await f.exchange(
                 jwt, asForm: true, extra: ["subject_token_type": OAuthController.idTokenType])
             #expect(second.0 == .ok)
@@ -350,9 +351,11 @@ struct ExternalOIDCVerifierTests {
         try await withIssuer { f in
             var config = RateLimitConfig.fromConfiguration(f.app.controlPlaneConfiguration)
             config.enabled = true
+            config.oidcExchangeAccountLimit = 2
+            config.oidcExchangeAddressLimit = 10
             f.app.outsideOIDCExchangeRateLimiter = OutsideOIDCExchangeRateLimiter(
                 config: config, backend: RateLimitBackend(fallbackStore: InMemoryRateLimitStore()))
-            for _ in 0..<20 {
+            for _ in 0..<2 {
                 let answer = try await f.exchange("invalid")
                 #expect(answer.0 == .badRequest)
             }

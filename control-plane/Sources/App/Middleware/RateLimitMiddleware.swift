@@ -18,6 +18,9 @@ struct RateLimitConfig: Sendable {
     /// General bucket for every other throttled route.
     var apiLimit: Int
     var apiWindow: Int
+    var oidcExchangeAddressLimit: Int
+    var oidcExchangeAccountLimit: Int
+    var oidcExchangeWindow: Int
 
     /// Consecutive auth failures tolerated before the exponential lockout kicks in.
     var failureThreshold: Int
@@ -49,6 +52,9 @@ struct RateLimitConfig: Sendable {
             authWindow: configuration.int(.rateLimitAuthWindow),
             apiLimit: configuration.int(.rateLimitAPIMax),
             apiWindow: configuration.int(.rateLimitAPIWindow),
+            oidcExchangeAddressLimit: configuration.int(.rateLimitOIDCExchangeAddressMax),
+            oidcExchangeAccountLimit: configuration.int(.rateLimitOIDCExchangeAccountMax),
+            oidcExchangeWindow: configuration.int(.rateLimitOIDCExchangeWindow),
             failureThreshold: configuration.int(.rateLimitFailureThreshold),
             failureBaseDelay: configuration.int(.rateLimitFailureBaseDelay),
             failureMaxDelay: configuration.int(.rateLimitFailureMaxDelay),

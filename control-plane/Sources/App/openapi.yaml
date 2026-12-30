@@ -5283,7 +5283,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
         "429":
-          description: Too many token exchange attempts from this address and account.
+          description: Token exchange or global request limit exceeded.
           headers:
             Retry-After:
               schema:
@@ -5291,7 +5291,9 @@ paths:
           content:
             application/json:
               schema:
-                  $ref: "#/components/schemas/OAuthErrorResponse"
+                oneOf:
+                  - $ref: "#/components/schemas/OAuthErrorResponse"
+                  - $ref: "#/components/schemas/Error"
   /oauth/revoke:
     post:
       operationId: oauthRevoke
@@ -17748,6 +17750,7 @@ components:
             - access_denied
             - expired_token
             - invalid_dpop_proof
+            - temporarily_unavailable
         error_description:
           type: string
 

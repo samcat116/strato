@@ -9844,7 +9844,7 @@ export interface components {
         /** @description RFC 6749 §5.2 / RFC 8628 §3.5 error body. Distinct from the platform `Error` envelope: the `/oauth/*` endpoints return this shape so the polling CLI can dispatch on the machine-readable `error` code. */
         OAuthErrorResponse: {
             /** @enum {string} */
-            error: "invalid_request" | "invalid_grant" | "invalid_scope" | "unsupported_grant_type" | "authorization_pending" | "slow_down" | "access_denied" | "expired_token" | "invalid_dpop_proof";
+            error: "invalid_request" | "invalid_grant" | "invalid_scope" | "unsupported_grant_type" | "authorization_pending" | "slow_down" | "access_denied" | "expired_token" | "invalid_dpop_proof" | "temporarily_unavailable";
             error_description?: string;
         };
         /** @description Optional narrowing applied at approval time. Omit the body entirely to approve exactly what the client requested. */
@@ -20447,14 +20447,14 @@ export interface operations {
                 };
             };
             415: components["responses"]["UnsupportedMediaType"];
-            /** @description Too many token exchange attempts from this address and account. */
+            /** @description Token exchange or global request limit exceeded. */
             429: {
                 headers: {
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OAuthErrorResponse"];
+                    "application/json": components["schemas"]["OAuthErrorResponse"] | components["schemas"]["Error"];
                 };
             };
         };

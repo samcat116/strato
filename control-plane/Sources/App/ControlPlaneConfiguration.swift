@@ -70,6 +70,9 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
     case rateLimitAuthWindow = "RATE_LIMIT_AUTH_WINDOW"
     case rateLimitAPIMax = "RATE_LIMIT_API_MAX"
     case rateLimitAPIWindow = "RATE_LIMIT_API_WINDOW"
+    case rateLimitOIDCExchangeAddressMax = "RATE_LIMIT_OIDC_EXCHANGE_ADDRESS_MAX"
+    case rateLimitOIDCExchangeAccountMax = "RATE_LIMIT_OIDC_EXCHANGE_ACCOUNT_MAX"
+    case rateLimitOIDCExchangeWindow = "RATE_LIMIT_OIDC_EXCHANGE_WINDOW"
     case rateLimitFailureThreshold = "RATE_LIMIT_FAILURE_THRESHOLD"
     case rateLimitFailureBaseDelay = "RATE_LIMIT_FAILURE_BASE_DELAY"
     case rateLimitFailureMaxDelay = "RATE_LIMIT_FAILURE_MAX_DELAY"
@@ -118,6 +121,9 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
         case .rateLimitAuthWindow: 60
         case .rateLimitAPIMax: 300
         case .rateLimitAPIWindow: 60
+        case .rateLimitOIDCExchangeAddressMax: 60
+        case .rateLimitOIDCExchangeAccountMax: 20
+        case .rateLimitOIDCExchangeWindow: 60
         case .rateLimitFailureThreshold: 5
         case .rateLimitFailureBaseDelay: 2
         case .rateLimitFailureMaxDelay: 300
@@ -165,6 +171,7 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
         case .webhookDeliveryPassBudgetSeconds:
             1...3_600
         case .rateLimitAuthMax, .rateLimitAuthWindow, .rateLimitAPIMax, .rateLimitAPIWindow,
+            .rateLimitOIDCExchangeAddressMax, .rateLimitOIDCExchangeAccountMax, .rateLimitOIDCExchangeWindow,
             .rateLimitFailureThreshold, .rateLimitFailureBaseDelay, .rateLimitFailureMaxDelay,
             .rateLimitFailureWindow, .rateLimitTrustedProxyHops, .auditMaxQueueDepth,
             .auditMaxQueueBytes, .auditMaxBatchSize, .auditMaxBatchBytes,
