@@ -503,9 +503,11 @@ on-link route:
 
 Both are on-link routes with an explicit zero next hop (`0.0.0.0` / `::`).
 cloud-init's `eni` and `sysconfig` renderers fail on a route without a gateway.
-On those two renderers the IPv6 route is not installed, so their guests can't
-reach metadata or the resolver on a network without IPv4; netplan,
-systemd-networkd, and NetworkManager install it.
+netplan, systemd-networkd, and NetworkManager install the IPv6 route.
+NetworkManager also does so from the `sysconfig` files of RHEL 9 and its
+relatives. Guests that apply those files with the old `ifup` scripts, or use
+Debian's `ifupdown`, reject its next hop, so they can't reach metadata or the
+resolver on a network without IPv4.
 
 In the seed, one NIC per family carries the routes: the first that can. Option
 121 is per network, so a VM with NICs on two metadata-enabled DHCP networks gets

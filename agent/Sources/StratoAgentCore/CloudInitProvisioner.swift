@@ -1005,12 +1005,14 @@ public struct CloudInitProvisioner: Sendable {
     /// encodes for the on-link route in DHCP option 121, so both halves of
     /// STR-53 say the same thing.
     ///
-    /// Known gap: the v6 route reaches guests rendered by netplan/networkd and
-    /// NetworkManager, but not by `eni`/`sysconfig` — those emit a literal
-    /// `via ::`, which iproute2 rejects as an invalid gateway. Gateway-less
-    /// would crash them outright (above) and a self-referential next hop needs
-    /// an `onlink` flag that cloud-init's v2 conversion drops, so a no-op on
-    /// those two renderers is the best available outcome.
+    /// Known gap: the v6 route reaches guests that use netplan/networkd or
+    /// NetworkManager, which also reads the files of the `sysconfig` renderer
+    /// (seen on AlmaLinux 9). It doesn't reach ones that use the old `ifup`
+    /// scripts or Debian's `ifupdown`: those pass on a literal `via ::`, which
+    /// iproute2 rejects as an invalid gateway. A gateway-less route would crash
+    /// both renderers (above) and a self-referential next hop needs an `onlink`
+    /// flag that cloud-init's v2 conversion drops, so a no-op on those guests
+    /// is the best available outcome.
     static func linkLocalRoutesBlock(
         metadataIPv4: Bool, metadataIPv6: Bool, resolverIPv4: String?, resolverIPv6: String?
     ) -> String {
