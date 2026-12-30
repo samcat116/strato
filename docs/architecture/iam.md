@@ -940,6 +940,19 @@ it requires `iam:grantExternal`.
 `org-membership`) are scoped to `principal is User`, and `platform-system-admin`
 to people and service accounts.
 
+### Programmatic credentials
+
+| Credential | Principal | Lifetime and revocation |
+|---|---|---|
+| User API key (`sk_`) | Creating user | Its configured expiry and user or key revocation |
+| CLI login (`st_`, `rt_`) | Approving user | Session expiry, logout, or revocation; refresh token can renew it |
+| JWT-SVID | Registered workload or service account | SPIRE's short expiry and registration or authority changes |
+| Outside OIDC exchange (`sat_`) | One service account | Up to one hour; removing its trust or account invalidates it immediately |
+
+For secret-free CI jobs, prefer the [outside OIDC setup guide](../guide/ci-oidc.md).
+The external token identifies a job; the resulting Strato token acts under
+the service account's ordinary policies.
+
 ### Outside OIDC issuers for service accounts
 
 A project policy writer can add or remove a trust at

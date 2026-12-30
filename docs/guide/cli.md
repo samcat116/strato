@@ -4,6 +4,9 @@
 
 ## Sign in from CI as a service account
 
+For a complete setup from a new repository, including issuer host settings and
+GitHub Actions and GitLab CI workflows, see [CI sign-in with OIDC](./ci-oidc.md).
+
 Give the service account an [outside OIDC trust](../architecture/iam.md#outside-oidc-issuers-for-service-accounts) and the roles its job needs. In GitHub Actions, grant the job `permissions: id-token: write`, then sign in without a browser:
 
 ```bash
@@ -28,6 +31,13 @@ Manage a service account's outside identities with `strato service-account oidc-
 ```
 
 Use the numeric IDs from your repository. Removing a trust immediately revokes Strato tokens issued through it.
+
+| Programmatic credential | Use in the CLI | Acts as |
+|---|---|---|
+| Browser-approved login (`st_`, `rt_`) | `strato login` | The approving user |
+| Outside OIDC exchange (`sat_`) | `strato login --service-account` | One service account; ends when its trust is removed |
+| API key (`sk_`) | `STRATO_API_KEY` | The key's creating user |
+| JWT-SVID | SPIRE-backed client | A registered workload or service account |
 
 ## Find resources and follow changes
 

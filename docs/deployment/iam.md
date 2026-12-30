@@ -418,9 +418,19 @@ therefore locks the label keys that it depends on: from then on, only people wit
 | Credential | Prefix | Scope |
 |---|---|---|
 | CLI login | `st_`, `rt_` | Acts as the user who approved it; can be [bound to a key](../architecture/iam.md#cli-logins-bound-to-a-key) of the client |
+| CI service account login | `sat_` | Acts as one service account after an outside OIDC token exchange; expires within one hour and ends when its trust is removed |
 | API key | `sk_` | Acts as the user who created it |
 | SCIM token | `scim_` | One organization's SCIM provisioning endpoints |
 | JWT-SVID | — | A registered workload or service account |
+
+**CI service account logins.** Give each CI purpose a service account, a narrow
+outside OIDC trust, and only the access it needs. The CI job exchanges its
+issuer's short-lived token for a Strato `sat_` token; it stores no Strato API
+key. [Set up GitHub Actions, GitLab CI, or another issuer](../guide/ci-oidc.md).
+The control plane needs outbound HTTPS access to the issuer, and the job needs
+inbound access to the control plane. Removing a trust immediately invalidates
+tokens issued through it. An operator who sets `OIDC_DISCOVERY_ALLOWED_HOSTS`
+replaces the built-in issuer host list; include every host still in use.
 
 **API keys.** A key can do everything its owner can unless it carries a
 restriction. A restriction limits the key to a set of actions (for example

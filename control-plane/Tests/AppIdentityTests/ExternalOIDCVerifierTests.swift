@@ -59,6 +59,7 @@ struct ExternalOIDCVerifierTests {
         let signer: Signer
         let accountID: UUID
         let trustID: UUID
+        let adminToken: String
 
         var token: Token { Token(iss: state.withLockedValue { $0.issuer }) }
 
@@ -125,9 +126,15 @@ struct ExternalOIDCVerifierTests {
             let port = try #require(origin.http.server.shared.localAddress?.port)
             let issuer = "https://localhost:\(port)/ci"
             state.withLockedValue { $0.issuer = issuer }
-            try await withProjectApp(prefix: "outside") { app, _, fixture in
-                let config = try await ControlPlaneConfiguration.load(
-                    environmentVariables: ["OIDC_DISCOVERY_ALLOWED_HOSTS": "localhost"], for: .testing)
+            try await withProjectApp(
+                prefix: "outside",
+                configureApp: { app in
+                    var environment = ProcessInfo.processInfo.environment
+                    environment["OIDC_DISCOVERY_ALLOWED_HOSTS"] = "localhost"
+                    try await configure(app, environmentVariables: environment)
+                }
+            ) { app, _, fixture in
+                let config = app.controlPlaneConfiguration
                 var tls = TLSConfiguration.makeClientConfiguration()
                 tls.trustRoots = .certificates([
                     try NIOSSLCertificate(bytes: Array(certificate.authority.utf8), format: .pem)
@@ -149,7 +156,7 @@ struct ExternalOIDCVerifierTests {
                 try await test(
                     Fixture(
                         app: app, state: state, verifier: verifier, signer: signer,
-                        accountID: id, trustID: trust.requireID()))
+                        accountID: id, trustID: trust.requireID(), adminToken: fixture.token))
             }
         } catch {
             await origin.server.shutdown()
@@ -301,6 +308,55 @@ struct ExternalOIDCVerifierTests {
             #expect(
                 try JSONDecoder().decode(OutsideTokenExchangeResponse.self, from: second.1).accessToken
                     != issued.accessToken)
+        }
+    }
+
+    @Test("A local HTTPS issuer can sign in through the API and removal refuses its token")
+    func localIssuerEndToEnd() async throws {
+        try await withIssuer { f in
+            let path = "/api/service-accounts/\(f.accountID)/oidc-trusts"
+            try await ServiceAccountOIDCTrust.query(on: f.app.db).filter(\.$id == f.trustID).delete()
+            try await f.app.test(.PUT, "/api/service-accounts/\(f.accountID)/project-role") { req in
+                req.headers.bearerAuthorization = .init(token: f.adminToken)
+                try req.content.encode(["role": "viewer"])
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+            }
+            var trustID: UUID?
+            try await f.app.test(.POST, path) { req in
+                req.headers.bearerAuthorization = .init(token: f.adminToken)
+                try req.content.encode(
+                    ServiceAccountController.CreateOIDCTrustRequest(
+                        name: "local-ci", issuer: f.token.iss, subject: f.token.sub,
+                        audience: "strato", claims: ["repository_id": "123", "ref": "main"]))
+            } afterResponse: { res in
+                #expect(res.status == .created)
+                trustID = try res.content.decode(ServiceAccountController.OIDCTrustResponse.self).id
+            }
+            let jwt = try await f.signer.sign(f.token)
+            let answer = try await f.exchange(jwt)
+            #expect(answer.0 == .ok)
+            let issued = try JSONDecoder().decode(OutsideTokenExchangeResponse.self, from: answer.1)
+            try await f.app.test(.GET, "/api/projects") { req in
+                req.headers.bearerAuthorization = .init(token: issued.accessToken)
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+            }
+            let id = try #require(trustID)
+            try await f.app.test(.DELETE, "\(path)/\(id)") { req in
+                req.headers.bearerAuthorization = .init(token: f.adminToken)
+            } afterResponse: { res in
+                #expect(res.status == .noContent)
+            }
+            try await f.app.test(.GET, "/api/projects") { req in
+                req.headers.bearerAuthorization = .init(token: issued.accessToken)
+            } afterResponse: { res in
+                #expect(res.status == .unauthorized)
+            }
+            let refused = try await f.exchange(jwt)
+            #expect(refused.0 == .badRequest)
+            #expect(try JSONDecoder().decode(OAuthErrorResponse.self, from: refused.1).error == "invalid_grant")
+            #expect(f.state.withLockedValue { $0.discoveryHits } == 1)
         }
     }
 
