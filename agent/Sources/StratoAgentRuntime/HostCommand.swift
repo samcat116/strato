@@ -62,15 +62,8 @@ extension StratoAgent.Host {
 
         private func setUp(_ result: inout HostSetupResult) async throws {
             let installer = HostSetupInstaller(version: BuildInfo.version) { Self.report($0) }
-            var plan: HostSetupReport
-            do {
-                plan = try await installer.plan()
-            } catch  where automatic {
-                // Nothing that Strato can do here by itself, and no reason to keep
-                // the agent from being updated. The Agents page shows it.
-                Self.report("Leaving this host as it is: \(error)")
-                return
-            }
+            guard var plan = automatic ? try await installer.automaticPlan() : try await installer.plan()
+            else { return }
             result.host = plan
             // apt can only say what it would do for packages that it knows.
             if !dryRun, !automatic, plan.changes.contains(where: { $0.id == "packages" }) {

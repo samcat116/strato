@@ -45,9 +45,10 @@ extension Agent {
     /// The updater of an ordinary update: checks the host for the new version,
     /// and can undo the update if systemd runs this agent.
     func makeAgentUpdater(for update: DesiredAgentUpdate) async -> AgentUpdater {
-        var willSetUpHost: (@Sendable () async -> Void)?
+        var willSetUpHost: (@Sendable () async -> Bool)?
         if hostSetupPermission != nil, HostSetupInstaller.canChangeThisHost {
-            willSetUpHost = { [weak self] in await self?.reportHostSetup(for: update) }
+            isHostSetupAhead = true
+            willSetUpHost = { [weak self] in await self?.beginHostSetup(for: update) ?? false }
         }
         return AgentUpdater(
             logger: logger, download: makeUpdateArtifactDownload(), hostCheck: .forThisProcess(),
@@ -60,9 +61,26 @@ extension Agent {
             willSetUpHost: willSetUpHost)
     }
 
-    private func reportHostSetup(for update: DesiredAgentUpdate) async {
+    /// Takes the permission from a sync as it arrives. The update holds up the
+    /// syncs behind it, and its download can take long enough for an operator to
+    /// turn automatic updates off.
+    func noteHostSetupPermission(in envelope: MessageEnvelope) {
+        guard isHostSetupAhead, envelope.type == .desiredState,
+            let message = try? envelope.decode(as: DesiredStateMessage.self)
+        else { return }
+        hostSetupPermission = message.optionalHostSetupPermission
+    }
+
+    /// - Returns: Whether the update may still change this host.
+    func beginHostSetup(for update: DesiredAgentUpdate) async -> Bool {
+        isHostSetupAhead = false
+        guard let hostSetupPermission, hostSetupPermission.assignedAtMs == update.assignedAtMs else {
+            logger.notice("This host stays as it is, because automatic changes were turned off during the update")
+            return false
+        }
         autoUpdateStatus = Self.settingUpHost(for: update.targetVersion, assignedAtMs: update.optionalAssignedAtMs)
         await sendObservedStateReport()
+        return true
     }
 
     private static func settingUpHost(for version: String, assignedAtMs: Int64?) -> ObservedAgentUpdateStatus {
@@ -76,12 +94,17 @@ extension Agent {
     /// during the update, if it knows how and may.
     func handleHostSetupPermission(_ permission: HostSetupPermission?, desiredUpdate: DesiredAgentUpdate?) {
         hostSetupPermission = permission
-        guard let permission, desiredUpdate == nil else {
-            // Whoever withdrew it has seen why it failed.
-            if hostSetupTask == nil { hostSetupStatus = nil }
-            return
-        }
-        guard hostSetupTask == nil, !updateRestartPending, !shutdownRequested,
+        isHostSetupTurn = permission != nil && desiredUpdate == nil
+        isHostSetupAhead = false
+        // Whoever withdrew it has seen why it failed.
+        if !isHostSetupTurn, hostSetupTask == nil { hostSetupStatus = nil }
+        startHostSetupTurn()
+    }
+
+    /// Does nothing until this agent has looked at its host.
+    func startHostSetupTurn() {
+        guard isHostSetupTurn, let permission = hostSetupPermission, hostSetupTask == nil,
+            !updateRestartPending, !shutdownRequested,
             hostSetupAttempt.map({ $0 < permission.assignedAtMs }) ?? true,
             let hostSetup, !hostSetup.automaticChanges.isEmpty
         else { return }

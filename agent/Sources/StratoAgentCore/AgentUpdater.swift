@@ -151,14 +151,15 @@ public struct AgentUpdater: Sendable {
     private let runSubprocess: SubprocessRunner
     private let hostCheck: AgentUpdateHostCheck?
     private let rollback: AgentUpdateRollback?
-    private let willSetUpHost: (@Sendable () async -> Void)?
+    private let willSetUpHost: (@Sendable () async -> Bool)?
     /// Replaced by tests that check what reaches the disk before the swap.
     var durableFiles = DurableFileWriter()
     /// Replaced by tests.
     var hostCheckRetryDelay: Duration = .seconds(5)
 
     /// - Parameter willSetUpHost: Called before the new version makes the changes
-    ///   to this host that nobody notices (#2134). Nil when it may not.
+    ///   to this host that nobody notices (#2134), and says whether it still may.
+    ///   Nil when it may not.
     public init(
         logger: Logger,
         installMode: AgentInstallMode = .detect(),
@@ -168,7 +169,7 @@ public struct AgentUpdater: Sendable {
         runSubprocess: SubprocessRunner? = nil,
         hostCheck: AgentUpdateHostCheck? = nil,
         rollback: AgentUpdateRollback? = nil,
-        willSetUpHost: (@Sendable () async -> Void)? = nil
+        willSetUpHost: (@Sendable () async -> Bool)? = nil
     ) {
         self.logger = logger
         self.installMode = installMode
@@ -195,14 +196,13 @@ public struct AgentUpdater: Sendable {
     ) async throws -> AgentUpdateOutcome {
         try await withStagedBinary(
             artifactURL: artifactURL, sha256: sha256, artifactKind: artifactKind, tarballMember: tarballMember
-        ) { stagedBinary, binaryPath in
+        ) { stagedBinary in
             var contract = AgentUpdateContract.none
             if hostCheck != nil || rollback != nil || willSetUpHost != nil {
                 contract = try await self.contract(of: stagedBinary)
             }
             // Before the check, which can be about something that this installs.
-            if let willSetUpHost, contract.setsUpHost {
-                await willSetUpHost()
+            if let willSetUpHost, contract.setsUpHost, await willSetUpHost() {
                 try await setUpHost(with: stagedBinary)
             }
             if let hostCheck {
@@ -213,7 +213,9 @@ public struct AgentUpdater: Sendable {
                     logger.notice("The new version is too old to check this host before it takes over")
                 }
             }
-            return try await install(stagedBinary, sha256: sha256, at: binaryPath, contract: contract)
+            return contract
+        } finish: { contract, stagedBinary, binaryPath in
+            try await install(stagedBinary, sha256: sha256, at: binaryPath, contract: contract)
         }
     }
 
@@ -227,10 +229,10 @@ public struct AgentUpdater: Sendable {
     ) async throws -> (hostSetup: HostSetupReport?, obstacles: [AgentUpdateObstacle]) {
         try await withStagedBinary(
             artifactURL: artifactURL, sha256: sha256, artifactKind: artifactKind, tarballMember: tarballMember
-        ) { stagedBinary, _ in
+        ) { stagedBinary in
             let contract = try await self.contract(of: stagedBinary)
             let hostSetup = contract.setsUpHost ? try await planHostSetup(with: stagedBinary) : nil
-            guard let hostCheck, contract.checksHost else { return (hostSetup, []) }
+            guard let hostCheck, contract.checksHost else { return (hostSetup, [AgentUpdateObstacle]()) }
             let steps = Set(hostSetup?.changes.map(\.id) ?? [])
             let obstacles = try await newProblems(hostCheck, with: stagedBinary).map { problem in
                 // Both are named after the entry in the list of host software.
@@ -239,19 +241,25 @@ public struct AgentUpdater: Sendable {
                     summary: problem.message, changeId: steps.contains(software) ? software : nil)
             }
             return (hostSetup, obstacles)
+        } finish: { result, _, _ in
+            result
         }
     }
 
-    /// Downloads and verifies a build, and has `body` use it before it is removed
-    /// again.
+    /// Downloads and verifies a build, has it used, and removes it again.
     ///
-    /// - Parameter body: Gets the path of the new build and that of the running one.
-    private func withStagedBinary<Result>(
+    /// - Parameters:
+    ///   - ask: Runs the new build. Its files stay if that has to be broken off,
+    ///     because something may still use them.
+    ///   - finish: Gets the answer, the path of the new build and that of the
+    ///     running one. Must not run the new build.
+    private func withStagedBinary<Answer, Result>(
         artifactURL: String,
         sha256: String,
         artifactKind: AgentUpdateArtifactKind,
         tarballMember: String?,
-        _ body: (_ stagedBinary: String, _ binaryPath: String) async throws -> Result
+        ask: (_ stagedBinary: String) async throws -> Answer,
+        finish: (_ answer: Answer, _ stagedBinary: String, _ binaryPath: String) async throws -> Result
     ) async throws -> Result {
         if case .container(let marker) = installMode {
             throw AgentUpdateError.managedExternally(marker: marker)
@@ -335,6 +343,7 @@ public struct AgentUpdater: Sendable {
         // not that the file is a working binary for this host — a wrong-arch
         // or truncated artifact would otherwise crash-loop under the
         // supervisor. Require the staged binary to actually execute.
+        let answer: Answer
         do {
             if let probe {
                 try await probe(stagedBinary)
@@ -345,11 +354,12 @@ public struct AgentUpdater: Sendable {
                         "--version exited \(result.terminationStatus): \(result.combinedOutput)")
                 }
             }
-            return try await body(stagedBinary, binaryPath)
+            answer = try await ask(stagedBinary)
         } catch {
             retainWorkspace = SubprocessBudget.preserveStaging(after: error)
             throw error
         }
+        return try await finish(answer, stagedBinary, binaryPath)
     }
 
     /// Puts the new build in the place of the running one.

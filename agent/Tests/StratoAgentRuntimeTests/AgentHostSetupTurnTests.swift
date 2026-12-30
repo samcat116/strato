@@ -74,6 +74,36 @@ struct AgentHostSetupTurnTests {
         }
     }
 
+    @Test("A turn that comes before the agent has looked at its host starts once it has")
+    func turnBeforeInspection() async throws {
+        try await withAgent(before: nil) { agent, runs in
+            await agent.handleHostSetupPermission(HostSetupPermission(assignedAtMs: 5), desiredUpdate: nil)
+            #expect(await agent.hostSetupTask == nil)
+            await agent.finishInspection(Self.report(Self.coredns))
+            await agent.hostSetupTask?.value
+            #expect(runs() == 1)
+        }
+    }
+
+    @Test("An update asks again before it changes the host, because the permission can go during the download")
+    func permissionDuringDownload() async throws {
+        let update = DesiredAgentUpdate(
+            targetVersion: "v2", artifactURL: "https://example.test/agent", sha256: "ab", artifactKind: .binary,
+            assignedAtMs: 5)
+        let granted = HostSetupPermission(assignedAtMs: 5)
+        for (later, may) in [(granted, true), (nil, false), (HostSetupPermission(assignedAtMs: 6), false)] {
+            try await withAgent(before: nil) { agent, _ in
+                await agent.handleHostSetupPermission(granted, desiredUpdate: update)
+                await agent.startDownload()
+                let sync = DesiredStateMessage(syncId: "s", vms: [], hostSetupPermission: later)
+                await agent.noteHostSetupPermission(in: try MessageEnvelope(message: sync))
+                #expect(await agent.beginHostSetup(for: update) == may)
+                let reports = await agent.autoUpdateStatus?.disposition
+                #expect((reports == ObservedAgentUpdateStatus.dispositionSettingUpHost) == may)
+            }
+        }
+    }
+
     @Test("Nothing happens for what needs an operator, or when another version is on its way")
     func nothingToDo() async throws {
         let update = DesiredAgentUpdate(
@@ -127,4 +157,11 @@ extension Agent {
         makeHostChanges = make
         inspectHostSetup = inspect
     }
+
+    fileprivate func finishInspection(_ report: HostSetupReport) {
+        hostSetup = report
+        startHostSetupTurn()
+    }
+
+    fileprivate func startDownload() { isHostSetupAhead = true }
 }

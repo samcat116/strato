@@ -122,6 +122,20 @@ struct HostSetupInstallerTests {
         #expect(try await automatic.value.isEmpty == false)
     }
 
+    @Test("Without an operator, a host that the installer didn't set up stays, and unreadable choices are an error")
+    func automaticPlan() async throws {
+        let setup = try upToDateHost()
+        defer { setup.remove() }
+        #expect(try await installer(setup).automaticPlan()?.mode == "managed")
+        try setup.write("mode = mine\n", to: HostSetupOptions.path)
+        await #expect(throws: HostSetupOptions.ReadError.unknownValue(key: "mode", value: "mine")) {
+            try await installer(setup).automaticPlan()
+        }
+        try setup.write("mode = managed\n", to: HostSetupOptions.path)
+        try setup.delete(HostSetupPaths.spireConfig)
+        #expect(try await installer(setup).automaticPlan() == nil)
+    }
+
     @Test("Something in the way stops everything before the first change")
     func conflict() async throws {
         var setup = try HostSetupTestHost()

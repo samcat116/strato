@@ -128,8 +128,10 @@ struct HostUpdatePreviewService {
         let instant = try await ClusterClock.read(on: db)
         let agents = try await Agent.query(on: db).sort(\.$name).all()
         let able = try await ableAgents(on: db)
-        let vms = try await counts(of: "vms", where: "status = 'running'", on: db)
-        let sandboxes = try await counts(of: "sandboxes", where: "TRUE", on: db)
+        let vms = try await counts(of: "vms", where: "status = 'Running'", on: db)
+        // The others have no process that could be lost.
+        let sandboxes = try await counts(
+            of: "sandboxes", where: "status NOT IN ('Stopped', 'Suspended', 'Exited', 'Error')", on: db)
         return ReleaseHostsResponse(
             version: version,
             hosts: try agents.map { agent in

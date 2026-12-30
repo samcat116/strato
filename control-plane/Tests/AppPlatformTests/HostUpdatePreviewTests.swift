@@ -170,4 +170,30 @@ struct HostUpdatePreviewTests {
             #expect(try await lab.host("able").state == .unchecked)
         }
     }
+
+    @Test("Only what runs on a host is counted as stopping there")
+    func countsWhatRuns() async throws {
+        try await withLab { lab in
+            let hostID = try await lab.add("able").requireID().uuidString
+            let builder = TestDataBuilder(db: lab.app.db)
+            let organization = try await builder.createOrganization(name: "Counted")
+            let project = try await builder.createProject(
+                name: "Counted", description: "", organization: organization)
+            for (index, status) in [VMStatus.running, .running, .shutdown].enumerated() {
+                let vm = try await builder.createVM(name: "vm-\(index)", project: project)
+                vm.hypervisorId = hostID
+                vm.status = status
+                try await vm.save(on: lab.app.db)
+            }
+            for (index, status) in [SandboxStatus.running, .stopped, .suspended, .exited].enumerated() {
+                let sandbox = try await builder.createSandbox(name: "sandbox-\(index)", project: project)
+                sandbox.hypervisorId = hostID
+                sandbox.status = status
+                try await sandbox.save(on: lab.app.db)
+            }
+            let host = try await lab.host("able")
+            #expect(host.runningVMs == 2)
+            #expect(host.sandboxes == 1)
+        }
+    }
 }

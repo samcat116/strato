@@ -342,6 +342,13 @@ doesn't run as root.
 - Setup has a budget of its own, 30 minutes, because it can download more than
   100 MB. The agent says that it is at it (`setting_up_host`), so it is never
   parked meanwhile, and the 10 minutes of the health budget start after it.
+- Only one host changes at a time. The rollout goes on without a parked agent, so
+  that one may change its host only while no other agent has its turn. If it updates
+  meanwhile, its host gets a turn later.
+- The agent looks at the permission again after the download, because an operator
+  can turn automatic updates off meanwhile.
+- A host that the installer didn't set up is left as it is and doesn't hold the
+  update up. If the written down choices can't be read, the update stops.
 - A failure is a failure of the update and halts the rollout. Each assignment
   makes one attempt, so cancelling a failed one makes the sweep try again.
 
