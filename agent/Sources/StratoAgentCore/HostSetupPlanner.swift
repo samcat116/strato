@@ -621,11 +621,7 @@ public struct HostSetupPlanner {
         if settings.contains(where: { $0.section == "telemetry" && ["otlp_endpoint", "metrics"].contains($0.key) }) {
             return true
         }
-        let dropIns =
-            (try? FileManager.default.contentsOfDirectory(atPath: host.root + HostSetupPaths.agentDropIns)) ?? []
-        return dropIns.filter { $0.hasSuffix(".conf") }.contains {
-            host.text("\(HostSetupPaths.agentDropIns)/\($0)")?.contains("TELEMETRY_OTLP_ENDPOINT=") == true
-        }
+        return host.unitDropIns(HostSetupPaths.agentUnit).contains { $0.contains("TELEMETRY_OTLP_ENDPOINT=") }
     }
 }
 

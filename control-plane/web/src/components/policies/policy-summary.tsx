@@ -1,12 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CheckboxField } from "@/components/ui/checkbox-field";
 import { ApiError } from "@/lib/api/client";
 import { errorMessage } from "@/lib/errors";
 import { useAccessPolicyPreview } from "@/lib/hooks";
+import { useSettled } from "@/lib/hooks/use-settled";
 import type { AccessPolicyPreviewRequest } from "@/types/api";
 import {
   createRequest,
@@ -48,11 +47,7 @@ export function PolicySummary({
           ...(!locksLabels && { lockLabelKeys: [] }),
         }
   );
-  const [asked, setAsked] = useState(request);
-  useEffect(() => {
-    const timer = setTimeout(() => setAsked(request), PREVIEW_DELAY);
-    return () => clearTimeout(timer);
-  }, [request]);
+  const asked = useSettled(request, PREVIEW_DELAY);
   const { data, error, isLoading } = useAccessPolicyPreview(
     JSON.parse(asked) as AccessPolicyPreviewRequest | null
   );

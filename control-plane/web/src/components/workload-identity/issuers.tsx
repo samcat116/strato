@@ -60,8 +60,8 @@ export function OrganizationIssuer({
  * system administrators.
  */
 export function InstallationIssuer() {
-  const overview = useWorkloadIdentity(true);
-  const hosts = useWorkloadIdentityHosts(true);
+  const overview = useWorkloadIdentity();
+  const hosts = useWorkloadIdentityHosts();
 
   return (
     <div className="space-y-6">

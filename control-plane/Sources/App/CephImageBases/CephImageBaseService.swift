@@ -42,7 +42,7 @@ struct CephImageBaseService: Sendable {
         let poolID = try pool.requireID()
         guard let importer = try await capableAgents(for: pool, on: db).first else { return nil }
         // A failed base gets another try with each new volume.
-        let changed = try await sql(db).raw(
+        let changed = try await db.requireSQL().raw(
             """
             INSERT INTO ceph_image_bases
                 (id, storage_pool_id, image_artifact_id, desired_status, generation, ready, agent_id)
@@ -78,7 +78,7 @@ struct CephImageBaseService: Sendable {
             if base.desiredStatus == .absent, observed == nil,
                 confirmed.covers(id: id, kind: .volume, generation: base.generation)
             {
-                try await sql(db).raw(
+                try await db.requireSQL().raw(
                     "DELETE FROM ceph_image_bases WHERE id = \(bind: id) AND generation = \(bind: base.generation)"
                 ).run()
                 continue
@@ -91,7 +91,7 @@ struct CephImageBaseService: Sendable {
                         && $0.observedGeneration >= base.generation
                 } ?? false
             guard ready != base.ready || error != base.lastError else { continue }
-            let updated = try await sql(db).raw(
+            let updated = try await db.requireSQL().raw(
                 """
                 UPDATE ceph_image_bases SET ready = \(bind: ready), last_error = \(bind: error)
                 WHERE id = \(bind: id) AND generation = \(bind: base.generation) AND agent_id = \(bind: report.agentID)
@@ -140,7 +140,7 @@ struct CephImageBaseService: Sendable {
 
     private func requestRemoval(where condition: SQLQueryString) async throws {
         struct Row: Decodable { let agent_id: String? }
-        let rows = try await sql(app.db).raw(
+        let rows = try await app.db.requireSQL().raw(
             """
             UPDATE ceph_image_bases
             SET desired_status = 'Absent', image_artifact_id = NULL, generation = generation + 1,
@@ -170,7 +170,7 @@ struct CephImageBaseService: Sendable {
             if agents.isEmpty, base.agentId == nil || base.desiredStatus == .absent { continue }
             let replacement = agents.first
             let id = try base.requireID()
-            let moved = try await sql(app.db).raw(
+            let moved = try await app.db.requireSQL().raw(
                 """
                 UPDATE ceph_image_bases SET agent_id = \(bind: replacement), last_error = NULL
                 WHERE id = \(bind: id) AND generation = \(bind: base.generation)
@@ -228,7 +228,7 @@ struct CephImageBaseService: Sendable {
     /// bases.
     private func capableAgents(for pool: StoragePool, on db: any Database) async throws -> [String] {
         struct Row: Decodable { let id: UUID }
-        let capable = try await sql(db).raw(
+        let capable = try await db.requireSQL().raw(
             """
             SELECT id FROM agents WHERE site_id = \(bind: pool.$site.id) AND protocol_capabilities::jsonb
                 @> to_jsonb(\(bind: AgentProtocolCompatibility.cephImageBase)::text)
@@ -257,11 +257,6 @@ struct CephImageBaseService: Sendable {
 
     private func nudge(_ agentIDs: Set<String>) async {
         for agentID in agentIDs.sorted() { await app.agentService.syncDesiredState(agentId: agentID) }
-    }
-
-    private func sql(_ db: any Database) throws -> any SQLDatabase {
-        let sql = try db.requireSQL()
-        return sql
     }
 }
 

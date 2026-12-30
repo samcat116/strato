@@ -55,8 +55,8 @@ struct GrantPlatformAdminCommandTests {
         }
     }
 
-    /// The `bootstrap`-without-`--admin-email` recovery: the seeded account has
-    /// no passkey, so promotion alone leaves it unreachable.
+    /// An invite whose link was lost: the account has no passkey, so promotion
+    /// alone leaves it unreachable.
     @Test("--claim mints a live invite for a credential-less account")
     func claimMintsInviteForCredentiallessAccount() async throws {
         try await withTestApp { app in

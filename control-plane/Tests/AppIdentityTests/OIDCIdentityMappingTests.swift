@@ -917,3 +917,10 @@ final class OIDCIdentityMappingTests {
         }
     }
 }
+
+extension Group {
+    fileprivate func hasMember(_ userID: UUID, on db: any Database) async throws -> Bool {
+        try await UserGroup.query(on: db)
+            .filter(\.$group.$id == requireID()).filter(\.$user.$id == userID).count() > 0
+    }
+}

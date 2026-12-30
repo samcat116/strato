@@ -30,7 +30,7 @@ struct AgentUpdateReturnTests {
                 "schemaVersion": 1, "id": id.uuidString, "targetVersion": "v2", "previousVersion": "v1",
                 "artifactSHA256": "AB", "assignedAtMs": 1000, "binaryPath": "/usr/local/bin/strato-agent",
                 "previousBinaryPath": "/usr/local/bin/strato-agent.prev", "binarySHA256": binarySHA256,
-                "unit": "strato-agent.service", "options": [String](), "state": state,
+                "unit": "strato-agent.service", "state": state,
             ]
             trial["reason"] = reason
             try JSONSerialization.data(withJSONObject: trial)
