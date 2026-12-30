@@ -338,8 +338,10 @@ doesn't run as root.
   version it already runs. The agent doesn't restart for that, so a new CoreDNS
   answers from the agent's next start.
 - The update has converged only once nothing automatic is left. The 60 seconds of
-  verification start after that. Setup has 30 minutes instead of 10, because it
-  can download more than 100 MB.
+  verification start after that.
+- Setup has a budget of its own, 30 minutes, because it can download more than
+  100 MB. The agent says that it is at it (`setting_up_host`), so it is never
+  parked meanwhile, and the 10 minutes of the health budget start after it.
 - A failure is a failure of the update and halts the rollout. Each assignment
   makes one attempt, so cancelling a failed one makes the sweep try again.
 

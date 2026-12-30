@@ -1190,6 +1190,10 @@ extension Strato_Agent_V1_ObservedAgentUpdateStatus {
     /// version). The agent will not retry this artifact until somebody assigns
     /// the update again, so the rollout should halt rather than wait.
     public static let dispositionFailed = "failed"
+    /// The agent is changing its host, as part of the update or as its own turn.
+    /// Nothing is in the way, so the rollout must wait for it instead of parking
+    /// it. A control plane that doesn't know this reads it as `blocked`.
+    public static let dispositionSettingUpHost = "setting_up_host"
 
     public init(targetVersion: String, disposition: String, reason: String, assignedAtMs: Int64? = nil) {
         self.init()

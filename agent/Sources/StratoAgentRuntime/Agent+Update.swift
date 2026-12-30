@@ -67,7 +67,7 @@ extension Agent {
 
     private static func settingUpHost(for version: String, assignedAtMs: Int64?) -> ObservedAgentUpdateStatus {
         ObservedAgentUpdateStatus(
-            targetVersion: version, disposition: ObservedAgentUpdateStatus.dispositionBlocked,
+            targetVersion: version, disposition: ObservedAgentUpdateStatus.dispositionSettingUpHost,
             reason: "\(version) is making changes on this host first", assignedAtMs: assignedAtMs)
     }
 

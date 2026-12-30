@@ -1163,6 +1163,9 @@ struct AgentUpdateHealthBaseline: Codable, Sendable {
     let inventoryHealthy: Bool
     /// When somebody asked for another try of the same assignment.
     var requestedAgainAt: Date?
+    /// Whether the agent was changing its host when last seen. Setup has its own
+    /// budget, and the health budget starts over after it.
+    var isSettingUpHost: Bool?
     /// Set with the reason of the failure. A name that this version doesn't know
     /// must not keep the row from loading.
     private var failureCauseName: String?

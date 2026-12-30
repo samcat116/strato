@@ -57,6 +57,23 @@ struct AgentHostSetupTurnTests {
         }
     }
 
+    @Test("While it makes changes it says so, and not that something is in its way")
+    func statusDuringSetup() async throws {
+        try await withAgent(before: Self.report(Self.coredns)) { agent, _ in
+            let seen = NIOLockedValueBox<String?>(nil)
+            await agent.prepareHostSetup(Self.report(Self.coredns)) { _ in
+                let status = await agent.hostSetupStatus
+                seen.withLockedValue { $0 = status?.disposition }
+                return []
+            } inspect: {
+                Self.report()
+            }
+            await agent.handleHostSetupPermission(HostSetupPermission(assignedAtMs: 5), desiredUpdate: nil)
+            await agent.hostSetupTask?.value
+            #expect(seen.withLockedValue { $0 } == ObservedAgentUpdateStatus.dispositionSettingUpHost)
+        }
+    }
+
     @Test("Nothing happens for what needs an operator, or when another version is on its way")
     func nothingToDo() async throws {
         let update = DesiredAgentUpdate(

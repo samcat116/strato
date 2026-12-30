@@ -16,8 +16,8 @@ extension AgentMaintenanceLoop {
 
     static let autoUpdateVerificationSeconds: TimeInterval = 60
 
-    /// How long an agent at the target version has for its host's setup (#2134).
-    /// Alloy alone is a download of more than 100 MB.
+    /// How long an agent has for its host's setup (#2134), the same as the agent
+    /// allows it. Alloy alone is a download of more than 100 MB.
     static let hostSetupBudgetSeconds: TimeInterval = 1800
 
     /// Advances the fleet's declarative agent updates one agent at a time
@@ -278,10 +278,20 @@ extension AgentMaintenanceLoop {
             if awaitsHostSetup {
                 // Changes to the host can break something too, so the interval
                 // starts after them.
-                if agent.updateVerificationStartedAt != nil {
+                if agent.updateVerificationStartedAt != nil || agent.updateHealthBaseline?.isSettingUpHost != true {
                     agent.updateVerificationStartedAt = nil
+                    agent.updateHealthBaseline?.isSettingUpHost = true
                     try await agent.save(on: db)
                 }
+            } else if agent.updateHealthBaseline?.isSettingUpHost == true {
+                // Setup may have taken longer than the health budget.
+                agent.updateHealthBaseline?.isSettingUpHost = nil
+                agent.updateVerificationStartedAt = nil
+                agent.updateAttemptedAt = now
+                try await agent.save(on: db)
+            }
+            if awaitsHostSetup {
+                // Nothing to verify yet.
             } else if agent.hasFreshUpdateHealth(at: instant) {
                 if let startedAt = agent.updateVerificationStartedAt,
                     now.timeIntervalSince(startedAt) >= autoUpdateVerificationSeconds,
@@ -327,8 +337,12 @@ extension AgentMaintenanceLoop {
 
         // Parked assignments keep riding syncs without blocking the fleet.
         guard let attemptedAt = agent.updateAttemptedAt else { return .skip }
-        guard now.timeIntervalSince(attemptedAt) > autoUpdateHealthBudgetSeconds else { return .wait }
-        if let blocked = agent.updateBlockedReason {
+        let isSettingUpHost = agent.updateHealthBaseline?.isSettingUpHost == true
+        // After its host the agent still has to swap and restart.
+        let budget = autoUpdateHealthBudgetSeconds + (isSettingUpHost ? hostSetupBudgetSeconds : 0)
+        guard now.timeIntervalSince(attemptedAt) > budget else { return .wait }
+        // An agent that changes its host goes on to restart, so it is never parked.
+        if !isSettingUpHost, let blocked = agent.updateBlockedReason {
             agent.updateAttemptedAt = nil
             try await agent.save(on: db)
             Telemetry.agentAutoUpdateParked()
@@ -342,7 +356,9 @@ extension AgentMaintenanceLoop {
             return .skip
         }
         agent.recordUpdateFailure(
-            "did not re-register at \(assigned) within \(Int(autoUpdateHealthBudgetSeconds))s of assignment",
+            isSettingUpHost
+                ? "started to set its host up for \(assigned) and did not re-register within \(Int(budget / 60)) minutes; review the agent's log on the host"
+                : "did not re-register at \(assigned) within \(Int(budget))s of assignment",
             cause: .lostContact)
         try await agent.save(on: db)
         Telemetry.agentAutoUpdateFailed(reason: "health_budget")
