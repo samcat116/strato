@@ -13,14 +13,22 @@ struct MethodNotAllowedMiddleware: AsyncMiddleware {
             return try await next.respond(to: request)
         } catch let error as any AbortError where error.status == .notFound && request.route == nil {
             let path = request.url.path.split(separator: "/").map(String.init)
+            let routes = request.application.routes.all.filter { Self.matches($0.path, path) }
+            // The path /agent-enrollments/install isn't an enrollment, even though
+            // /agent-enrollments/:id matches it too.
+            let specific = routes.map { Self.constants(in: $0.path) }.max()
             var methods = Set(
-                request.application.routes.all.filter { Self.matches($0.path, path) }.map(\.method.rawValue))
+                routes.filter { Self.constants(in: $0.path) == specific }.map(\.method.rawValue))
             guard !methods.isEmpty else { throw error }
             if methods.contains("GET") { methods.insert("HEAD") }
             throw Abort(
                 .methodNotAllowed, headers: ["Allow": methods.sorted().joined(separator: ", ")],
                 reason: "This path doesn't have the method \(request.method.rawValue)")
         }
+    }
+
+    private static func constants(in route: [RoutingKit.PathComponent]) -> Int {
+        route.count { if case .constant = $0 { true } else { false } }
     }
 
     static func matches(_ route: [RoutingKit.PathComponent], _ path: [String]) -> Bool {

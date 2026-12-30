@@ -201,6 +201,10 @@ struct RequestMistakeTests {
             #expect(one.status == .methodNotAllowed)
             #expect(one.allow?.contains("DELETE") == true)
 
+            // The route of a single enrollment matches this path too.
+            let install = try await client.send(.POST, "/api/agent-enrollments/install")
+            #expect(install.allow == "GET, HEAD")
+
             // Neither a missing path nor a missing row is about the method.
             #expect(try await client.send(.GET, "/api/networks/\(UUID())").status == .notFound)
             #expect(try await client.send(.GET, "/api/api-keys/\(UUID())/nothing/here").status == .notFound)

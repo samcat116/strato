@@ -15312,6 +15312,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description Strato may not connect to the transmitter's URL, or the stream's delivery method doesn't fit: polling needs a stream that polls, and push a public address of this installation. */
+        UnusableTransmitter: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description The transmitter can't be reached, or gave an answer that Strato can't use. */
         TransmitterFailed: {
             headers: {
@@ -29597,6 +29606,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnusableTransmitter"];
         };
     };
     getSSFStream: {
@@ -29711,6 +29721,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["UnusableTransmitter"];
             502: components["responses"]["TransmitterFailed"];
         };
     };
@@ -29734,6 +29745,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["UnusableTransmitter"];
             502: components["responses"]["TransmitterFailed"];
         };
     };
@@ -29765,6 +29777,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["UnusableTransmitter"];
             502: components["responses"]["TransmitterFailed"];
         };
     };
@@ -29796,6 +29809,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["UnusableTransmitter"];
             502: components["responses"]["TransmitterFailed"];
         };
     };

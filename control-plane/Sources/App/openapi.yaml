@@ -12280,6 +12280,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/UnusableTransmitter" }
   /api/organizations/{organizationID}/ssf-streams/{streamID}:
     parameters:
       - name: organizationID
@@ -12370,6 +12371,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/UnusableTransmitter" }
         "502": { $ref: "#/components/responses/TransmitterFailed" }
   /api/organizations/{organizationID}/ssf-streams/{streamID}/verify:
     parameters:
@@ -12393,6 +12395,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/UnusableTransmitter" }
         "502": { $ref: "#/components/responses/TransmitterFailed" }
   /api/organizations/{organizationID}/ssf-streams/{streamID}/status:
     parameters:
@@ -12419,6 +12422,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/UnusableTransmitter" }
         "502": { $ref: "#/components/responses/TransmitterFailed" }
   /api/organizations/{organizationID}/ssf-streams/{streamID}/poll:
     parameters:
@@ -12447,6 +12451,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/UnusableTransmitter" }
         "502": { $ref: "#/components/responses/TransmitterFailed" }
   /ssf/events/{streamID}:
     parameters:
@@ -13809,6 +13814,14 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    UnusableTransmitter:
+      description: >-
+        Strato may not connect to the transmitter's URL, or the stream's delivery method
+        doesn't fit: polling needs a stream that polls, and push a public address of this
+        installation.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     TransmitterFailed:
       description: The transmitter can't be reached, or gave an answer that Strato can't use.
       content:
