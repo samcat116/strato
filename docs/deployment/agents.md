@@ -314,8 +314,8 @@ so that a problem stays on that host.
 - The steps are those of the program you run. To see what a new version would
   change before you update, run `sudo ./strato-agent host setup --dry-run` with a
   downloaded one.
-- The last changes are recorded in `/var/lib/strato/host-setup.json`, and a
-  replaced program stays beside the new one, with `.prev` at the end of its name.
+- The last changes are recorded in `/var/lib/strato/host-setup.json`. A
+  replaced `spire-agent` stays beside the new one, as `spire-agent.prev`.
 
 A host that is behind keeps working: placement doesn't look at this. What the host
 must have is checked separately, under

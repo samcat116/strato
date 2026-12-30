@@ -183,7 +183,7 @@ nothing. A host that the installer didn't set up reports nothing, and one with
 
 - It installs missing packages first and compares again, because a package can
   bring files that other steps look at.
-- It downloads and checks every program before it changes anything. A version
+- It then downloads and checks every program before it changes anything else. A version
   without a known checksum is refused.
 - A step that something is in the way of has a `conflict`. A run that includes
   such a step stops before its first change.
