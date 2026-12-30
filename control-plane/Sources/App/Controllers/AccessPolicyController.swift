@@ -375,7 +375,7 @@ struct AccessPolicyController: RouteCollection {
                 at: node, write: false, "Reading policies takes the iam:readPolicy permission here")
             // Whoever may read the policies of a place may read all that reach it.
             known = [node]
-            if req.query[Bool.self, at: "inherited"] ?? false {
+            if try req.boolQuery("inherited") ?? false {
                 let resolution = try await IAMResourceTree.resolve(node, cache: req.iamCache, on: req.db)
                 known.formUnion(resolution.chain)
                 if ![.platform, .organization, .organizationalUnit, .project].contains(node.type) {
@@ -516,7 +516,7 @@ struct AccessPolicyController: RouteCollection {
     /// DELETE /api/policies/:policyID[?revision=]
     func delete(req: Request) async throws -> HTTPStatus {
         let current = try await find(req)
-        if let revision = req.query[Int.self, at: "revision"], revision != current.revision {
+        if let revision = try req.intQuery("revision"), revision != current.revision {
             throw AccessPolicyWriter.outdated
         }
         try await AccessPolicyWriter(req: req).delete(current)

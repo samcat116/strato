@@ -58,7 +58,7 @@ struct DNSController: RouteCollection {
 
     /// Every zone the caller may read, by name, ready for slicing.
     func visibleZones(req: Request) async throws -> [DNSZoneResponse] {
-        let requestedProjectID = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:))
+        let requestedProjectID = try req.uuidQuery("project_id")
 
         var query = try DNSZone.query(on: req.db).filter(req.metadataFilters()).sort(\.$name).sort(\.$id)
 

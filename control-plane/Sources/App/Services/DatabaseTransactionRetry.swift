@@ -28,6 +28,14 @@ enum DatabaseTransactionFailure: String, Sendable {
         return postgres.serverInfo?[.constraintName]
     }
 
+    /// The 400 for text with a NUL character, which PostgreSQL can't store as
+    /// text (22021) or in JSON (22P05), or nil for any other error. Everything
+    /// else that Strato sends is valid UTF-8, so nothing else causes these.
+    static func unstorableText(_ error: any Error) -> Abort? {
+        guard ["22021", "22P05"].contains(sqlState(error)) else { return nil }
+        return Abort(.badRequest, reason: "Text can't contain a NUL character")
+    }
+
     /// The 409 for a write that a unique or foreign key refused, or nil for any
     /// other error. A handler that can say more should catch the error itself.
     static func conflict(_ error: any Error) -> Abort? {

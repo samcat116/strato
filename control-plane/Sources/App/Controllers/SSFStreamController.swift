@@ -165,7 +165,12 @@ struct SSFStreamController: RouteCollection {
 
     func pollNow(req: Request) async throws -> SSFPollResultResponse {
         let stream = try await authorizedStream("ssf:manage", on: req)
-        return try await req.application.ssf.pollStream(stream, on: req.db)
+        let ssf = req.application.ssf
+        do {
+            return try await ssf.pollStream(stream, on: req.db)
+        } catch {
+            throw await ssf.transmitterFailure(error)
+        }
     }
 
     // MARK: - RFC 8935 push delivery

@@ -214,11 +214,16 @@ actor SSFService {
         }
 
         let events = stream.eventsRequestedArray
-        let configuration = try await receiver.createStream(
-            eventsRequested: events.isEmpty ? nil : events,
-            delivery: delivery,
-            description: stream.description
-        )
+        let configuration: StreamConfiguration
+        do {
+            configuration = try await receiver.createStream(
+                eventsRequested: events.isEmpty ? nil : events,
+                delivery: delivery,
+                description: stream.description
+            )
+        } catch {
+            throw transmitterFailure(error)
+        }
 
         stream.remoteStreamID = configuration.stream_id
         stream.pollEndpoint = nil
@@ -251,7 +256,11 @@ actor SSFService {
             throw Abort(.conflict, reason: "Stream is not registered with the transmitter")
         }
         let receiver = try self.receiver(for: stream)
-        try await receiver.verifyStream(id: remoteID, state: UUID().uuidString)
+        do {
+            try await receiver.verifyStream(id: remoteID, state: UUID().uuidString)
+        } catch {
+            throw transmitterFailure(error)
+        }
     }
 
     func streamStatus(of stream: SSFStream) async throws -> StreamStatusResponse {
@@ -259,7 +268,25 @@ actor SSFService {
             throw Abort(.conflict, reason: "Stream is not registered with the transmitter")
         }
         let receiver = try self.receiver(for: stream)
-        return try await receiver.getStreamStatus(id: remoteID)
+        do {
+            return try await receiver.getStreamStatus(id: remoteID)
+        } catch {
+            throw transmitterFailure(error)
+        }
+    }
+
+    /// The 502 for a transmitter that can't be reached or gives an unusable
+    /// answer. An error that already says what to tell the client stays as it is.
+    func transmitterFailure(_ error: any Error) -> any Error {
+        if error is any AbortError || error is CancellationError { return error }
+        app.logger.warning("SSF transmitter request failed", metadata: ["error": .string("\(error)")])
+        if case SSFError.httpError(let status, _) = error {
+            return Abort(.badGateway, reason: "The transmitter answered with HTTP status \(status)")
+        }
+        if error is DecodingError || error is SSFError {
+            return Abort(.badGateway, reason: "The transmitter gave an answer that Strato can't use")
+        }
+        return Abort(.badGateway, reason: "The transmitter can't be reached")
     }
 
     /// Delete the stream at the transmitter, tolerating failure — the local

@@ -224,5 +224,6 @@ extension Application {
         // exercise the exact production decision path — there is no permissive mock
         // in front of it.
         middleware.use(AuthorizationMiddleware())
+        middleware.use(MethodNotAllowedMiddleware())
     }
 }

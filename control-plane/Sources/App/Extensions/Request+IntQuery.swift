@@ -23,6 +23,42 @@ extension Request {
         return Swift.min(Swift.max(value, range.lowerBound), range.upperBound)
     }
 
+    /// How many rows a list skips. A negative one is a 400: it asks for nothing
+    /// that exists, so it is a mistake in how the caller counts.
+    func offsetQuery() throws -> Int {
+        let value = try intQuery("offset") ?? 0
+        guard value >= 0 else {
+            throw Abort(.badRequest, reason: "Query parameter 'offset' must be 0 or more")
+        }
+        return value
+    }
+
+    /// A UUID query parameter, or `nil` when absent.
+    ///
+    /// Anything else is a 400, also when it is empty: a filter that isn't
+    /// applied answers with everything, and a script whose variable was unset
+    /// goes on with the wrong set.
+    func uuidQuery(_ name: String) throws -> UUID? {
+        guard let raw = query[String.self, at: name] else { return nil }
+        guard let value = UUID(uuidString: raw) else {
+            throw Abort(.badRequest, reason: "Query parameter '\(name)' must be a UUID")
+        }
+        return value
+    }
+
+    /// A query parameter that is one of a type's values, or `nil` when absent.
+    /// Anything else is a 400, for the same reason as in `uuidQuery(_:)`.
+    func enumQuery<Value: RawRepresentable & CaseIterable>(
+        _ name: String, as type: Value.Type = Value.self
+    ) throws -> Value? where Value.RawValue == String {
+        guard let raw = query[String.self, at: name] else { return nil }
+        guard let value = Value(rawValue: raw) else {
+            let values = Value.allCases.map(\.rawValue).joined(separator: ", ")
+            throw Abort(.badRequest, reason: "Query parameter '\(name)' must be one of: \(values)")
+        }
+        return value
+    }
+
     /// A boolean query parameter, or `nil` when absent (or present but empty).
     ///
     /// Deliberately **not** `query[Bool.self, at:]`: that decodes a missing key

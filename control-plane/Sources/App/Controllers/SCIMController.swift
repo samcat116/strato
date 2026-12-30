@@ -57,6 +57,11 @@ struct SCIMController: RouteCollection {
 
         // Build SCIM request
         let scimRequest = try buildSCIMRequest(from: req)
+        // PostgreSQL can't store it, and the processor makes a 500 of any error
+        // that isn't its own.
+        guard !Self.hasNUL(scimRequest) else {
+            return scimErrorResponse(status: .badRequest, detail: "Text can't contain a NUL character")
+        }
 
         // Create processor with handlers
         let processor = try await createProcessor(
@@ -114,6 +119,25 @@ struct SCIMController: RouteCollection {
     }
 
     // MARK: - Request/Response Conversion
+
+    private static func hasNUL(_ request: SCIMRequest) -> Bool {
+        func found(in value: Any) -> Bool {
+            switch value {
+            case let text as String: return text.contains("\0")
+            case let list as [Any]: return list.contains(where: found)
+            case let object as [String: Any]: return object.contains { $0.key.contains("\0") || found(in: $0.value) }
+            default: return false
+            }
+        }
+        if request.path.removingPercentEncoding?.contains("\0") == true || found(in: request.queryParameters) {
+            return true
+        }
+        // In JSON a NUL character can only be written as this escape.
+        guard let body = request.body, body.range(of: Data("\\u0000".utf8)) != nil,
+            let json = try? JSONSerialization.jsonObject(with: body)
+        else { return false }
+        return found(in: json)
+    }
 
     private func buildSCIMRequest(from req: Request) throws -> SCIMRequest {
         // Extract path after /scim/v2/

@@ -145,6 +145,11 @@ public actor CredentialSession {
             throw CLIError.api(
                 status: statusCode,
                 message: "Could not refresh the session for context '\(contextName)'.")
+        case .unsupportedMediaType:
+            // Not a verdict on the grant either.
+            throw CLIError.api(
+                status: 415,
+                message: "Could not refresh the session for context '\(contextName)'.")
         }
 
         let token = try ok.body.json

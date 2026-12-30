@@ -120,7 +120,7 @@ struct CreateAPIKeyRequest: Content, ValidatedRequestBody {
     let restriction: CredentialRestrictionPayload?
     let expiresInDays: Int?  // Optional expiration in days
 
-    private enum CodingKeys: String, CodingKey {
+    private enum CodingKeys: String, CodingKey, CaseIterable {
         case name
         case restriction
         case expiresInDays
@@ -131,6 +131,7 @@ struct CreateAPIKeyRequest: Content, ValidatedRequestBody {
             "scopes",
             throwing: DecodingError.dataCorrupted(
                 .init(codingPath: decoder.codingPath, debugDescription: "API key scopes are no longer supported")))
+        try decoder.rejectUnknownFields(besides: CodingKeys.self)
         let values = try decoder.container(keyedBy: CodingKeys.self)
         name = try values.decode(String.self, forKey: .name)
         restriction = try values.decodeIfPresent(CredentialRestrictionPayload.self, forKey: .restriction)
@@ -189,7 +190,7 @@ struct UpdateAPIKeyRequest: Content, ValidatedRequestBody {
     let restriction: CredentialRestrictionPayload?
     let isActive: Bool?
 
-    private enum CodingKeys: String, CodingKey {
+    private enum CodingKeys: String, CodingKey, CaseIterable {
         case name
         case restriction
         case isActive
@@ -200,6 +201,7 @@ struct UpdateAPIKeyRequest: Content, ValidatedRequestBody {
             "scopes",
             throwing: DecodingError.dataCorrupted(
                 .init(codingPath: decoder.codingPath, debugDescription: "API key scopes are no longer supported")))
+        try decoder.rejectUnknownFields(besides: CodingKeys.self)
         let values = try decoder.container(keyedBy: CodingKeys.self)
         name = try values.decodeIfPresent(String.self, forKey: .name)
         restriction = try values.decodeIfPresent(CredentialRestrictionPayload.self, forKey: .restriction)

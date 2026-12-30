@@ -41,7 +41,7 @@ struct SecurityGroupController: RouteCollection {
 
     /// Every security group the caller may read, by name, ready for slicing.
     func visibleGroups(req: Request) async throws -> [SecurityGroupResponse] {
-        let requestedProjectId = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:))
+        let requestedProjectId = try req.uuidQuery("project_id")
 
         var query = try SecurityGroup.query(on: req.db)
             .filter(req.metadataFilters())

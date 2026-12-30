@@ -334,7 +334,7 @@ struct FloatingIPController: RouteCollection {
 
     /// Every floating IP the caller may read, newest first, ready for slicing.
     func visibleFloatingIPs(req: Request) async throws -> [FloatingIPResponse] {
-        let requestedProjectId = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:))
+        let requestedProjectId = try req.uuidQuery("project_id")
 
         var query = try FloatingIP.query(on: req.db)
             .filter(req.metadataFilters())

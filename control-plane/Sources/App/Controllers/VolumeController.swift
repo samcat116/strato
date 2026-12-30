@@ -49,9 +49,7 @@ struct VolumeController: RouteCollection {
 
         // Filter by project if specified
         var visibility: ProjectVisibility?
-        if let projectIdString = req.query[String.self, at: "project_id"],
-            let projectId = UUID(uuidString: projectIdString)
-        {
+        if let projectId = try req.uuidQuery("project_id") {
             // Verify user has access to the project
             try await req.authorize(
                 "project:read", on: IAMNode(type: .project, id: projectId), "You don't have access to this project")
@@ -71,16 +69,12 @@ struct VolumeController: RouteCollection {
         }
 
         // Filter by status if specified
-        if let statusString = req.query[String.self, at: "status"],
-            let status = VolumeStatus(rawValue: statusString)
-        {
+        if let status = try req.enumQuery("status", as: VolumeStatus.self) {
             query = query.filter(\.$status == status)
         }
 
         // Filter by volume type if specified
-        if let typeString = req.query[String.self, at: "type"],
-            let volumeType = VolumeType(rawValue: typeString)
-        {
+        if let volumeType = try req.enumQuery("type", as: VolumeType.self) {
             query = query.filter(\.$volumeType == volumeType)
         }
 
