@@ -26,15 +26,15 @@ accounts → Identities**.
    use `repo:OWNER@OWNER_ID/REPO@REPO_ID:ref:refs/heads/main`; older ones may
    use `repo:OWNER/REPO:ref:refs/heads/main`. Keep the numeric claims in either
    case so a renamed or reused path cannot silently transfer access.
-2. Create an account and grant it the needed project role or a narrower policy.
-   This read-only example uses the seeded `viewer` role. Save the returned ID
-   as `SERVICE_ACCOUNT`.
+2. Create an account and grant it a project policy. This read-only example
+   allows the seeded `viewer` permissions. Save the returned ID as
+   `SERVICE_ACCOUNT`.
 
    ```bash
    printf '%s\n' '{"name":"ci-reader"}' > account.json
    strato service-account create "$PROJECT_ID" --file account.json -o json
-   printf '%s\n' '{"role":"viewer"}' > role.json
-   strato service-account set-role "$SERVICE_ACCOUNT" --file role.json
+   strato policy create ci-reader-viewer --allow viewer \
+     --who "service-account/$SERVICE_ACCOUNT" --where "project/$PROJECT_ID"
    ```
 
 3. Add a trust. This example uses the immutable subject. For a legacy subject,
@@ -108,7 +108,7 @@ Create and protect a GitLab `main` branch. Find the project's numeric ID on
 its project overview. The default [GitLab ID token](https://docs.gitlab.com/ci/secrets/id_token_authentication/)
 has subject `project_path:GROUP/PROJECT:ref_type:branch:ref:main` and a
 `project_id` claim. If your project customizes its subject, use that exact
-subject instead. Create a separate service account and role as above, then add
+subject instead. Create a separate service account and policy as above, then add
 this trust. Use your GitLab instance's HTTPS origin for `issuer` (the example
 uses GitLab.com); allow self-managed hosts as described below.
 
