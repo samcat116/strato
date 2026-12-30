@@ -84,6 +84,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Running version and newest release
+         * @description Says which version of Strato runs here and whether a newer release has been published. System administrators only.
+         *
+         *     The control plane asks GitHub at most every six hours, and only when this is called. If GitHub can't be reached, the answer is still a `200`, with what an earlier check found or without `latestRelease`. The operator can turn the check off with `RELEASE_CHECK_ENABLED=false`.
+         */
+        get: operations["getRelease"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/docs": {
         parameters: {
             query?: never;
@@ -12903,6 +12925,33 @@ export interface components {
             /** @description At least this many guests have one of the above. */
             needingAttention: number;
         };
+        /** @description The running version of Strato and the newest release. */
+        ReleaseStatus: {
+            /** @description The version of the control plane: a release such as `v1.2.3`, a build of the main branch such as `main-0123456789ab`, or `dev`. */
+            currentVersion: string;
+            /** @description False when the operator turned the check off, and for a local build, which can't be compared with a release. */
+            checkEnabled: boolean;
+            /**
+             * Format: date-time
+             * @description When GitHub last answered.
+             */
+            checkedAt?: string | null;
+            latestRelease?: components["schemas"]["StratoRelease"];
+            /** @description Whether `latestRelease` is newer than the running version. */
+            updateAvailable: boolean;
+        };
+        /** @description A published release of Strato. */
+        StratoRelease: {
+            /** @description The release tag, such as `v1.2.3`. */
+            version: string;
+            /**
+             * Format: uri
+             * @description The page with the release notes.
+             */
+            url: string;
+            /** Format: date-time */
+            publishedAt?: string | null;
+        };
         /** @description SPIFFE/SPIRE trust-domain state as reported by the SPIRE server. */
         WorkloadIdentityOverview: {
             /** @description Whether SPIRE is configured on this control plane. When false every collection is empty and the UI renders a "not configured" state. */
@@ -15255,6 +15304,28 @@ export interface operations {
                     "application/yaml": string;
                 };
             };
+        };
+    };
+    getRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The running version and the newest release that is known. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     apiDocsViewer: {

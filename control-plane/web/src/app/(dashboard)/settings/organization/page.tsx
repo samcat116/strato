@@ -230,7 +230,11 @@ function OrganizationSettingsContent() {
         </TabsContent>
 
         <TabsContent value="oidc">
-          <OIDCProvidersSection orgId={id} canManage={permissions.manage_sign_in ?? false} />
+          <OIDCProvidersSection
+            orgId={id}
+            orgName={org?.name}
+            canManage={permissions.manage_sign_in ?? false}
+          />
         </TabsContent>
 
         {/* SCIM Tab */}

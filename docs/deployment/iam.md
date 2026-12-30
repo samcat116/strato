@@ -69,6 +69,17 @@ Setting any of the last four, and every later change to a provider that has one,
 takes `iam:setPolicy` on the organization on top of `org:manageSignIn`. The built-in
 `admin` role has both.
 
+### Sign-in link
+
+**Organization > OIDC** shows a link that people can bookmark, such as
+`https://strato.example.com/login?org=Acme+Labs`. With one enabled provider it
+goes straight to the identity provider. With several, people choose one first.
+Add `&next=/vms` to open a certain page after sign-in.
+
+The link carries the organization's name, so renaming the organization breaks
+links that people saved. Use the name as the page shows it, not a shortened form
+such as `acme-labs`.
+
 ### Linking existing accounts
 
 A provider can link an existing account only when all of these hold:

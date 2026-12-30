@@ -60,17 +60,23 @@ struct ContextCommand: AsyncParsableCommand {
     }
 
     struct Show: AsyncParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "Show the current context.")
+        static let configuration = CommandConfiguration(abstract: "Show a context.")
+
+        @Argument(help: "Context name (defaults to the current one).")
+        var name: String?
 
         func run() async throws {
             try await runHandlingCLIErrors {
                 let store = ConfigStore(directory: ConfigStore.defaultDirectory())
                 let config = try store.load()
-                guard let current = config.currentContext, let context = config.contexts[current] else {
+                if let name, config.contexts[name] == nil {
+                    throw CLIError.config("Unknown context '\(name)'.")
+                }
+                guard let shown = name ?? config.currentContext, let context = config.contexts[shown] else {
                     print("No current context.")
                     return
                 }
-                print("name:         \(current)")
+                print("name:         \(shown)")
                 print("server:       \(context.server)")
                 print("organization: \(context.organization ?? "-")")
                 print("project:      \(context.project ?? "-")")

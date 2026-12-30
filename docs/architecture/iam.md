@@ -1294,8 +1294,7 @@ Consequences:
   Synthetic addresses never participate in verified-email linking.
 - SCIM validates creation and replacement and returns protocol `invalidValue`
   errors for malformed input.
-- The headless bootstrap email defaults to `bootstrap@localhost.invalid`.
-  Explicit bootstrap identifiers follow the same grammar.
+- `bootstrap --admin-email` and `--username` follow the same grammar.
 
 ## Architecture: the evaluator is in-process
 
@@ -1679,6 +1678,7 @@ behind it. Handlers ask through `req.requirePlatformAction(_:)`.
 | `platform:readHierarchy`, `platform:repairHierarchy` | `/api/hierarchy/validate`, `/api/hierarchy/repair` |
 | `platform:readOrganizations` | `GET /api/organizations/all` |
 | `platform:inviteUser` | `POST /api/users` |
+| `platform:readRelease` | `GET /api/release` |
 | `platform:readWorkloadIdentities`, `platform:manageWorkloadIdentities` | `/api/workload-registrations`, `GET /api/workload-identity`, `GET /api/workload-identity/hosts` |
 | `platform:manageFloatingIPPools` | Changing a floating IP pool that has no organization |
 | `platform:manageInboundDNS` | `PUT /api/dns-zones/{id}/inbound` |

@@ -113,6 +113,9 @@ func routes(_ app: Application) throws {
     // VM Logs controller for querying logs from Loki
     try app.register(collection: LogsController())
 
+    // Whether a newer Strato release exists (#2136)
+    try app.register(collection: ReleaseController())
+
     // Audit trail query API (issue #39)
     try app.register(collection: AuditEventController())
     try app.register(collection: LabelChangeController())
