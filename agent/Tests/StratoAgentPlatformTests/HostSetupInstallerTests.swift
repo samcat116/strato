@@ -177,6 +177,27 @@ struct HostSetupInstallerTests {
         #expect(try await installer(setup).plan().changes.isEmpty)
     }
 
+    @Test("A move of the old Alloy that was interrupted goes on with the same config")
+    func interruptedMove() async throws {
+        let setup = try HostSetupTestHost()
+        defer { setup.remove() }
+        try setup.write("read so far", to: "/var/lib/alloy/positions")
+        try setup.write(
+            try setup.text(HostSetupPaths.oldAlloyConfig) + "// Added by hand.\n", to: HostSetupPaths.oldAlloyConfig)
+        #expect(try setup.host.move(HostSetupPaths.oldAlloyData, to: HostSetupPaths.alloyData))
+        // The next run knows the old Alloy by its unit.
+        let planner = try await HostSetupPlanner.planner(for: setup.host, architecture: .x86_64)
+        let steps = await (try #require(planner)).steps()
+        let actions = try #require(steps.first { $0.change.id == "alloy-service" }).actions
+        #expect(actions.last == .delete(HostSetupPaths.unit("alloy.service")))
+
+        _ = try await installer(setup).run(.everything)
+        #expect(try setup.text(HostSetupPaths.alloyConfig).contains("// Added by hand."))
+        #expect(try setup.text("/var/lib/strato/alloy/positions") == "read so far")
+        #expect(!setup.host.exists(HostSetupPaths.unit("alloy.service")))
+        #expect(try await installer(setup).plan().changes.isEmpty)
+    }
+
     @Test("Missing packages come first, and what they bring is set up after them")
     func packages() async throws {
         var setup = try upToDateHost()

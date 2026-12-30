@@ -510,8 +510,7 @@ public struct HostSetupPlanner {
         let old = AlloyDependencyModule.oldService
         var actions: [HostSetupAction] = [
             .run(
-                SystemdHostAdapter.defaultExecutable, ["disable", "--now", old], undo: ["enable", "--now", old]),
-            .delete(HostSetupPaths.unit(old)),
+                SystemdHostAdapter.defaultExecutable, ["disable", "--now", old], undo: ["enable", "--now", old])
         ]
         var moved: String?
         if let config = host.text(HostSetupPaths.oldAlloyConfig),
@@ -529,6 +528,8 @@ public struct HostSetupPlanner {
             }
         }
         actions.append(.write(HostSetupFiles.alloyUnit, to: HostSetupPaths.unit(AlloyDependencyModule.service)))
+        // Last, because a run after an interrupted one knows by it that there is something to move.
+        actions.append(.delete(HostSetupPaths.unit(old)))
         let step = HostSetupStep(
             change: HostSetupChange(
                 id: "alloy-service",
