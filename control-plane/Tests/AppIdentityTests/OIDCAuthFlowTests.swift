@@ -382,6 +382,11 @@ final class OIDCAuthFlowTests {
         #expect(res.headers.first(name: .location) == "/login?error=oidc_failed")
     }
 
+    private func expectExpiredRedirect(_ res: TestingHTTPResponse) {
+        #expect(res.status == .seeOther)
+        #expect(res.headers.first(name: .location) == "/login?error=oidc_expired")
+    }
+
     private func userCount(on db: Database, subject: String = "sub-123") async throws -> Int {
         try await User.query(on: db).filter(\.$oidcSubject == subject).count()
     }
@@ -588,10 +593,54 @@ final class OIDCAuthFlowTests {
             try await callback(
                 app: app, org: org, provider: provider, state: "forged-state", sessionCookie: login.sessionCookie
             ) { res in
-                #expect(res.status == .badRequest)
+                expectExpiredRedirect(res)
             }
             let count = try await userCount(on: app.db)
             #expect(count == 0)
+        }
+    }
+
+    @Test("Going back to the provider and signing in again returns to the login page, still signed in")
+    func usedStateReturnsToLogin() async throws {
+        try await withFlowApp { app, org, provider, idp in
+            let login = try await startLogin(app: app, org: org, provider: provider)
+            let idToken = try await signIDToken(nonce: login.nonce)
+            idp.stub(urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: idToken))
+            idp.stub(urlContaining: jwksPath, json: jwksJSON())
+
+            var renewed: String?
+            try await callback(
+                app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
+            ) { res in
+                #expect(res.headers.first(name: .location) == "/")
+                renewed = res.headers.setCookie?["vapor-session"]?.string
+            }
+            let session = try #require(renewed)
+            try await callback(
+                app: app, org: org, provider: provider, code: "auth-code-2", state: login.state, sessionCookie: session
+            ) { res in
+                expectExpiredRedirect(res)
+            }
+            #expect(idp.requests(urlContaining: tokenEndpointPath).count == 1)
+            let data = try #require(try await app.peekSession(SessionID(string: session)))
+            #expect(Session(id: SessionID(string: session), data: data).authenticated(User.self) != nil)
+        }
+    }
+
+    @Test("A sign-in that the provider refuses returns to the login page and is over")
+    func refusedByProvider() async throws {
+        try await withFlowApp { app, org, provider, idp in
+            let login = try await startLogin(app: app, org: org, provider: provider)
+            var cookies = HTTPCookies()
+            cookies["vapor-session"] = HTTPCookies.Value(string: login.sessionCookie)
+            let path =
+                "/auth/oidc/\(org.id!)/\(provider.id!)/callback?error=access_denied&state=\(login.state)"
+            try await app.test(.GET, path, beforeRequest: { $0.headers.cookie = cookies }) { res in
+                expectLoginFailedRedirect(res)
+            }
+            #expect(idp.requests(urlContaining: tokenEndpointPath).isEmpty)
+            let data = try #require(try await app.peekSession(SessionID(string: login.sessionCookie)))
+            #expect(data["oidc_state"] == nil)
         }
     }
 
@@ -701,7 +750,7 @@ final class OIDCAuthFlowTests {
             try await callback(
                 app: app, org: org, provider: provider, state: login.state, sessionCookie: nil
             ) { res in
-                #expect(res.status == .badRequest)
+                expectExpiredRedirect(res)
             }
         }
     }
@@ -725,7 +774,7 @@ final class OIDCAuthFlowTests {
             try await callback(
                 app: app, org: org, provider: other, state: login.state, sessionCookie: login.sessionCookie
             ) { res in
-                #expect(res.status == .badRequest)
+                expectExpiredRedirect(res)
             }
         }
     }
@@ -751,7 +800,7 @@ final class OIDCAuthFlowTests {
             try await callback(
                 app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
             ) { res in
-                #expect(res.status == .badRequest)
+                expectExpiredRedirect(res)
             }
         }
     }

@@ -17,6 +17,14 @@ test("explains an identity-provider callback failure", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("explains a single sign-on attempt that was used before", async ({ page }) => {
+  await page.goto("/login?error=oidc_expired");
+
+  await expect(
+    page.getByRole("alert").filter({ hasText: "already used or has expired" })
+  ).toBeVisible();
+});
+
 const ORG = "00000000-0000-0000-0000-0000000000f1";
 
 /** Answers the lookup of `Identity lab` with these providers. */

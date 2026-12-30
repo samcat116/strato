@@ -84,6 +84,9 @@ extension Application {
                 sameSite: .lax
             )
         }
+        if servedOverTLS {
+            middleware.use(SecureSessionCookieRemovalMiddleware(cookieName: sessions.configuration.cookieName))
+        }
     }
 
     /// Browsers take a `__Host-` cookie only over HTTPS and only from this very
