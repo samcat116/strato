@@ -177,6 +177,13 @@ extension Strato_Agent_V1_AgentUpdateObstacle {
             if let newValue { changeID = newValue } else { clearChangeID() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalStopsHostSetup: Bool? {
+        get { hasStopsHostSetup ? stopsHostSetup : nil }
+        set {
+            if let newValue { stopsHostSetup = newValue } else { clearStopsHostSetup() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_HostSetupReport {

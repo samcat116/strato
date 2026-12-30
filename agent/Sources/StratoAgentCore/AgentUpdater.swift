@@ -157,6 +157,8 @@ public struct AgentUpdater: Sendable {
     /// Replaced by tests, which can run as root.
     var isWritableDirectory: @Sendable (String) -> Bool = { FileManager.default.isWritableFile(atPath: $0) }
     /// Replaced by tests.
+    var canChangeThisHost = HostSetupInstaller.canChangeThisHost
+    /// Replaced by tests.
     var hostCheckRetryDelay: Duration = .seconds(5)
 
     /// - Parameter willSetUpHost: Called before the new version makes the changes
@@ -235,24 +237,24 @@ public struct AgentUpdater: Sendable {
         ) { stagedBinary in
             let contract = try await self.contract(of: stagedBinary)
             let hostSetup = contract.setsUpHost ? try await planHostSetup(with: stagedBinary) : nil
-            guard let hostCheck, contract.checksHost else { return (hostSetup, [AgentUpdateObstacle]()) }
-            let steps = Set(hostSetup?.changes.map(\.id) ?? [])
-            let obstacles = try await newProblems(hostCheck, with: stagedBinary).map { problem in
+            var obstacles: [AgentUpdateObstacle] = []
+            // An update passes over some hosts that it can't plan for, and fails on others.
+            if hostSetup?.optionalProblem != nil, canChangeThisHost,
+                let error = try await hostSetupResult(of: stagedBinary, ["--automatic", "--dry-run"]).error
+            {
+                obstacles.append(
+                    AgentUpdateObstacle(summary: "Strato can't set this host up: \(error)", stopsHostSetup: true))
+            }
+            guard let hostCheck, contract.checksHost else { return (hostSetup, obstacles) }
+            obstacles += try await newProblems(hostCheck, with: stagedBinary).map { problem in
                 AgentUpdateObstacle(
-                    summary: problem.message, changeId: Self.stepIDs(for: problem).first(where: steps.contains))
+                    summary: problem.message,
+                    changeId: hostSetup?.changes.first { $0.clears.contains(problem.id) }?.id)
             }
             return (hostSetup, obstacles)
         } finish: { result, _, _ in
             result
         }
-    }
-
-    /// The steps of ``HostSetupPlanner`` that can bring what a host lacks. Both
-    /// are named after an entry in ``HostSoftwareCatalog``.
-    static func stepIDs(for problem: HostRequirementReport.Problem) -> [String] {
-        let parts = problem.id.split(separator: "/", maxSplits: 1).map(String.init)
-        guard let software = parts.first else { return [] }
-        return [software, parts.last == "version" ? "\(software)-version" : "packages"]
     }
 
     /// Downloads and verifies a build, has it used, and removes it again.
@@ -503,15 +505,20 @@ public struct AgentUpdater: Sendable {
 
     /// What the staged agent would change on this host. Changes nothing.
     private func planHostSetup(with binary: String) async throws -> HostSetupReport? {
-        let output = try await runStaged(binary, ["host", "setup", "--dry-run", "--json"], budget: .hostPlan)
-        guard let result = try? JSONDecoder().decode(HostSetupResult.self, from: output.standardOutput) else {
-            throw AgentUpdateError.probeFailed(
-                "host setup exited \(output.terminationStatus): \(output.combinedOutput)")
-        }
+        let result = try await hostSetupResult(of: binary, ["--dry-run"])
         // Such as a host that Strato's installer didn't set up. The rest of the
         // preview still counts there.
         guard let problem = result.error else { return result.host }
         return HostSetupReport(mode: HostSetupOptions.Mode.managed.rawValue, problem: problem)
+    }
+
+    private func hostSetupResult(of binary: String, _ options: [String]) async throws -> HostSetupResult {
+        let output = try await runStaged(binary, ["host", "setup"] + options + ["--json"], budget: .hostPlan)
+        guard let result = try? JSONDecoder().decode(HostSetupResult.self, from: output.standardOutput) else {
+            throw AgentUpdateError.probeFailed(
+                "host setup exited \(output.terminationStatus): \(output.combinedOutput)")
+        }
+        return result
     }
 
     /// Lets the staged agent compare its own list with this host (#2131).

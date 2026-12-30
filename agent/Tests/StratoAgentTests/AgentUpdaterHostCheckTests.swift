@@ -215,11 +215,14 @@ struct AgentUpdaterHostCheckTests {
     func previews() async throws {
         let missing = #"{"id":"coredns/coredns","message":"coredns is not installed (CoreDNS)"}"#
         let setup =
-            #"echo '{"done":[],"host":{"mode":"managed","changes":[{"id":"coredns","summary":"Install CoreDNS.","needsOperator":false}]}}'"#
+            #"echo '{"done":[],"host":{"mode":"managed","changes":[{"id":"coredns","summary":"Install CoreDNS.","needsOperator":false,"clears":["coredns/coredns"]}]}}'"#
         try await withHost { host in
             let result = try await preview(
                 host, check: "echo '{\"schemaVersion\":1,\"problems\":[\(missing),\(Self.tooOld)]}'", setup: setup)
-            #expect(result.hostSetup?.changes == [HostSetupChange(id: "coredns", summary: "Install CoreDNS.")])
+            #expect(
+                result.hostSetup?.changes == [
+                    HostSetupChange(id: "coredns", summary: "Install CoreDNS.", clears: ["coredns/coredns"])
+                ])
             #expect(
                 result.obstacles == [
                     AgentUpdateObstacle(summary: "coredns is not installed (CoreDNS)", changeId: "coredns"),
@@ -234,21 +237,32 @@ struct AgentUpdaterHostCheckTests {
         }
     }
 
-    @Test(
-        "What is missing is matched with the step that brings it",
-        arguments: [
-            (HostSoftwareCatalog.coredns.id + "/coredns", HostSoftwareCatalog.coredns.id),
-            (HostSoftwareCatalog.libvirt.id + "/version", HostSoftwareCatalog.libvirt.id + "-version"),
-            (HostSoftwareCatalog.frr.id + "/zebra", "packages"),
-        ])
-    func matchesSteps(problem: String, step: String) async throws {
-        try await withHost { host in
-            let result = try await preview(
-                host, check: #"echo '{"schemaVersion":1,"problems":[{"id":"\#(problem)","message":"Missing"}]}'"#,
-                setup:
-                    #"echo '{"done":[],"host":{"mode":"managed","changes":[{"id":"\#(step)","summary":"Bring it","needsOperator":true}]}}'"#
-            )
-            #expect(result.obstacles == [AgentUpdateObstacle(summary: "Missing", changeId: step)])
+    @Test("Choices that can't be read stop an update that sets the host up, but not a preview")
+    func unreadableChoices() async throws {
+        let unreadable = #"echo '{"done":[],"error":"mode is unknown"}'; exit 1"#
+        for (setup, canChange, expected) in [
+            (
+                unreadable, true,
+                [
+                    AgentUpdateObstacle(
+                        summary: "Strato can't set this host up: mode is unknown", stopsHostSetup: true)
+                ]
+            ),
+            // No update of this agent changes the host.
+            (unreadable, false, []),
+            // A host that the installer didn't set up is passed over.
+            (#"case "$*" in *--automatic*) echo '{"done":[]}';; *) \#(unreadable);; esac"#, true, []),
+        ] as [(String, Bool, [AgentUpdateObstacle])] {
+            try await withHost { host in
+                var (updater, sha256) = try stage(
+                    host, contract: Self.setsUpHost, check: Self.ready, currentProblems: [], setup: setup)
+                updater.canChangeThisHost = canChange
+                let result = try await updater.preview(
+                    artifactURL: "https://example.test/strato-agent", sha256: sha256, artifactKind: .binary,
+                    tarballMember: nil)
+                #expect(result.hostSetup?.problem == "mode is unknown")
+                #expect(result.obstacles == expected)
+            }
         }
     }
 
@@ -276,7 +290,6 @@ struct AgentUpdaterHostCheckTests {
         try await withHost { host in
             let result = try await preview(host, setup: #"echo '{"done":[],"error":"No installer"}'; exit 1"#)
             #expect(result.hostSetup?.problem == "No installer")
-            #expect(result.obstacles.isEmpty)
         }
         try await withHost { host in
             let result = try await preview(host, contract: "exit 64")

@@ -14,6 +14,8 @@ struct HostUpdatePreview: Codable, Sendable {
         let summary: String
         /// The step in `hostSetup` that clears it.
         let changeId: String?
+        /// Whether only an update that sets the host up first runs into this.
+        var stopsHostSetup: Bool?
     }
 
     let version: String
@@ -65,7 +67,10 @@ struct HostUpdatePreview: Codable, Sendable {
         var answered = self
         answered.answeredAt = instant.date
         answered.hostSetup = answer.hasHostSetup ? answer.hostSetup : nil
-        answered.obstacles = answer.obstacles.map { Obstacle(summary: $0.summary, changeId: $0.optionalChangeID) }
+        answered.obstacles = answer.obstacles.map {
+            Obstacle(
+                summary: $0.summary, changeId: $0.optionalChangeID, stopsHostSetup: $0.stopsHostSetup ? true : nil)
+        }
         answered.failure = answer.optionalFailure
         try await db.requireSQL().raw(
             """
@@ -74,6 +79,16 @@ struct HostUpdatePreview: Codable, Sendable {
                 AND (update_preview::jsonb->>'requestedAtMs')::bigint = \(bind: requestedAtMs)
             """
         ).run()
+    }
+
+    /// What would stop an update of this host.
+    ///
+    /// - Parameter setsUpHost: Whether the update sets the host up before it looks
+    ///   for what is missing.
+    func obstacles(whenUpdate setsUpHost: Bool) -> [Obstacle] {
+        guard setsUpHost else { return (obstacles ?? []).filter { $0.stopsHostSetup != true } }
+        let cleared = Set(hostSetup?.automaticChanges.map(\.id) ?? [])
+        return (obstacles ?? []).filter { $0.changeId.map(cleared.contains) != true }
     }
 
     /// As Fluent would write it.
@@ -146,7 +161,8 @@ struct HostUpdatePreviewService {
                     id: id, name: agent.name, version: agent.version, state: state, autoUpdate: agent.autoUpdate,
                     operatingSystem: agent.operatingSystem, runningVMs: vms[id.uuidString] ?? 0,
                     sandboxes: sandboxes[id.uuidString] ?? 0, checkedAt: preview?.answeredAt,
-                    hostSetup: preview?.hostSetup, obstacles: preview?.obstacles ?? [],
+                    hostSetup: preview?.hostSetup,
+                    obstacles: preview?.obstacles(whenUpdate: agent.updateSetsUpHost) ?? [],
                     failure: state == .failed
                         ? preview?.failure
                             ?? "The agent didn't answer within \(Int(HostUpdatePreview.timeout / 60)) minutes"

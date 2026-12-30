@@ -190,6 +190,42 @@ struct HostUpdatePreviewTests {
         }
     }
 
+    @Test("What Strato clears before the update is no obstacle, but only when it may change the host first")
+    func obstacles() async throws {
+        try await withLab { lab in
+            let agent = try await lab.add("able")
+            _ = try await lab.check()
+            let question = try #require(try await lab.question(for: agent))
+            try await lab.beat(
+                agent,
+                AgentUpdatePreview(
+                    targetVersion: "v1.3.0", requestedAtMs: question.assignedAtMs,
+                    hostSetup: HostSetupReport(
+                        mode: "managed",
+                        changes: [
+                            HostSetupChange(id: "coredns", summary: "Install CoreDNS."),
+                            HostSetupChange(id: "packages", summary: "Install frr.", needsOperator: true),
+                        ], makesChanges: true),
+                    obstacles: [
+                        AgentUpdateObstacle(summary: "No CoreDNS", changeId: "coredns"),
+                        AgentUpdateObstacle(summary: "No FRR", changeId: "packages"),
+                        AgentUpdateObstacle(summary: "Unreadable", stopsHostSetup: true),
+                    ]))
+            func obstacles(autoUpdate: Bool, hasTurn: Bool? = nil) async throws -> [String] {
+                let agent = try #require(try await Agent.find(agent.requireID(), on: lab.app.db))
+                agent.autoUpdate = autoUpdate
+                agent.assignUpdate(version: "v1.3.0", source: .rollout, at: try await ClusterClock.read(on: lab.app.db))
+                agent.updateHealthBaseline?.hasHostSetupTurn = hasTurn
+                try await agent.save(on: lab.app.db)
+                return try await lab.host("able").obstacles.map(\.summary)
+            }
+            #expect(try await obstacles(autoUpdate: true) == ["No FRR", "Unreadable"])
+            #expect(try await obstacles(autoUpdate: false) == ["No CoreDNS", "No FRR"])
+            // Parked, while another host has its turn.
+            #expect(try await obstacles(autoUpdate: true, hasTurn: false) == ["No CoreDNS", "No FRR"])
+        }
+    }
+
     @Test("Only what runs on a host is counted as stopping there")
     func countsWhatRuns() async throws {
         try await withLab { lab in

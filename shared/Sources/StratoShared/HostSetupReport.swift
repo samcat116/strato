@@ -56,7 +56,8 @@ extension Strato_Agent_V1_HostSetupReport: Codable {
 public typealias HostSetupChange = Strato_Agent_V1_HostSetupChange
 extension Strato_Agent_V1_HostSetupChange: Codable {
     public init(
-        id: String, summary: String, interrupts: String? = nil, needsOperator: Bool = false, conflict: String? = nil
+        id: String, summary: String, interrupts: String? = nil, needsOperator: Bool = false, conflict: String? = nil,
+        clears: [String] = []
     ) {
         self.init()
         self.id = id
@@ -64,10 +65,11 @@ extension Strato_Agent_V1_HostSetupChange: Codable {
         optionalInterrupts = interrupts
         self.needsOperator = needsOperator
         optionalConflict = conflict
+        self.clears = clears
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, summary, interrupts, needsOperator, conflict
+        case id, summary, interrupts, needsOperator, conflict, clears
     }
 
     public init(from decoder: any Swift.Decoder) throws {
@@ -77,7 +79,8 @@ extension Strato_Agent_V1_HostSetupChange: Codable {
             summary: try container.decode(String.self, forKey: .summary),
             interrupts: try container.decodeIfPresent(String.self, forKey: .interrupts),
             needsOperator: try container.decode(Bool.self, forKey: .needsOperator),
-            conflict: try container.decodeIfPresent(String.self, forKey: .conflict))
+            conflict: try container.decodeIfPresent(String.self, forKey: .conflict),
+            clears: try container.decodeIfPresent([String].self, forKey: .clears) ?? [])
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -88,6 +91,7 @@ extension Strato_Agent_V1_HostSetupChange: Codable {
         try container.encodeIfPresent(optionalInterrupts, forKey: .interrupts)
         try container.encode(needsOperator, forKey: .needsOperator)
         try container.encodeIfPresent(optionalConflict, forKey: .conflict)
+        if !clears.isEmpty { try container.encode(clears, forKey: .clears) }
     }
 }
 
@@ -156,9 +160,10 @@ extension Strato_Agent_V1_AgentUpdatePreview {
 
 public typealias AgentUpdateObstacle = Strato_Agent_V1_AgentUpdateObstacle
 extension Strato_Agent_V1_AgentUpdateObstacle {
-    public init(summary: String, changeId: String? = nil) {
+    public init(summary: String, changeId: String? = nil, stopsHostSetup: Bool = false) {
         self.init()
         self.summary = summary
         optionalChangeID = changeId
+        if stopsHostSetup { self.stopsHostSetup = true }
     }
 }

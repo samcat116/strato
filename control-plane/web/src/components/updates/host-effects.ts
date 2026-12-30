@@ -25,17 +25,13 @@ export function hostEffects(host: ReleaseHost): HostEffects {
   const changes = setup?.changes ?? [];
   const automatic = changes.filter(isAutomatic);
   const manual = changes.filter((change) => !isAutomatic(change));
-  // Strato sets the host up before it looks for what is missing.
-  const obstacles = host.obstacles.filter(
-    ({ changeId }) => !automatic.some(({ id }) => id === changeId),
-  );
   const isObstacle = (change: HostSetupChange) =>
-    obstacles.some(({ changeId }) => changeId === change.id);
+    host.obstacles.some(({ changeId }) => changeId === change.id);
   return {
     automatic,
     before: manual.filter(isObstacle),
     after: manual.filter((change) => !isObstacle(change)),
-    obstacles: obstacles.map(({ summary }) => summary),
+    obstacles: host.obstacles.map(({ summary }) => summary),
     isKnown: !!setup && !setup.problem,
   };
 }

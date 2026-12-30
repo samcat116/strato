@@ -21722,6 +21722,13 @@ components:
           description: >-
             Why the step cannot be done until someone changes something on the
             host, if there is such a reason.
+        clears:
+          type: array
+          items:
+            type: string
+          description: >-
+            What `strato-agent check-host` no longer misses after this step, such
+            as `coredns/coredns`.
 
     HostNetworkPort:
       type: object
@@ -23869,6 +23876,7 @@ components:
           type: array
           description: >-
             What would stop the update and leave the current version in place.
+            Without what Strato clears itself before the update looks for it.
           items:
             $ref: "#/components/schemas/AgentUpdateObstacle"
         failure:
@@ -23886,8 +23894,12 @@ components:
           type: string
           nullable: true
           description: >-
-            The change in `hostSetup` that brings it. If Strato makes that change
-            by itself, nothing is in the way of the update.
+            The change in `hostSetup` that brings it.
+        stopsHostSetup:
+          type: boolean
+          nullable: true
+          description: >-
+            Whether the update stops because Strato cannot set the host up.
 
     WorkloadIdentityOverview:
       type: object

@@ -12077,6 +12077,8 @@ export interface components {
             needsOperator: boolean;
             /** @description Why the step cannot be done until someone changes something on the host, if there is such a reason. */
             conflict?: string;
+            /** @description What `strato-agent check-host` no longer misses after this step, such as `coredns/coredns`. */
+            clears?: string[];
         };
         /** @description One network port of a card in a hypervisor host. For operators to look at; placement does not use it. */
         HostNetworkPort: {
@@ -13234,15 +13236,17 @@ export interface components {
             /** Format: date-time */
             checkedAt?: string | null;
             hostSetup?: components["schemas"]["HostSetupReport"];
-            /** @description What would stop the update and leave the current version in place. */
+            /** @description What would stop the update and leave the current version in place. Without what Strato clears itself before the update looks for it. */
             obstacles: components["schemas"]["AgentUpdateObstacle"][];
             failure?: string | null;
         };
         /** @description Something that a version needs from a host and does not find there. */
         AgentUpdateObstacle: {
             summary: string;
-            /** @description The change in `hostSetup` that brings it. If Strato makes that change by itself, nothing is in the way of the update. */
+            /** @description The change in `hostSetup` that brings it. */
             changeId?: string | null;
+            /** @description Whether the update stops because Strato cannot set the host up. */
+            stopsHostSetup?: boolean | null;
         };
         /** @description SPIFFE/SPIRE trust-domain state as reported by the SPIRE server. */
         WorkloadIdentityOverview: {

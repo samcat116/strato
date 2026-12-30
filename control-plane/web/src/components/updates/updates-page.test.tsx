@@ -114,17 +114,21 @@ it("leaves every change to the operator without automatic updates", () => {
   expect(after).toEqual([coreDNS, ovn]);
 });
 
-it("counts an obstacle only when Strato doesn't clear it first", () => {
-  const obstacles = [
-    { summary: "CoreDNS is too old", changeId: "coredns" },
-    { summary: "OVN is too old", changeId: "ovn" },
-    { summary: "The disk is full" },
-  ];
-  expect(hostEffects(host({ obstacles })).obstacles).toEqual([
-    "OVN is too old",
-    "The disk is full",
-  ]);
-  expect(hostEffects(host({ obstacles, autoUpdate: false })).obstacles).toHaveLength(3);
+it("says once why Strato can't set a host up", async () => {
+  const problem = "mode has the unknown value both";
+  show({
+    version: "v0.1.7",
+    hosts: [
+      host({
+        obstacles: [
+          { summary: `Strato can't set this host up: ${problem}`, stopsHostSetup: true },
+        ],
+        hostSetup: { mode: "managed", problem, changes: [], recentChanges: [] },
+      }),
+    ],
+  });
+  expect(await screen.findAllByText(new RegExp(problem))).toHaveLength(1);
+  expect(screen.getByText(/1 can't be updated before something is fixed/)).toBeVisible();
 });
 
 it("asks for what the update needs before it, not after it", async () => {

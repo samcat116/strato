@@ -146,6 +146,10 @@ message AgentUpdateObstacle {
   // looks for this.
   // Optional:
   optional string change_id = 2;
+  // Set when only an update that sets the host up first runs into this, because
+  // that is what fails.
+  // Optional:
+  optional bool stops_host_setup = 3;
 }
 
 // A host can be behind and work well: it lacks what installing it today would
@@ -220,6 +224,9 @@ message HostSetupChange {
   // Why the step can't be done before someone clears what is in its way.
   // Optional:
   optional string conflict = 5;
+  // The ids of the problems that `strato-agent check-host` no longer has after
+  // this step, such as `coredns/coredns` for a missing program.
+  repeated string clears = 6;
 }
 
 // Certificates of the guests on one host (STR-175). Numbers only: which guest

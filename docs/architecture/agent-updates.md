@@ -378,6 +378,12 @@ no list of its own.
 what the restart itself stops, and asks nobody. An answer about another version
 isn't shown. An agent makes one attempt for each question.
 
+An obstacle names the step of the host setup that clears it, which the new
+version says in `HostSetupChange.clears`. If Strato makes that step itself during
+the update, the obstacle isn't shown. It is shown when the update doesn't set the
+host up first: without automatic updates, and for a parked update while another
+host has its turn.
+
 ### Return to the previous agent
 
 A new agent that doesn't start, doesn't connect or fails its health check is

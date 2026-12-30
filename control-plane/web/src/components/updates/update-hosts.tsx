@@ -75,9 +75,13 @@ function HostAnswer({ host }: { host: ReleaseHost }) {
       <Changes label="Strato does this" changes={automatic} />
       <Changes label="You do this after the update" changes={after} />
       {!isKnown ? (
-        <p className="text-muted-foreground">
-          {setup?.problem ?? "The new version didn't say what it changes here."}
-        </p>
+        // An obstacle that names the problem says enough.
+        !host.obstacles.some(({ stopsHostSetup }) => stopsHostSetup) && (
+          <p className="text-muted-foreground">
+            {setup?.problem ??
+              "The new version didn't say what it changes here."}
+          </p>
+        )
       ) : (
         automatic.length + before.length + after.length === 0 && (
           <p>

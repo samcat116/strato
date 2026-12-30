@@ -602,11 +602,15 @@ extension Agent {
         return HostSetupPermission(assignedAtMs: assignedAt)
     }
 
+    /// Whether an update of this agent makes those changes first. One that was
+    /// parked goes on without them while another host has its turn.
+    var updateSetsUpHost: Bool { autoUpdate && updateHealthBaseline?.hasHostSetupTurn != false }
+
     /// Whether this host still lacks changes that its agent makes by itself. The
     /// agent looks a few seconds after it starts, and again after it made them. An
     /// update that has no turn for them doesn't wait, and the host gets one later.
     var awaitsHostSetup: Bool {
-        autoUpdate && updateHealthBaseline?.hasHostSetupTurn != false
+        updateSetsUpHost
             && hostSetup?.automaticChanges.isEmpty == false
     }
 
