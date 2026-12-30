@@ -1,0 +1,12 @@
+[Unit]
+Description=SPIRE Agent
+After=network-online.target frr.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/spire-agent run -config /etc/spire/agent.conf
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Grafana Alloy (Strato host telemetry)
+After=network-online.target spiffe-helper.service
+Wants=network-online.target spiffe-helper.service
+
+[Service]
+ExecStart=/usr/local/bin/alloy run /etc/alloy/config.alloy --storage.path=/var/lib/alloy
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

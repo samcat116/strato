@@ -144,6 +144,9 @@ actor Agent {
     /// The ports of this host's network cards, refreshed by the same loop.
     var networkPorts: [HostNetworkPort]?
     var networkPortProbe = HostNetworkPortProbe()
+    /// What setting this host up again would change. Nil until the agent has
+    /// looked, and on a host that Strato's installer didn't set up.
+    var hostSetup: HostSetupReport?
     // What this host's link-local metadata service serves its guests (STR-52),
     // written by the reconciler from each sync's `DesiredVMState.metadata`.
     // Owned here rather than by the reconciler because the guest-facing

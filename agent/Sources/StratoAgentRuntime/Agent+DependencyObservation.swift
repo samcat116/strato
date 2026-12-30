@@ -155,6 +155,12 @@ extension Agent {
         loops.upstreamWatch.start { [weak self] in
             await self?.runUpstreamWatch()
         }
+        // An image has nothing to set up, and a container can't see the host.
+        if configuration.installMode == .supervisedBinary {
+            loops.hostSetup.start { [weak self] in
+                await self?.runHostSetupInspection()
+            }
+        }
     }
 
     #if os(Linux)
@@ -316,6 +322,19 @@ extension Agent {
             uplinkReady = false
             logger.warning("This host has no working uplink anymore; telling the control plane")
             await sendHeartbeat()
+        }
+    }
+
+    /// Every few minutes, because only operators and updates change a host's
+    /// setup, and each look starts a dozen programs.
+    func runHostSetupInspection() async {
+        while !Task.isCancelled, !shutdownRequested {
+            hostSetup = await HostSetupPlanner.report()
+            do {
+                try await Task.sleep(for: .seconds(600))
+            } catch {
+                return
+            }
         }
     }
 

@@ -202,7 +202,8 @@ extension Agent {
             hostAddresses: hostAddresses,
             guestIdentityHealth: guestIdentityHealth,
             networkPorts: networkPorts,
-            networkDatabaseSiteId: networkDatabaseSite
+            networkDatabaseSiteId: networkDatabaseSite,
+            hostSetup: hostSetup
         )
 
         guard protocolAgreement?.inventorySessionID == agreement.inventorySessionID else { return }

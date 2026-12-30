@@ -226,6 +226,8 @@ struct AgentBackgroundLoops: Sendable {
     /// Tells the control plane at once when a host of a BGP site loses its routers.
     let upstreamWatch: AgentLoopService
     let resourceTelemetry: AgentLoopService
+    /// Compares this host's setup with the agent's list of host software.
+    let hostSetup: AgentLoopService
 
     init(logger: Logger) {
         inboundMessages = AgentLoopService("inbound-messages", logger: logger)
@@ -236,14 +238,15 @@ struct AgentBackgroundLoops: Sendable {
         dependencyObservation = AgentLoopService("dependency-observation", logger: logger)
         upstreamWatch = AgentLoopService("upstream-watch", logger: logger)
         resourceTelemetry = AgentLoopService("resource-telemetry", logger: logger)
+        hostSetup = AgentLoopService("host-setup", logger: logger)
     }
 
     /// In the order the group starts them. It stops them in reverse, so
     /// incoming work stops first.
     var services: [AgentLoopService] {
         [
-            resourceTelemetry, dependencyObservation, upstreamWatch, networkReconnect, controlPlaneReconnect,
-            lifecyclePumps, sandboxPumps, inboundMessages,
+            resourceTelemetry, hostSetup, dependencyObservation, upstreamWatch, networkReconnect,
+            controlPlaneReconnect, lifecyclePumps, sandboxPumps, inboundMessages,
         ]
     }
 

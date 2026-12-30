@@ -115,6 +115,68 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
             if let newValue { networkDatabaseSiteID = newValue } else { clearNetworkDatabaseSiteID() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalHostSetup: Strato_Agent_V1_HostSetupReport? {
+        get { hasHostSetup ? hostSetup : nil }
+        set {
+            if let newValue { hostSetup = newValue } else { clearHostSetup() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_HostSetupReport {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalMode: String? {
+        get { hasMode ? mode : nil }
+        set {
+            if let newValue { mode = newValue } else { clearMode() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAppliedVersion: String? {
+        get { hasAppliedVersion ? appliedVersion : nil }
+        set {
+            if let newValue { appliedVersion = newValue } else { clearAppliedVersion() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalProblem: String? {
+        get { hasProblem ? problem : nil }
+        set {
+            if let newValue { problem = newValue } else { clearProblem() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_HostSetupChange {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalID: String? {
+        get { hasID ? id : nil }
+        set {
+            if let newValue { id = newValue } else { clearID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSummary: String? {
+        get { hasSummary ? summary : nil }
+        set {
+            if let newValue { summary = newValue } else { clearSummary() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalInterrupts: String? {
+        get { hasInterrupts ? interrupts : nil }
+        set {
+            if let newValue { interrupts = newValue } else { clearInterrupts() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalNeedsOperator: Bool? {
+        get { hasNeedsOperator ? needsOperator : nil }
+        set {
+            if let newValue { needsOperator = newValue } else { clearNeedsOperator() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_GuestIdentityHealth {

@@ -7028,7 +7028,7 @@ export interface paths {
         };
         /**
          * Complete an OIDC login
-         * @description Unauthenticated redirect target for the identity provider. Validates state, exchanges the code for tokens, verifies the ID token, resolves the user and establishes a session. On success it redirects to `/`; any failure redirects to `/login?error=oidc_failed`.
+         * @description Unauthenticated redirect target for the identity provider. Validates state, exchanges the code for tokens, verifies the ID token, resolves the user and establishes a session. On success it redirects to `/`; any failure redirects to `/login?error=oidc_failed`. A `state` that is not the browser's pending sign-in, such as one that was used before, redirects to `/login?error=oidc_expired`.
          */
         get: operations["completeOIDCLogin"];
         put?: never;
@@ -11523,6 +11523,7 @@ export interface components {
             hostInfo?: components["schemas"]["AgentHostInfo"];
             /** @description The network ports of the host's cards, by card and then by name. Absent until the agent has reported them. */
             networkPorts?: components["schemas"]["HostNetworkPort"][];
+            hostSetup?: components["schemas"]["HostSetupReport"];
             /** @description The addresses of the host's own network devices with their prefixes, without loopback and link-local ones. */
             hostAddresses?: string[];
             /** @description Whether the host's connection to the site's outside network worked when the agent last checked. Absent until it has checked. */
@@ -11841,6 +11842,28 @@ export interface components {
             machineModel?: string | null;
             /** Format: date-time */
             bootTime?: string | null;
+        };
+        /** @description How the host's setup compares with what the agent's version would set up today. A host can be behind and work well, so placement does not use it. Absent until the agent has looked, and on hosts that Strato's installer did not set up. */
+        HostSetupReport: {
+            /** @description Who installs the host's software: `managed` when Strato does, `external` when another tool does and Strato leaves the host alone. */
+            mode: string;
+            /** @description The agent version that last set the host up. Absent on hosts from before that was recorded. */
+            appliedVersion?: string;
+            /** @description What setting the host up again would change. Empty when it is up to date. */
+            changes: components["schemas"]["HostSetupChange"][];
+            /** @description Why the agent cannot compare the host, if it cannot. */
+            problem?: string;
+        };
+        /** @description One step of setting a host up. */
+        HostSetupChange: {
+            /** @description A stable name for the step, such as `coredns`. */
+            id: string;
+            /** @description What the step does, in one sentence. */
+            summary: string;
+            /** @description What people or VMs notice while it happens, if anything. */
+            interrupts?: string;
+            /** @description Whether the step waits for an operator, because VMs can notice it. */
+            needsOperator: boolean;
         };
         /** @description One network port of a card in a hypervisor host. For operators to look at; placement does not use it. */
         HostNetworkPort: {
@@ -27667,11 +27690,13 @@ export interface operations {
     };
     completeOIDCLogin: {
         parameters: {
-            query: {
+            query?: {
                 /** @description The authorization code issued by the provider. */
-                code: string;
+                code?: string;
+                /** @description Why the provider refused the sign-in, sent instead of a code. */
+                error?: string;
                 /** @description The opaque state value minted at authorize time. */
-                state: string;
+                state?: string;
             };
             header?: never;
             path: {
@@ -27684,7 +27709,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Redirect to `/` on success or `/login?error=oidc_failed` on failure. */
+            /** @description Redirect to `/` on success, or to `/login` with an `error` on failure. */
             303: {
                 headers: {
                     /** @description The post-login redirect target. */
