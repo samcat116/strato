@@ -39,7 +39,9 @@ struct HostUpdatePreview: Codable, Sendable {
     // Both write only this column, and only over the question that they know: a
     // heartbeat and a request can meet on the row.
 
-    /// Asks the agent, unless it is already looking into the same version.
+    /// Asks the agent, unless it is already looking into the same version or has
+    /// a newer question. Requests can overtake each other, and an agent ignores
+    /// what is older than its last question.
     ///
     /// - Returns: Whether it asks.
     func request(from agentID: UUID, at instant: ClusterInstant, on db: any Database) async throws -> Bool {
@@ -48,7 +50,8 @@ struct HostUpdatePreview: Codable, Sendable {
             """
             UPDATE agents SET update_preview = \(bind: try json())::jsonb
             WHERE id = \(bind: agentID) AND NOT COALESCE(
-                update_preview::jsonb->>'version' = \(bind: version)
+                (update_preview::jsonb->>'requestedAtMs')::bigint >= \(bind: requestedAtMs)
+                    OR update_preview::jsonb->>'version' = \(bind: version)
                     AND update_preview::jsonb->>'answeredAt' IS NULL
                     AND (update_preview::jsonb->>'requestedAtMs')::bigint > \(bind: expired), FALSE)
             RETURNING id
@@ -97,6 +100,7 @@ struct ReleaseHost: Content {
     /// Without automatic updates an operator makes every change to the host.
     let autoUpdate: Bool
     let operatingSystem: String?
+    /// Also the paused ones, which are in memory too.
     let runningVMs: Int
     let sandboxes: Int
     let checkedAt: Date?
@@ -128,7 +132,7 @@ struct HostUpdatePreviewService {
         let instant = try await ClusterClock.read(on: db)
         let agents = try await Agent.query(on: db).sort(\.$name).all()
         let able = try await ableAgents(on: db)
-        let vms = try await counts(of: "vms", where: "status = 'Running'", on: db)
+        let vms = try await counts(of: "vms", where: "status IN ('Running', 'Paused')", on: db)
         // The others have no process that could be lost.
         let sandboxes = try await counts(
             of: "sandboxes", where: "status NOT IN ('Stopped', 'Suspended', 'Exited', 'Error')", on: db)

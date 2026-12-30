@@ -83,9 +83,10 @@ export function UpdatesPage() {
         <p className="text-muted-foreground">
           This build has no version, so there is nothing to compare it with.
         </p>
-      ) : hostsQuery.data && hosts.length > 0 && behind.length === 0 ? (
+      ) : hostsQuery.data && behind.length === 0 && !isNewRelease ? (
         <p className="text-muted-foreground">
-          All hosts run {version}. There is nothing to update.
+          {hosts.length > 0 && `All hosts run ${version}. `}There is nothing to
+          update.
         </p>
       ) : (
         <>
@@ -98,12 +99,14 @@ export function UpdatesPage() {
                   running.
                 </li>
               )}
-              <li>
-                Each host&apos;s agent restarts once, which takes at least 10
-                seconds. VMs on Linux hosts keep running. Until the agent is
-                back, their consoles and commands are disconnected, and they
-                can&apos;t look up names through Strato&apos;s DNS.
-              </li>
+              {(!hostsQuery.data || behind.length > 0) && (
+                <li>
+                  Each host&apos;s agent restarts once, which takes at least 10
+                  seconds. VMs on Linux hosts keep running. Until the agent is
+                  back, their consoles and commands are disconnected, and they
+                  can&apos;t look up names through Strato&apos;s DNS.
+                </li>
+              )}
             </ul>
           </PageSection>
           <PageSection

@@ -109,9 +109,9 @@ it("leaves the control plane out when only hosts are behind", async () => {
 });
 
 it("leaves every change to the operator without automatic updates", () => {
-  const { automatic, manual } = hostEffects(host({ autoUpdate: false }));
+  const { automatic, after } = hostEffects(host({ autoUpdate: false }));
   expect(automatic).toEqual([]);
-  expect(manual).toEqual([coreDNS, ovn]);
+  expect(after).toEqual([coreDNS, ovn]);
 });
 
 it("counts an obstacle only when Strato doesn't clear it first", () => {
@@ -127,11 +127,28 @@ it("counts an obstacle only when Strato doesn't clear it first", () => {
   expect(hostEffects(host({ obstacles, autoUpdate: false })).obstacles).toHaveLength(3);
 });
 
+it("asks for what the update needs before it, not after it", async () => {
+  const obstacles = [{ summary: "OVN is too old", changeId: "ovn" }];
+  const { before, after } = hostEffects(host({ obstacles }));
+  expect(before).toEqual([ovn]);
+  expect(after).toEqual([]);
+  show({ version: "v0.1.7", hosts: [host({ obstacles })] });
+  expect(await screen.findByText("You do this before the update")).toBeVisible();
+  expect(screen.queryByText("sudo strato-agent host setup")).toBeNull();
+});
+
+it("keeps the control plane's update when only that is behind", async () => {
+  show({ version: "v0.1.7", hosts: [host({ state: "current" })] });
+  expect(await screen.findByText(/the control plane is updated/)).toBeVisible();
+  expect(screen.queryByText(/agent restarts once/)).toBeNull();
+  expect(screen.queryByText(/nothing to update/)).toBeNull();
+});
+
 it("names the workloads that the restart stops", () => {
   expect(stoppedWorkloads(host())).toEqual([]);
   expect(stoppedWorkloads(host({ sandboxes: 1 }))).toEqual(["1 sandbox may not survive."]);
   expect(stoppedWorkloads(host({ operatingSystem: "macos" }))).toEqual([
-    "3 running VMs shut down and boot again.",
+    "3 running or paused VMs shut down and have to boot again.",
   ]);
 });
 
@@ -146,4 +163,5 @@ it("sums up the hosts that answered", () => {
       host({ state: "offline" }),
     ])
   ).toBe("1 of 2 checked hosts changes besides the agent. 1 needs you.");
+  expect(summarize([host({ hostSetup: undefined })])).toBe("What changes on 1 host isn't known.");
 });

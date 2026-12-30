@@ -13227,7 +13227,9 @@ export interface components {
             /** @description Whether Strato updates this agent by itself, and then also makes the changes in `hostSetup` that do not need an operator. */
             autoUpdate: boolean;
             operatingSystem?: string | null;
+            /** @description VMs that run or are paused. */
             runningVMs: number;
+            /** @description Sandboxes that aren't stopped, suspended or finished. */
             sandboxes: number;
             /** Format: date-time */
             checkedAt?: string | null;

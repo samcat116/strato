@@ -23855,8 +23855,10 @@ components:
           nullable: true
         runningVMs:
           type: integer
+          description: VMs that run or are paused.
         sandboxes:
           type: integer
+          description: Sandboxes that aren't stopped, suspended or finished.
         checkedAt:
           type: string
           format: date-time

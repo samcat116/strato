@@ -171,6 +171,25 @@ struct HostUpdatePreviewTests {
         }
     }
 
+    @Test("A check that was overtaken by a newer one changes nothing")
+    func olderQuestion() async throws {
+        try await withLab { lab in
+            let agent = try await lab.add("able")
+            var instants: [ClusterInstant] = []
+            for _ in 1...3 {
+                instants.append(try await ClusterClock.read(on: lab.app.db))
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            func ask(_ version: String, _ instant: ClusterInstant) async throws -> Bool {
+                try await HostUpdatePreview(version: version, at: instant)
+                    .request(from: agent.requireID(), at: instant, on: lab.app.db)
+            }
+            #expect(try await ask("v1.3.0", instants[1]))
+            #expect(try await !ask("v1.4.0", instants[0]))
+            #expect(try await ask("v1.4.0", instants[2]))
+        }
+    }
+
     @Test("Only what runs on a host is counted as stopping there")
     func countsWhatRuns() async throws {
         try await withLab { lab in
@@ -179,7 +198,7 @@ struct HostUpdatePreviewTests {
             let organization = try await builder.createOrganization(name: "Counted")
             let project = try await builder.createProject(
                 name: "Counted", description: "", organization: organization)
-            for (index, status) in [VMStatus.running, .running, .shutdown].enumerated() {
+            for (index, status) in [VMStatus.running, .paused, .shutdown].enumerated() {
                 let vm = try await builder.createVM(name: "vm-\(index)", project: project)
                 vm.hypervisorId = hostID
                 vm.status = status

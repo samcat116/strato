@@ -8,7 +8,7 @@ import type { ReleaseHost } from "@/lib/api/release";
 import type { HostSetupChange } from "@/types/api";
 import { hostEffects, stoppedWorkloads } from "./host-effects";
 
-/** What an operator runs on a host after its update. */
+/** What an operator runs on a host once it has the new version. */
 const command = "sudo strato-agent host setup";
 
 const unanswered: Partial<Record<ReleaseHost["state"], string>> = {
@@ -61,9 +61,8 @@ function HostAnswer({ host }: { host: ReleaseHost }) {
     return <p className="text-destructive">Check failed: {host.failure}</p>;
   }
 
-  const { automatic, manual, obstacles } = hostEffects(host);
+  const { automatic, before, after, obstacles, isKnown } = hostEffects(host);
   const setup = host.hostSetup;
-  const isUnknown = !setup || !!setup.problem;
   return (
     <div className="space-y-3">
       {obstacles.length > 0 && (
@@ -72,16 +71,17 @@ function HostAnswer({ host }: { host: ReleaseHost }) {
           <p>The update stops here: {obstacles.join("; ")}.</p>
         </div>
       )}
+      <Changes label="You do this before the update" changes={before} />
       <Changes label="Strato does this" changes={automatic} />
-      <Changes label="You do this" changes={manual} />
-      {isUnknown ? (
+      <Changes label="You do this after the update" changes={after} />
+      {!isKnown ? (
         <p className="text-muted-foreground">
           {setup?.problem ?? "The new version didn't say what it changes here."}
         </p>
       ) : (
-        automatic.length + manual.length === 0 && (
+        automatic.length + before.length + after.length === 0 && (
           <p>
-            {setup.mode === "managed"
+            {setup?.mode === "managed"
               ? "Only the agent"
               : "Only the agent. Another tool manages this host."}
           </p>
@@ -99,9 +99,9 @@ export function UpdateHosts({
   hosts: ReleaseHost[];
   isLoading: boolean;
 }) {
-  const needsOperator = hosts.some(
-    (host) => host.state === "checked" && hostEffects(host).manual.length > 0,
-  );
+  const effects = hosts
+    .filter((host) => host.state === "checked")
+    .map(hostEffects);
   return (
     <div className="space-y-4">
       <ResourceTable
@@ -151,9 +151,16 @@ export function UpdateHosts({
           );
         })}
       </ResourceTable>
-      {needsOperator && (
+      {effects.some(({ before }) => before.length > 0) && (
+        <p className="text-sm">
+          For what comes before the update, download the new version&apos;s
+          agent to the host and run its <code className="text-xs">host setup</code>.
+          The installed one doesn&apos;t know these changes yet.
+        </p>
+      )}
+      {effects.some(({ after }) => after.length > 0) && (
         <p className="flex flex-wrap items-center gap-1 text-sm">
-          For what you do yourself, run this on the host after its update:
+          For what comes after the update, run this on the host:
           <code className="font-mono text-xs">{command}</code>
           <CopyButton value={command} label="Copy command" />
         </p>
