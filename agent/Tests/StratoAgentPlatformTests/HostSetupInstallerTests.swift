@@ -250,11 +250,11 @@ struct HostSetupInstallerTests {
         var setup = try upToDateHost()
         defer { setup.remove() }
         setup.defaultNetwork = true
-        setup.runningDomains = "someone-elses\n"
+        setup.pausedDomains = "someone-elses\n"
         _ = try await installer(setup).run(.everything)
         #expect(setup.commands == ["virsh -c qemu:///system net-autostart --disable default"])
         setup.forgetCommands()
-        setup.runningDomains = "\n"
+        setup.pausedDomains = "\n"
         _ = try await installer(setup).run(.everything)
         #expect(setup.commands.last == "virsh -c qemu:///system net-destroy default")
     }

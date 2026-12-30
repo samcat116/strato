@@ -321,7 +321,7 @@ A host that is behind keeps working: placement doesn't look at this. What the ho
 must have is checked separately, under
 [Dependencies](../architecture/agent-dependency-management.md). The comparison
 reads files and versions, and changes nothing. It leaves alone what you changed in
-a file yourself, and what the first run's options left out. It doesn't cover
+a file or a service drop-in yourself, and what the first run's options left out. It doesn't cover
 spire-agent's own configuration and the sandbox guest image.
 
 ### Peered gateway witness

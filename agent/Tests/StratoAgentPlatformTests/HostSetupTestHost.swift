@@ -13,7 +13,7 @@ struct HostSetupTestHost {
     var versions: [String: String]
     var enabledSockets: Set<String> = ["virtqemud.socket"]
     var defaultNetwork = false
-    var runningDomains = ""
+    var pausedDomains = ""
     var libvirtVersion = "11.6.0"
     /// What `apt-get --simulate` prints, or nil when it fails.
     var aptPlan: String? = "Inst swtpm (0.10 Ubuntu:26.04 [amd64])\n"
@@ -124,7 +124,7 @@ struct HostSetupTestHost {
                 return "Compiled against library: libvirt 99.0.0\nRunning against daemon: \(libvirtVersion)\n"
             }
             return arguments.contains("list")
-                ? runningDomains
+                ? (arguments.contains("--state-running") ? "\n" : pausedDomains)
                 : "Name:           default\nActive:         yes\nAutostart:      \(defaultNetwork ? "yes" : "no")\n"
         default:
             if arguments.first == "healthcheck" {

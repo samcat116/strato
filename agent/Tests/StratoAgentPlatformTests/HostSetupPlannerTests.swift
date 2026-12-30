@@ -84,6 +84,47 @@ struct HostSetupPlannerTests {
         #expect(changes[5].summary == "Update the SPIRE agent from 1.15.2 to 1.16.1.")
     }
 
+    @Test("A SPIRE unit that is gone waits for an operator, because its service may still run")
+    func missingSPIREUnit() async throws {
+        let setup = try upToDateHost()
+        defer { setup.remove() }
+        try setup.write("systemd = yes\n", to: HostSetupOptions.path)
+        try setup.delete(HostSetupPaths.unit(HostSetupService.spire))
+        let changes = try await report(setup).changes
+        #expect(changes.map(\.id) == [HostSetupService.spire])
+        #expect(changes[0].needsOperator)
+        #expect(changes[0].interrupts == HostSetupService.interrupts(HostSetupService.spire))
+    }
+
+    @Test("A setting from a drop-in of a service counts as there")
+    func dropIns() async throws {
+        let setup = try HostSetupTestHost()
+        defer { setup.remove() }
+        func isBehind() async throws -> Bool {
+            try await report(setup).changes.contains { $0.id == "strato-agent.service" }
+        }
+        let directory = "/etc/systemd/system/strato-agent.service.d"
+        try setup.write("[Service]\nLimitNOFILE=8192:524288\n", to: directory + "/61-nofile.conf.off")
+        #expect(try await isBehind())
+        try setup.write("[Service]\nLimitNOFILE=8192:524288\n", to: directory + "/61-nofile.conf")
+        #expect(try await !isBehind())
+        // The same name in /etc hides the package's file.
+        try setup.write("[Service]\nLimitNOFILE=1\n", to: "/usr/lib" + directory.dropFirst(4) + "/61-nofile.conf")
+        try setup.write("", to: directory + "/61-nofile.conf")
+        #expect(try await isBehind())
+    }
+
+    @Test("A Ceph host needs Podman only if it has no Docker")
+    func cephEngine() async throws {
+        var setup = try upToDateHost()
+        defer { setup.remove() }
+        try setup.write("ceph_cluster = yes\n", to: HostSetupOptions.path)
+        setup.packages.formUnion(["cephadm", "lvm2", "chrony", "openssh-server"])
+        #expect(try await report(setup).changes.map(\.summary) == ["Install the package: podman."])
+        try setup.write("", to: "/usr/bin/docker")
+        #expect(try await report(setup).changes.isEmpty)
+    }
+
     @Test("A newer program stays, and a version that the operator chose counts instead of the list's")
     func versions() async throws {
         var setup = try upToDateHost()

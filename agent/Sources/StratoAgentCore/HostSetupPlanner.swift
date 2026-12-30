@@ -143,8 +143,11 @@ public struct HostSetupPlanner {
         if usesOVN { enabled.insert(.ovn) }
         if options.isCephClusterHost { enabled.insert(.cephCluster) }
         if options.hasTelemetry { enabled.insert(.telemetry) }
+        // cephadm runs with either engine, and it would prefer a new Podman to the
+        // Docker that runs this host's part of the cluster.
+        let hasDocker = host.exists("/usr/bin/docker")
         let missing = HostSoftwareCatalog.packages(when: enabled, on: architecture)
-            .filter { !installed.contains($0.name) }
+            .filter { !installed.contains($0.name) && !($0.name == "podman" && hasDocker) }
         guard !missing.isEmpty else { return [] }
 
         // On their own, because what they recommend must not come along.
@@ -298,9 +301,9 @@ public struct HostSetupPlanner {
             network.firstMatch(of: /(?m)^Autostart:\s+yes/) != nil
         else { return [] }
         var actions = [HostSetupAction.run(virsh, system + ["net-autostart", "--disable", "default"])]
-        // A VM from outside Strato may use it.
-        let running = await host.output(virsh, system + ["list", "--state-running", "--name"])
-        let isIdle = running?.trimmingCharacters(in: .whitespacesAndNewlines) == ""
+        // A VM from outside Strato may use it, also while it is paused.
+        let active = await host.output(virsh, system + ["list", "--name"])
+        let isIdle = active?.trimmingCharacters(in: .whitespacesAndNewlines) == ""
         if isIdle, network.firstMatch(of: /(?m)^Active:\s+yes/) != nil {
             actions.append(.run(virsh, system + ["net-destroy", "default"]))
         }
@@ -420,13 +423,19 @@ public struct HostSetupPlanner {
     ) -> [HostSetupStep] {
         let path = HostSetupPaths.unit(unit)
         guard let text = host.text(path) else {
+            // Its service may still run without the file.
             return [
                 HostSetupStep(
-                    change: HostSetupChange(id: unit, summary: "Create \(path) and start the service."), group: group,
+                    change: HostSetupChange(
+                        id: unit, summary: "Create \(path) and start the service.",
+                        interrupts: restarts ? HostSetupService.interrupts(unit) : nil,
+                        needsOperator: restarts && HostSetupService.needsOperator(unit)),
+                    group: group,
                     actions: [.write(wanted, to: path)], restarts: restarts ? [unit] : [])
             ]
         }
-        let missing = HostSettingsText(text).missing(from: HostSettingsText(wanted), lists: HostSetupFiles.unitLists)
+        let missing = HostSettingsText(([text] + host.unitDropIns(unit)).joined(separator: "\n"))
+            .missing(from: HostSettingsText(wanted), lists: HostSetupFiles.unitLists)
         guard !missing.isEmpty else { return [] }
         // The other sections only say when a service starts.
         let restart = restarts && missing.contains { $0.section == "Service" }

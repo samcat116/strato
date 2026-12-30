@@ -46,6 +46,20 @@ struct HostSetupHost: Sendable {
     func text(_ path: String) -> String? { try? String(contentsOfFile: root + path, encoding: .utf8) }
     func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: root + path) }
 
+    /// The files that add to a systemd unit or change it, such as those of
+    /// `systemctl edit`, in the order in which systemd reads them.
+    func unitDropIns(_ unit: String) -> [String] {
+        var files: [String: String] = [:]
+        // A file in a later directory replaces one of the same name.
+        for directory in ["/usr/lib", "/run", "/etc"].map({ "\($0)/systemd/system/\(unit).d" }) {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: root + directory)) ?? []
+            where name.hasSuffix(".conf") {
+                files[name] = text("\(directory)/\(name)")
+            }
+        }
+        return files.sorted { $0.key < $1.key }.map(\.value)
+    }
+
     /// Whether `path` is a file of its own. On NixOS, what looks like the
     /// installer's file is a link into the store.
     func isRegularFile(_ path: String) -> Bool {
