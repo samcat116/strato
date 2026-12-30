@@ -405,5 +405,7 @@ extension Application {
         migrations.add(DropColumnsOfOlderAccess())
         // #2011: custom roles, guardrails and custom policies.
         migrations.add(DropOlderRules())
+        // #2197: names as SCIM sent them.
+        migrations.add(AddSCIMProfile())
     }
 }
