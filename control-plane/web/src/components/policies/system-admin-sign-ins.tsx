@@ -19,8 +19,9 @@ export function useSystemAdminSignIns(draft: PolicyDraft, isForInstallation: boo
     accounts.length === 0
       ? null
       : {
-          // The answer doesn't depend on the name, which may not be there yet.
-          ...createRequest({ ...draft, name: "unnamed-policy", description: "", until: null }),
+          // The answer doesn't depend on the name, which may not be there yet. A name
+          // that another policy has would be refused, so this is one that nobody picks.
+          ...createRequest({ ...draft, name: `sign-ins-of-${accounts[0].id}`, description: "", until: null }),
           ...(replaces && { replaces }),
         }
   );

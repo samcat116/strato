@@ -174,6 +174,8 @@ describe("the policy editor", () => {
     show(<PolicyEditor who={{ type: "service_account", id: "sa-1", name: "robot" }} />);
     expect(await screen.findByText("spiffe://strato.local/ops/robot")).toBeInTheDocument();
     expect(screen.getByText("repo:acme@1/deploy@2")).toHaveTextContent("from https://ci.example.com");
+    // Not the name in the form, and none that another policy could have.
+    expect(api.preview.mock.calls[0][0]).toMatchObject({ name: "sign-ins-of-sa-1" });
 
     // A save says what was shown, and a refusal loads it again.
     api.create.mockRejectedValueOnce(new Error("Something else signs in"));
