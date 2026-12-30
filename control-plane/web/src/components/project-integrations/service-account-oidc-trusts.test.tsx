@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildOIDCTrust } from "./service-account-oidc-trusts";
+import type { ServiceAccountOIDCTrust } from "@/lib/api/platform-services";
+import { buildOIDCTrust, oidcWorkflowSnippet } from "./service-account-oidc-trusts";
 
 type TrustForm = Parameters<typeof buildOIDCTrust>[0];
 
@@ -35,5 +36,30 @@ describe("outside OIDC trust forms", () => {
   it("requires numeric IDs and exact string claims", () => {
     expect(() => buildOIDCTrust({ ...form, repositoryID: "repo-name" })).toThrow(/Numeric/);
     expect(() => buildOIDCTrust({ ...form, provider: "other", claims: '{"ok":1}' })).toThrow(/string values/);
+  });
+
+  it("includes a GitHub job environment and quotes the audience for a shell", () => {
+    const trust: ServiceAccountOIDCTrust = {
+      id: "trust", serviceAccountId: "account", name: "prod", createdBy: "user:test",
+      issuer: "https://token.actions.githubusercontent.com",
+      audience: "https://strato.example.com/$TOKEN'west",
+      subject: "repo:owner@123/repo@456:environment:production%3Awest",
+      claims: { repository_id: "456" },
+    };
+    const workflow = oidcWorkflowSnippet(trust, "github");
+    expect(workflow).toContain('environment: "production:west"');
+    expect(workflow).toContain("--oidc-audience 'https://strato.example.com/$TOKEN'\\''west'");
+  });
+
+  it("includes the required GitLab job environment", () => {
+    const trust: ServiceAccountOIDCTrust = {
+      id: "trust", serviceAccountId: "account", name: "prod", createdBy: "user:test",
+      issuer: "https://gitlab.com", audience: "https://strato.example.com",
+      subject: "project_path:group/repo:ref_type:branch:ref:main",
+      claims: { project_id: "789", environment: "production" },
+    };
+    const workflow = oidcWorkflowSnippet(trust, "gitlab");
+    expect(workflow).toContain('environment: "production"');
+    expect(workflow).toContain('aud: "https://strato.example.com"');
   });
 });

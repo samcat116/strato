@@ -107,11 +107,22 @@ export function buildOIDCTrust(form: Form): CreateServiceAccountOIDCTrustRequest
   return { name, issuer: form.issuer.trim(), audience, subject: form.subject.trim(), claims };
 }
 
-function snippet(trust: ServiceAccountOIDCTrust, provider: Provider) {
+function shellQuote(value: string) {
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
+export function oidcWorkflowSnippet(trust: ServiceAccountOIDCTrust, provider: Provider) {
   const account = trust.serviceAccountId;
-  const audience = JSON.stringify(trust.audience);
-  if (provider === "github") return `permissions:\n  id-token: write\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          strato login --server "$STRATO_SERVER" \\\n            --service-account ${account} \\\n            --oidc-audience ${audience}`;
-  if (provider === "gitlab") return `deploy:\n  id_tokens:\n    STRATO_OIDC_TOKEN:\n      aud: ${audience}\n  script:\n    - strato login --server "$STRATO_SERVER" --service-account ${account} --oidc-token-env STRATO_OIDC_TOKEN`;
+  if (provider === "github") {
+    const environment = /:environment:(.+)$/.exec(trust.subject)?.[1].replaceAll("%3A", ":");
+    const environmentLine = environment ? `    environment: ${JSON.stringify(environment)}\n` : "";
+    return `permissions:\n  id-token: write\njobs:\n  deploy:\n${environmentLine}    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          strato login --server "$STRATO_SERVER" \\\n            --service-account ${account} \\\n            --oidc-audience ${shellQuote(trust.audience)}`;
+  }
+  if (provider === "gitlab") {
+    const environmentLine = trust.claims.environment
+      ? `  environment: ${JSON.stringify(trust.claims.environment)}\n` : "";
+    return `deploy:\n${environmentLine}  id_tokens:\n    STRATO_OIDC_TOKEN:\n      aud: ${JSON.stringify(trust.audience)}\n  script:\n    - strato login --server "$STRATO_SERVER" --service-account ${account} --oidc-token-env STRATO_OIDC_TOKEN`;
+  }
   return `# Request an outside token with audience ${trust.audience}\nstrato login --server "$STRATO_SERVER" --service-account ${account} --oidc-token-file "$OIDC_TOKEN_FILE"`;
 }
 
@@ -169,6 +180,12 @@ export function ServiceAccountOIDCTrusts({ accountId, canManage }: { accountId: 
                 <p className="font-medium">{trust.name}</p>
                 <p className="break-all font-mono text-xs">{trust.subject}</p>
                 <p className="text-xs text-muted-foreground">{trust.issuer} · Last used: {trust.lastUsedAt ? new Date(trust.lastUsedAt).toLocaleString() : "Never"}</p>
+                <p className="break-all text-xs">Audience: <code>{trust.audience}</code></p>
+                {Object.keys(trust.claims).length > 0 && <div className="text-xs">
+                  <span>Extra claims:</span>
+                  <ul className="ml-4 list-disc">{Object.entries(trust.claims).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) =>
+                    <li key={key} className="break-all"><code>{key}</code>: <code>{value}</code></li>)}</ul>
+                </div>}
               </div>
               {canManage && <RowAction icon={Trash2} label={`Remove OIDC trust ${trust.name}`} title="Remove" destructive onClick={() => void handleRemove(trust)} busy={remove.isPending && remove.variables === trust.id} />}
             </div>
@@ -176,7 +193,7 @@ export function ServiceAccountOIDCTrusts({ accountId, canManage }: { accountId: 
     {created && <div className="space-y-2 rounded-md border p-3 text-sm">
       <p className="font-medium">Workflow for {created.trust.name}</p>
       <p className="text-xs text-muted-foreground">Set STRATO_SERVER to your control plane URL. The service account ID and audience are filled in.</p>
-      <pre className="whitespace-pre-wrap break-words rounded bg-muted p-3 text-xs"><code>{snippet(created.trust, created.provider)}</code></pre>
+      <pre className="whitespace-pre-wrap break-words rounded bg-muted p-3 text-xs"><code>{oidcWorkflowSnippet(created.trust, created.provider)}</code></pre>
     </div>}
     {canManage && <form onSubmit={handleAdd} className="space-y-3 rounded-md border p-4">
       <h4 className="font-medium">Add a trust</h4>

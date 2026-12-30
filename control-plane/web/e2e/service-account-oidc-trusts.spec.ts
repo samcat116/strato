@@ -64,6 +64,7 @@ test("add and remove a GitHub Actions trust from a service account", async ({ pa
   await dialog.getByRole("button", { name: "Add trust" }).click();
   await expect(dialog.getByText("Workflow for release-main")).toBeVisible();
   await expect(dialog.getByText(`--service-account ${accountID}`, { exact: false })).toBeVisible();
+  await expect(page.getByText("OIDC trust added")).toBeVisible();
   await expect(page.getByText("OIDC trust added")).toBeHidden();
   await dialog.getByText("Workflow for release-main").scrollIntoViewIfNeeded();
   await page.waitForTimeout(300);
