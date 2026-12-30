@@ -91,6 +91,7 @@ extension AgentMaintenanceLoop {
                 .all()
 
             var canAdvance = true
+            var hasParked = false
             for candidate in candidates where candidate.updateDesiredVersion != nil {
                 let id = try candidate.requireID()
                 let (result, goesBack) = try await db.transaction { transaction -> (UpdateDisposition, Bool) in
@@ -123,8 +124,13 @@ extension AgentMaintenanceLoop {
                     candidate.clearUpdateAssignment()
                 case .wait: canAdvance = false
                 case .skip: break
+                case .parked: hasParked = true
                 }
             }
+
+            // It may have started on its host just now. The next sweep knows, and
+            // goes on without it if it hasn't.
+            guard !hasParked else { return }
 
             // Bookkeeping is done; advancing the fleet needs a target version.
             guard canAdvance, let target else {
@@ -248,7 +254,8 @@ extension AgentMaintenanceLoop {
     ///
     /// - Parameter assigning: Whether another agent is about to get its turn.
     /// - Returns: Whether it can. An agent that has just started on its host holds
-    ///   the rollout again.
+    ///   the rollout again. One that has just lost its turn may have started without
+    ///   its report being here yet, so the other one waits for the next sweep.
     @discardableResult
     private func shareHostSetupTurn(assigning: Bool) async throws -> Bool {
         let assigned = try await Agent.query(on: app.db).filter(\.$updateDesiredVersion != nil).sort(\.$name).all()
@@ -281,16 +288,14 @@ extension AgentMaintenanceLoop {
                 try await current.save(on: transaction)
                 return true
             }
-            guard changed else {
-                canAssign = false
-                continue
-            }
+            if !changed || !mayChange { canAssign = false }
+            guard changed else { continue }
             await app.agentService.syncDesiredState(agentId: id.uuidString)
         }
         return canAssign
     }
 
-    private enum UpdateDisposition { case cleared, wait, skip }
+    private enum UpdateDisposition { case cleared, wait, skip, parked }
 
     /// Classify the locked row so every write, including parking and starting
     /// verification, uses the latest report and the same assignment.
@@ -407,7 +412,7 @@ extension AgentMaintenanceLoop {
                     "targetVersion": .string(assigned),
                     "blockedReason": .string(blocked),
                 ])
-            return .skip
+            return .parked
         }
         agent.recordUpdateFailure(
             isSettingUpHost

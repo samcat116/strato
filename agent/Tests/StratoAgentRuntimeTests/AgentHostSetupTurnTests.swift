@@ -85,6 +85,27 @@ struct AgentHostSetupTurnTests {
         }
     }
 
+    @Test("A turn that is withdrawn before the agent has looked at its host doesn't start")
+    func turnWithdrawnBeforeInspection() async throws {
+        let permission = HostSetupPermission(assignedAtMs: 5)
+        let update = DesiredAgentUpdate(
+            targetVersion: "v2", artifactURL: "https://example.test/agent", sha256: "ab", artifactKind: .binary,
+            assignedAtMs: 5)
+        for later in [
+            DesiredStateMessage(syncId: "s", vms: []),
+            DesiredStateMessage(syncId: "s", vms: [], desiredAgentUpdate: update, hostSetupPermission: permission),
+        ] {
+            try await withAgent(before: nil) { agent, runs in
+                await agent.handleHostSetupPermission(permission, desiredUpdate: nil)
+                // It has arrived, and waits behind another sync.
+                await agent.noteHostSetupPermission(in: try MessageEnvelope(message: later))
+                await agent.finishInspection(Self.report(Self.coredns))
+                #expect(await agent.hostSetupTask == nil)
+                #expect(runs() == 0)
+            }
+        }
+    }
+
     @Test("An update asks again before it changes the host, because the permission can go during the download")
     func permissionDuringDownload() async throws {
         let update = DesiredAgentUpdate(

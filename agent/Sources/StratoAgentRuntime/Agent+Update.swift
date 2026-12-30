@@ -61,14 +61,17 @@ extension Agent {
             willSetUpHost: willSetUpHost)
     }
 
-    /// Takes the permission from a sync as it arrives. The update holds up the
-    /// syncs behind it, and its download can take long enough for an operator to
-    /// turn automatic updates off.
+    /// Takes the permission from a sync as it arrives, while something waits to use
+    /// it. An update holds up the syncs behind it, and its download can take long
+    /// enough for an operator to turn automatic updates off. A turn waits for the
+    /// first look at the host.
     func noteHostSetupPermission(in envelope: MessageEnvelope) {
-        guard isHostSetupAhead, envelope.type == .desiredState,
+        let isTurnAhead = isHostSetupTurn && hostSetup == nil
+        guard isHostSetupAhead || isTurnAhead, envelope.type == .desiredState,
             let message = try? envelope.decode(as: DesiredStateMessage.self)
         else { return }
         hostSetupPermission = message.optionalHostSetupPermission
+        if message.optionalDesiredAgentUpdate != nil { isHostSetupTurn = false }
     }
 
     /// - Returns: Whether the update may still change this host.
