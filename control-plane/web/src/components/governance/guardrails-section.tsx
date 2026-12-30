@@ -15,6 +15,8 @@ import {
   useDeleteGuardrail,
   useProjectGuardrails,
 } from "@/lib/hooks/use-governance";
+import { usePermissions } from "@/lib/hooks/use-permissions";
+import { useOrganization } from "@/providers";
 import { confirmAction } from "@/providers/confirmation-provider";
 import { EditGuardrailDialog } from "./edit-guardrail-dialog";
 import type { Guardrail } from "./guardrail-match-fields";
@@ -38,6 +40,18 @@ export function GuardrailsSection({
   const query = useProjectGuardrails(projectId);
   const remove = useDeleteGuardrail();
   const guardrails = query.data ?? [];
+  const { currentOrg } = useOrganization();
+  const { permissions } = usePermissions(
+    [
+      ...(currentOrg ? [{ type: "organization" as const, id: currentOrg.id }] : []),
+      ...guardrails.map(({ node }) => node),
+    ]
+      .filter(({ id }, index, nodes) => nodes.findIndex((node) => node.id === id) === index)
+      .map((node) => ({ key: node.id, action: "iam:setPolicy", node }))
+  );
+  // Whoever may change policies above can undo a guardrail that blocks them below.
+  const canChange = (guardrail: Guardrail) =>
+    permissions[guardrail.node.id] || (!!currentOrg && permissions[currentOrg.id]);
 
   const handleDelete = async (guardrail: Guardrail) => {
     const inherited = guardrail.node.type !== "project";
@@ -122,22 +136,26 @@ export function GuardrailsSection({
                   )}
                 </TableCell>
                 <TableCell className="text-right">
-                  <RowAction
-                    icon={Pencil}
-                    label={`Edit ${guardrail.name}`}
-                    title="Edit"
-                    onClick={() => setEditing(guardrail)}
-                  />
-                  <RowAction
-                    icon={Trash2}
-                    label={`Delete ${guardrail.name}`}
-                    title="Delete"
-                    destructive
-                    onClick={() => void handleDelete(guardrail)}
-                    busy={
-                      remove.isPending && remove.variables === guardrail.id
-                    }
-                  />
+                  {canChange(guardrail) && (
+                    <>
+                      <RowAction
+                        icon={Pencil}
+                        label={`Edit ${guardrail.name}`}
+                        title="Edit"
+                        onClick={() => setEditing(guardrail)}
+                      />
+                      <RowAction
+                        icon={Trash2}
+                        label={`Delete ${guardrail.name}`}
+                        title="Delete"
+                        destructive
+                        onClick={() => void handleDelete(guardrail)}
+                        busy={
+                          remove.isPending && remove.variables === guardrail.id
+                        }
+                      />
+                    </>
+                  )}
                 </TableCell>
               </TableRow>
             ))}

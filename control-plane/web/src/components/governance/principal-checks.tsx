@@ -31,11 +31,12 @@ export function PrincipalChecks() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Check permissions</CardTitle>
-        <p className="text-sm text-muted-foreground">
-          Check up to 50 actions for one principal. You need permission to read policy on each
-          resource. Group results reflect bindings. Individual members may have different access.
-        </p>
+        <CardTitle
+          className="text-lg font-semibold"
+          info="Check up to 50 actions for one principal. You need permission to read policy on each resource. Group results reflect bindings. Individual members may have different access."
+        >
+          Check Permissions
+        </CardTitle>
       </CardHeader>
       <CardContent>
         <CheckForm

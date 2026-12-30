@@ -115,7 +115,7 @@ opentelemetry:
 
   prometheus:
     enabled: false         # no bundled Prometheus, no 10Gi PVC
-    # Keeps the Workload Identity "Issuance" panel working without it
+    # Keeps the issuance count on Workload Registrations working without it
     url: "http://kube-prometheus-stack-prometheus.monitoring.svc:9090"
 ```
 

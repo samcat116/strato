@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ComponentProps } from "react";
+import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -157,6 +157,8 @@ interface ResourceListControlsProps {
   pageSize: number;
   /** From `useLabeledResourceList`: finding by label and annotation. */
   metadataFilter?: ComponentProps<typeof MetadataFilterBar>;
+  /** Another filter, beside the search box. */
+  children?: ReactNode;
 }
 
 export function ResourceListControls({
@@ -170,6 +172,7 @@ export function ResourceListControls({
   totalCount,
   pageSize,
   metadataFilter,
+  children,
 }: ResourceListControlsProps) {
   const first = filteredCount === 0 ? 0 : (page - 1) * pageSize + 1;
   const last = Math.min(page * pageSize, filteredCount);
@@ -188,6 +191,7 @@ export function ResourceListControls({
             className="pl-9"
           />
         </div>
+        {children}
         {/* Its parts take their places beside the search box. */}
         {metadataFilter && <MetadataFilterBar {...metadataFilter} className="contents" />}
       </div>

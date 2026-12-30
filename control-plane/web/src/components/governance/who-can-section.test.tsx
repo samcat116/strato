@@ -57,6 +57,7 @@ vi.mock("@/lib/hooks", () => ({
   useBindableRoles: () => ({ data: [{ id: ROLE, name: "Editor" }] }),
 }));
 vi.mock("@/providers", () => ({
+  useAuth: () => ({ user: { isSystemAdmin: true } }),
   useOrganization: () => ({ currentOrg: { id: ORG, name: "Acme" } }),
   useProjectContext: () => ({ currentProject: { id: PROJECT, name: "Edge" } }),
 }));

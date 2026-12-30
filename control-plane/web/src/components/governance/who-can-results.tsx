@@ -15,7 +15,7 @@ import {
 } from "@/lib/hooks";
 import { useServiceAccounts } from "@/lib/hooks/use-project-integrations";
 import { useWorkloadRegistrations } from "@/lib/hooks/use-workload-registrations";
-import { useOrganization, useProjectContext } from "@/providers";
+import { useAuth, useOrganization, useProjectContext } from "@/providers";
 import type { IAMNode } from "@/types/api";
 import { hierarchyOptions, nodeTypeLabel } from "./iam-nodes";
 
@@ -97,12 +97,13 @@ export function WhoCanResults({
   answer: IAMWhoCanResponse;
   nodeName?: string;
 }) {
+  const { user } = useAuth();
   const { currentOrg } = useOrganization();
   const { currentProject } = useProjectContext();
   const { data: users = [] } = useUsers();
   const { data: groups = [] } = useGroups(currentOrg?.id ?? "");
   const { data: accounts = [] } = useServiceAccounts(currentProject?.id ?? "");
-  const { data: workloads = [] } = useWorkloadRegistrations();
+  const { data: workloads = [] } = useWorkloadRegistrations(!!user?.isSystemAdmin);
   const { data: hierarchy } = useHierarchy(currentOrg?.id);
   const { data: roles = [] } = useBindableRoles(
     answer.node.type,

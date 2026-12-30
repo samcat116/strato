@@ -124,7 +124,7 @@ accepts one with
 ## System admins
 
 A system admin can do everything on the installation, in every organization. The
-first account is one. Under **Access > Users**, system admins can make others system
+first account is one. Under **System > Users**, system admins can make others system
 admin. Each has a policy, which can end on a day you choose, for example when
 someone only helps with an upgrade. The **System Admin** badge next to a person
 opens that policy, where you can change or delete it.
