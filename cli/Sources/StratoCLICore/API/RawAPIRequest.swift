@@ -50,9 +50,9 @@ public struct RawAPIRequest: Sendable {
     ///   - method: Defaults to GET, or POST with a body.
     ///   - headers: Lines such as `Range: bytes=0-1023`.
     public init(method: String? = nil, path: String, headers: [String] = [], body: Body = .none) throws {
-        // Only the context or --server chooses where the login goes, never the path.
+        // The login belongs to the context's server, so the caller can't name another one.
         guard path.hasPrefix("/"), !path.hasPrefix("//") else {
-            throw CLIError.config("Give a path such as /api/projects. The server comes from the context or --server.")
+            throw CLIError.config("Give a path such as /api/projects. The server comes from the context.")
         }
         self.path = path
 
@@ -90,9 +90,11 @@ public struct RawAPIRequest: Sendable {
 }
 
 /// The status and headers of an answer, whatever the status is.
-public struct RawAPIResponse: Sendable, Equatable {
+public struct RawAPIResponse: Sendable {
     public let status: Int
     public let headers: [String: String]
+    /// Why the login could not be renewed after this answer refused it.
+    public fileprivate(set) var renewalFailure: (any Error)?
 
     public var isSuccess: Bool { (200..<300).contains(status) }
 
@@ -103,8 +105,8 @@ public struct RawAPIResponse: Sendable, Equatable {
     }
 
     /// The reason the server gave for refusing the request.
-    public func refusal(body: Data) -> CLIError {
-        .api(status: status, message: ErrorMappingMiddleware.message(from: body))
+    public func refusal(body: Data) -> any Error {
+        renewalFailure ?? CLIError.api(status: status, message: ErrorMappingMiddleware.message(from: body))
     }
 }
 
@@ -154,10 +156,20 @@ public struct RawAPIClient: Sendable {
     ) async throws -> RawAPIResponse {
         let token = try await credentials.accessToken()
         let first = RawTransfer(ignoring: 401, onResponse: onResponse, onBody: onBody)
-        let response = try await first.run(Self.signed(request, with: token), form: form)
+        var response = try await first.run(Self.signed(request, with: token), form: form)
         guard response.status == 401 else { return response }
 
-        let fresh = try await credentials.refreshedAccessToken(replacing: token)
+        let fresh: String
+        do {
+            fresh = try await credentials.refreshedAccessToken(replacing: token)
+        } catch {
+            try Task.checkCancellation()
+            // Without a new login, the refusal is the answer.
+            try onResponse(response)
+            try onBody(first.ignoredBody)
+            response.renewalFailure = error
+            return response
+        }
         let second = RawTransfer(ignoring: nil, onResponse: onResponse, onBody: onBody)
         return try await second.run(Self.signed(request, with: fresh), form: form)
     }
@@ -176,11 +188,13 @@ private final class RawTransfer: NSObject, URLSessionDataDelegate, @unchecked Se
     private let onResponse: @Sendable (RawAPIResponse) throws -> Void
     private let onBody: @Sendable (Data) throws -> Void
     private var response: RawAPIResponse?
+    /// Complete once `run` has returned.
+    private(set) var ignoredBody = Data()
     private var failure: (any Error)?
     private var completion: (@Sendable (Result<RawAPIResponse, any Error>) -> Void)?
 
     /// - Parameter ignoring: A status whose answer the caller retries, so
-    ///   nothing of it is passed on.
+    ///   it is kept in `ignoredBody` instead of being passed on.
     init(
         ignoring: Int?, onResponse: @escaping @Sendable (RawAPIResponse) throws -> Void,
         onBody: @escaping @Sendable (Data) throws -> Void
@@ -218,7 +232,7 @@ private final class RawTransfer: NSObject, URLSessionDataDelegate, @unchecked Se
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         guard failure == nil else { return }
         do {
-            guard try started(dataTask).status != ignoredStatus else { return }
+            guard try started(dataTask).status != ignoredStatus else { return ignoredBody.append(data) }
             try onBody(data)
         } catch {
             failure = error

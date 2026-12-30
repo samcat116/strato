@@ -164,10 +164,19 @@ def exercise(binary, server, root):
     for args in (["http://example.com/x"], ["//example.com/x"], ["/x", "-H", "Authorization: Bearer x"],
                  ["/x", "-F", "a"]):
         api(*args, status=1)
-    for args in (["/x", "--status"], ["/x", "-d", "1", "-F", "a=b"]):
+    for args in (["/x", "--status"], ["/x", "--server", origin], ["/x", "-d", "1", "-F", "a=b"]):
         api(*args, status=64)
     assert server.seen is None
     print("PASS: refused before sending")
+
+    revoked = json.dumps({"fixture": {"accessToken": "st_revoked", "refreshToken": "rt_revoked"}})
+    login.write_text(revoked)
+    assert api("/x", "--file", str(out), "--status").stdout == b"401\n"
+    assert out.read_bytes() == b'{"error":true,"reason":"expired"}'
+    login.write_text(revoked)
+    result = api("/x", status=1)
+    assert result.stdout == b'{"error":true,"reason":"expired"}' and b"strato login" in result.stderr, result
+    print("PASS: a login that can't be renewed shows the server's 401")
 
     out.write_text("kept")
     run("context", "set", "gone", "--server", "http://127.0.0.1:9")

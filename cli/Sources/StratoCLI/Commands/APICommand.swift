@@ -17,7 +17,9 @@ struct APICommand: AsyncParsableCommand {
               strato api "/api/projects/$PROJECT/images/$IMAGE/artifacts" -F kind=disk-image -F file=@disk.qcow2
             """)
 
-    @OptionGroup var connection: ConnectionOptions
+    // No --server here: the login belongs to the context's server.
+    @Option(name: .long, help: "Named context from the config file (defaults to current-context).")
+    var context: String?
 
     @Argument(help: "Path and query, starting with a slash.")
     var path: String
@@ -58,7 +60,7 @@ struct APICommand: AsyncParsableCommand {
     func run() async throws {
         // Removes a staged upload when a signal ends the command.
         try await runArtifactTransfer {
-            let environment = try CLIEnvironment.resolve(connection)
+            let environment = try CLIEnvironment.resolve(context: context)
             let request = try RawAPIRequest(method: method, path: path, headers: headers, body: try body())
             let output = AnswerWriter(file: file)
             let client = RawAPIClient(

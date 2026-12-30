@@ -237,9 +237,9 @@ strato api "/api/projects/$PROJECT/images/$IMAGE/artifacts" -F kind=disk-image -
 strato api "/api/projects/$PROJECT/images/$IMAGE/download?artifact=disk-image" --file disk.qcow2
 ```
 
-The path starts with a slash, and can't name a server. The request goes to the context's server, or to `--server`, with the context's login. The method is GET, or POST with a body. A body from `-d` is JSON unless `-H 'Content-Type: …'` says otherwise. `@file` reads a file and `@-` reads standard input.
+The path starts with a slash, and the server always comes from the context, so there is no `--server` option. The method is GET, or POST with a body. A body from `-d` is JSON unless `-H 'Content-Type: …'` says otherwise. `@file` reads a file and `@-` reads standard input.
 
-The response body goes to standard output, or to `--file`, exactly as the server sent it. A status outside 200 to 299 also prints the reason on standard error and exits nonzero. For scripts that expect such a status, `--status` with `--file` prints only the code and exits 0 whenever the server answered. `--include` prints the status and headers before the body.
+The response body goes to standard output, or to `--file`, exactly as the server sent it. A status outside 200 to 299 also prints the reason on standard error and exits nonzero. For scripts that expect such a status, `--status` with `--file` prints only the code and exits 0 whenever the server answered. If the server refuses your login and it can't be renewed, the status is 401. `--include` prints the status and headers before the body.
 
 ```bash
 code=$(strato api "/api/vms/$VM" -X PUT -d '{"cpu":1}' --status --file answer.json)

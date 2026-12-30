@@ -39,7 +39,7 @@
 #   ORIGIN            control-plane origin           (default http://localhost)
 #   AGENT_NAME        node name to enroll            (default $(hostname -s))
 #   RUN_DIR           node-side launch files         (default $XDG_STATE_HOME/strato-e2e)
-#   STRATO_CONTEXT    CLI context for the login      (default strato-e2e)
+#   STRATO_CONTEXT    same as --context: CLI context for the login (default strato-e2e)
 #   STRATO_CLI        strato CLI to use              (default cli/.build/debug/strato, then PATH)
 #   GUEST_IMAGE       qcow2 seeded as a guest image  (default: none)
 #   SUBNET            seeded network subnet          (default 10.42.0.0/24)
@@ -83,6 +83,7 @@ while [[ $# -gt 0 ]]; do
     --down) DOWN=1; shift ;;
     --yes|-y) ASSUME_YES=1; shift ;;
     --admin-email) ADMIN_EMAIL="$2"; shift 2 ;;
+    --context) export STRATO_CONTEXT="$2"; shift 2 ;;
     # Derived, not a fixed line range — see the note in e2e-agent.sh.
     -h|--help) awk 'NR>1 && /^#/ {sub(/^# ?/,""); print; next} NR>1 {exit}' "$SELF"; exit 0 ;;
     *) echo "Unknown argument: $1 (see --help)" >&2; exit 1 ;;
