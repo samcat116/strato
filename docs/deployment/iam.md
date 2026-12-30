@@ -393,7 +393,7 @@ therefore locks the label keys that it depends on: from then on, only people wit
 
 | Credential | Prefix | Scope |
 |---|---|---|
-| CLI login | `st_`, `rt_` | Acts as the user who approved it; [bound to a key](../architecture/iam.md#cli-logins-bound-to-a-key) of the CLI |
+| CLI login | `st_`, `rt_` | Acts as the user who approved it; can be [bound to a key](../architecture/iam.md#cli-logins-bound-to-a-key) of the client |
 | API key | `sk_` | Acts as the user who created it |
 | SCIM token | `scim_` | One organization's SCIM provisioning endpoints |
 | JWT-SVID | — | A registered workload or service account |
@@ -407,8 +407,8 @@ created with an expiring key expires no later than that key, and one created wit
 a CLI login no later than the login would if it weren't used again (at most 30
 days). Create keys that last longer in the web UI.
 
-**CLI logins.** The CLI signs every request with the login's key, and the
-signature holds the time. A proxy that keeps an upload until it is complete before
+**CLI logins.** A client whose login is bound to a key signs every request, and
+the signature holds the time. A proxy that keeps an upload until it is complete before
 passing it on makes the signature too old after 5 minutes. The bundled nginx
 configuration passes uploads on at once. If you use another proxy, turn request
 buffering off for `/api`, for example with

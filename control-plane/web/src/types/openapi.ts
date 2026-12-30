@@ -3215,7 +3215,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke a CLI token (RFC 7009)
-         * @description Public. Revokes the CLI session identified by an access or refresh token. Always returns `200`, even for unknown or malformed input, so callers cannot probe which tokens exist.
+         * @description Public. Revokes the CLI session identified by an access or refresh token. Returns `200` even for unknown or malformed input, so callers cannot probe which tokens exist. A token with `token_type: DPoP` takes a proof of its key.
          */
         post: operations["oauthRevoke"];
         delete?: never;
@@ -20949,7 +20949,10 @@ export interface operations {
     oauthRevoke: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A proof of the client's key for this one request (RFC 9449), signed with `ES256`. Without one, the tokens are bearer tokens. */
+                DPoP?: components["parameters"]["DPoPProof"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -20966,6 +20969,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The token takes a DPoP proof (`invalid_dpop_proof`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthErrorResponse"];
+                };
             };
         };
     };

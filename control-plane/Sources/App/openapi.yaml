@@ -5092,10 +5092,13 @@ paths:
       summary: Revoke a CLI token (RFC 7009)
       description: >-
         Public. Revokes the CLI session identified by an access or refresh token.
-        Always returns `200`, even for unknown or malformed input, so callers
-        cannot probe which tokens exist.
+        Returns `200` even for unknown or malformed input, so callers cannot
+        probe which tokens exist. A token with `token_type: DPoP` takes a proof of
+        its key.
       tags: [Authentication]
       security: []
+      parameters:
+        - $ref: "#/components/parameters/DPoPProof"
       requestBody:
         required: false
         content:
@@ -5108,6 +5111,12 @@ paths:
       responses:
         "200":
           description: The request was accepted (no body).
+        "400":
+          description: The token takes a DPoP proof (`invalid_dpop_proof`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthErrorResponse"
   /api/oauth/device/{userCode}:
     parameters:
       - $ref: "#/components/parameters/DeviceUserCode"

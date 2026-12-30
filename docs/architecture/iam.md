@@ -1002,18 +1002,18 @@ establishes *who*; what they may do is looked up in the stores.
   mutate persistent membership and bindings at login, and requests are
   evaluated from the store. The token is never a standing grant.
 - API keys name a user principal and may narrow what that principal can do.
-- A CLI login can be bound to a key, as described next.
+- The login of a command line client can be bound to a key, as described next.
 
 ### CLI logins bound to a key
 
-`strato login` makes a key pair and shows the public key when it asks for a
-device code. The control plane stores its thumbprint with the device
-authorization and then with the CLI session (`dpop_key_thumbprint`). From then on
-both tokens of the login only count together with a **proof** in the `DPoP`
+A client can make a key pair and show the public key when it asks for a device
+code. The control plane stores its thumbprint with the device authorization and
+then with the CLI session (`dpop_key_thumbprint`). From then on both tokens of the login only count together with a **proof** in the `DPoP`
 header: a JWT signed with that key for one request, naming its method, address
 and access token ([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)). A leaked
 token alone is worth nothing. It can't even end the login: replaying an old
-refresh token revokes the session only if the key signed the request.
+refresh token, like revoking a token, ends the session only if the key signed the
+request. A user whose client lost its key can end the login in the web UI.
 
 - **A bound token is refused as a bearer token**, or a thief could simply leave
   the proof out. The refusal is logged as a warning.
@@ -1027,15 +1027,9 @@ refresh token revokes the session only if the key signed the request.
   Valkey, which fails open like other coordination data: without it, someone who
   records a whole request could repeat that one request for as long as its proof
   is valid.
-- **There are no nonces.** After a refusal the CLI takes the time from the `Date`
-  header and signs once more, so a wrong clock on the client does no harm.
-- Clients that show no key still get bearer tokens. Such a login stays that way
-  until the next `strato login`.
-
-On Macs the key is in the Secure Enclave, so a copied `credentials.json` is of no
-use on another computer. Programs that run as the same user can still sign with
-it. Elsewhere, and in virtual machines, the key is a part of `credentials.json`:
-that protects a token that leaks alone, but not a copy of the file.
+- **There are no nonces.** A client whose clock is wrong can take the time from
+  the `Date` header of the refusal and sign again.
+- Clients that show no key get bearer tokens, and such a login stays that way.
 
 ### Credential restrictions
 
