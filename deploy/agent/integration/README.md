@@ -19,7 +19,9 @@ each host at it as that page tells an operator to.
 
 - A new host: a control-plane heartbeat at the selected version, and every
   required dependency reported healthy, Open vSwitch, OVN and libvirt among them.
-  The host has registered with the site's southbound database.
+  The host has registered with the site's southbound database. Firecracker and
+  the sandbox guest image are left out: the agent asks for both on every host, but
+  the installer doesn't install them by default.
 - After every run of the installer, `strato-agent host setup --dry-run` finds
   nothing left to change. The installer and the agent each have their own list of
   what belongs on a host, and this compares them on a real one. It fails if a

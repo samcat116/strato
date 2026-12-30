@@ -44,7 +44,8 @@ agent() { # <agent> <jq filter>
 }
 
 # Waits until the agent has reported, since that moment, that everything a new
-# host needs works. Prints what it reported.
+# host needs works. Prints what it reported. Sandboxes need two things that the
+# installer leaves to the operator, and the agent asks for them on every host.
 wait_dependencies() { # <agent> <epoch>
   local _attempt
   for _attempt in $(seq 1 60); do
@@ -53,8 +54,9 @@ wait_dependencies() { # <agent> <epoch>
         | .dependencyObservations
         | select(["spire", "libvirt", "ovn_ovs", "coredns", "ceph_client", "qemu_img", "host_storage", "alloy"]
             - map(select(.desiredState == "required") | .id) == [])
-        | select(all(.desiredState != "required"
-            or (.functionalState == "healthy" and .compatibility == "compatible")))' >/dev/null 2>&1; then
+        | map(select(.desiredState == "required"
+            and (.functionalState != "healthy" or .compatibility != "compatible")) | .id)
+        | select(. - ["firecracker", "sandbox_guest_image"] == [])' >/dev/null 2>&1; then
       report_dependencies "$1"
       return 0
     fi
@@ -119,7 +121,8 @@ point_at_central "$node"
 [[ "$(wait_healthy "$node" installer-ovn-fixture "$since")" == "$agent_id" ]]
 wait_dependencies installer-ovn-fixture "$since"
 # The host has registered with the site's southbound database.
-docker exec "$central" ovn-sbctl --db=tcp:127.0.0.1:6642 --bare --columns=hostname find chassis | grep -qF "$node"
+grep -qxF "$node" \
+  <<<"$(docker exec "$central" ovn-sbctl --db=tcp:127.0.0.1:6642 --bare --columns=hostname find chassis)"
 
 echo 'Rerun on the same host'
 original_pid="$(main_pid "$node")"
@@ -164,7 +167,7 @@ plan="$(host_setup "$node" --dry-run)"
 printf '%s\n' "$plan"
 [[ "$(ids .host.changes <<<"$plan")" == "$behind" ]]
 [[ "$(ids .done <<<"$plan")" == '[]' ]]
-docker exec "$node" /usr/local/bin/coredns -version | grep -qF CoreDNS-1.11.4
+grep -qF CoreDNS-1.11.4 <<<"$(docker exec "$node" /usr/local/bin/coredns -version)"
 
 echo 'host setup --automatic, as Strato runs it'
 result="$(host_setup "$node" --automatic)"
