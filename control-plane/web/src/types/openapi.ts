@@ -3325,7 +3325,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a device authorization
-         * @description Binds the pending authorization to the signed-in user so the CLI can redeem it. The approver may narrow what the client asked for — never widen it — which is where a CLI login stops being all-or-nothing.
+         * @description Binds the pending authorization to the signed-in user so the CLI can redeem it. The approver may narrow what the client asked for — never widen it — which is where a CLI login stops being all-or-nothing. Takes a browser session: API keys and CLI logins can't approve a login.
          */
         post: operations["approveDeviceAuthorization"];
         delete?: never;
@@ -21545,7 +21545,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            /** @description The requested restriction is broader than the one the client asked for. */
+            /** @description The request was made with an API key or a CLI login, or the requested restriction is broader than the one the client asked for. */
             403: {
                 headers: {
                     [name: string]: unknown;

@@ -489,6 +489,9 @@ struct OAuthController: RouteCollection {
     func approveDevice(req: Request) async throws -> HTTPStatus {
         let user = try req.auth.require(User.self)
         let userID = try user.requireID()
+        // The new login lives on by itself, so an API key or another CLI login
+        // could outlast its own end by approving one.
+        try req.requireBrowserSession(orRefuse: "A CLI login can only be approved in the browser")
         let authorization = try await pendingAuthorization(req: req)
 
         // The body is optional, but one that can't be read is refused: it may

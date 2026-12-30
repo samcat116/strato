@@ -5227,6 +5227,7 @@ paths:
         Binds the pending authorization to the signed-in user so the CLI can
         redeem it. The approver may narrow what the client asked for — never
         widen it — which is where a CLI login stops being all-or-nothing.
+        Takes a browser session: API keys and CLI logins can't approve a login.
       tags: [Authentication]
       requestBody:
         required: false
@@ -5240,7 +5241,9 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403":
-          description: The requested restriction is broader than the one the client asked for.
+          description: >-
+            The request was made with an API key or a CLI login, or the requested
+            restriction is broader than the one the client asked for.
         "404": { $ref: "#/components/responses/NotFound" }
   /api/oauth/device/{userCode}/deny:
     parameters:

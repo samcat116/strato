@@ -174,7 +174,9 @@ final class CredentialRestrictionRouteTests {
             try await app.test(.POST, "/api/oauth/device/BCDF-GHJK/approve") { request in
                 request.headers.bearerAuthorization = BearerAuthorization(token: fixture.unrestrictedKey)
             } afterResponse: { response async in
-                #expect(response.status == .notFound)
+                // Past the backstop, and refused because it isn't a browser.
+                #expect(response.status == .forbidden)
+                #expect(response.body.string.contains("approved in the browser"))
             }
         }
     }

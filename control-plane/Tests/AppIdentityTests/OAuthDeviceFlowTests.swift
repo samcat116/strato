@@ -108,12 +108,13 @@ struct OAuthDeviceFlowTests {
         return (status, token, errorCode)
     }
 
-    func approve(_ app: Application, userCode: String, apiKey: String) async throws -> HTTPStatus {
+    func approve(_ app: Application, userCode: String, as user: User) async throws -> HTTPStatus {
         var status: HTTPStatus = .internalServerError
+        let cookies = try await user.browserCookies(on: app)
         try await app.test(
             .POST, "/api/oauth/device/\(userCode)/approve",
             beforeRequest: { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: apiKey)
+                req.headers.cookie = cookies
             }
         ) { res async in
             status = res.status
@@ -175,7 +176,7 @@ struct OAuthDeviceFlowTests {
                 #expect(pending.restriction == CredentialRestrictionPayload(.unrestricted))
             }
 
-            #expect(try await approve(app, userCode: start.userCode, apiKey: apiKey) == .ok)
+            #expect(try await approve(app, userCode: start.userCode, as: user) == .ok)
 
             try await resetPollTimer(deviceCode: start.deviceCode, on: app.db)
             let (status, token, _) = try await pollToken(app, deviceCode: start.deviceCode)
@@ -282,11 +283,32 @@ struct OAuthDeviceFlowTests {
     func testApprovalNormalizesUserCode() async throws {
         try await withTestApp { app in
             let user = try await createTestUser(on: app.db)
-            let apiKey = try await user.generateAPIKey(on: app.db)
             let start = try await startDeviceFlow(app)
 
             let sloppy = start.userCode.replacingOccurrences(of: "-", with: "").lowercased()
-            #expect(try await approve(app, userCode: sloppy, apiKey: apiKey) == .ok)
+            #expect(try await approve(app, userCode: sloppy, as: user) == .ok)
+        }
+    }
+
+    @Test("An API key and a CLI login can't approve a login, which would outlast them")
+    func approvalTakesABrowser() async throws {
+        try await withTestApp { app in
+            let user = try await createTestUser(on: app.db)
+            let first = try await startDeviceFlow(app)
+            #expect(try await approve(app, userCode: first.userCode, as: user) == .ok)
+            let login = try #require(try await pollToken(app, deviceCode: first.deviceCode).1)
+
+            let start = try await startDeviceFlow(app)
+            for token in [try await user.generateAPIKey(on: app.db), login.accessToken] {
+                try await app.test(.POST, "/api/oauth/device/\(start.userCode)/approve") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == .forbidden)
+                    #expect(res.body.string.contains("approved in the browser"))
+                }
+            }
+            let pending = try #require(try await DeviceAuthorization.findByDeviceCode(start.deviceCode, on: app.db))
+            #expect(pending.status == DeviceAuthorization.Status.pending.rawValue)
         }
     }
 
@@ -294,16 +316,16 @@ struct OAuthDeviceFlowTests {
     func malformedApprovalBody() async throws {
         try await withTestApp { app in
             let user = try await createTestUser(on: app.db)
-            let apiKey = try await user.generateAPIKey(on: app.db)
             let start = try await startDeviceFlow(app)
+            let cookies = try await user.browserCookies(on: app)
             try await app.test(.POST, "/api/oauth/device/\(start.userCode)/approve") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: apiKey)
+                req.headers.cookie = cookies
                 req.headers.contentType = .json
                 req.body = ByteBuffer(string: "{")
             } afterResponse: { res in
                 #expect((400..<500).contains(Int(res.status.code)))
             }
-            #expect(try await approve(app, userCode: start.userCode, apiKey: apiKey) == .ok)
+            #expect(try await approve(app, userCode: start.userCode, as: user) == .ok)
         }
     }
 
@@ -330,9 +352,8 @@ struct OAuthDeviceFlowTests {
     func testRefreshRotationAndReplayDetection() async throws {
         try await withTestApp { app in
             let user = try await createTestUser(on: app.db)
-            let apiKey = try await user.generateAPIKey(on: app.db)
             let start = try await startDeviceFlow(app)
-            _ = try await approve(app, userCode: start.userCode, apiKey: apiKey)
+            _ = try await approve(app, userCode: start.userCode, as: user)
             try await resetPollTimer(deviceCode: start.deviceCode, on: app.db)
             let (_, firstToken, _) = try await pollToken(app, deviceCode: start.deviceCode)
             let first = try #require(firstToken)
@@ -380,9 +401,8 @@ struct OAuthDeviceFlowTests {
     func testRevokeEndpoint() async throws {
         try await withTestApp { app in
             let user = try await createTestUser(on: app.db)
-            let apiKey = try await user.generateAPIKey(on: app.db)
             let start = try await startDeviceFlow(app)
-            _ = try await approve(app, userCode: start.userCode, apiKey: apiKey)
+            _ = try await approve(app, userCode: start.userCode, as: user)
             try await resetPollTimer(deviceCode: start.deviceCode, on: app.db)
             let (_, issuedToken, _) = try await pollToken(app, deviceCode: start.deviceCode)
             let issued = try #require(issuedToken)
@@ -431,7 +451,7 @@ struct OAuthDeviceFlowTests {
             let otherKey = try await other.generateAPIKey(on: app.db)
 
             let start = try await startDeviceFlow(app)
-            _ = try await approve(app, userCode: start.userCode, apiKey: apiKey)
+            _ = try await approve(app, userCode: start.userCode, as: user)
             try await resetPollTimer(deviceCode: start.deviceCode, on: app.db)
             let (_, issuedToken, _) = try await pollToken(app, deviceCode: start.deviceCode)
             let issued = try #require(issuedToken)
@@ -494,10 +514,9 @@ struct OAuthDeviceFlowTests {
     func testCLITokenRestrictionEnforcement() async throws {
         try await withTestApp { app in
             let user = try await createTestUser(on: app.db)
-            let apiKey = try await user.generateAPIKey(on: app.db)
             let start = try await startDeviceFlow(
                 app, restriction: CredentialRestrictionPayload(.readOnly))
-            _ = try await approve(app, userCode: start.userCode, apiKey: apiKey)
+            _ = try await approve(app, userCode: start.userCode, as: user)
             try await resetPollTimer(deviceCode: start.deviceCode, on: app.db)
             let (_, issuedToken, _) = try await pollToken(app, deviceCode: start.deviceCode)
             let issued = try #require(issuedToken)
@@ -564,7 +583,7 @@ struct OAuthDeviceFlowTests {
                 #expect(res.body.string.contains(#""nodeId":"\#(projectID)""#))
             }
 
-            #expect(try await approve(app, userCode: start.userCode, apiKey: apiKey) == .ok)
+            #expect(try await approve(app, userCode: start.userCode, as: user) == .ok)
             try await resetPollTimer(deviceCode: start.deviceCode, on: app.db)
             let (_, token, _) = try await pollToken(app, deviceCode: start.deviceCode)
             #expect(token != nil)
@@ -577,14 +596,14 @@ struct OAuthDeviceFlowTests {
     func testNodeScopedApproval() async throws {
         try await withTestApp { app in
             let user = try await createTestUser(on: app.db)
-            let apiKey = try await user.generateAPIKey(on: app.db)
             let projectID = UUID()
             let start = try await startDeviceFlow(app)
 
+            let cookies = try await user.browserCookies(on: app)
             func approve(nodeID: String) async throws -> HTTPStatus {
                 var status: HTTPStatus = .internalServerError
                 try await app.test(.POST, "/api/oauth/device/\(start.userCode)/approve") { req in
-                    req.headers.bearerAuthorization = BearerAuthorization(token: apiKey)
+                    req.headers.cookie = cookies
                     req.headers.contentType = .json
                     req.body = ByteBuffer(
                         string: #"{"restriction":{"actions":["*"],"nodeType":"project","nodeId":"\#(nodeID)"}}"#)
@@ -628,9 +647,8 @@ struct OAuthDeviceFlowTests {
     func testExpiredAccessToken() async throws {
         try await withTestApp { app in
             let user = try await createTestUser(on: app.db)
-            let apiKey = try await user.generateAPIKey(on: app.db)
             let start = try await startDeviceFlow(app)
-            _ = try await approve(app, userCode: start.userCode, apiKey: apiKey)
+            _ = try await approve(app, userCode: start.userCode, as: user)
             try await resetPollTimer(deviceCode: start.deviceCode, on: app.db)
             let (_, issuedToken, _) = try await pollToken(app, deviceCode: start.deviceCode)
             let issued = try #require(issuedToken)
