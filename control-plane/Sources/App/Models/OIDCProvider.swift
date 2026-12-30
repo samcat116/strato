@@ -57,6 +57,11 @@ final class OIDCProvider: Model, @unchecked Sendable {
     @Field(key: "discovered_hosts")
     var discoveredHosts: String
 
+    /// The `token_endpoint_auth_methods_supported` of the discovery document, as a JSON
+    /// array. Nil if the document doesn't say, or there is none.
+    @OptionalField(key: "token_endpoint_auth_methods")
+    var tokenEndpointAuthMethods: String?
+
     @Field(key: "scopes")
     var scopes: String  // JSON array of scopes, default: ["openid", "profile", "email"]
 
@@ -181,6 +186,11 @@ extension OIDCProvider {
             }
             return array
         }
+    }
+
+    var tokenEndpointAuthMethodsArray: [String]? {
+        get { tokenEndpointAuthMethods.flatMap { try? JSONDecoder().decode([String].self, from: Data($0.utf8)) } }
+        set { tokenEndpointAuthMethods = newValue.map { Self.encodeJSON($0, fallback: "[]") } }
     }
 
     /// Set scopes from an array

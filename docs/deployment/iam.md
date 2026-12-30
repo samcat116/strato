@@ -69,6 +69,20 @@ Setting any of the last four, and every later change to a provider that has one,
 takes `iam:setPolicy` on the organization on top of `org:manageSignIn`. The built-in
 `admin` role has both.
 
+### What Strato checks and sends
+
+**Issuer.** The `issuer` in a provider's discovery document has to belong to the
+URL that the document came from. Otherwise a provider can't be added with that
+URL, moved to it or tested, and the message names both values. Microsoft's shared and named tenants
+are the exception, as their documents name a tenant by its ID or by a
+placeholder.
+
+**Client secret.** Strato sends it in the form of the token request
+(`client_secret_post`), or in an HTTP Basic header when the provider's document
+only offers that. A provider added before Strato read this from the document
+gets the form first and the header when it refuses the form. **Test** on the
+provider stores what the document says.
+
 ### Sign-in link
 
 **Organization > OIDC** shows a link that people can bookmark, such as
@@ -428,7 +442,15 @@ buffering off for `/api`, for example with
 `scim:manage`; the `admin` role carries both. An identity provider can search
 users by `id`, `externalId`, `userName`, `displayName`, `emails`, and `active`,
 and groups by `id`, `externalId`, `displayName`, and `members`. Conditions can be
-joined with `and`. Any other filter gets HTTP 400 with `invalidFilter`.
+joined with `and`. Any other filter gets HTTP 400 with `invalidFilter`. Results
+can be sorted by the same attributes, except `emails` and `members`.
+`/Schemas` lists what Strato stores, and `If-Match` keeps two writers from
+overwriting each other.
+
+An identity provider that removes someone and adds them again later creates a new
+account. It has none of the old one's passkeys, sessions, API keys, groups or
+roles. The old account stays for the audit log, under the name `removed-` and its
+ID. A username or email address that anyone else has still gets HTTP 409.
 
 **JWT-SVIDs.** With `SPIFFE_JWT_SVID_AUTH_ENABLED=true` (Helm:
 `spire.controlPlane.jwtSvidAuth.enabled`), registered workloads authenticate to

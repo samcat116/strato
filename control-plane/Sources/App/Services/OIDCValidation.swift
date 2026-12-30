@@ -45,6 +45,64 @@ struct OIDCValidation {
         try validateOptionalHTTPSURL(discovery.endSessionEndpoint, label: "Discovered end session endpoint")
     }
 
+    /// Refuses a discovery document that names another issuer than the one it was
+    /// fetched from (OpenID Connect Discovery 1.0, section 4.3). Otherwise a document
+    /// could have Strato accept the tokens of an issuer that nobody chose.
+    static func validateIssuer(of discovery: OIDCDiscoveryDocument, fetchedFrom url: String) throws {
+        guard let expected = issuer(fromDiscoveryURL: url) else {
+            throw Abort(
+                .badRequest,
+                reason: "The discovery URL must be the issuer followed by /.well-known/openid-configuration")
+        }
+        guard
+            issuerMatches(expected: discovery.issuer, actual: expected)
+                || (isMicrosoft(expected) && isMicrosoft(discovery.issuer))
+        else {
+            throw Abort(
+                .badRequest,
+                reason:
+                    "The discovery document names the issuer '\(discovery.issuer)', but its URL belongs to '\(expected)'"
+            )
+        }
+    }
+
+    /// The issuer that a discovery URL belongs to, without a trailing slash. An issuer's
+    /// path can also follow the well-known part, as RFC 8414 has it.
+    static func issuer(fromDiscoveryURL url: String) -> String? {
+        guard var components = URLComponents(string: url), let host = components.host else { return nil }
+        components.scheme = components.scheme?.lowercased()
+        components.host = host.lowercased()
+        if components.port == 443 { components.port = nil }
+        // Okta and Entra take the application or the policy as a parameter.
+        components.query = nil
+        components.fragment = nil
+        for document in ["openid-configuration", "oauth-authorization-server"] {
+            guard let range = components.path.range(of: "/.well-known/\(document)") else { continue }
+            let rest = components.path[range.upperBound...]
+            guard rest.isEmpty || rest.first == "/" else { continue }
+            components.path = String(components.path[..<range.lowerBound] + rest)
+            let issuer = components.string ?? ""
+            return issuer.hasSuffix("/") ? String(issuer.dropLast()) : issuer
+        }
+        return nil
+    }
+
+    /// Whether Microsoft runs this issuer. Its discovery URLs name a tenant as `common`,
+    /// `consumers` or by domain, and the documents name it by ID, sometimes at another
+    /// of Microsoft's hosts.
+    private static func isMicrosoft(_ issuer: String) -> Bool {
+        // A template such as {tenantid} is no valid URL.
+        let url = issuer.replacingOccurrences(of: "\\{[^}]+\\}", with: "tenant", options: .regularExpression)
+        guard let host = URL(string: url)?.host?.lowercased() else { return false }
+        return microsoftHosts.contains(host) || host.hasSuffix(".b2clogin.com") || host.hasSuffix(".ciamlogin.com")
+    }
+
+    private static let microsoftHosts: Set<String> = [
+        "login.microsoftonline.com", "login.microsoft.com", "login.windows.net", "sts.windows.net",
+        "login.microsoftonline.us", "sts.microsoftonline.us",
+        "login.partner.microsoftonline.cn", "login.chinacloudapi.cn", "sts.chinacloudapi.cn",
+    ]
+
     /// Whether an ID token's `iss` claim satisfies the provider's expected issuer.
     ///
     /// Usually an exact string compare, but multi-tenant discovery documents

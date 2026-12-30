@@ -45,6 +45,9 @@ final class User: Model, @unchecked Sendable {
     @Field(key: "scim_active")
     var scimActive: Bool
 
+    @OptionalField(key: "scim_profile")
+    var scimProfile: SCIMProfile?
+
     // Security state driven by SSF signals (issue #38). `sessionEpoch` is
     // compared against the epoch stamped into each session at login: bumping
     // it invalidates every existing session. `disabledAt` blocks all

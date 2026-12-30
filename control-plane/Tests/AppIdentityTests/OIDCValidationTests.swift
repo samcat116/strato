@@ -53,6 +53,63 @@ struct OIDCValidationTests {
         }
     }
 
+    // MARK: - validateIssuer
+
+    @Test(
+        "A discovery document has to name the issuer that its URL belongs to",
+        arguments: [
+            ("https://idp.example.com", "https://idp.example.com/.well-known/openid-configuration", true),
+            ("https://idp.example.com/", "https://IDP.example.com:443/.well-known/openid-configuration", true),
+            ("https://idp.example.com/a", "https://idp.example.com/a/.well-known/openid-configuration", true),
+            ("https://idp.example.com/a", "https://idp.example.com/.well-known/oauth-authorization-server/a", true),
+            ("https://x.okta.com", "https://x.okta.com/.well-known/openid-configuration?client_id=1", true),
+            ("https://idp.example.com/INVALID", "https://idp.example.com/.well-known/openid-configuration", false),
+            ("https://idp.example.com/b", "https://idp.example.com/a/.well-known/openid-configuration", false),
+            ("https://evil.example.com", "https://idp.example.com/.well-known/openid-configuration", false),
+            (
+                "https://login.microsoftonline.com/x/v2.0", "https://idp.example.com/.well-known/openid-configuration",
+                false
+            ),
+            ("https://idp.example.com", "https://idp.example.com/discovery", false),
+            ("https://idp.example.com", "https://idp.example.com/.well-known/openid-configuration-2", false),
+        ])
+    func issuerOfDiscovery(issuer: String, url: String, isValid: Bool) {
+        #expect(validates(issuer: issuer, url: url) == isValid)
+    }
+
+    /// Microsoft's documents name a tenant by its ID, whatever the URL calls it.
+    @Test(
+        "Microsoft's shared and named tenants keep working",
+        arguments: [
+            ("https://login.microsoftonline.com/{tenantid}/v2.0", "login.microsoftonline.com/common/v2.0"),
+            ("https://login.microsoftonline.com/{tenantid}/v2.0", "login.microsoftonline.com/organizations/v2.0"),
+            (
+                "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0",
+                "login.microsoftonline.com/consumers/v2.0"
+            ),
+            (
+                "https://login.microsoftonline.com/0b1f9851-1bf0-433f-aec3-cb9272f093dc/v2.0",
+                "login.microsoftonline.com/contoso.onmicrosoft.com/v2.0"
+            ),
+            ("https://sts.windows.net/{tenantid}/", "login.microsoftonline.com/common"),
+            (
+                "https://contoso.b2clogin.com/0b1f9851-1bf0-433f-aec3-cb9272f093dc/v2.0/",
+                "contoso.b2clogin.com/contoso.onmicrosoft.com/b2c_1_signin/v2.0"
+            ),
+        ])
+    func microsoftIssuers(issuer: String, base: String) {
+        #expect(validates(issuer: issuer, url: "https://\(base)/.well-known/openid-configuration"))
+        #expect(!validates(issuer: "https://evil.example.com", url: "https://\(base)/.well-known/openid-configuration"))
+    }
+
+    private func validates(issuer: String, url: String) -> Bool {
+        let document = OIDCDiscoveryDocument(
+            issuer: issuer, authorizationEndpoint: "", tokenEndpoint: "", userinfoEndpoint: nil,
+            endSessionEndpoint: nil, jwksURI: "", responseTypesSupported: [], subjectTypesSupported: [],
+            idTokenSigningAlgValuesSupported: [])
+        return (try? OIDCValidation.validateIssuer(of: document, fetchedFrom: url)) != nil
+    }
+
     // MARK: - validateURLFields
 
     private func request(discoveryURL: String? = nil, jwksURI: String? = nil) -> CreateOIDCProviderRequest {
