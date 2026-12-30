@@ -146,6 +146,61 @@ extension Strato_Agent_V1_HostSetupReport {
             if let newValue { problem = newValue } else { clearProblem() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalMakesChanges: Bool? {
+        get { hasMakesChanges ? makesChanges : nil }
+        set {
+            if let newValue { makesChanges = newValue } else { clearMakesChanges() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_HostSetupPastChange {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalID: String? {
+        get { hasID ? id : nil }
+        set {
+            if let newValue { id = newValue } else { clearID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSummary: String? {
+        get { hasSummary ? summary : nil }
+        set {
+            if let newValue { summary = newValue } else { clearSummary() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAt: SwiftProtobuf.Google_Protobuf_Timestamp? {
+        get { hasAt ? at : nil }
+        set {
+            if let newValue { at = newValue } else { clearAt() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalVersion: String? {
+        get { hasVersion ? version : nil }
+        set {
+            if let newValue { version = newValue } else { clearVersion() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAutomatic: Bool? {
+        get { hasAutomatic ? automatic : nil }
+        set {
+            if let newValue { automatic = newValue } else { clearAutomatic() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_HostSetupPermission {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAssignedAtMs: Int64? {
+        get { hasAssignedAtMs ? assignedAtMs : nil }
+        set {
+            if let newValue { assignedAtMs = newValue } else { clearAssignedAtMs() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_HostSetupChange {
@@ -2087,6 +2142,13 @@ extension Strato_Agent_V1_DesiredStateMessage {
         get { hasAgentUpdateReview ? agentUpdateReview : nil }
         set {
             if let newValue { agentUpdateReview = newValue } else { clearAgentUpdateReview() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalHostSetupPermission: Strato_Agent_V1_HostSetupPermission? {
+        get { hasHostSetupPermission ? hostSetupPermission : nil }
+        set {
+            if let newValue { hostSetupPermission = newValue } else { clearHostSetupPermission() }
         }
     }
 }

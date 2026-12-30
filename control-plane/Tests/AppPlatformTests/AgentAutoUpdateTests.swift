@@ -309,6 +309,305 @@ final class AgentAutoUpdateTests {
         }
     }
 
+    // MARK: - Host setup
+
+    private static func hostSetup(_ changes: HostSetupChange..., makesChanges: Bool = true) -> HostSetupReport {
+        HostSetupReport(mode: "managed", changes: changes, makesChanges: makesChanges)
+    }
+    private static let coredns = HostSetupChange(id: "coredns", summary: "Update CoreDNS.")
+    private static let packages = HostSetupChange(id: "packages", summary: "Install swtpm.", needsOperator: true)
+
+    @Test("hosts that lack something get their turn one at a time, once every agent runs the target")
+    func hostSetupTurns() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            var agents: [Agent] = []
+            // Only the first and the last lack something that Strato may do.
+            for (name, setup, autoUpdate) in [
+                ("aa", Self.hostSetup(Self.coredns), true),
+                ("bb", Self.hostSetup(Self.packages), true),
+                ("cc", Self.hostSetup(Self.coredns, makesChanges: false), true),
+                ("dd", HostSetupReport(mode: "external", changes: [Self.coredns], makesChanges: true), true),
+                ("ee", Self.hostSetup(Self.coredns), false),
+                ("ff", Self.hostSetup(Self.coredns), true),
+            ] {
+                let agent = try await self.makeAgent(
+                    app: app, org: org, name: name, version: "v\(Self.target)", autoUpdate: autoUpdate)
+                agent.hostSetup = setup
+                try await agent.save(on: app.db)
+                agents.append(agent)
+            }
+            func assigned() async throws -> [String] {
+                var names: [String] = []
+                for agent in agents where try await self.reload(agent, on: app).updateDesiredVersion != nil {
+                    names.append(agent.name)
+                }
+                return names
+            }
+            func permission(_ agent: Agent) async throws -> HostSetupPermission? {
+                let sync = try await app.desiredStateAssembler.assemble(agentId: agent.requireID().uuidString)
+                #expect(!sync.hasDesiredAgentUpdate)
+                return sync.hasHostSetupPermission ? sync.hostSetupPermission : nil
+            }
+
+            await self.sweep(app)
+            #expect(try await assigned() == ["aa"])
+            let first = try await self.reload(agents[0], on: app)
+            #expect(first.updateAssignmentSource == .rollout)
+            #expect(try await permission(first)?.assignedAtMs == first.updateAssignedAtMs)
+            #expect(try await permission(agents[5]) == nil)
+
+            // A healthy agent isn't enough while its host still lacks something.
+            try await self.verifyTarget(first, on: app)
+            #expect(try await assigned() == ["aa"])
+            #expect(try await self.reload(first, on: app).updateVerificationStartedAt == nil)
+
+            let done = try await self.reload(first, on: app)
+            done.hostSetup = Self.hostSetup(Self.packages)
+            try await done.save(on: app.db)
+            try await self.verifyTarget(done, on: app)
+            #expect(try await assigned() == ["ff"])
+        }
+    }
+
+    @Test("an agent that is behind goes before a host that is")
+    func updatesBeforeHostSetup() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let current = try await self.makeAgent(app: app, org: org, name: "aa", version: Self.target)
+            current.hostSetup = Self.hostSetup(Self.coredns)
+            try await current.save(on: app.db)
+            let old = try await self.makeAgent(app: app, org: org, name: "bb")
+            await self.sweep(app)
+            #expect(try await self.reload(current, on: app).updateDesiredVersion == nil)
+            #expect(try await self.reload(old, on: app).updateDesiredVersion == Self.target)
+        }
+    }
+
+    @Test("a host whose setup never finishes stops the rollout, but gets longer than an agent")
+    func hostSetupBudget() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let agent = try await self.makeAgent(app: app, org: org, name: "aa", version: Self.target)
+            let next = try await self.makeAgent(app: app, org: org, name: "bb", version: Self.target)
+            for row in [agent, next] {
+                row.hostSetup = Self.hostSetup(Self.coredns)
+                try await row.save(on: app.db)
+            }
+            let start = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down) + 1)
+            for row in [agent, next] { try await self.pinHeartbeat(row, at: start, on: app) }
+            await self.sweep(app, at: .testing(start))
+
+            for (delay, fails) in [
+                (AgentMaintenanceLoop.autoUpdateHealthBudgetSeconds + 60, false),
+                (AgentMaintenanceLoop.hostSetupBudgetSeconds + 60, true),
+            ] {
+                let now = start.addingTimeInterval(delay)
+                let row = try await self.reload(agent, on: app)
+                self.targetHealth(row, at: now)
+                try await row.save(on: app.db)
+                try await self.pinHeartbeat(try await self.reload(next, on: app), at: now, on: app)
+                await self.sweep(app, at: .testing(now))
+                let after = try await self.reload(agent, on: app)
+                #expect(after.updateDesiredVersion == Self.target)
+                #expect((after.updateFailureReason?.contains("didn't set its host up") == true) == fails)
+                #expect((after.hostSetupPermission == nil) == fails)
+                #expect(try await self.reload(next, on: app).updateDesiredVersion == nil)
+            }
+        }
+    }
+
+    @Test("verification has its full time after a long host setup")
+    func verificationAfterLongHostSetup() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let agent = try await self.makeAgent(app: app, org: org, name: "aa", version: Self.target)
+            agent.hostSetup = Self.hostSetup(Self.coredns)
+            try await agent.save(on: app.db)
+            let start = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down) + 1)
+            try await self.pinHeartbeat(agent, at: start, on: app)
+            await self.sweep(app, at: .testing(start))
+            let assigned = try await self.reload(agent, on: app).updateAssignedAtMs
+
+            let done = AgentMaintenanceLoop.hostSetupBudgetSeconds - 60
+            for (delay, isChanging, converged) in [
+                (done - 60, true, false), (done, false, false), (done + 30, false, false), (done + 120, false, true),
+            ] {
+                let now = start.addingTimeInterval(delay)
+                let row = try await self.reload(agent, on: app)
+                row.hostSetup = isChanging ? Self.hostSetup(Self.coredns) : Self.hostSetup()
+                self.targetHealth(row, at: now)
+                try await row.save(on: app.db)
+                await self.sweep(app, at: .testing(now))
+                let after = try await self.reload(agent, on: app)
+                #expect(after.updateFailureReason == nil)
+                #expect(after.updateDesiredVersion == (converged ? nil : Self.target))
+                // The new clock doesn't look like another try to the agent.
+                #expect(after.updateAssignedAtMs == (converged ? nil : assigned))
+            }
+        }
+    }
+
+    @Test("an agent that sets its host up before the swap isn't parked, and the rollout waits for it")
+    func activeHostSetupIsNotParked() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let first = try await self.makeAgent(app: app, org: org, name: "aa-agent")
+            let second = try await self.makeAgent(app: app, org: org, name: "bb-agent")
+            await self.sweep(app)
+            // The download took most of the health budget.
+            let assigned = try await self.reload(first, on: app)
+            assigned.updateAttemptedAt = Date(timeIntervalSinceNow: -500)
+            try await assigned.save(on: app.db)
+
+            let status = ObservedAgentUpdateStatus(
+                targetVersion: Self.target, disposition: ObservedAgentUpdateStatus.dispositionSettingUpHost,
+                reason: "\(Self.target) is making changes on this host first")
+            await app.agentService.applyObservedStateReport(
+                try self.report(from: first, status: status), fromAgentKey: first.identity.key)
+            let started = try #require(try await self.reload(first, on: app).updateAttemptedAt)
+            #expect(started.timeIntervalSinceNow > -60)
+
+            let budget =
+                AgentMaintenanceLoop.hostSetupBudgetSeconds + AgentMaintenanceLoop.autoUpdateHealthBudgetSeconds
+            for (delay, fails) in [(budget - 60, false), (budget + 60, true)] {
+                let now = started.addingTimeInterval(delay)
+                for row in [first, second] {
+                    try await self.pinHeartbeat(try await self.reload(row, on: app), at: now, on: app)
+                }
+                await self.sweep(app, at: .testing(now))
+                let after = try await self.reload(first, on: app)
+                #expect(after.updateDesiredVersion == Self.target)
+                #expect(after.updateAttemptedAt != nil)
+                #expect((after.updateFailureReason?.contains("started to set its host up") == true) == fails)
+                #expect(try await self.reload(second, on: app).updateDesiredVersion == nil)
+            }
+        }
+    }
+
+    @Test("a parked agent may change its host only while no other agent has its turn")
+    func parkedAgentWaitsForItsTurn() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let parked = try await self.makeAgent(app: app, org: org, name: "aa")
+            let other = try await self.makeAgent(app: app, org: org, name: "bb")
+            func permissions() async throws -> [Bool] {
+                try await [
+                    self.reload(parked, on: app).hostSetupPermission != nil,
+                    self.reload(other, on: app).hostSetupPermission != nil,
+                ]
+            }
+            await self.sweep(app)
+            #expect(try await permissions() == [true, false])
+
+            // Blocked for too long: the rollout goes on with the next one.
+            let row = try await self.reload(parked, on: app)
+            row.updateBlockedReason = "2 reconcile work item(s) are in flight"
+            row.updateAttemptedAt = Date(
+                timeIntervalSinceNow: -(AgentMaintenanceLoop.autoUpdateHealthBudgetSeconds + 60))
+            try await row.save(on: app.db)
+            await self.sweep(app)
+            // It may have started just now, so the next one waits for another sweep.
+            #expect(try await permissions() == [false, false])
+            await self.sweep(app)
+            #expect(try await permissions() == [false, true])
+
+            // It comes back with the target version while the other one is at it. Its
+            // update doesn't wait for its host, which gets a turn of its own later.
+            let returned = try await self.reload(parked, on: app)
+            returned.version = Self.target
+            returned.updateAttemptedAt = Date()
+            returned.hostSetup = Self.hostSetup(Self.coredns)
+            #expect(!returned.awaitsHostSetup)
+            #expect(returned.hostSetupPermission == nil)
+            try await returned.save(on: app.db)
+            await self.sweep(app)
+            #expect(try await permissions() == [false, true])
+
+            // The other one is done, so this one may.
+            let done = try await self.reload(other, on: app)
+            done.version = Self.target
+            done.clearUpdateAssignment()
+            try await done.save(on: app.db)
+            await self.sweep(app)
+            #expect(try await permissions() == [true, false])
+            #expect(try await self.reload(parked, on: app).awaitsHostSetup)
+        }
+    }
+
+    @Test("a parked agent hands its turn over when another host needs one")
+    func parkedAgentHandsTurnOver() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let parked = try await self.makeAgent(app: app, org: org, name: "aa")
+            await self.sweep(app)
+            let row = try await self.reload(parked, on: app)
+            row.updateBlockedReason = "2 reconcile work item(s) are in flight"
+            row.updateAttemptedAt = Date(
+                timeIntervalSinceNow: -(AgentMaintenanceLoop.autoUpdateHealthBudgetSeconds + 60))
+            try await row.save(on: app.db)
+            for _ in 0..<2 { await self.sweep(app) }
+            #expect(try await self.reload(parked, on: app).hostSetupPermission != nil)
+
+            let other = try await self.makeAgent(app: app, org: org, name: "bb", version: Self.target)
+            other.hostSetup = Self.hostSetup(Self.coredns)
+            try await other.save(on: app.db)
+            await self.sweep(app)
+            #expect(try await self.reload(parked, on: app).hostSetupPermission == nil)
+            #expect(try await self.reload(other, on: app).hostSetupPermission == nil)
+
+            await self.sweep(app)
+            #expect(try await self.reload(parked, on: app).hostSetupPermission == nil)
+            #expect(try await self.reload(other, on: app).hostSetupPermission != nil)
+        }
+    }
+
+    @Test("a parked agent that started on its host just before it lost its turn keeps it")
+    func parkedAgentStartsWhileHandingOver() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let parked = try await self.makeAgent(app: app, org: org, name: "aa")
+            await self.sweep(app)
+            let row = try await self.reload(parked, on: app)
+            row.updateBlockedReason = "2 reconcile work item(s) are in flight"
+            row.updateAttemptedAt = Date(
+                timeIntervalSinceNow: -(AgentMaintenanceLoop.autoUpdateHealthBudgetSeconds + 60))
+            try await row.save(on: app.db)
+            for _ in 0..<2 { await self.sweep(app) }
+            let other = try await self.makeAgent(app: app, org: org, name: "bb", version: Self.target)
+            other.hostSetup = Self.hostSetup(Self.coredns)
+            try await other.save(on: app.db)
+            await self.sweep(app)
+
+            // Its report was on the way while the sweep took the turn.
+            let status = ObservedAgentUpdateStatus(
+                targetVersion: Self.target, disposition: ObservedAgentUpdateStatus.dispositionSettingUpHost,
+                reason: "making changes")
+            await app.agentService.applyObservedStateReport(
+                try self.report(from: parked, status: status), fromAgentKey: parked.identity.key)
+            await self.sweep(app)
+            #expect(try await self.reload(parked, on: app).hostSetupPermission != nil)
+            #expect(try await self.reload(other, on: app).hostSetupPermission == nil)
+        }
+    }
+
+    @Test("a parked agent that starts on its host makes the rollout wait again")
+    func parkedAgentSetsUpHost() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let first = try await self.makeAgent(app: app, org: org, name: "aa-agent")
+            await self.sweep(app)
+            let parked = try await self.reload(first, on: app)
+            parked.updateAttemptedAt = nil
+            parked.updateBlockedReason = "2 reconcile work item(s) are in flight"
+            try await parked.save(on: app.db)
+
+            func report(_ disposition: String, _ reason: String) async throws -> Agent {
+                let status = ObservedAgentUpdateStatus(
+                    targetVersion: Self.target, disposition: disposition, reason: reason)
+                await app.agentService.applyObservedStateReport(
+                    try self.report(from: first, status: status), fromAgentKey: first.identity.key)
+                return try await self.reload(first, on: app)
+            }
+            let active = try await report(ObservedAgentUpdateStatus.dispositionSettingUpHost, "making changes")
+            #expect(active.updateAttemptedAt != nil)
+            #expect(active.updateHealthBaseline?.isSettingUpHost == true)
+            let blocked = try await report(ObservedAgentUpdateStatus.dispositionBlocked, "in flight")
+            #expect(blocked.updateHealthBaseline?.isSettingUpHost == nil)
+        }
+    }
+
     @Test("silence past the health budget records a failure and halts the rollout")
     func silenceHaltsRollout() async throws {
         try await withAutoUpdateApp { app, _, org, _ in

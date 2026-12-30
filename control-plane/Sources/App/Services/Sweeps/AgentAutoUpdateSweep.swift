@@ -16,6 +16,10 @@ extension AgentMaintenanceLoop {
 
     static let autoUpdateVerificationSeconds: TimeInterval = 60
 
+    /// How long an agent has for its host's setup (#2134), the same as the agent
+    /// allows it. Alloy alone is a download of more than 100 MB.
+    static let hostSetupBudgetSeconds: TimeInterval = 1800
+
     /// Advances the fleet's declarative agent updates one agent at a time
     /// (issue #434). Cluster-singleton via the sweep lock; all rollout state
     /// lives on the agent rows, so any replica can pick up where another
@@ -44,6 +48,10 @@ extension AgentMaintenanceLoop {
     ///   agent converges whenever its blocker clears — but advancement stops
     ///   waiting on it. Parked is marked by a nil `updateAttemptedAt`.
     /// - **waiting** — within budget: the rollout holds.
+    ///
+    /// The agent with the assignment may also change its host, as far as nobody
+    /// notices that (`Agent.hostSetupPermission`). It hasn't converged before
+    /// that is done, so a host that can't be set up stops the rollout too.
     ///
     /// Only when nothing is failed or waiting does the sweep assign the next
     /// eligible *enrolled* agent (deterministic name order), after proving the
@@ -83,6 +91,7 @@ extension AgentMaintenanceLoop {
                 .all()
 
             var canAdvance = true
+            var hasParked = false
             for candidate in candidates where candidate.updateDesiredVersion != nil {
                 let id = try candidate.requireID()
                 let (result, goesBack) = try await db.transaction { transaction -> (UpdateDisposition, Bool) in
@@ -115,12 +124,19 @@ extension AgentMaintenanceLoop {
                     candidate.clearUpdateAssignment()
                 case .wait: canAdvance = false
                 case .skip: break
+                case .parked: hasParked = true
                 }
             }
 
-            guard canAdvance else { return }
+            // It may have started on its host just now. The next sweep knows, and
+            // goes on without it if it hasn't.
+            guard !hasParked else { return }
+
             // Bookkeeping is done; advancing the fleet needs a target version.
-            guard let target else { return }
+            guard canAdvance, let target else {
+                try await shareHostSetupTurn(assigning: false)
+                return
+            }
 
             // Nothing in flight and nothing failed: assign the next agent.
             // Eligibility mirrors the update endpoint's checks, minus the
@@ -135,7 +151,11 @@ extension AgentMaintenanceLoop {
                     && agent.hostOperatingSystem != nil
                     && agent.cpuArchitecture != nil
             }
-            guard let next, let nextId = next.id else { return }
+            guard let next, let nextId = next.id else {
+                try await assignHostSetup(
+                    among: candidates, target: target, at: eligibilityInstant, currentInstant: currentInstant)
+                return
+            }
 
             // Prove the release serves this agent's platform before assigning
             // — an unresolvable artifact would leave the agent silently
@@ -156,6 +176,8 @@ extension AgentMaintenanceLoop {
                     ])
                 return
             }
+
+            guard try await shareHostSetupTurn(assigning: true) else { return }
 
             // Artifact resolution suspends while operator actions and reports
             // keep committing. Lock and reload before assigning: fresh time
@@ -192,7 +214,88 @@ extension AgentMaintenanceLoop {
         }
     }
 
-    private enum UpdateDisposition { case cleared, wait, skip }
+    /// Once every agent runs the target version, gives a host its turn that is
+    /// still behind: the agent before couldn't set it up, or somebody changed it.
+    private func assignHostSetup(
+        among candidates: [Agent], target: String, at instant: ClusterInstant,
+        currentInstant: @escaping @Sendable (any Database) async throws -> ClusterInstant
+    ) async throws {
+        @Sendable func isEligible(_ agent: Agent, at instant: ClusterInstant) -> Bool {
+            agent.awaitsHostSetup && agent.updateDesiredVersion == nil && agent.isOnline(at: instant)
+                && !AgentVersionTarget.updateAvailable(agentVersion: agent.version, target: target)
+        }
+        guard let next = candidates.first(where: { isEligible($0, at: instant) }), let id = next.id else {
+            try await shareHostSetupTurn(assigning: false)
+            return
+        }
+        guard try await shareHostSetupTurn(assigning: true) else { return }
+        let assigned = try await app.db.transaction { transaction -> Agent? in
+            let sql = try transaction.requireSQL()
+            try await sql.raw("SELECT id FROM agents WHERE id = \(bind: id) FOR UPDATE").run()
+            guard let current = try await Agent.find(id, on: transaction) else { return nil }
+            let assignmentInstant = try await currentInstant(transaction)
+            guard isEligible(current, at: assignmentInstant) else { return nil }
+            current.assignHostSetup(at: assignmentInstant)
+            try await current.save(on: transaction)
+            return current
+        }
+        guard let assigned else { return }
+        app.logger.notice(
+            "Agent may set its host up",
+            metadata: [
+                "strato.agent.name": .string(assigned.name), "version": .string(assigned.version),
+                "changes": .array((assigned.hostSetup?.automaticChanges ?? []).map { .string($0.id) }),
+            ])
+        await app.agentService.syncDesiredState(agentId: id.uuidString)
+    }
+
+    /// Lets one agent whose assignment was parked change its host, as long as the
+    /// rollout waits for no other. Only one host changes at a time.
+    ///
+    /// - Parameter assigning: Whether another agent is about to get its turn.
+    /// - Returns: Whether it can. An agent that has just started on its host holds
+    ///   the rollout again. One that has just lost its turn may have started without
+    ///   its report being here yet, so the other one waits for the next sweep.
+    @discardableResult
+    private func shareHostSetupTurn(assigning: Bool) async throws -> Bool {
+        let assigned = try await Agent.query(on: app.db).filter(\.$updateDesiredVersion != nil).sort(\.$name).all()
+        let parked = assigned.filter { $0.updateHealthBaseline?.hasHostSetupTurn != nil }
+        let othersHoldRollout = assigned.contains { agent in
+            agent.updateFailureReason == nil
+                ? agent.updateAttemptedAt != nil && agent.updateHealthBaseline?.hasHostSetupTurn == nil
+                : agent.updateAssignmentSource != .manual
+        }
+        let contenders = parked.filter { $0.autoUpdate && $0.updateFailureReason == nil }
+        let next =
+            contenders.first { $0.updateAttemptedAt != nil && $0.updateHealthBaseline?.hasHostSetupTurn == true }
+            ?? contenders.first { $0.updateAttemptedAt != nil } ?? contenders.first
+        // One that is at work already keeps its turn, or it would be left half done.
+        let isAtWork = next?.updateAttemptedAt != nil && next?.updateHealthBaseline?.hasHostSetupTurn == true
+        let free = isAtWork || (!assigning && !othersHoldRollout)
+        var canAssign = !contenders.contains { $0.updateAttemptedAt != nil }
+        for agent in parked {
+            let mayChange = free && agent.id == next?.id
+            guard agent.updateHealthBaseline?.hasHostSetupTurn != mayChange else { continue }
+            let id = try agent.requireID()
+            let changed = try await app.db.transaction { transaction -> Bool in
+                let sql = try transaction.requireSQL()
+                try await sql.raw("SELECT id FROM agents WHERE id = \(bind: id) FOR UPDATE").run()
+                guard let current = try await Agent.find(id, on: transaction),
+                    current.updateHealthBaseline?.assignedAt == agent.updateHealthBaseline?.assignedAt,
+                    current.updateAttemptedAt == agent.updateAttemptedAt
+                else { return false }
+                current.updateHealthBaseline?.hasHostSetupTurn = mayChange
+                try await current.save(on: transaction)
+                return true
+            }
+            if !changed || !mayChange { canAssign = false }
+            guard changed else { continue }
+            await app.agentService.syncDesiredState(agentId: id.uuidString)
+        }
+        return canAssign
+    }
+
+    private enum UpdateDisposition { case cleared, wait, skip, parked }
 
     /// Classify the locked row so every write, including parking and starting
     /// verification, uses the latest report and the same assignment.
@@ -231,7 +334,23 @@ extension AgentMaintenanceLoop {
                     ])
                 return failure
             }
-            if agent.hasFreshUpdateHealth(at: instant) {
+            let awaitsHostSetup = agent.awaitsHostSetup
+            if awaitsHostSetup {
+                // Changes to the host can break something too, so the interval
+                // starts after them.
+                if agent.updateVerificationStartedAt != nil || agent.updateHealthBaseline?.isSettingUpHost != true {
+                    agent.updateVerificationStartedAt = nil
+                    agent.updateHealthBaseline?.isSettingUpHost = true
+                    try await agent.save(on: db)
+                }
+            } else if agent.updateHealthBaseline?.isSettingUpHost == true {
+                // Setup may have taken longer than the health budget.
+                agent.updateHealthBaseline?.isSettingUpHost = nil
+                agent.updateVerificationStartedAt = nil
+                agent.updateAttemptedAt = now
+                try await agent.save(on: db)
+            }
+            if !awaitsHostSetup, agent.hasFreshUpdateHealth(at: instant) {
                 if let startedAt = agent.updateVerificationStartedAt,
                     now.timeIntervalSince(startedAt) >= autoUpdateVerificationSeconds,
                     let inventoryAt = agent.updateInventoryReceivedAt,
@@ -253,8 +372,17 @@ extension AgentMaintenanceLoop {
             }
             if let attemptedAt = agent.updateAttemptedAt ?? agent.updateTargetRegisteredAt
                 ?? agent.updateHealthBaseline?.assignedAt,
-                now.timeIntervalSince(attemptedAt) > autoUpdateHealthBudgetSeconds
+                now.timeIntervalSince(attemptedAt)
+                    > (awaitsHostSetup ? hostSetupBudgetSeconds : autoUpdateHealthBudgetSeconds)
             {
+                if awaitsHostSetup {
+                    agent.recordUpdateFailure(
+                        "didn't set its host up within \(Int(hostSetupBudgetSeconds / 60)) minutes; run `sudo strato-agent host setup` on the host to see why, and then cancel this assignment"
+                    )
+                    try await agent.save(on: db)
+                    Telemetry.agentAutoUpdateFailed(reason: "host_setup")
+                    return failure
+                }
                 agent.recordUpdateFailure(
                     "no fresh target-version inventory and capability verification within \(Int(autoUpdateHealthBudgetSeconds))s; review agent health, perform any needed recovery, and explicitly cancel this assignment",
                     cause: agent.missingUpdateReportCause(at: instant))
@@ -267,9 +395,14 @@ extension AgentMaintenanceLoop {
 
         // Parked assignments keep riding syncs without blocking the fleet.
         guard let attemptedAt = agent.updateAttemptedAt else { return .skip }
-        guard now.timeIntervalSince(attemptedAt) > autoUpdateHealthBudgetSeconds else { return .wait }
-        if let blocked = agent.updateBlockedReason {
+        let isSettingUpHost = agent.updateHealthBaseline?.isSettingUpHost == true
+        // After its host the agent still has to swap and restart.
+        let budget = autoUpdateHealthBudgetSeconds + (isSettingUpHost ? hostSetupBudgetSeconds : 0)
+        guard now.timeIntervalSince(attemptedAt) > budget else { return .wait }
+        // An agent that changes its host goes on to restart, so it is never parked.
+        if !isSettingUpHost, let blocked = agent.updateBlockedReason {
             agent.updateAttemptedAt = nil
+            agent.updateHealthBaseline?.hasHostSetupTurn = false
             try await agent.save(on: db)
             Telemetry.agentAutoUpdateParked()
             logger.notice(
@@ -279,10 +412,12 @@ extension AgentMaintenanceLoop {
                     "targetVersion": .string(assigned),
                     "blockedReason": .string(blocked),
                 ])
-            return .skip
+            return .parked
         }
         agent.recordUpdateFailure(
-            "did not re-register at \(assigned) within \(Int(autoUpdateHealthBudgetSeconds))s of assignment",
+            isSettingUpHost
+                ? "started to set its host up for \(assigned) and did not re-register within \(Int(budget / 60)) minutes; review the agent's log on the host"
+                : "did not re-register at \(assigned) within \(Int(budget))s of assignment",
             cause: .lostContact)
         try await agent.save(on: db)
         Telemetry.agentAutoUpdateFailed(reason: "health_budget")

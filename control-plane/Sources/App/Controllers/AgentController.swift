@@ -1636,6 +1636,8 @@ struct AgentController: RouteCollection {
                 if agent.updateDesiredVersion != nil {
                     agent.updateAttemptedAt = instant.date
                     agent.updateHealthBaseline?.requestedAgainAt = instant.date
+                    // It isn't parked anymore, so the rollout waits for it again.
+                    agent.updateHealthBaseline?.hasHostSetupTurn = nil
                 }
             } else if agent.updateAssignmentSource != .manual {
                 // Withdrawing clears the rollout's assignment: the next sync

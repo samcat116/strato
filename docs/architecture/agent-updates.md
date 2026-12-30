@@ -144,7 +144,8 @@ update doesn't make it worse and may fix it. Anything else is checked once more
 after a few seconds, in case a service was just restarting, and then fails the
 update with a reason that names each missing program or version.
 
-Both formats are contracts between versions: fields may be added, never renamed
+Between the two, the staged version may [change the host](#changes-to-the-host).
+All formats are contracts between versions: fields may be added, never renamed
 or removed. A new minimum version belongs in the catalog, where this check finds
 it. The first update to a version with this check is still done by an agent
 without it.
@@ -289,7 +290,7 @@ at the target and passes post-update verification.
   target may be assigned explicitly.
 - Disabling auto-update withdraws a rollout assignment and its baseline and
   leaves manual assignments intact. Re-enabling does not restore or retry the
-  original baseline, and an agent already at target is not assigned again.
+  original baseline, and an agent already at target is assigned again only for its host's setup.
 - An assignment with no recorded baseline, or with a degraded inventory
   baseline, fails verification with guidance to review health, recover, and
   cancel.
@@ -314,6 +315,42 @@ A blocked agent reports the current reason on its observed-state reports
 attempted once for each assignment, so the agent neither loops downloads
 nor restart-loops on a binary that reports the wrong version. The failure is
 pushed immediately, so the rollout halts on the real error instead of a timeout.
+
+### Changes to the host
+
+A new version can expect more from its host than the one before it. The agent
+makes the changes that nobody notices itself (the steps of `strato-agent host
+setup --automatic`, see [host setup](agent-dependency-management.md#host-setup)).
+It may do so only while `DesiredStateMessage.hostSetupPermission` is there. The
+control plane sends that to the agent whose turn it is, if auto-update is on for
+it. A manual update of any other agent changes only the agent. Hosts with
+`mode = external` are never changed, and neither is a host where the agent
+doesn't run as root.
+
+- **During an update** the staged binary does it, after it has shown that it runs
+  and before it [checks the host](#host-check-before-the-swap). So the check
+  sees the changed host, and a too old Open vSwitch still stops the update. The
+  changes only add to what the previous version needs, so they stay if the update
+  goes no further.
+- **After an update** an agent does what is left on its own host. That covers an
+  update by an agent that couldn't do it yet. Once no agent needs an update, the
+  sweep also gives each host that is behind a turn, as an assignment of the
+  version it already runs. The agent doesn't restart for that, so a new CoreDNS
+  answers from the agent's next start.
+- The update has converged only once nothing automatic is left. The 60 seconds of
+  verification start after that.
+- Setup has a budget of its own, 30 minutes, because it can download more than
+  100 MB. The agent says that it is at it (`setting_up_host`), so it is never
+  parked meanwhile, and the 10 minutes of the health budget start after it.
+- Only one host changes at a time. The rollout goes on without a parked agent, so
+  that one may change its host only while no other agent has its turn. If it updates
+  meanwhile, its host gets a turn later.
+- The agent looks at the permission again after the download, because an operator
+  can turn automatic updates off meanwhile.
+- A host that the installer didn't set up is left as it is and doesn't hold the
+  update up. If the written down choices can't be read, the update stops.
+- A failure is a failure of the update and halts the rollout. Each assignment
+  makes one attempt, so cancelling a failed one makes the sweep try again.
 
 `DesiredStateMessage.desiredAgentUpdate` being absent means "no opinion", never
 "downgrade".

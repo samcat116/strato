@@ -114,6 +114,7 @@ export type AgentDrainWorkload = OpenAPISchemas["AgentDrainWorkload"];
 export type HostNetworkPort = OpenAPISchemas["HostNetworkPort"];
 export type HostSetupReport = OpenAPISchemas["HostSetupReport"];
 export type HostSetupChange = OpenAPISchemas["HostSetupChange"];
+export type HostSetupPastChange = OpenAPISchemas["HostSetupPastChange"];
 export type NodeDependencyObservation = OpenAPISchemas["NodeDependencyObservation"];
 export type HeldWorkload = OpenAPISchemas["HeldWorkload"];
 export type AdoptWorkloadsResult = OpenAPISchemas["AdoptWorkloadsResult"];

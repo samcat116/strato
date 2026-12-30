@@ -12005,6 +12005,23 @@ export interface components {
             changes: components["schemas"]["HostSetupChange"][];
             /** @description Why the agent cannot compare the host, if it cannot. */
             problem?: string;
+            /** @description What was changed on the host last, the newest one last. */
+            recentChanges: components["schemas"]["HostSetupPastChange"][];
+            /** @description Whether the agent makes the changes that do not need an operator by itself, when automatic updates are on and it is the host's turn. */
+            makesChanges?: boolean;
+        };
+        /** @description One step that was done on a host. */
+        HostSetupPastChange: {
+            /** @description The name of the step, as in `HostSetupChange`. */
+            id: string;
+            /** @description What the step did, in one sentence. */
+            summary: string;
+            /** Format: date-time */
+            at: string;
+            /** @description The agent version that asked for it. */
+            version: string;
+            /** @description Whether Strato did it, and not an operator. */
+            automatic: boolean;
         };
         /** @description One step of setting a host up. */
         HostSetupChange: {

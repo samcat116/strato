@@ -78,7 +78,7 @@ struct HostSoftwareDownload: Equatable, Sendable {
             expected = Self.checksum(of: asset.name, in: (try? String(contentsOfFile: sums, encoding: .utf8)) ?? "")
         }
         guard let expected else { throw Failure.noChecksum(asset.name) }
-        guard try FileHashing.sha256Hex(ofFileAt: archive) == expected.lowercased() else {
+        guard try host.sha256(archive) == expected.lowercased() else {
             throw Failure.wrongChecksum(asset.name)
         }
 

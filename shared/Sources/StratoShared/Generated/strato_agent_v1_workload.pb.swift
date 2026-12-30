@@ -3893,6 +3893,21 @@ public nonisolated struct Strato_Agent_V1_HostSetupReport: Sendable {
   /// Clears the value of `problem`. Subsequent reads from it will return its default value.
   public mutating func clearProblem() {self._problem = nil}
 
+  /// What was changed on the host last, the newest one last. Only the last few.
+  public var recentChanges: [Strato_Agent_V1_HostSetupPastChange] = []
+
+  /// Whether this agent makes the steps without `needs_operator` when it gets a
+  /// `HostSetupPermission`. Absent from agents that can't.
+  /// Optional:
+  public var makesChanges: Bool {
+    get {_makesChanges ?? false}
+    set {_makesChanges = newValue}
+  }
+  /// Returns true if `makesChanges` has been explicitly set.
+  public var hasMakesChanges: Bool {self._makesChanges != nil}
+  /// Clears the value of `makesChanges`. Subsequent reads from it will return its default value.
+  public mutating func clearMakesChanges() {self._makesChanges = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -3900,6 +3915,108 @@ public nonisolated struct Strato_Agent_V1_HostSetupReport: Sendable {
   fileprivate var _mode: String? = nil
   fileprivate var _appliedVersion: String? = nil
   fileprivate var _problem: String? = nil
+  fileprivate var _makesChanges: Bool? = nil
+}
+
+/// One step that was done.
+public nonisolated struct Strato_Agent_V1_HostSetupPastChange: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// As in `HostSetupChange`.
+  /// Required:
+  public var id: String {
+    get {_id ?? String()}
+    set {_id = newValue}
+  }
+  /// Returns true if `id` has been explicitly set.
+  public var hasID: Bool {self._id != nil}
+  /// Clears the value of `id`. Subsequent reads from it will return its default value.
+  public mutating func clearID() {self._id = nil}
+
+  /// Required:
+  public var summary: String {
+    get {_summary ?? String()}
+    set {_summary = newValue}
+  }
+  /// Returns true if `summary` has been explicitly set.
+  public var hasSummary: Bool {self._summary != nil}
+  /// Clears the value of `summary`. Subsequent reads from it will return its default value.
+  public mutating func clearSummary() {self._summary = nil}
+
+  /// Required:
+  public var at: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_at ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_at = newValue}
+  }
+  /// Returns true if `at` has been explicitly set.
+  public var hasAt: Bool {self._at != nil}
+  /// Clears the value of `at`. Subsequent reads from it will return its default value.
+  public mutating func clearAt() {self._at = nil}
+
+  /// The agent version whose list asked for it.
+  /// Required:
+  public var version: String {
+    get {_version ?? String()}
+    set {_version = newValue}
+  }
+  /// Returns true if `version` has been explicitly set.
+  public var hasVersion: Bool {self._version != nil}
+  /// Clears the value of `version`. Subsequent reads from it will return its default value.
+  public mutating func clearVersion() {self._version = nil}
+
+  /// Whether Strato started it, and not an operator.
+  /// Required:
+  public var automatic: Bool {
+    get {_automatic ?? false}
+    set {_automatic = newValue}
+  }
+  /// Returns true if `automatic` has been explicitly set.
+  public var hasAutomatic: Bool {self._automatic != nil}
+  /// Clears the value of `automatic`. Subsequent reads from it will return its default value.
+  public mutating func clearAutomatic() {self._automatic = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _id: String? = nil
+  fileprivate var _summary: String? = nil
+  fileprivate var _at: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _version: String? = nil
+  fileprivate var _automatic: Bool? = nil
+}
+
+/// Lets an agent make the changes to its host that nobody notices
+/// (`HostSetupChange` without `needs_operator`).
+///
+/// Only one host of the deployment has it at a time: the one whose update the
+/// rollout is waiting for. During an update the new version makes the changes
+/// before it takes over. An agent that already runs the version makes what is
+/// left.
+public nonisolated struct Strato_Agent_V1_HostSetupPermission: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// `DesiredAgentUpdate.assigned_at_ms` of the assignment that this belongs to.
+  /// An agent tries once for each.
+  /// Required:
+  public var assignedAtMs: Int64 {
+    get {_assignedAtMs ?? 0}
+    set {_assignedAtMs = newValue}
+  }
+  /// Returns true if `assignedAtMs` has been explicitly set.
+  public var hasAssignedAtMs: Bool {self._assignedAtMs != nil}
+  /// Clears the value of `assignedAtMs`. Subsequent reads from it will return its default value.
+  public mutating func clearAssignedAtMs() {self._assignedAtMs = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _assignedAtMs: Int64? = nil
 }
 
 /// One step of setting a host up.
@@ -7917,6 +8034,17 @@ public nonisolated struct Strato_Agent_V1_DesiredStateMessage: @unchecked Sendab
   public var hasAgentUpdateReview: Bool {_storage._agentUpdateReview != nil}
   /// Clears the value of `agentUpdateReview`. Subsequent reads from it will return its default value.
   public mutating func clearAgentUpdateReview() {_uniqueStorage()._agentUpdateReview = nil}
+
+  /// Absence means that the agent leaves its host as it is.
+  /// Optional:
+  public var hostSetupPermission: Strato_Agent_V1_HostSetupPermission {
+    get {_storage._hostSetupPermission ?? Strato_Agent_V1_HostSetupPermission()}
+    set {_uniqueStorage()._hostSetupPermission = newValue}
+  }
+  /// Returns true if `hostSetupPermission` has been explicitly set.
+  public var hasHostSetupPermission: Bool {_storage._hostSetupPermission != nil}
+  /// Clears the value of `hostSetupPermission`. Subsequent reads from it will return its default value.
+  public mutating func clearHostSetupPermission() {_uniqueStorage()._hostSetupPermission = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -24326,7 +24454,7 @@ nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Messa
 
 nonisolated extension Strato_Agent_V1_HostSetupReport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HostSetupReport"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}mode\0\u{3}applied_version\0\u{1}changes\0\u{1}problem\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}mode\0\u{3}applied_version\0\u{1}changes\0\u{1}problem\0\u{3}recent_changes\0\u{3}makes_changes\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -24338,6 +24466,8 @@ nonisolated extension Strato_Agent_V1_HostSetupReport: SwiftProtobuf.Message, Sw
       case 2: try { try decoder.decodeSingularStringField(value: &self._appliedVersion) }()
       case 3: try { try decoder.decodeRepeatedMessageField(value: &self.changes) }()
       case 4: try { try decoder.decodeSingularStringField(value: &self._problem) }()
+      case 5: try { try decoder.decodeRepeatedMessageField(value: &self.recentChanges) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self._makesChanges) }()
       default: break
       }
     }
@@ -24360,6 +24490,12 @@ nonisolated extension Strato_Agent_V1_HostSetupReport: SwiftProtobuf.Message, Sw
     try { if let v = self._problem {
       try visitor.visitSingularStringField(value: v, fieldNumber: 4)
     } }()
+    if !self.recentChanges.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.recentChanges, fieldNumber: 5)
+    }
+    try { if let v = self._makesChanges {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 6)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -24368,6 +24504,96 @@ nonisolated extension Strato_Agent_V1_HostSetupReport: SwiftProtobuf.Message, Sw
     if lhs._appliedVersion != rhs._appliedVersion {return false}
     if lhs.changes != rhs.changes {return false}
     if lhs._problem != rhs._problem {return false}
+    if lhs.recentChanges != rhs.recentChanges {return false}
+    if lhs._makesChanges != rhs._makesChanges {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_HostSetupPastChange: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".HostSetupPastChange"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}summary\0\u{1}at\0\u{1}version\0\u{1}automatic\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._id) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self._summary) }()
+      case 3: try { try decoder.decodeSingularMessageField(value: &self._at) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self._version) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self._automatic) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._id {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._summary {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._at {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._version {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._automatic {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 5)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_HostSetupPastChange, rhs: Strato_Agent_V1_HostSetupPastChange) -> Bool {
+    if lhs._id != rhs._id {return false}
+    if lhs._summary != rhs._summary {return false}
+    if lhs._at != rhs._at {return false}
+    if lhs._version != rhs._version {return false}
+    if lhs._automatic != rhs._automatic {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_HostSetupPermission: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".HostSetupPermission"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}assigned_at_ms\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularInt64Field(value: &self._assignedAtMs) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._assignedAtMs {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 1)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_HostSetupPermission, rhs: Strato_Agent_V1_HostSetupPermission) -> Bool {
+    if lhs._assignedAtMs != rhs._assignedAtMs {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -27133,7 +27359,7 @@ nonisolated extension Strato_Agent_V1_DesiredSnapshotState: SwiftProtobuf.Messag
 
 nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredStateMessage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}sync_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}networks\0\u{3}networks_authoritative\0\u{3}desired_agent_update\0\u{3}security_groups\0\u{1}tombstones\0\u{1}volumes\0\u{1}snapshots\0\u{3}ceph_credential_revocations\0\u{3}dns_zones\0\u{3}network_controller_epoch\0\u{1}migrations\0\u{3}site_uplink\0\u{3}ceph_cluster\0\u{3}ceph_observer\0\u{3}request_traces\0\u{3}network_site_id\0\u{3}vacated_network_site_id\0\u{3}object_storage\0\u{3}private_object_storage\0\u{3}agent_update_review\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}sync_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}networks\0\u{3}networks_authoritative\0\u{3}desired_agent_update\0\u{3}security_groups\0\u{1}tombstones\0\u{1}volumes\0\u{1}snapshots\0\u{3}ceph_credential_revocations\0\u{3}dns_zones\0\u{3}network_controller_epoch\0\u{1}migrations\0\u{3}site_uplink\0\u{3}ceph_cluster\0\u{3}ceph_observer\0\u{3}request_traces\0\u{3}network_site_id\0\u{3}vacated_network_site_id\0\u{3}object_storage\0\u{3}private_object_storage\0\u{3}agent_update_review\0\u{3}host_setup_permission\0")
 
   fileprivate class _StorageClass {
     var _requestID: String? = nil
@@ -27161,6 +27387,7 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
     var _objectStorage: Strato_Agent_V1_DesiredObjectStorage? = nil
     var _privateObjectStorage: Strato_Agent_V1_DesiredPrivateObjectStorage? = nil
     var _agentUpdateReview: Strato_Agent_V1_AgentUpdateReview? = nil
+    var _hostSetupPermission: Strato_Agent_V1_HostSetupPermission? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -27196,6 +27423,7 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
       _objectStorage = source._objectStorage
       _privateObjectStorage = source._privateObjectStorage
       _agentUpdateReview = source._agentUpdateReview
+      _hostSetupPermission = source._hostSetupPermission
     }
   }
 
@@ -27239,6 +27467,7 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
         case 23: try { try decoder.decodeSingularMessageField(value: &_storage._objectStorage) }()
         case 24: try { try decoder.decodeSingularMessageField(value: &_storage._privateObjectStorage) }()
         case 25: try { try decoder.decodeSingularMessageField(value: &_storage._agentUpdateReview) }()
+        case 26: try { try decoder.decodeSingularMessageField(value: &_storage._hostSetupPermission) }()
         default: break
         }
       }
@@ -27326,6 +27555,9 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
       try { if let v = _storage._agentUpdateReview {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 25)
       } }()
+      try { if let v = _storage._hostSetupPermission {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 26)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -27360,6 +27592,7 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
         if _storage._objectStorage != rhs_storage._objectStorage {return false}
         if _storage._privateObjectStorage != rhs_storage._privateObjectStorage {return false}
         if _storage._agentUpdateReview != rhs_storage._agentUpdateReview {return false}
+        if _storage._hostSetupPermission != rhs_storage._hostSetupPermission {return false}
         return true
       }
       if !storagesAreEqual {return false}

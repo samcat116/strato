@@ -1,6 +1,6 @@
 # ADR 0023: Host software has one catalog and explicit ownership
 
-- **Status**: Accepted (`strato-agent host setup` implements managed mode since #1965; the installer handover, #1975, is subsequent work)
+- **Status**: Accepted (`strato-agent host setup` implements managed mode since #1965, and agent updates start its automatic steps since #2134; the installer handover, #1975, is subsequent work)
 - **Date**: 2026-12-28
 - **Scope**: #1960, host software requirements and configuration ownership
 - **Affects**: agent, host installer, host setup, dependency observation
@@ -36,9 +36,10 @@ release or checksum: its signed package repository supplies an eligible
 candidate; the agent checks what actually runs and whether it works. Pinned
 upstream assets carry the version and architecture-specific verification
 mechanism. When upstream publishes a checksum manifest, the manifest is named
-as such, not represented as a reviewed in-tree digest. Where no manifest is
-published, a reviewed digest for the exact asset and version is required for
-managed setup. Missing or unrecognized checksums must fail closed in future
+as such, not represented as a reviewed in-tree digest. The catalog's own version
+of every program has a reviewed digest for the exact asset, because Strato
+installs those by itself during agent updates (#2134). A version that an operator
+chose instead uses the published manifest, and needs an operator to install it. Missing or unrecognized checksums must fail closed in future
 managed setup; choosing a different pin is not permission to run an unverified
 binary. Agent-release archive patterns identify the publishing release kind
 (version tag or agent-only main prerelease), the matching architectures and

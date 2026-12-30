@@ -45,26 +45,21 @@ struct HostSoftwareCatalogTests {
                     .replacingOccurrences(of: "${ARCH}", with: asset.architecture.rawValue)
                 // SPIRE's filename variable omits the .tar.gz suffix.
                 #expect(asset.name == (entry.id == "spire-agent" ? filename + ".tar.gz" : filename))
+                // Strato installs these by itself, so the list has their checksums.
+                #expect(asset.checksum.kind == .pinnedSHA256)
+                let digest = try #require(asset.checksum.sha256)
+                #expect(digest.count == 64 && digest.allSatisfy { $0.isHexDigit })
                 switch entry.id {
                 case "spire-agent":
                     #expect(body.contains("${name}_sha256sum.txt"))
-                    #expect(asset.checksum.kind == .releaseSHA256Manifest)
-                    #expect(asset.checksum.file == filename + "_sha256sum.txt")
                 case "alloy":
                     #expect(body.contains("${base}/SHA256SUMS"))
-                    #expect(asset.checksum.kind == .releaseSHA256Manifest)
-                    #expect(asset.checksum.file == "SHA256SUMS")
                 case "coredns":
                     #expect(body.contains("${base}/${tarball}.sha256"))
-                    #expect(asset.checksum.kind == .releaseSHA256File)
-                    #expect(asset.checksum.file == filename + ".sha256")
                 case "spiffe-helper":
-                    let digest = try #require(asset.checksum.sha256)
-                    #expect(digest.count == 64 && digest.allSatisfy { $0.isHexDigit })
                     #expect(
                         body.split(whereSeparator: \.isWhitespace).joined(separator: " ").contains(
                             "\(release.version)/\(asset.architecture.rawValue)) expected=\(digest)"))
-                    #expect(asset.checksum.kind == .pinnedSHA256)
                 default:
                     Issue.record("Unexpected release software: \(entry.id)")
                 }

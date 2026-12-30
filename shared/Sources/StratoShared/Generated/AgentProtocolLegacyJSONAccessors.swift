@@ -2030,6 +2030,16 @@ extension Strato_Agent_V1_DesiredStateMessage {
             }
         }
     }
+    var _jsonHostSetupPermission: Strato_Agent_V1_HostSetupPermission? {
+        get { hasHostSetupPermission ? (hostSetupPermission) : nil }
+        set {
+            if let value = newValue {
+                self.hostSetupPermission = value
+            } else {
+                clearHostSetupPermission()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVMState {

@@ -216,9 +216,11 @@ extension AgentService {
         }
         let previousBlockedReason = agent.updateBlockedReason
         let previousFailureReason = agent.updateFailureReason
-        applyReportedUpdateStatus(report.optionalAgentUpdateStatus, to: agent)
+        let wasSettingUpHost = agent.updateHealthBaseline?.isSettingUpHost
+        applyReportedUpdateStatus(report.optionalAgentUpdateStatus, to: agent, at: instant)
         if agent.updateBlockedReason != previousBlockedReason
             || agent.updateFailureReason != previousFailureReason
+            || agent.updateHealthBaseline?.isSettingUpHost != wasSettingUpHost
         {
             agentChanged = true
             agent.lastHeartbeat = instant.date
@@ -467,7 +469,9 @@ extension AgentService {
     /// a version other than the row's current assignment, or about an earlier
     /// attempt at the same version, are ignored — a stale in-flight report must
     /// not be attributed to a newer rollout target or to a retry.
-    func applyReportedUpdateStatus(_ status: ObservedAgentUpdateStatus?, to agent: Agent) {
+    func applyReportedUpdateStatus(
+        _ status: ObservedAgentUpdateStatus?, to agent: Agent, at instant: ClusterInstant
+    ) {
         guard let status else {
             // Nothing in the way (or nothing desired): clear a stale blocked
             // reason so the API stops surfacing it. Failures stay — they are
@@ -502,10 +506,23 @@ extension AgentService {
         default:
             // `blocked`, and — conservatively — any disposition this build
             // does not know yet.
+            let isSettingUpHost = status.disposition == ObservedAgentUpdateStatus.dispositionSettingUpHost
+            if isSettingUpHost {
+                // Its budget starts now, after the download. This also makes the
+                // rollout wait again for a parked agent whose blocker is gone.
+                if agent.updateHealthBaseline?.isSettingUpHost != true, agent.updateFailureReason == nil {
+                    agent.updateAttemptedAt = instant.date
+                }
+                agent.updateHealthBaseline?.isSettingUpHost = true
+            } else {
+                agent.updateHealthBaseline?.isSettingUpHost = nil
+            }
             if agent.updateBlockedReason != status.reason {
                 agent.updateBlockedReason = status.reason
                 app.logger.info(
-                    "Agent reported its assigned update as blocked",
+                    isSettingUpHost
+                        ? "Agent is setting its host up"
+                        : "Agent reported its assigned update as blocked",
                     metadata: [
                         "strato.agent.name": .string(agent.name),
                         "targetVersion": .string(status.targetVersion),

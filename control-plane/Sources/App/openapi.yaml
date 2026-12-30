@@ -21590,7 +21590,7 @@ components:
         up today. A host can be behind and work well, so placement does not use
         it. Absent until the agent has looked, and on hosts that Strato's
         installer did not set up.
-      required: [mode, changes]
+      required: [mode, changes, recentChanges]
       properties:
         mode:
           type: string
@@ -21612,6 +21612,37 @@ components:
         problem:
           type: string
           description: Why the agent cannot compare the host, if it cannot.
+        recentChanges:
+          type: array
+          description: What was changed on the host last, the newest one last.
+          items:
+            $ref: "#/components/schemas/HostSetupPastChange"
+        makesChanges:
+          type: boolean
+          description: >-
+            Whether the agent makes the changes that do not need an operator by
+            itself, when automatic updates are on and it is the host's turn.
+
+    HostSetupPastChange:
+      type: object
+      description: One step that was done on a host.
+      required: [id, summary, at, version, automatic]
+      properties:
+        id:
+          type: string
+          description: The name of the step, as in `HostSetupChange`.
+        summary:
+          type: string
+          description: What the step did, in one sentence.
+        at:
+          type: string
+          format: date-time
+        version:
+          type: string
+          description: The agent version that asked for it.
+        automatic:
+          type: boolean
+          description: Whether Strato did it, and not an operator.
 
     HostSetupChange:
       type: object

@@ -129,6 +129,43 @@ message HostSetupReport {
   // Why the agent can't tell, such as a file it can't understand.
   // Optional:
   optional string problem = 4;
+  // What was changed on the host last, the newest one last. Only the last few.
+  repeated HostSetupPastChange recent_changes = 5;
+  // Whether this agent makes the steps without `needs_operator` when it gets a
+  // `HostSetupPermission`. Absent from agents that can't.
+  // Optional:
+  optional bool makes_changes = 6;
+}
+
+// One step that was done.
+message HostSetupPastChange {
+  // As in `HostSetupChange`.
+  // Required:
+  optional string id = 1;
+  // Required:
+  optional string summary = 2;
+  // Required:
+  google.protobuf.Timestamp at = 3;
+  // The agent version whose list asked for it.
+  // Required:
+  optional string version = 4;
+  // Whether Strato started it, and not an operator.
+  // Required:
+  optional bool automatic = 5;
+}
+
+// Lets an agent make the changes to its host that nobody notices
+// (`HostSetupChange` without `needs_operator`).
+//
+// Only one host of the deployment has it at a time: the one whose update the
+// rollout is waiting for. During an update the new version makes the changes
+// before it takes over. An agent that already runs the version makes what is
+// left.
+message HostSetupPermission {
+  // `DesiredAgentUpdate.assigned_at_ms` of the assignment that this belongs to.
+  // An agent tries once for each.
+  // Required:
+  optional int64 assigned_at_ms = 1;
 }
 
 // One step of setting a host up.
@@ -1679,6 +1716,9 @@ message DesiredStateMessage {
   // sent; absence means a control plane that doesn't judge agent versions.
   // Optional:
   AgentUpdateReview agent_update_review = 25;
+  // Absence means that the agent leaves its host as it is.
+  // Optional:
+  HostSetupPermission host_setup_permission = 26;
 }
 
 message DesiredStateMessageRequestTracesSection {

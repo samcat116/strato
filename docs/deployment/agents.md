@@ -284,9 +284,17 @@ A new agent version can expect more from its host than an older installer set up
 such as a newer CoreDNS or another line in a service. The agent compares its host
 with what the installer of its version would set up, a few seconds after it starts
 and then every ten minutes. **Host setup** on the agent's page lists what would
-change. The agents list says which hosts are behind.
+change, and what was changed last. The agents list says which hosts are behind.
 
-To bring the host up to date, run this on it:
+Where automatic updates are on, Strato makes the changes that nobody notices
+itself, such as a newer CoreDNS or Alloy. It does so during an agent update, or
+afterwards if a host is still behind, on one host at a time. If that fails, it
+stops there: the agent's page says why, and no other host changes until you cancel
+the assignment.
+
+Everything else waits for you: what VMs can notice, such as a restart of FRR, a
+step that something is in the way of, and every change on a host without automatic
+updates. Run this on the host:
 
 ```bash
 sudo strato-agent host setup
@@ -702,6 +710,9 @@ What an update does to the host:
 - The agent disconnects briefly and registers again on restart.
 - Running VMs keep running and are adopted again: libvirtd owns QEMU domains and
   survives the agent, and Firecracker VMs are found through their API sockets.
+- With automatic updates on, Strato also makes the
+  [changes that nobody notices](#when-a-host-s-setup-is-behind). Without them,
+  only the agent changes.
 - **Sandboxes are not guaranteed to survive.** While the agent hosts sandboxes,
   the endpoint refuses unless you pass `{"force": true}`. That is the only
   refusal `force` waives.

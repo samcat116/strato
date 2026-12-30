@@ -3,11 +3,17 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Agent, HostSetupReport } from "@/types/api";
 import { AgentHostSetup, isHostSetupBehind } from "./agent-host-setup";
 
-function agent(hostSetup?: HostSetupReport): Agent {
-  return { hostSetup } as Agent;
+function agent(
+  hostSetup?: Partial<HostSetupReport>,
+  autoUpdate = false,
+): Agent {
+  return {
+    autoUpdate,
+    hostSetup: hostSetup && { mode: "managed", changes: [], recentChanges: [], ...hostSetup },
+  } as Agent;
 }
 
-const behind: HostSetupReport = {
+const behind: Partial<HostSetupReport> = {
   mode: "managed",
   changes: [
     { id: "coredns", summary: "Update CoreDNS from 1.11.1 to 1.12.0.", needsOperator: false },
@@ -48,6 +54,35 @@ describe("AgentHostSetup", () => {
     expect(screen.queryByText("Would change")).toBeNull();
     expect(screen.queryByText("sudo strato-agent host setup")).toBeNull();
     expect(isHostSetupBehind(agent(setup))).toBe(false);
+  });
+
+  it("asks for an operator only where Strato doesn't make the changes", () => {
+    const changes = [{ id: "coredns", summary: "Update CoreDNS.", needsOperator: false }];
+    const next = "Strato makes these changes by itself, one host at a time.";
+    const command = "sudo strato-agent host setup";
+    const shows = (setup: Partial<HostSetupReport>, autoUpdate: boolean) => {
+      cleanup();
+      render(<AgentHostSetup agent={agent(setup, autoUpdate)} />);
+      expect(screen.queryByText(next) === null).toBe(screen.queryByText(command) !== null);
+      return screen.queryByText(next) ? "Strato" : "operator";
+    };
+    expect(shows({ changes, makesChanges: true }, true)).toBe("Strato");
+    expect(shows({ changes, makesChanges: true }, false)).toBe("operator");
+    expect(shows({ changes }, true)).toBe("operator");
+    expect(shows({ ...behind, makesChanges: true }, true)).toBe("operator");
+  });
+
+  it("lists what was changed last, the newest change first", () => {
+    const change = { at: "2026-12-30T03:00:00Z", version: "v0.1.8" };
+    const recentChanges = [
+      { ...change, id: "frr-daemons", summary: "Turn on FRR's bgpd.", automatic: false },
+      { ...change, id: "coredns", summary: "Update CoreDNS.", automatic: true },
+    ];
+    render(<AgentHostSetup agent={agent({ recentChanges })} />);
+    const items = screen.getAllByRole("listitem").map((item) => item.textContent);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatch(/^Update CoreDNS\..* with v0\.1\.8, by Strato$/);
+    expect(items[1]).toMatch(/^Turn on FRR's bgpd\..* with v0\.1\.8, by an operator$/);
   });
 
   it("doesn't call a host up to date that it couldn't compare", () => {

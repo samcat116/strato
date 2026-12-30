@@ -72,6 +72,8 @@ public enum AgentUpdateError: Error, CustomStringConvertible, Equatable {
     case probeFailed(String)
     /// The new version would work less well on this host than this one does.
     case hostNotReady([HostRequirementReport.Problem])
+    /// The new version couldn't change this host as it needs it.
+    case hostSetupFailed(String)
     case swapFailed(String)
 
     public var description: String {
@@ -96,6 +98,8 @@ public enum AgentUpdateError: Error, CustomStringConvertible, Equatable {
         case .hostNotReady(let problems):
             return "this host isn't ready for the new version, so the current one stays: "
                 + problems.map(\.message).joined(separator: "; ")
+        case .hostSetupFailed(let detail):
+            return "the new version couldn't set this host up, so the current one stays: \(detail)"
         case .swapFailed(let detail):
             return "binary swap failed: \(detail)"
         }
@@ -147,11 +151,15 @@ public struct AgentUpdater: Sendable {
     private let runSubprocess: SubprocessRunner
     private let hostCheck: AgentUpdateHostCheck?
     private let rollback: AgentUpdateRollback?
+    private let willSetUpHost: (@Sendable () async -> Bool)?
     /// Replaced by tests that check what reaches the disk before the swap.
     var durableFiles = DurableFileWriter()
     /// Replaced by tests.
     var hostCheckRetryDelay: Duration = .seconds(5)
 
+    /// - Parameter willSetUpHost: Called before the new version makes the changes
+    ///   to this host that nobody notices (#2134), and says whether it still may.
+    ///   Nil when it may not.
     public init(
         logger: Logger,
         installMode: AgentInstallMode = .detect(),
@@ -160,7 +168,8 @@ public struct AgentUpdater: Sendable {
         probe: BinaryProbe? = nil,
         runSubprocess: SubprocessRunner? = nil,
         hostCheck: AgentUpdateHostCheck? = nil,
-        rollback: AgentUpdateRollback? = nil
+        rollback: AgentUpdateRollback? = nil,
+        willSetUpHost: (@Sendable () async -> Bool)? = nil
     ) {
         self.logger = logger
         self.installMode = installMode
@@ -169,6 +178,7 @@ public struct AgentUpdater: Sendable {
         self.probe = probe
         self.hostCheck = hostCheck
         self.rollback = rollback
+        self.willSetUpHost = willSetUpHost
         // Apple Swift 6.4 can crash when async callbacks are emitted as default
         // arguments across modules. Construct them here; the default-download
         // and default-probe tests exercise these real callback paths.
@@ -277,7 +287,13 @@ public struct AgentUpdater: Sendable {
                         "--version exited \(result.terminationStatus): \(result.combinedOutput)")
                 }
             }
-            if hostCheck != nil || rollback != nil { contract = try await self.contract(of: stagedBinary) }
+            if hostCheck != nil || rollback != nil || willSetUpHost != nil {
+                contract = try await self.contract(of: stagedBinary)
+            }
+            // Before the check, which can be about something that this installs.
+            if let willSetUpHost, contract.setsUpHost, await willSetUpHost() {
+                try await setUpHost(with: stagedBinary)
+            }
             if let hostCheck {
                 if contract.checksHost {
                     try await check(hostCheck, with: stagedBinary)
@@ -394,6 +410,22 @@ public struct AgentUpdater: Sendable {
                 "update-contract exited \(result.terminationStatus): \(result.combinedOutput)")
         }
         return contract
+    }
+
+    /// Lets the staged agent make the changes to this host that nobody notices.
+    /// They only add to what the running agent uses, so they stay if the update
+    /// goes no further.
+    private func setUpHost(with binary: String) async throws {
+        let output = try await runStaged(binary, ["host", "setup", "--automatic", "--json"], budget: .hostSetup)
+        let result = try? JSONDecoder().decode(HostSetupResult.self, from: output.standardOutput)
+        guard output.terminationStatus == 0, let result else {
+            throw AgentUpdateError.hostSetupFailed(
+                result?.error ?? "host setup exited \(output.terminationStatus): \(output.combinedOutput)")
+        }
+        guard !result.done.isEmpty else { return }
+        logger.notice(
+            "The new version set this host up",
+            metadata: ["changes": .array(result.done.map { .string($0.summary) })])
     }
 
     /// Lets the staged agent compare its own list with this host (#2131).

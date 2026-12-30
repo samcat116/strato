@@ -45,19 +45,12 @@ extension StratoAgent.Host {
         @Flag(name: .long, help: "Print JSON for programs. Progress goes to standard error")
         var json = false
 
-        /// What `--json` prints.
-        struct Result: Encodable {
-            /// The steps that were done.
-            var done: [HostSetupChange] = []
-            /// What this host still lacks. Absent when that couldn't be found out.
-            var host: HostSetupReport?
-            var error: String?
-        }
-
         func run() async throws {
-            var result = Result()
+            var result = HostSetupResult()
             do {
-                guard geteuid() == 0 else { throw ValidationError("Run this as root, for example with sudo.") }
+                guard HostSetupInstaller.canChangeThisHost else {
+                    throw ValidationError("Run this as root, for example with sudo.")
+                }
                 try await setUp(&result)
             } catch {
                 result.error = (error as? ValidationError)?.message ?? "\(error)"
@@ -67,9 +60,10 @@ extension StratoAgent.Host {
             if result.error != nil { throw ExitCode.failure }
         }
 
-        private func setUp(_ result: inout Result) async throws {
+        private func setUp(_ result: inout HostSetupResult) async throws {
             let installer = HostSetupInstaller(version: BuildInfo.version) { Self.report($0) }
-            var plan = try await installer.plan()
+            guard var plan = automatic ? try await installer.automaticPlan() : try await installer.plan()
+            else { return }
             result.host = plan
             // apt can only say what it would do for packages that it knows.
             if !dryRun, !automatic, plan.changes.contains(where: { $0.id == "packages" }) {
@@ -109,7 +103,7 @@ extension StratoAgent.Host {
 
         private static func report(_ line: String) { FileHandle.standardError.write(Data("\(line)\n".utf8)) }
 
-        private func printJSON(_ result: Result) throws {
+        private func printJSON(_ result: HostSetupResult) throws {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
             print(String(decoding: try encoder.encode(result), as: UTF8.self))

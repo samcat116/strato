@@ -5,16 +5,28 @@ import SwiftProtobuf
 /// operators to look at. Placement doesn't read it.
 public typealias HostSetupReport = Strato_Agent_V1_HostSetupReport
 extension Strato_Agent_V1_HostSetupReport: Codable {
-    public init(mode: String, appliedVersion: String? = nil, changes: [HostSetupChange] = [], problem: String? = nil) {
+    public init(
+        mode: String, appliedVersion: String? = nil, changes: [HostSetupChange] = [], problem: String? = nil,
+        recentChanges: [HostSetupPastChange] = [], makesChanges: Bool? = nil
+    ) {
         self.init()
         self.mode = mode
         optionalAppliedVersion = appliedVersion
         self.changes = changes
         optionalProblem = problem
+        self.recentChanges = recentChanges
+        optionalMakesChanges = makesChanges
+    }
+
+    /// What the agent does by itself once it may: the steps that nobody notices
+    /// and that nothing is in the way of.
+    public var automaticChanges: [HostSetupChange] {
+        guard makesChanges, mode == "managed" else { return [] }
+        return changes.filter { !$0.needsOperator && $0.optionalConflict == nil }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case mode, appliedVersion, changes, problem
+        case mode, appliedVersion, changes, problem, recentChanges, makesChanges
     }
 
     public init(from decoder: any Swift.Decoder) throws {
@@ -23,7 +35,9 @@ extension Strato_Agent_V1_HostSetupReport: Codable {
             mode: try container.decode(String.self, forKey: .mode),
             appliedVersion: try container.decodeIfPresent(String.self, forKey: .appliedVersion),
             changes: try container.decode([HostSetupChange].self, forKey: .changes),
-            problem: try container.decodeIfPresent(String.self, forKey: .problem))
+            problem: try container.decodeIfPresent(String.self, forKey: .problem),
+            recentChanges: try container.decodeIfPresent([HostSetupPastChange].self, forKey: .recentChanges) ?? [],
+            makesChanges: try container.decodeIfPresent(Bool.self, forKey: .makesChanges))
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -33,6 +47,8 @@ extension Strato_Agent_V1_HostSetupReport: Codable {
         try container.encodeIfPresent(optionalAppliedVersion, forKey: .appliedVersion)
         try container.encode(changes, forKey: .changes)
         try container.encodeIfPresent(optionalProblem, forKey: .problem)
+        try container.encode(recentChanges, forKey: .recentChanges)
+        try container.encodeIfPresent(optionalMakesChanges, forKey: .makesChanges)
     }
 }
 
@@ -72,5 +88,51 @@ extension Strato_Agent_V1_HostSetupChange: Codable {
         try container.encodeIfPresent(optionalInterrupts, forKey: .interrupts)
         try container.encode(needsOperator, forKey: .needsOperator)
         try container.encodeIfPresent(optionalConflict, forKey: .conflict)
+    }
+}
+
+/// One step that was done.
+public typealias HostSetupPastChange = Strato_Agent_V1_HostSetupPastChange
+extension Strato_Agent_V1_HostSetupPastChange: Codable {
+    public init(id: String, summary: String, at: Date, version: String, automatic: Bool) {
+        self.init()
+        self.id = id
+        self.summary = summary
+        self.at = Google_Protobuf_Timestamp(date: at)
+        self.version = version
+        self.automatic = automatic
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, summary, at, version, automatic
+    }
+
+    public init(from decoder: any Swift.Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try container.decode(String.self, forKey: .id),
+            summary: try container.decode(String.self, forKey: .summary),
+            at: try container.decode(Date.self, forKey: .at),
+            version: try container.decode(String.self, forKey: .version),
+            automatic: try container.decode(Bool.self, forKey: .automatic))
+    }
+
+    public func encode(to encoder: any Swift.Encoder) throws {
+        try validateProtocol()
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(summary, forKey: .summary)
+        try container.encode(at.date, forKey: .at)
+        try container.encode(version, forKey: .version)
+        try container.encode(automatic, forKey: .automatic)
+    }
+}
+
+/// Lets an agent make the changes to its host that nobody notices.
+public typealias HostSetupPermission = Strato_Agent_V1_HostSetupPermission
+extension Strato_Agent_V1_HostSetupPermission {
+    public init(assignedAtMs: Int64) {
+        self.init()
+        self.assignedAtMs = assignedAtMs
     }
 }
