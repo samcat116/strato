@@ -7,7 +7,6 @@ const account: ServiceAccount = {
   name: "automation",
   description: "",
   projectId: "project-1",
-  projectRoles: ["viewer"],
 };
 
 describe("selectedServiceAccountForProject", () => {

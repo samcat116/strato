@@ -50,7 +50,6 @@ struct DoubleFireWorld: Sendable {
     private static func build() async throws -> DoubleFireWorld {
         let database = try await PostgresTestDatabases.shared.createSharedDatabase()
         let app = try await Application.makeForTesting(database: database, owningDatabase: false)
-        app.acceptsOlderRules = true
         try await DoubleFireOutside().connect(app)
         let builder = DoubleFireWorldBuilder(app: app)
         do {
@@ -91,7 +90,6 @@ final class DoubleFireOutside: Sendable {
         app.cedarPolicySet = CedarPolicySetCache(engine: DoubleFireCedarEngine.shared, logger: app.logger)
         try await configure(
             app, environmentVariables: ProcessInfo.processInfo.environment.merging(Self.settings) { $1 })
-        app.guardrailAnalyzer = PermissiveGuardrailAnalyzer()
         app.coordination = CoordinationService(
             store: reachingValkey ? coordination : InMemoryCoordinationStore(), logger: app.logger)
         app.imageObjectStore = FilesystemImageObjectStore(rootPath: images.path)
@@ -213,7 +211,6 @@ final class DoubleFireWorldBuilder {
         values["lowerOrg"] = fixture.organization.id!.uuidString.lowercased()
         set("project", fixture.project.id)
         values["adminToken"] = fixture.token
-        for role in [IAMRole.viewer, .operator, .editor, .admin] { set("\(role)Role", role.seededID) }
 
         defer { values["lowerOutsider"] = values["outsider"]?.lowercased() }
         for name in ["member", "outsider", "grouped", "leaver", "invitee"] {
@@ -244,7 +241,7 @@ final class DoubleFireWorldBuilder {
             .POST, "/api/organizations/{org}/groups", #"{"name":"Spare","description":""}"#, as: "spareGroup")
         let invitation = OrganizationInvitation(
             userID: UUID(uuidString: values["invitee"]!)!, organizationID: UUID(uuidString: values["org"]!)!,
-            invitedBy: UUID(uuidString: values["admin"]!)!, roleID: IAMRole.viewer.seededID)
+            invitedBy: UUID(uuidString: values["admin"]!)!, role: .viewer)
         try await invitation.save(on: db)
         set("invitation", invitation.id)
     }
@@ -529,17 +526,6 @@ final class DoubleFireWorldBuilder {
     // MARK: - Access
 
     private func buildAccess() async throws {
-        let viewer = #""role":"{viewerRole}""#
-        for node in ["/api/organizations/{org}/ous/{folder}", "/api/projects/{project}"] {
-            try await api(.POST, "\(node)/members", #"{"userID":"{grouped}",\#(viewer)}"#)
-            try await api(.POST, "\(node)/groups", #"{"groupID":"{spareGroup}",\#(viewer)}"#)
-        }
-        values["resourceBinding"] = UUID().uuidString
-        try await sql(
-            """
-            INSERT INTO role_bindings (id, principal_type, principal_id, node_type, node_id, created_at, role_id)
-            VALUES ('{resourceBinding}', 'user', '{member}', 'virtual_machine', '{runningVM}', now(), '{viewerRole}')
-            """)
         try await api(.POST, "/api/api-keys", #"{"name":"spare"}"#, as: "apiKey")
         try await api(
             .POST, "/api/projects/{project}/service-accounts", #"{"name":"robot"}"#, as: "serviceAccount")
@@ -559,8 +545,21 @@ final class DoubleFireWorldBuilder {
         try await api(
             .POST, "/api/workload-registrations",
             #"{"spiffeId":"spiffe://strato.local/workload/job","organizationId":"{org}"}"#, as: "registration")
+        // What deleting any of these has to clean up.
         try await api(
-            .PUT, "/api/projects/{project}/workload-grants/{registration}", #"{"role":"viewer"}"#)
+            .POST, "/api/policies",
+            """
+            {"name":"readers","effect":"allow","permissions":["viewer"],
+             "who":[{"type":"user","id":"{grouped}"},{"type":"group","id":"{spareGroup}"},
+                    {"type":"workload","id":"{registration}"}],
+             "where":[{"type":"organizational_unit","id":"{folder}"},{"type":"project","id":"{project}"}]}
+            """)
+        try await api(
+            .POST, "/api/policies",
+            """
+            {"name":"one-machine","effect":"allow","permissions":["viewer"],
+             "who":[{"type":"user","id":"{member}"}],"where":[{"type":"virtual_machine","id":"{runningVM}"}]}
+            """)
         try await api(
             .POST, "/api/projects/{project}/registry-credentials",
             #"{"registry":"ghcr.io","username":"u","secret":"s"}"#, as: "registryCredential")
@@ -569,25 +568,7 @@ final class DoubleFireWorldBuilder {
         try await api(.POST, "/api/projects/{project}/quotas", quota, as: "quota")
         try await api(.POST, "/api/projects/{emptyProject}/quotas", quota, as: "emptyQuota")
         try await api(
-            .POST, "/api/iam/roles",
-            #"{"name":"starter","ownerType":"organization","ownerId":"{org}","actions":["vm:read","vm:start"]}"#,
-            as: "role")
-        try await api(
-            .POST, "/api/iam/guardrails",
-            """
-            {"name":"no-deletes","effect":"forbid","nodeType":"organization","nodeId":"{org}",
-             "actions":["vm:delete"],"principalMatch":{"kind":"group","id":"{spareGroup}"},
-             "resourceMatch":{"kind":"any"}}
-            """, as: "guardrail")
-        try await api(
             .POST, "/api/organizations/{org}/label-locks", #"{"key":"class"}"#, as: "labelLock")
-        try await api(
-            .POST, "/api/iam/policies",
-            """
-            {"name":"starter","ownerType":"organization","ownerId":"{org}",
-             "cedarText":"forbid (principal == User::\\"{lowerOutsider}\\", action == Action::\\"image:delete\\",\
-             resource in Organization::\\"{lowerOrg}\\");"}
-            """, as: "policy")
         try await api(
             .POST, "/api/policies",
             """
@@ -600,18 +581,28 @@ final class DoubleFireWorldBuilder {
 
     // MARK: - Signing in
 
+    private func approve(_ userCode: String) async throws {
+        let admin = try #require(try await User.find(UUID(uuidString: values["admin"]!), on: db))
+        let cookies = try await admin.browserCookies(on: app)
+        try await app.test(.POST, "/api/oauth/device/\(userCode)/approve") { req in
+            req.headers.cookie = cookies
+        } afterResponse: { res in
+            #expect(res.status == .ok, "\(res.body.string)")
+        }
+    }
+
     private func buildSignIn() async throws {
         for name in ["pending", "approved"] {
             let start = try await api(.POST, "/oauth/device_authorization", #"{"client_name":"cli"}"#)
             values["\(name)Code"] = start["user_code"] as? String
             values["\(name)DeviceCode"] = start["device_code"] as? String
         }
-        try await api(.POST, "/api/oauth/device/{approvedCode}/approve")
+        try await approve(values["approvedCode"]!)
         for name in ["cli", "spareCLI"] {
             let start = try await api(.POST, "/oauth/device_authorization", #"{"client_name":"cli"}"#)
             values["code"] = start["user_code"] as? String
             values["deviceCode"] = start["device_code"] as? String
-            try await api(.POST, "/api/oauth/device/{code}/approve")
+            try await approve(values["code"]!)
             let tokens = try await api(
                 .POST, "/oauth/token",
                 #"{"grant_type":"urn:ietf:params:oauth:grant-type:device_code","device_code":"{deviceCode}"}"#)

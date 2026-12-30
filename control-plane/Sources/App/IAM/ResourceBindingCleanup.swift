@@ -157,22 +157,29 @@ enum ResourceBindingCleanup {
     /// Same ordering requirement as the VM and sandbox helpers, and a stricter
     /// one: this reads the child rows the delete is about to remove, so it must
     /// run *before* `project.delete`, inside that transaction.
-    static func revokeBindings(forDeletedProject projectID: UUID, on db: any Database) async throws {
-        try await revokeBindings(forDeletedProjects: [projectID], on: db)
+    static func revokeBindings(
+        forDeletedProject projectID: UUID, authorized accounts: AuthorizedAccountChange = .none, on db: any Database
+    ) async throws {
+        try await revokeBindings(forDeletedProjects: [projectID], authorized: accounts, on: db)
     }
 
     /// The plural form, for the container deletes that cascade a whole set of
     /// projects at once.
-    static func revokeBindings(forDeletedProjects projectIDs: [UUID], on db: any Database) async throws {
+    ///
+    /// - Parameter accounts: from `Request.authorizeDeletion(ofProjects:)`. Without
+    ///   it, a project with a service account that is system admin stays.
+    static func revokeBindings(
+        forDeletedProjects projectIDs: [UUID], authorized accounts: AuthorizedAccountChange = .none,
+        on db: any Database
+    ) async throws {
         guard !projectIDs.isEmpty else { return }
 
         // A service account is both a node and a principal, so it needs both
         // directions: its own node bindings and the
         // bindings it holds elsewhere, which are not confined to this project
         // or even this organization (issue #491).
-        let serviceAccountIDs = try await ServiceAccount.query(on: db)
-            .filter(\.$project.$id ~~ projectIDs)
-            .all(\.$id)
+        let serviceAccountIDs = try await ServiceAccount.ids(in: projectIDs, on: db)
+        try await accounts.confirm(serviceAccountIDs, on: db)
         try await RoleBindingService.revokeAll(
             principalType: .serviceAccount, principalIDs: serviceAccountIDs, on: db)
         try await RoleBindingService.revokeAll(nodeType: .serviceAccount, nodeIDs: serviceAccountIDs, on: db)
@@ -261,7 +268,10 @@ enum ResourceBindingCleanup {
     /// than nodes — neither is a bindable node, but both cascade on
     /// `organization_id` and their grants elsewhere would outlive them, the
     /// cleanup each one's own delete endpoint does.
-    static func revokeBindings(forDeletedOrganization organizationID: UUID, on db: any Database) async throws {
+    static func revokeBindings(
+        forDeletedOrganization organizationID: UUID, authorized accounts: AuthorizedAccountChange = .none,
+        on db: any Database
+    ) async throws {
         let folderIDs = try await OrganizationalUnit.query(on: db)
             .filter(\.$organization.$id == organizationID)
             .all(\.$id)
@@ -290,7 +300,7 @@ enum ResourceBindingCleanup {
             .all(\.$id)
         try await RoleBindingService.revokeAll(principalType: .workload, principalIDs: workloadIDs, on: db)
 
-        try await revokeBindings(forDeletedProjects: projectIDs, on: db)
+        try await revokeBindings(forDeletedProjects: projectIDs, authorized: accounts, on: db)
         try await RoleBindingService.revokeAll(nodeType: .organizationalUnit, nodeIDs: folderIDs, on: db)
         try await RoleBindingService.revokeAll(nodeType: .organization, nodeID: organizationID, on: db)
     }

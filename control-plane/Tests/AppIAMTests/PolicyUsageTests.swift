@@ -166,9 +166,9 @@ struct PolicyUsageTests {
             let id = try await fixture.policy("test-first", .allow, ["vm:operator"])
             let usage = fixture.app.policyUsage
             let decision = CedarCheckDecision(
-                // The second one is a custom Cedar policy, or gone.
+                // The second one is gone.
                 allowed: true,
-                determiningPolicyIDs: [PolicyDescriptor.policyID(id), PolicyDescriptor.policyID(UUID())],
+                determiningPolicyIDs: [AccessPolicy.decisionID(id), AccessPolicy.decisionID(UUID())],
                 evaluationErrors: [])
             func day(_ day: String) throws -> Date { try Date("\(day)T23:59:00Z", strategy: .iso8601) }
 
@@ -275,24 +275,6 @@ struct PolicyUsageTests {
             // Nobody tried, which doesn't make a block useless.
             let blocked = try await usage(block)
             #expect(blocked.unused == ["vm:delete", "vm:stop"] && blocked.withoutUnused == nil)
-
-            // A custom role can get a permission without a change to the policy.
-            let role = IAMRoleDefinition(
-                name: "restarter", ownerType: .organization, ownerID: UUID(), cedarText: "",
-                actions: ["vm:read", "vm:start"])
-            let roleID = UUID()
-            role.id = roleID
-            role.cedarText = RoleDescriptor.canonicalPermitText(id: roleID, actions: role.actions)
-            try await role.create(on: fixture.app.db)
-            try await sql.raw(
-                "UPDATE policies SET custom_role_id = \(bind: roleID), permissions = '{}' WHERE id = \(bind: id)"
-            ).run()
-            let extended = try await usage(id)
-            #expect(!extended.enoughHistory && extended.unused.isEmpty && extended.actions.count == 2)
-            try await sql.raw(
-                "UPDATE iam_roles SET updated_at = now() - INTERVAL '91 days' WHERE id = \(bind: roleID)"
-            ).run()
-            #expect(try await usage(id).unused == ["vm:start"])
 
             let hidden = try await fixture.send(.GET, "/api/policies/\(id)/usage", as: fixture.token)
             #expect(hidden.status == .notFound)

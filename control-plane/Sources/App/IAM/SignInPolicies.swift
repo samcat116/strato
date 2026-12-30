@@ -14,7 +14,7 @@ enum SignInPolicies {
     /// - Returns: false when it would have taken the last administrator, who then
     ///   keeps the role.
     static func set(
-        roleID: UUID?, for userID: UUID, organizationID: UUID, provider: UUID, on db: any Database
+        role: IAMRole?, for userID: UUID, organizationID: UUID, provider: UUID, on db: any Database
     ) async throws -> Bool {
         let rows = try await RoleBinding.query(on: db)
             .join(AccessPolicy.self, on: \RoleBinding.$policyID == \AccessPolicy.$id)
@@ -25,13 +25,13 @@ enum SignInPolicies {
             .filter(\.$nodeID == organizationID)
             .all()
         let policies = try rows.map { try $0.joined(AccessPolicy.self) }
-        let isRight = roleID.map { rows.map(\.roleID) == [$0] } ?? rows.isEmpty
+        let isRight = role.map { rows.map(\.roleID) == [$0.seededID] } ?? rows.isEmpty
         // The provider is also what tells whether people may change it.
         if isRight, policies.allSatisfy({ $0.originRef == provider.uuidString }) { return true }
 
         // Only accounts that can sign in count, or the organization would be
         // locked out all the same.
-        if roleID != IAMRole.admin.seededID,
+        if role != .admin,
             try await OrganizationAdmins.hasLasting(organizationID, on: db),
             try await !OrganizationAdmins.hasLasting(
                 organizationID, withoutPolicies: policies.compactMap(\.id), on: db)
@@ -39,9 +39,9 @@ enum SignInPolicies {
             return false
         }
         try await RoleBinding.query(on: db).filter(\.$id ~~ rows.compactMap(\.id)).delete()
-        if let roleID {
+        if let role {
             try await RoleBindingService.insert(
-                principalType: .user, principalID: userID, roleID: roleID,
+                principalType: .user, principalID: userID, role: role,
                 nodeType: .organization, nodeID: organizationID, createdBy: nil,
                 origin: .signIn, originRef: provider.uuidString, on: db)
         }

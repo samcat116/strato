@@ -132,7 +132,7 @@ final class IAMAuthorizerTests {
             // Granting a role makes a policy, and the row names that one.
             let policy = try #require(try await AccessPolicy.query(on: app.db).first())
             #expect(entry.tier == "policy")
-            #expect(entry.determiningPolicies == [PolicyDescriptor.policyID(try policy.requireID())])
+            #expect(entry.determiningPolicies == [AccessPolicy.decisionID(try policy.requireID())])
             #expect(entry.policyVersion == version)
             #expect(entry.organizationID == tree.org.id)
             #expect(entry.requestID == "test-request")
@@ -161,18 +161,15 @@ final class IAMAuthorizerTests {
         }
     }
 
-    @Test("A guardrail forbids even an org admin, and the row names the ceiling")
-    func guardrailBindsAndIsNamed() async throws {
+    @Test("A block stops even an org admin, and the row names it")
+    func blockIsNamed() async throws {
         try await withApp { app in
             let tree = try await buildTree(app, prefix: "ceiling")
             try await RoleBindingService.grant(
                 principalType: .user, principalID: tree.user.id!, role: .admin,
                 nodeType: .organization, nodeID: tree.org.id!, createdBy: nil, on: app.db)
-            let guardrail = try await GuardrailStore.create(
-                name: "no-vm-lifecycle", description: nil, effect: nil,
-                node: IAMNode(type: .organization, id: tree.org.id!),
-                actions: ["vm:*"], principalMatch: .any, resourceMatch: .any,
-                createdBy: nil, on: app.db)
+            let block = try await saveBlock(
+                ["vm:*"], at: IAMNode(type: .organization, id: tree.org.id!), on: app.db)
             let version = try await PolicySetVersionService.current(on: app.db)
             await app.cedarPolicySet.rebuild(version: version, on: app.db)
 
@@ -183,8 +180,8 @@ final class IAMAuthorizerTests {
 
             let entry = try await onlyEntry(app)
             #expect(entry.decision == "deny")
-            #expect(entry.tier == "guardrail")
-            #expect(entry.determiningPolicies == ["guardrail-\(guardrail.id!.uuidString.lowercased())"])
+            #expect(entry.tier == "policy")
+            #expect(entry.determiningPolicies == [AccessPolicy.decisionID(block.id!)])
         }
     }
 
@@ -462,9 +459,8 @@ final class IAMAuthorizerTests {
                 action: "vm:read",
                 node: IAMNode(type: .virtualMachine, id: UUID()),
                 organizationID: nil,
-                skippedConditionedBindings: 0,
                 decision: CedarCheckDecision(
-                    allowed: true, determiningPolicyIDs: ["role-viewer"], evaluationErrors: []),
+                    allowed: true, determiningPolicyIDs: ["policies-allow"], evaluationErrors: []),
                 policyVersion: 1,
                 credential: nil,
                 context: IAMCheckContext(path: path, method: "GET", requestID: "test-request")))
@@ -520,7 +516,7 @@ final class IAMAuthorizerBackstopTests {
             let builder = TestDataBuilder(db: app.db)
             // A network in a project that belongs to no organization: the chain
             // is [network, project] and never reaches an organization, so an
-            // org-anchored guardrail could not match it.
+            // org-anchored block could not match it.
             let orphanProject = try await builder.createProject(
                 name: "Orphan Project", description: "no organization")
             // The network's required site must not repair the intentionally
@@ -696,7 +692,7 @@ final class IAMAuthorizerBackstopTests {
         #expect(M.classify(path: "/api/sandboxes") == .handlerChecked)
         #expect(M.classify(path: "/api/organizations/\(id)/members") == .handlerChecked)
         #expect(M.classify(path: "/api/load-balancers/\(id)/listeners") == .handlerChecked)
-        #expect(M.classify(path: "/api/iam/guardrails") == .handlerChecked)
+        #expect(M.classify(path: "/api/iam/who-can") == .handlerChecked)
         #expect(M.classify(path: "/organizations/\(id)/settings/scim-tokens") == .handlerChecked)
         // Unknown paths classify as nothing — denied.
         #expect(M.classify(path: "/vms/\(id)") == nil)

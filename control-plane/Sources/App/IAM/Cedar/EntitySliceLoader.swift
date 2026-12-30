@@ -7,90 +7,21 @@ import Vapor
 //
 // **This is the security-critical component of the Cedar integration.** Cedar
 // only knows what it is given: a missing edge here is an authorization bug —
-// a false deny for permits, or worse, a false ALLOW where a guardrail's
+// a false deny for permits, or worse, a false ALLOW where a block's
 // evidence (a group parent edge, an org membership, an environment attribute)
 // failed to load. It gets the heaviest test investment in the system
 // (`EntitySliceLoaderTests`, including the cross-check of slice-derived
 // decisions against an independent hand-simulation of the static policies).
 
-/// The flattened role grants for one check: which users and groups hold each
-/// role (by role-definition row id) on the target resource or anything above
-/// it, from the active, unconditioned `role_bindings` along the ancestor
-/// chain.
-struct CedarRoleGrants: Equatable, Sendable {
-    private(set) var users: [UUID: Set<UUID>] = [:]
-    private(set) var groups: [UUID: Set<UUID>] = [:]
-    private(set) var serviceAccounts: [UUID: Set<UUID>] = [:]
-    private(set) var workloads: [UUID: Set<UUID>] = [:]
-
-    mutating func addUser(_ id: UUID, roleID: UUID) {
-        users[roleID, default: []].insert(id)
-    }
-
-    mutating func addGroup(_ id: UUID, roleID: UUID) {
-        groups[roleID, default: []].insert(id)
-    }
-
-    mutating func addServiceAccount(_ id: UUID, roleID: UUID) {
-        serviceAccounts[roleID, default: []].insert(id)
-    }
-
-    mutating func addWorkload(_ id: UUID, roleID: UUID) {
-        workloads[roleID, default: []].insert(id)
-    }
-
-    func users(for roleID: UUID) -> Set<UUID> { users[roleID] ?? [] }
-    func groups(for roleID: UUID) -> Set<UUID> { groups[roleID] ?? [] }
-    func serviceAccounts(for roleID: UUID) -> Set<UUID> { serviceAccounts[roleID] ?? [] }
-    func workloads(for roleID: UUID) -> Set<UUID> { workloads[roleID] ?? [] }
-
-    /// The role ids the chain's bindings named — for logging what a stale
-    /// schema dropped.
-    var roleIDs: Set<UUID> {
-        Set(users.keys).union(groups.keys).union(serviceAccounts.keys).union(workloads.keys)
-    }
-
-    /// The `Grants` record for `context.grants`: one field pair for **every**
-    /// role the compiled schema declares (they are required fields — empty
-    /// sets when no binding matched), and nothing else — a field the schema
-    /// doesn't know fails strict validation for the whole request. Grants for
-    /// a role id outside `roleIDs` (a role created seconds ago that this
-    /// replica hasn't recompiled for, or deleted out from under a binding)
-    /// are dropped: under-grant, never over-grant, converging on the next
-    /// version nudge or 30s re-read.
-    func contextValue(roleIDs: Set<UUID>) -> CedarValue {
-        func set(_ ids: Set<UUID>, type: CedarEntityType) -> CedarValue {
-            .set(
-                ids
-                    .map { CedarEntityUID(type: type, id: $0) }
-                    .sorted { $0.id < $1.id }
-                    .map { .entity($0) })
-        }
-        var fields: [String: CedarValue] = [:]
-        for roleID in roleIDs {
-            fields[RoleDescriptor.grantsUsersField(roleID)] = set(users(for: roleID), type: .user)
-            fields[RoleDescriptor.grantsGroupsField(roleID)] = set(groups(for: roleID), type: .group)
-            fields[RoleDescriptor.grantsServiceAccountsField(roleID)] = set(
-                serviceAccounts(for: roleID), type: .serviceAccount)
-            fields[RoleDescriptor.grantsWorkloadsField(roleID)] = set(workloads(for: roleID), type: .workload)
-        }
-        return .record(fields)
-    }
-}
-
-/// One applicable role binding as slice assembly consumes it: the subject it
-/// grants to (the checked principal itself, or one of its groups), the role it
-/// names, and whether a `condition` document restricts it. A value snapshot of
+/// One pair of an allow as slice assembly consumes it: whom it names (the checked
+/// principal itself, or one of its groups or labels), and the policy it belongs
+/// to, which decides what it gives. A value snapshot of
 /// the row — not the model — so the request cache (#735) can hold a
 /// principal's bindings at a node across the several distinct authorizations
 /// one request makes.
 struct IAMBindingFact: Equatable, Sendable {
     let subject: IAMPrincipal
-    /// What the row gives by itself, or through its policy's custom role.
-    let roleID: UUID
-    let conditioned: Bool
-    /// The policy the row belongs to, which decides what it gives.
-    let policy: IAMPolicyFact?
+    let policy: IAMPolicyFact
 }
 
 /// What a check needs from a policy row (#2002).
@@ -99,20 +30,17 @@ struct IAMPolicyFact: Equatable, Sendable {
     let permissions: [PolicyPermission]
     /// The Cedar condition that must hold too. The compiled set decides it.
     let condition: String?
-    /// Whether a custom role decides the permissions.
-    let usesCustomRole: Bool
     /// Whose groups' labels count for it.
     let organizationID: UUID?
     let narrowing: PolicyNarrowing
 
     init(
-        id: UUID, permissions: [PolicyPermission], condition: String? = nil, usesCustomRole: Bool = false,
+        id: UUID, permissions: [PolicyPermission], condition: String? = nil,
         organizationID: UUID? = nil, narrowing: PolicyNarrowing = PolicyNarrowing()
     ) {
         self.id = id
         self.permissions = permissions
         self.condition = condition
-        self.usesCustomRole = usesCustomRole
         self.organizationID = organizationID
         self.narrowing = narrowing
     }
@@ -120,8 +48,14 @@ struct IAMPolicyFact: Equatable, Sendable {
     init(_ policy: AccessPolicy) throws {
         self.init(
             id: try policy.requireID(), permissions: policy.permissions.map(PolicyPermission.init),
-            condition: policy.condition, usesCustomRole: policy.customRoleID != nil,
-            organizationID: policy.organizationID, narrowing: policy.labels?.narrowing ?? PolicyNarrowing())
+            condition: policy.condition, organizationID: policy.organizationID,
+            narrowing: policy.labels?.narrowing ?? PolicyNarrowing())
+    }
+
+    /// A row that no policy owns yet, as the policy that `PolicyLinker` makes of it.
+    init?(unlinked row: RoleBinding) {
+        guard let id = row.id, let role = IAMRole(seededID: row.roleID) else { return nil }
+        self.init(id: id, permissions: [.set(role, service: nil)])
     }
 }
 
@@ -155,8 +89,8 @@ struct IAMPolicyMatch: Equatable, Sendable {
 }
 
 /// Everything one authorization check hands to Cedar: the principal and
-/// resource entities (with hierarchy and attributes) and the flattened grants
-/// destined for the request context.
+/// resource entities (with hierarchy and attributes) and the policies that name
+/// the principal there.
 struct CedarEntitySlice: Equatable, Sendable {
     let principal: CedarEntityUID
     let resource: CedarEntityUID
@@ -166,31 +100,15 @@ struct CedarEntitySlice: Equatable, Sendable {
     let chain: [IAMNode]
     /// The entity store for this check, sorted by (type, id).
     var entities: [CedarEntity]
-    let grants: CedarRoleGrants
-    /// Bindings along the chain that carried a `condition` document. The
-    /// condition vocabulary is not compiled, and flattening a conditioned
-    /// binding as if it were unconditional would turn a restricted grant into
-    /// an open one — so they are skipped, which can only under-grant, and
-    /// counted so the caller can log them.
-    ///
-    /// Since STR-108 the database constraint refuses to store one, so this
-    /// stays zero; the skip remains
-    /// as defence in depth for a row written against an older schema, and as
-    /// the reason a future condition implementation cannot stop at the writer.
-    let skippedConditionedBindings: Int
     /// The policies that name the caller at this resource or above it (#2002).
     var allows: [IAMPolicyMatch] = []
     var blocks: [IAMPolicyMatch] = []
-    /// The policies behind the grants of each custom role, so that a decision
-    /// can name them.
-    var policiesByRole: [UUID: Set<UUID>] = [:]
     /// Whether the ancestor chain reached its root. A truncated chain (an
     /// orphaned intermediate node, a scopeless legacy site) under-grants
-    /// harmlessly for tier 3 — but it is fail-*open* for tier-2 guardrails: a
-    /// `forbid (… resource in Organization::"X")` silently stops matching the
-    /// moment the parent edges no longer reach X, while an in-chain binding
-    /// still fires its permit. The authorizer denies outright when this is
-    /// false; a ceiling that "usually" applies is not a ceiling.
+    /// harmlessly for an allow, but it is fail-*open* for a block: one at
+    /// organization X silently stops matching the moment the chain no longer
+    /// reaches X, while an allow further down still counts. The authorizer denies
+    /// outright when this is false; a block that "usually" applies is not a block.
     let chainComplete: Bool
     /// The resource's own labels.
     let labels: [String: String]
@@ -201,19 +119,15 @@ struct CedarEntitySlice: Equatable, Sendable {
 
     init(
         principal: CedarEntityUID, resource: CedarEntityUID, chain: [IAMNode], entities: [CedarEntity],
-        grants: CedarRoleGrants, skippedConditionedBindings: Int, allows: [IAMPolicyMatch] = [],
-        blocks: [IAMPolicyMatch] = [], policiesByRole: [UUID: Set<UUID>] = [:], chainComplete: Bool,
+        allows: [IAMPolicyMatch] = [], blocks: [IAMPolicyMatch] = [], chainComplete: Bool,
         labels: [String: String] = [:], carried: [UUID: CarriedLabels] = [:]
     ) {
         self.principal = principal
         self.resource = resource
         self.chain = chain
         self.entities = entities
-        self.grants = grants
-        self.skippedConditionedBindings = skippedConditionedBindings
         self.allows = allows
         self.blocks = blocks
-        self.policiesByRole = policiesByRole
         self.chainComplete = chainComplete
         self.labels = labels
         self.carried = carried
@@ -234,24 +148,21 @@ struct CedarEntitySlice: Equatable, Sendable {
         try CedarText.json(entities)
     }
 
-    /// The request context carrying the grants, shaped to the compiled
-    /// schema: `roleIDs` is the caller's `Built.roleIDs`. Ambient conditions
+    /// The request context, shaped to the compiled schema. Ambient conditions
     /// (`mfa`, `sourceIP`) belong to the request rather than the slice and
-    /// would merge in at check time; nothing wires the ambient half yet, which
-    /// is why conditioned bindings are skipped and counted rather than
-    /// evaluated (and, since STR-108, refused at write time).
+    /// would merge in at check time; nothing wires that half yet.
     ///
     /// `credentialRestricted` is the first of those request-side attributes to
     /// be wired (STR-115). It is emitted only when *true* — an unrestricted
-    /// request builds the same one-key record it always did, which is what
+    /// request builds the same record it always did, which is what
     /// makes "restrictions changed nothing for credentials that have none" a
     /// property you can assert rather than a claim.
     ///
     /// `policies` is likewise only there when one matched.
     func baseContextValue(
-        roleIDs: Set<UUID>, credentialRestricted: Bool = false, policies: CedarPolicyMatches? = nil
+        credentialRestricted: Bool = false, policies: CedarPolicyMatches? = nil
     ) -> CedarValue {
-        var fields: [String: CedarValue] = ["grants": grants.contextValue(roleIDs: roleIDs)]
+        var fields: [String: CedarValue] = [:]
         if let policies, !policies.isEmpty {
             fields["policies"] = policies.contextValue
         }
@@ -267,8 +178,8 @@ struct CedarEntitySlice: Equatable, Sendable {
 
 /// One question a batch asks: which principal, on which node.
 ///
-/// The action is not part of it — grants are role-shaped and action resolution
-/// happens in the policy set, so one slice serves any action on a node. A batch
+/// The action is not part of it — which policies cover it is decided afterwards
+/// (`CedarPolicyMatches`), so one slice serves any action on a node. A batch
 /// therefore shares its action, and callers with mixed actions group by action
 /// (the request cache makes the second group's chains and memberships free).
 struct IAMCheckTarget: Hashable, Sendable {
@@ -292,8 +203,8 @@ enum EntitySliceLoader {
     /// chain's org is not a filter), and the applicable bindings along the
     /// chain.
     ///
-    /// The action is deliberately not a parameter. Grants are role-shaped and
-    /// action resolution happens in the policy set, so one slice serves any
+    /// The action is deliberately not a parameter. Which policies cover it is
+    /// decided afterwards (`CedarPolicyMatches`), so one slice serves any
     /// action on the node — and there is no per-action code path here to get
     /// out of sync.
     static func load(
@@ -527,14 +438,13 @@ enum EntitySliceLoader {
         var factsByNode: [IAMNode: [IAMBindingFact]] = [:]
         for row in rows {
             guard let nodeType = IAMNodeType(rawValue: row.nodeType),
-                let principalType = IAMPrincipalType(rawValue: row.principalType)
+                let principalType = IAMPrincipalType(rawValue: row.principalType),
+                let policy = row.policyID == nil
+                    ? IAMPolicyFact(unlinked: row) : try IAMPolicyFact(row.joined(AccessPolicy.self))
             else { continue }
             factsByNode[IAMNode(type: nodeType, id: row.nodeID), default: []].append(
                 IAMBindingFact(
-                    subject: IAMPrincipal(type: principalType, id: row.principalID),
-                    roleID: row.roleID,
-                    conditioned: row.condition != nil,
-                    policy: row.policyID == nil ? nil : try IAMPolicyFact(row.joined(AccessPolicy.self))))
+                    subject: IAMPrincipal(type: principalType, id: row.principalID), policy: policy))
         }
         // The query over-fetched across principals (the union of every pending
         // pair's subjects × nodes), so each pair keeps only its own subjects'
@@ -693,14 +603,11 @@ enum EntitySliceLoader {
         let own = facts[principal] ?? .none
         let groupParents = own.groupIDs.map { CedarEntityUID(type: .group, id: $0) }.sorted { $0.id < $1.id }
 
-        var grants = CedarRoleGrants()
-        var skippedConditionedBindings = 0
         var allows: [IAMPolicyMatch] = []
         var matchedBlocks: [IAMPolicyMatch] = []
-        var policiesByRole: [UUID: Set<UUID>] = [:]
         let subjects = bindingSubjects(of: principal, facts: facts)
-        // A role's permit, whose text is stored, looks for a person among the
-        // groups it names but for a machine only among the machines (#2007). So
+        // The fixed policies look for a person among the groups that are named, but
+        // for a machine only among the machines (#2007). So
         // a machine that a group brings in goes there itself. So does whoever a label
         // brings in, because Cedar knows nothing of those.
         func named(_ subject: IAMPrincipal) -> IAMPrincipal {
@@ -713,35 +620,14 @@ enum EntitySliceLoader {
                     policy: $0.policy, place: chainNode, everyone: $0.everyone, subjects: Set($0.subjects.map(named)))
             }
             for fact in bindings[IAMRequestCache.BindingKey(principal: principal, node: chainNode)] ?? [] {
-                if let policy = fact.policy {
-                    guard policy.usesCustomRole else {
-                        allows.append(
-                            IAMPolicyMatch(
-                                policy: policy, place: chainNode, everyone: false, subjects: [named(fact.subject)]))
-                        continue
-                    }
-                    policiesByRole[fact.roleID, default: []].insert(policy.id)
-                }
-                guard !fact.conditioned else {
-                    skippedConditionedBindings += 1
-                    continue
-                }
-                // Whether the id names a *live* role is the compiled set's
-                // call — `contextValue(roleIDs:)` filters against it at
-                // context-build time.
-                let subject = named(fact.subject)
-                switch subject.type {
-                case .user: grants.addUser(subject.id, roleID: fact.roleID)
-                case .group: grants.addGroup(subject.id, roleID: fact.roleID)
-                case .serviceAccount: grants.addServiceAccount(subject.id, roleID: fact.roleID)
-                case .workload: grants.addWorkload(subject.id, roleID: fact.roleID)
-                case .label: break
-                }
+                allows.append(
+                    IAMPolicyMatch(
+                        policy: fact.policy, place: chainNode, everyone: false, subjects: [named(fact.subject)]))
             }
         }
 
         // The chain is complete when it terminates at an organization — the
-        // root every guardrail attach node resolves through. The organization
+        // root of every place a policy can be at. The organization
         // itself is rootless by design and stays complete.
         var chainComplete = chain.last?.type == .organization
         // A user record is the second rootless-by-design shape: it has no
@@ -768,6 +654,9 @@ enum EntitySliceLoader {
         // principal entity and lets the chain supply it — so skipping the
         // chain entry would leave the store with none at all.
         let principalIsResource = principal.type == .user && node.cedarUID == principalUID
+        // What else the caller has as an entity, wherever that is made below.
+        let machineAttrs: [String: CedarValue] =
+            principal.type != .user && own.isSystemAdmin ? ["systemAdmin": .bool(true)] : [:]
         if principal.type == .user {
             var attrs = userAttrs(organizationIDs: own.organizationIDs, isSystemAdmin: own.isSystemAdmin)
             if principalIsResource, let environment = resolution.leaf.environment {
@@ -775,13 +664,12 @@ enum EntitySliceLoader {
             }
             entities.append(CedarEntity(uid: principalUID, attrs: attrs, parents: groupParents))
         } else if !chain.contains(where: { $0.cedarUID == principalUID }) {
-            // A machine has groups but no attributes: it is never a member of
-            // an organization or a system admin, so the platform policies for
-            // those can't apply. When the
+            // A machine has groups, and a service account can be system admin, but it
+            // is never a member of an organization. When the
             // principal *is* the resource (a service account checked against
             // its own node), the chain entity below already carries the UID —
             // adding it twice would duplicate the entity in the store.
-            entities.append(CedarEntity(uid: principalUID, attrs: [:], parents: groupParents))
+            entities.append(CedarEntity(uid: principalUID, attrs: machineAttrs, parents: groupParents))
         }
         entities += groupParents.map { CedarEntity(uid: $0, attrs: [:], parents: []) }
 
@@ -806,8 +694,12 @@ enum EntitySliceLoader {
                 }
             }
             var parents = index + 1 < chain.count ? [chain[index + 1].cedarUID] : []
-            // A service account that is asked about itself keeps its groups.
-            if chainNode.cedarUID == principalUID { parents += groupParents }
+            // A service account that is asked about itself keeps what it has as the
+            // caller.
+            if chainNode.cedarUID == principalUID {
+                parents += groupParents
+                attrs.merge(machineAttrs) { $1 }
+            }
             // Only the resource itself has its labels here. They aren't
             // inherited, and Cedar has no way to ask for a parent's anyway.
             entities.append(
@@ -824,11 +716,8 @@ enum EntitySliceLoader {
             resource: node.cedarUID,
             chain: chain,
             entities: entities,
-            grants: grants,
-            skippedConditionedBindings: skippedConditionedBindings,
             allows: allows,
             blocks: matchedBlocks,
-            policiesByRole: policiesByRole,
             chainComplete: chainComplete,
             labels: labels,
             carried: GroupMembers.carried(in: own.groups)

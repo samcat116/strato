@@ -44,7 +44,7 @@ struct UserController: RouteCollection {
     /// other list endpoint. An admin sees everyone through the tier-1
     /// `platform-system-admin` policy; anyone else sees exactly themselves,
     /// through `platform-user-self`. Both are evaluator decisions, so they land
-    /// in the decision log and a tier-2 guardrail binds them.
+    /// in the decision log and a policy that blocks binds them.
     /// Query params: limit/offset (optional) — select the page.
     func index(req: Request) async throws -> PagedResponse<User.Public> {
         let paging = try ListPaging.decode(from: req)
@@ -193,7 +193,7 @@ struct UserController: RouteCollection {
     /// resource: the user does not exist yet, and a user has no container to
     /// check instead. So it is decided on the platform node.
     func create(req: Request) async throws -> AdminCreateUserResponse {
-        let currentUser = try await req.requirePlatformAction(
+        try await req.requirePlatformAction(
             "platform:inviteUser", "System admin access required")
 
         let body = try req.content.decodeValidated(AdminCreateUserRequest.self)
@@ -206,13 +206,13 @@ struct UserController: RouteCollection {
             try await req.requirePlatformAction(
                 "platform:manageSystemAdmins", "Only a system administrator can make someone system administrator")
         }
-        let createdByID = currentUser.id
+        let createdByID = req.actingUserID
         let rawToken = AccountClaimToken.generateToken()
 
         // Optional org assignment: a nil role is bare membership; otherwise the
-        // request carries a canonical role id.
+        // new user gets a policy with this role.
         let assignedOrgID = body.organizationId
-        let assignedRoleID = body.role
+        let assignedRole = body.role
 
         // Create the user, its claim token, and any org membership in one
         // transaction so the token row is visible the instant the user row is.
@@ -233,12 +233,6 @@ struct UserController: RouteCollection {
             if let orgID = assignedOrgID {
                 guard try await Organization.find(orgID, on: db) != nil else {
                     throw Abort(.badRequest, reason: "Assigned organization not found")
-                }
-                if let assignedRoleID {
-                    _ = try await MemberRoleResolver.resolve(
-                        assignedRoleID,
-                        scopeNode: IAMNode(type: .organization, id: orgID),
-                        on: db)
                 }
             }
 
@@ -270,11 +264,11 @@ struct UserController: RouteCollection {
                 )
                 try await membership.save(on: db)
 
-                if let assignedRoleID {
+                if let assignedRole {
                     try await RoleBindingService.grant(
                         principalType: .user,
                         principalID: try user.requireID(),
-                        roleID: assignedRoleID,
+                        role: assignedRole,
                         nodeType: .organization,
                         nodeID: orgID,
                         createdBy: createdByID,
@@ -924,8 +918,8 @@ struct AdminCreateUserRequest: Content, ValidatedRequestBody {
     /// Optional org to provision the invitee into up front. Without it the
     /// account is created unassigned and the admin manages membership later.
     let organizationId: UUID?
-    /// Canonical org role id; nil means bare membership.
-    let role: UUID?
+    /// The role on the organization; nil means bare membership.
+    let role: IAMRole?
 
     init(
         username: String,
@@ -933,7 +927,7 @@ struct AdminCreateUserRequest: Content, ValidatedRequestBody {
         displayName: String,
         isSystemAdmin: Bool?,
         organizationId: UUID? = nil,
-        role: UUID? = nil
+        role: IAMRole? = nil
     ) {
         self.username = username
         self.email = email

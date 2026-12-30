@@ -29,9 +29,9 @@ struct WhoCanPrincipalRef: Content, Hashable, Sendable {
 struct WhoCanEntry: Content, Hashable, Sendable {
     let principal: WhoCanPrincipalRef
     let source: WhoCanSource
-    /// The canonical role id that carries the action; nil for non-binding
-    /// sources and for a policy that no single role describes.
-    let role: UUID?
+    /// The built-in role that the policy gives, whole and alone. Nil for any other
+    /// policy and for the sources that aren't one.
+    let role: IAMRole?
     /// The policy behind a binding (#2002). Nil for the other sources.
     let policyID: UUID?
     let policyName: String?
@@ -59,21 +59,21 @@ struct WhoCanEntry: Content, Hashable, Sendable {
     /// here the same way it is in the members lists — reported, never
     /// filtered.
     private(set) var principalExternalToOrg: Bool
-    /// The grant is real but a ceiling (a guardrail or authored forbid) denies
+    /// The grant is real but a policy that blocks denies
     /// it: this principal cannot actually perform the action here, and the
     /// enforcer would agree (`can()` returns false for them). Marked rather than
     /// filtered, like `principalDisabled` — a grant that a ceiling neutralises
     /// is exactly what an admin auditing "who can reach this?" needs to see,
     /// alongside "whose grant is now dead weight?" (#610).
     private(set) var ceilinged: Bool
-    /// The ceiling policy ids that deny this grant (`guardrail-<id>` /
-    /// `policy-<id>`), when `ceilinged`. Nil otherwise.
+    /// The IDs of the policies that deny this grant (`policy-<id>`), when
+    /// `ceilinged`. Nil otherwise.
     private(set) var ceilingPolicyIDs: [String]?
 
     init(
         principal: WhoCanPrincipalRef,
         source: WhoCanSource,
-        role: UUID?,
+        role: IAMRole?,
         grantedOn: IAMNode?,
         via: WhoCanPrincipalRef?,
         expiresAt: Date?,
@@ -116,52 +116,19 @@ struct WhoCanEntry: Content, Hashable, Sendable {
     }
 }
 
-/// A ceiling (a guardrail or an authored forbid policy) in force at the queried
-/// node — the "what constrains this resource" half of a who-can answer (#610).
+/// A policy that blocks the action at the queried node — the "what constrains
+/// this resource" half of a who-can answer (#610).
 struct WhoCanCeiling: Content, Hashable, Sendable {
-    enum Kind: String, Content, Sendable {
-        case guardrail
-        case policy
-    }
-    let kind: Kind
     let id: UUID
     let name: String
-    /// The container the ceiling hangs on (guardrails), the owner (authored
-    /// policies) or the place it is set for (policies that block).
+    /// The place it is set for.
     let node: IAMNode
-}
-
-/// Whether an authored policy's action scope covers the queried action, as far
-/// as its text can be read.
-enum WhoCanPolicyActionMatch: String, Content, Sendable {
-    /// The action is in the policy's scope (`action`, or an explicit list that
-    /// contains it).
-    case matches
-    /// The scope cannot be enumerated from the text (an action-group
-    /// reference), so the policy might or might not cover the action.
-    case unknown
-}
-
-/// An authored policy (issue #606) that may bear on the queried action and
-/// resource. Best-effort: which principals it actually permits or forbids —
-/// and any `when`/`unless` conditions — cannot be enumerated from a reverse
-/// lookup, which is why the whole `WhoCanResult.principals` list carries a
-/// caveat whenever any of these are present.
-struct WhoCanPolicyMatch: Content, Hashable, Sendable {
-    let policyID: UUID
-    let name: String
-    let effect: IAMPolicyEffect
-    /// The org or project that owns the policy.
-    let owner: IAMNode
-    let actionMatch: WhoCanPolicyActionMatch
 }
 
 /// The answer to a reverse lookup.
 ///
 /// Not a bare list, because a list cannot express "everyone" — see
-/// `openToAllAuthenticatedUsers` — nor the reach of authored policies, whose
-/// principals a reverse lookup cannot enumerate (`authoredPolicyCaveat`).
-/// Bundling the caveats with the list makes them impossible to read past.
+/// `openToAllAuthenticatedUsers`.
 struct WhoCanResult: Content, Sendable {
     let principals: [WhoCanEntry]
     /// When true, the action needs no grant on this resource at all: every
@@ -171,20 +138,7 @@ struct WhoCanResult: Content, Sendable {
     /// Reported as a flag rather than by enumerating every user, which would
     /// be unbounded and would go stale at the next signup.
     let openToAllAuthenticatedUsers: Bool
-    /// Authored **permit** policies in force on this resource that may bear on
-    /// the action (issue #606) — best-effort, matched on action scope and
-    /// containment. Authored *forbids* are not here: they are reflected exactly
-    /// in `ceilings` and per-entry `ceilinged` (#610), so only the permits —
-    /// which *widen* access to principals a reverse lookup cannot enumerate —
-    /// remain a caveat.
-    let authoredPolicies: [WhoCanPolicyMatch]
-    /// When true, at least one authored **permit** policy above bears on this
-    /// query and its principals cannot be enumerated here, so `principals` is
-    /// not the whole answer — someone the list does not name may also be able
-    /// to act.
-    let authoredPolicyCaveat: Bool
-    /// The ceilings in force on this resource: guardrails inherited down the
-    /// tree plus authored forbid policies scoped to it (#610). Which grants each
+    /// The policies that block the action on this resource (#610). Which grants each
     /// one actually neutralises is on the entries themselves (`ceilinged`); this
     /// is the "what constrains this resource" summary.
     let ceilings: [WhoCanCeiling]
@@ -234,28 +188,19 @@ enum WhoCanService {
         principals = try await markingCeilingedPrincipals(
             principals, action: action, node: node, built: built, on: db)
 
-        // Only authored *permits* are a caveat now — they widen access to
-        // principals a reverse lookup cannot enumerate. Authored forbids are
-        // reflected exactly in `ceilings` and per-entry `ceilinged`.
-        let authoredPermits = try await authoredPolicyMatches(
-            action: action, chain: chain, effect: .permit, on: db)
         let ceilings = try await ceilingsInForce(action: action, chain: chain, labels: labels, on: db)
 
         return WhoCanResult(
             principals: principals,
             openToAllAuthenticatedUsers: try await isOpenToAllAuthenticatedUsers(
                 action: action, node: node, on: db),
-            authoredPolicies: authoredPermits,
-            authoredPolicyCaveat: !authoredPermits.isEmpty,
             ceilings: ceilings
         )
     }
 
-    /// Flag entries a ceiling denies, so the list agrees with the enforcer:
-    /// a granted principal a guardrail or authored forbid neutralises is marked
-    /// rather than dropped (#610). Decided by `IAMDecisionEngine` — exact for
-    /// every ceiling kind (matcher and authored guardrails, authored forbid
-    /// policies), because it *is* the enforcement decision.
+    /// Flag entries that a policy blocks, so the list agrees with the enforcer:
+    /// they are marked rather than dropped (#610). Decided by `IAMDecisionEngine`,
+    /// so conditions count too: it *is* the enforcement decision.
     ///
     /// Group entries are left alone — a group is not a request principal, and
     /// its members' own entries carry whether a ceiling reaches them. A
@@ -281,49 +226,26 @@ enum WhoCanService {
             guard
                 let principal = IAMPrincipal.requestPrincipal(
                     type: entry.principal.type, id: entry.principal.id),
-                let ceilingIDs = decisions[IAMCheckTarget(principal: principal, node: node)]?.denyingCeilingIDs
+                let ceilingIDs = decisions[IAMCheckTarget(principal: principal, node: node)]?.denyingBlockIDs
             else { return entry }
             return entry.markingCeilinged(ceilingIDs)
         }
     }
 
-    /// The ceilings in force at the queried node: guardrails inherited down the
-    /// tree whose actions cover `action`, plus authored forbid policies scoped
-    /// to the resource (#610).
+    /// The policies that block the action at the queried node.
     private static func ceilingsInForce(
         action: String, chain: [IAMNode], labels: [String: String], on db: any Database
     ) async throws -> [WhoCanCeiling] {
         var ceilings: [WhoCanCeiling] = []
-
-        for guardrail in try await GuardrailStore.effective(along: chain, on: db) {
-            guard let id = guardrail.id, let node = guardrail.node else { continue }
-            // A matcher row is filtered by its action patterns; an authored row
-            // carries free-form Cedar whose action scope is not structurally
-            // enumerable here, so it is always listed as in force.
-            if !guardrail.authored, !GuardrailRendering.patternsCover(guardrail.actions, action: action) {
-                continue
-            }
-            ceilings.append(WhoCanCeiling(kind: .guardrail, id: id, name: guardrail.name, node: node))
-        }
-
-        for match in try await authoredPolicyMatches(
-            action: action, chain: chain, effect: .forbid, on: db)
-        {
-            ceilings.append(
-                WhoCanCeiling(kind: .policy, id: match.policyID, name: match.name, node: match.owner))
-        }
-
         // What is created has labels of its own, so there each may apply.
         let asksAboutContents = chain.first.map { IAMRoleRegistry.asksAboutContents(action, of: $0.type) } ?? false
         for (policy, place) in try await blocks(covering: action, along: chain, on: db)
         where asksAboutContents || policy.labels?.narrowing.canApply(at: place, to: labels) ?? true {
             ceilings.append(
-                WhoCanCeiling(kind: .policy, id: try policy.requireID(), name: policy.name, node: place))
+                WhoCanCeiling(id: try policy.requireID(), name: policy.name, node: place))
         }
 
-        return ceilings.sorted {
-            ($0.kind.rawValue, $0.name) < ($1.kind.rawValue, $1.name)
-        }
+        return ceilings.sorted { $0.name < $1.name }
     }
 
     /// The policies in force that block the action somewhere on the chain, with
@@ -355,54 +277,6 @@ enum WhoCanService {
                 else { return nil }
                 return (policy, IAMNode(type: type, id: entry.entityID))
             }
-    }
-
-    /// The authored policies in force on the queried node that may bear on the
-    /// action (issue #606).
-    ///
-    /// Best-effort by construction, and honestly so: a policy is included when
-    /// its resource scope is on the queried node's ancestor chain (so it
-    /// reaches this resource) *and* its action scope could cover the action.
-    /// Neither its principal scope nor its `when`/`unless` conditions are read
-    /// — those are exactly what a reverse lookup cannot invert, and what the
-    /// caveat flag warns about. Formal enumeration waits on #484.
-    private static func authoredPolicyMatches(
-        action: String, chain: [IAMNode], effect wanted: IAMPolicyEffect, on db: any Database
-    ) async throws -> [WhoCanPolicyMatch] {
-        let inScope = try await PolicyStore.inScope(along: chain, on: db)
-        guard !inScope.isEmpty else { return [] }
-        let chainNodes = Set(chain)
-
-        var matches: [WhoCanPolicyMatch] = []
-        for policy in inScope {
-            guard let id = policy.id, let owner = policy.owner, let effect = policy.policyEffect,
-                let ownerNodeType = owner.nodeType
-            else { continue }
-            guard effect == wanted else { continue }
-            guard
-                let shape = try? CedarAuthoredPolicyInspector.describe(
-                    cedarText: policy.cedarText, policyID: PolicyDescriptor.policyID(id))
-            else { continue }
-
-            // Containment-node-on-chain: the resource the policy is scoped to
-            // has to sit on this node's chain, or the policy governs a
-            // different subtree and does not bear on this resource.
-            guard let scope = shape.resourceScope, let scopeNodeType = scope.type.nodeType,
-                chainNodes.contains(IAMNode(type: scopeNodeType, id: scope.id))
-            else { continue }
-
-            guard shape.actionScope.couldMatch(action) else { continue }
-
-            matches.append(
-                WhoCanPolicyMatch(
-                    policyID: id,
-                    name: policy.name,
-                    effect: effect,
-                    owner: IAMNode(type: ownerNodeType, id: policy.ownerID),
-                    actionMatch: shape.actionScope == .unknown ? .unknown : .matches
-                ))
-        }
-        return matches.sorted { $0.name < $1.name }
     }
 
     /// Flag entries whose holder lives outside the chain's organization —
@@ -501,39 +375,6 @@ enum WhoCanService {
         false
     }
 
-    /// The role-definition ids of every role that grants `action` and is bindable somewhere on
-    /// `chain`: the platform-owned rows plus rows owned by the chain's org or
-    /// project. The action-set filter runs in Swift — the in-scope role set
-    /// is small, and it keeps the query free of dialect-specific array
-    /// operators.
-    static func grantingRoleBindingValues(
-        action: String, chain: [IAMNode], on db: any Database
-    ) async throws -> [UUID] {
-        let orgID = chain.first { $0.type == .organization }?.id
-        let projectID = chain.first { $0.type == .project }?.id
-        let candidates = try await IAMRoleDefinition.query(on: db)
-            .group(.or) { anyOwner in
-                anyOwner.filter(\.$ownerType == IAMRoleOwnerType.platform.rawValue)
-                if let orgID {
-                    anyOwner.group(.and) { owner in
-                        owner.filter(\.$ownerType == IAMRoleOwnerType.organization.rawValue)
-                        owner.filter(\.$ownerID == orgID)
-                    }
-                }
-                if let projectID {
-                    anyOwner.group(.and) { owner in
-                        owner.filter(\.$ownerType == IAMRoleOwnerType.project.rawValue)
-                        owner.filter(\.$ownerID == projectID)
-                    }
-                }
-            }
-            .all()
-        return
-            candidates
-            .filter { IAMRoleRegistry.covers($0.actions, action) }
-            .compactMap(\.id)
-    }
-
     /// A binding that gives an action, and the policy it belongs to if any.
     private struct GrantingBinding {
         let binding: RoleBinding
@@ -555,7 +396,7 @@ enum WhoCanService {
         func entry(for principal: WhoCanPrincipalRef, via group: WhoCanPrincipalRef? = nil) -> WhoCanEntry {
             WhoCanEntry(
                 principal: principal, source: .binding,
-                role: binding.roleID == RoleBinding.noRoleID ? nil : binding.roleID,
+                role: IAMRole(seededID: binding.roleID),
                 grantedOn: node, via: group, expiresAt: binding.expiresAt,
                 policyID: policy?.id, policyName: policy?.name, conditional: policy?.condition != nil)
         }
@@ -570,7 +411,6 @@ enum WhoCanService {
         action: String, chain: [IAMNode], holders: [IAMPrincipal]? = nil, on db: any Database
     ) async throws -> [GrantingBinding] {
         guard !chain.isEmpty else { return [] }
-        let grantingRoles = Set(try await grantingRoleBindingValues(action: action, chain: chain, on: db))
 
         let query = RoleBinding.query(on: db)
             .group(.or) { anyNode in
@@ -600,10 +440,12 @@ enum WhoCanService {
             else { return nil }
             let policy = binding.policyID == nil ? nil : try binding.joined(AccessPolicy.self)
             let grants =
-                if let policy, policy.customRoleID == nil {
+                if let policy {
                     policy.permissions.map(PolicyPermission.init).covers(action)
                 } else {
-                    grantingRoles.contains(binding.roleID)
+                    IAMRole(seededID: binding.roleID).map {
+                        IAMRoleRegistry.covers(IAMRoleRegistry.actions(for: $0), action)
+                    } ?? false
                 }
             let node = IAMNode(type: nodeType, id: binding.nodeID)
             guard grants, !(asksAboutContents && policy?.labels?.narrowing.places[node] != nil) else { return nil }
@@ -689,9 +531,10 @@ enum WhoCanService {
 
     /// System admins can perform any action on any resource.
     private static func systemAdminEntries(on db: any Database) async throws -> [WhoCanEntry] {
-        try await SystemAdmins.bindings(on: db).all().map { admin in
-            WhoCanEntry(
-                principal: WhoCanPrincipalRef(type: .user, id: admin.principalID),
+        try await SystemAdmins.bindings(on: db).all().compactMap { admin in
+            guard let type = IAMPrincipalType(rawValue: admin.principalType) else { return nil }
+            return WhoCanEntry(
+                principal: WhoCanPrincipalRef(type: type, id: admin.principalID),
                 source: .systemAdmin,
                 role: nil,
                 grantedOn: nil,
@@ -714,7 +557,7 @@ enum WhoCanService {
                 return lhs.principal.id.uuidString < rhs.principal.id.uuidString
             }
             if lhs.role != rhs.role {
-                return (lhs.role?.uuidString ?? "") < (rhs.role?.uuidString ?? "")
+                return (lhs.role?.rawValue ?? "") < (rhs.role?.rawValue ?? "")
             }
             if lhs.via != rhs.via {
                 return (lhs.via?.id.uuidString ?? "") < (rhs.via?.id.uuidString ?? "")
@@ -729,8 +572,7 @@ enum WhoCanService {
     /// arbitrary-principal form of `can-i`, decided by `IAMDecisionEngine`:
     /// the same evaluator, over the same compiled policy set, that gates
     /// requests. Agreement with enforcement is by construction, not by keeping
-    /// a second model in sync — grants, membership, platform permits, authored
-    /// policies, and ceilings all land exactly as a real request would.
+    /// a second model in sync.
     ///
     /// Two things sit outside the evaluator, here as in production traffic:
     ///
@@ -740,8 +582,8 @@ enum WhoCanService {
     ///   authenticator admits nobody by that id).
     /// - A group is a binding subject, not a request principal — no request
     ///   the evaluator sees ever carries one. Its answer comes from the
-    ///   bindings model: a granting binding on the chain, minus the matcher
-    ///   guardrails that can name a group.
+    ///   bindings model: a granting binding on the chain, minus the policies
+    ///   that block the group.
     static func can(
         principalType: IAMPrincipalType, principalID: UUID, action: String, node: IAMNode,
         app: Application, cache: IAMRequestCache? = nil, on db: any Database
@@ -768,15 +610,8 @@ enum WhoCanService {
             // independent and few.
             var answers: [IAMNode: Bool] = [:]
             for node in distinct {
-                guard try await groupIsGranted(groupID: principalID, action: action, node: node, on: db)
-                else {
-                    answers[node] = false
-                    continue
-                }
-                let forbidding = try await GuardrailStore.forbidding(
-                    action: action, principalType: principalType, principalID: principalID,
-                    node: node, on: db)
-                answers[node] = forbidding.isEmpty
+                answers[node] = try await groupIsGranted(
+                    groupID: principalID, action: action, node: node, on: db)
             }
             return answers
         }

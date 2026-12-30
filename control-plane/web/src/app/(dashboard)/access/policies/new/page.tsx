@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 
 import { PolicyEditor } from "@/components/policies";
 import { INSTALLATION } from "@/components/policies/policy-model";
-import { useUserOptions } from "@/components/policies/use-policy-options";
+import { useNameOptions, useSystemAdminOptions } from "@/components/policies/use-policy-options";
 import { useStartingNames } from "@/components/policies/use-starting-names";
 import { DetailPageLoading } from "@/components/ui/detail-page-shell";
 import { NoOrganizationSelected, SystemAdminRequired } from "@/components/ui/page-states";
@@ -36,16 +36,18 @@ function NewPolicy() {
   );
 }
 
-/** `?who=user/ID` fills in who becomes system admin. */
+/** `?who=user/ID` or `?who=service_account/ID` fills in who becomes system admin. */
 function NewSystemAdmin() {
   const who = useSearchParams().get("who");
   const { user, isLoading: isAuthLoading } = useAuth();
   const isSystemAdmin = !!user?.isSystemAdmin;
+  const { currentOrg } = useOrganization();
+  const names = useNameOptions((isSystemAdmin && currentOrg?.id) || "");
   const { isLoading } = useUsers(isSystemAdmin);
-  const users = useUserOptions(isSystemAdmin);
-  if (isAuthLoading || isLoading) return <DetailPageLoading />;
+  const options = useSystemAdminOptions(isSystemAdmin, names);
+  if (isAuthLoading || isLoading || names.isLoading) return <DetailPageLoading />;
   if (!isSystemAdmin) return <SystemAdminRequired task="add a system admin" />;
-  return <PolicyEditor who={users.find(({ key }) => key === who)?.item} />;
+  return <PolicyEditor who={options.find(({ key }) => key === who)?.item} />;
 }
 
 function NewPolicyByPlace() {

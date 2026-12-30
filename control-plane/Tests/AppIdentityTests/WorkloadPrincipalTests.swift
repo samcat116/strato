@@ -222,8 +222,7 @@ final class WorkloadPrincipalTests {
                 on: app.db
             )
             #expect(slice.principal == CedarEntityUID(type: .serviceAccount, id: accountID))
-            #expect(slice.grants.serviceAccounts(for: IAMRole.viewer.seededID).contains(accountID))
-            #expect(slice.grants.users(for: IAMRole.viewer.seededID).isEmpty)
+            #expect(slice.allows.map(\.subjects) == [[.serviceAccount(accountID)]])
             #expect(slice.chainComplete)
         }
     }
@@ -280,7 +279,7 @@ final class WorkloadPrincipalTests {
                     $0.principal == WhoCanPrincipalRef(type: .serviceAccount, id: accountID)
                 })
             #expect(entry.source == .binding)
-            #expect(entry.role == IAMRole.viewer.seededID)
+            #expect(entry.role == .viewer)
 
             #expect(
                 try await WhoCanService.can(
@@ -349,44 +348,23 @@ final class WorkloadPrincipalTests {
                 )
             }
 
-            // …and an external-principal ceiling lands on the org. Compile it
-            // into the live policy set the way boot does.
-            _ = try await GuardrailStore.create(
-                name: "no-external", description: nil, effect: nil,
-                node: IAMNode(type: .organization, id: tree.org.requireID()),
-                actions: [], principalMatch: .externalToOrganization, resourceMatch: .any,
-                createdBy: nil, on: app.db)
-            _ = try await PolicySetVersionService.bump(reason: "test guardrail", on: app.db)
+            // …and a block for whoever isn't in the organization lands on it.
+            let organization = IAMNode(type: .organization, id: try tree.org.requireID())
+            try await saveBlock(
+                ["*"], at: organization,
+                when: "!principal.memberOfOrgs.contains(\(organization.cedarUID.cedarLiteral))", on: app.db)
             await app.startCedarPolicySetCache()
             await app.policySetVersion.refresh(on: app.db)
 
             // The org member's grant still works; the machine principal —
-            // external by definition — is stopped by the compiled forbid, not
-            // just the Swift-side predicate.
+            // a member of nothing — is stopped by it, since what a condition
+            // asks about people can't be answered for a machine.
             let vmNode = IAMNode(type: .virtualMachine, id: try tree.vm.requireID())
             #expect(try await authorize(app, principal: .user(member.id!), action: "vm:read", node: vmNode))
             #expect(
                 try await authorize(
                     app, principal: .serviceAccount(account.requireID()), action: "vm:read", node: vmNode)
                     == false)
-        }
-    }
-
-    @Test("An external-principal ceiling always covers machine principals")
-    func externalCeilingCoversMachinePrincipals() async throws {
-        try await withApp { app in
-            let tree = try await buildTree(app, prefix: "sa-ceiling")
-            let orgID = try tree.org.requireID()
-            for principalType in [IAMPrincipalType.serviceAccount, .workload] {
-                let covered = try await GuardrailRendering.covers(
-                    .externalToOrganization,
-                    principalType: principalType,
-                    principalID: UUID(),
-                    organizationID: orgID,
-                    on: app.db
-                )
-                #expect(covered, "\(principalType) should be external to every org")
-            }
         }
     }
 

@@ -160,6 +160,12 @@ enum SchemaMigrator {
                     try await migrator.setupIfNeeded().get()
                     let pending = try await previewCompatiblePrepareBatch(
                         migrator: migrator, on: lockedConnection, logger: logger)
+                    do {
+                        try await requireReady(for: pending, on: lockedConnection)
+                    } catch {
+                        logger.critical("\(error)")
+                        throw error
+                    }
                     if pending.isEmpty {
                         logger.info("[SchemaMigrator] Schema is up to date")
                     } else {
@@ -278,6 +284,14 @@ enum SchemaMigrator {
         return pending
     }
 
+    /// Asks every guarded migration before the first of a batch runs, because after
+    /// that the version from before can't use the database any more.
+    static func requireReady(for pending: [any Migration], on connection: any Database) async throws {
+        for case let migration as any GuardedMigration in pending {
+            try await migration.requireReady(on: connection)
+        }
+    }
+
     // MARK: - Applying a batch
 
     /// Applies `migrations` in order, each one atomic with the row that records
@@ -386,6 +400,16 @@ enum SchemaMigrator {
             }
         }
     }
+}
+
+// MARK: - Asking first
+
+/// A migration that needs an administrator to do something first, in the version
+/// from before.
+protocol GuardedMigration {
+    /// Throws an error that says what to do. The schema is that of any version
+    /// before the migration, or empty.
+    func requireReady(on database: any Database) async throws
 }
 
 // MARK: - Opting out of the transaction

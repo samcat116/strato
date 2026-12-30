@@ -389,12 +389,8 @@ struct LabelPolicyTests {
             #expect(try await fixture.reach(caller) == (choice == "block" ? ["payments"] : ["bare", "payments"]))
             #expect(try await fixture.reach(fixture.person("search")) == ["bare", "payments", "search"])
 
-            // An older server can't look labels up, so its copy blocks all of the place.
-            let id = try saved.content.decode(Policy.self).id
-            let copy = try #require(try await Guardrail.query(on: fixture.app.db).filter(\.$policyID == id).first())
-            #expect(copy.cedarText?.contains("unless") == false)
-
             // The choice goes with the last label.
+            let id = try saved.content.decode(Policy.self).id
             let whole = try await fixture.send(
                 .PATCH, "/api/policies/\(id)", ["revision": 1, "where": [fixture.shop()]])
             #expect(whole.status == .ok, "\(whole.body.string)")

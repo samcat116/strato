@@ -12,7 +12,7 @@ import SQLKit
 /// here reads it. Triggers keep it in step both ways, so that an administrator who
 /// is added or removed on one server is so on all of them. Someone with an end
 /// date is no administrator to an older server, which couldn't tell when to stop.
-/// The release after this one drops the column and the triggers.
+/// `DropColumnsOfOlderAccess` removes the column and the triggers.
 struct MoveSystemAdminsToPolicies: AsyncMigration {
     func prepare(on database: any Database) async throws {
         let sql = try database.requireSQL()
@@ -31,6 +31,29 @@ struct MoveSystemAdminsToPolicies: AsyncMigration {
             "CREATE UNIQUE INDEX uq_policies_installation_name ON policies (name) WHERE organization_id IS NULL"
         ).run()
 
+        try await Self.keepFlagInStep(on: sql)
+
+        // The trigger makes the policies.
+        try await sql.raw("UPDATE users SET is_system_admin = true WHERE is_system_admin").run()
+    }
+
+    func revert(on database: any Database) async throws {
+        let sql = try database.requireSQL()
+        // The flags already say who has no end date. Deleting the policies must
+        // not clear them.
+        try await Self.leaveFlagAlone(on: sql)
+        try await sql.raw("DELETE FROM policies WHERE organization_id IS NULL").run()
+        try await sql.raw("DROP INDEX uq_policies_installation_name").run()
+        try await sql.raw(
+            """
+            ALTER TABLE policies DROP CONSTRAINT ck_policies_installation,
+            ALTER COLUMN organization_id SET NOT NULL
+            """
+        ).run()
+    }
+
+    /// Keeps the flag and the policies saying the same, whichever is changed.
+    static func keepFlagInStep(on sql: any SQLDatabase) async throws {
         // The IDs are `RoleBinding.noRoleID` and `IAMNode.platform`. An older
         // server doesn't find the row, because it knows that place by another ID.
         try await sql.raw(
@@ -86,7 +109,7 @@ struct MoveSystemAdminsToPolicies: AsyncMigration {
             $$
             """
         ).run()
-        for trigger in Self.triggers {
+        for trigger in triggers {
             try await sql.raw(
                 """
                 CREATE TRIGGER \(ident: trigger.name) AFTER \(unsafeRaw: trigger.event) ON \(ident: trigger.table)
@@ -94,28 +117,14 @@ struct MoveSystemAdminsToPolicies: AsyncMigration {
                 """
             ).run()
         }
-
-        // The trigger makes the policies.
-        try await sql.raw("UPDATE users SET is_system_admin = true WHERE is_system_admin").run()
     }
 
-    func revert(on database: any Database) async throws {
-        let sql = try database.requireSQL()
-        // The flags already say who has no end date. Deleting the policies must
-        // not clear them.
-        for trigger in Self.triggers {
+    static func leaveFlagAlone(on sql: any SQLDatabase) async throws {
+        for trigger in triggers {
             try await sql.raw("DROP TRIGGER \(ident: trigger.name) ON \(ident: trigger.table)").run()
         }
         try await sql.raw("DROP FUNCTION follow_system_admin_flag()").run()
         try await sql.raw("DROP FUNCTION write_system_admin_flag()").run()
-        try await sql.raw("DELETE FROM policies WHERE organization_id IS NULL").run()
-        try await sql.raw("DROP INDEX uq_policies_installation_name").run()
-        try await sql.raw(
-            """
-            ALTER TABLE policies DROP CONSTRAINT ck_policies_installation,
-            ALTER COLUMN organization_id SET NOT NULL
-            """
-        ).run()
     }
 
     private struct Trigger {

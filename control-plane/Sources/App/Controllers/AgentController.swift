@@ -684,7 +684,7 @@ struct AgentController: RouteCollection {
         // Everyone is filtered the same way: `view` on the agent, resolved
         // through agent#parent (their orgs'/OUs' capacity). An admin's
         // fleet-wide view comes from the tier-1 `platform-system-admin` policy
-        // inside the evaluator, so it is logged and a guardrail can narrow it.
+        // inside the evaluator, so it is logged and a block can narrow it.
         // A pre-scoping agent belongs to no organization and is decided on the
         // platform node instead, as in `requireAgentAction`. An
         // organization_id filter narrows the query first — see listSites.
@@ -1414,8 +1414,7 @@ struct AgentController: RouteCollection {
             // than `agent:manage`, so it is a distinct action rather than an
             // inline admin check. No seeded role carries it, which leaves the
             // tier-1 `platform-system-admin` policy as the only thing that
-            // grants it today; a custom role can grant it deliberately, and a
-            // guardrail can take it away.
+            // grants it by default; a policy can grant or block it deliberately.
             try await req.authorize(
                 "agent:updateArtifact", on: IAMNode(type: .agent, id: agentId),
                 "Explicit artifact overrides install an arbitrary binary on the host and require system admin. Omit artifactUrl to update along the release path.",

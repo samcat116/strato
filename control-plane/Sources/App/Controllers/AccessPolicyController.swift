@@ -8,8 +8,6 @@ import Vapor
 /// A policy can apply to places that its reader has no say over. Reading one takes
 /// `iam:readPolicy` at any of its places, and the others are only counted.
 /// Changing one takes `iam:setPolicy` at all of them (`AccessPolicyWriter`).
-///
-/// `/api/iam/policies` is a different thing: custom policies written in Cedar.
 struct AccessPolicyController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
         let policies = routes.grouped("api", "policies")
@@ -107,6 +105,8 @@ struct AccessPolicyController: RouteCollection {
         let until: Date?
         let when: String?
         let lockLabelKeys: [String]?
+        /// The `signIns` of the preview that the caller has seen.
+        let confirmedSignIns: [UUID]?
 
         mutating func validate() throws {
             try AccessPolicyController.validate(
@@ -156,10 +156,11 @@ struct AccessPolicyController: RouteCollection {
         let until: Edit<Date>
         let when: Edit<String>
         let lockLabelKeys: [String]?
+        let confirmedSignIns: [UUID]?
 
         enum CodingKeys: String, CodingKey {
             case revision, name, description, effect, permissions, everyone, who, except, `where`, unlabeled, until,
-                when, lockLabelKeys
+                when, lockLabelKeys, confirmedSignIns
         }
 
         init(from decoder: any Decoder) throws {
@@ -180,6 +181,7 @@ struct AccessPolicyController: RouteCollection {
             until = try Edit(container, .until)
             when = try Edit(container, .when)
             lockLabelKeys = try container.decodeIfPresent([String].self, forKey: .lockLabelKeys)
+            confirmedSignIns = try container.decodeIfPresent([UUID].self, forKey: .confirmedSignIns)
         }
 
         mutating func validate() throws {
@@ -267,16 +269,12 @@ struct AccessPolicyController: RouteCollection {
 
     struct Policy: Content {
         let id: UUID
-        /// Nil for a policy that makes people system admins.
+        /// Nil for a policy that makes somebody system admin.
         let organizationId: UUID?
         let name: String
         let description: String?
         let effect: AccessPolicyEffect
         let permissions: [String]
-        /// The custom role that decides the permissions instead, for a policy made
-        /// from a role somebody held.
-        let customRoleId: UUID?
-        let customRoleName: String?
         let everyone: Bool
         let who: [NamedPrincipal]
         let except: [NamedPrincipal]
@@ -338,19 +336,16 @@ struct AccessPolicyController: RouteCollection {
         let hiddenAffected: Int
         /// The label keys that saving would lock where the policy applies.
         let lockedLabelKeys: [String]
+        /// For a policy that makes service accounts system admin: what signs in as
+        /// them, since each of these becomes system admin too.
+        let signIns: [ServiceAccountSignIn]?
 
         struct Affected: Content {
             let id: UUID
             let name: String
-            let kind: Kind
             let actions: [String]
-            /// It has a condition, or is a guardrail that may be for other people.
+            /// It has a condition.
             let conditional: Bool
-
-            enum Kind: String, Codable {
-                case policy
-                case guardrail
-            }
         }
     }
 
@@ -432,14 +427,9 @@ struct AccessPolicyController: RouteCollection {
         let policy = current.policy
         let sql = try req.db.requireSQL()
         let days = try await PolicyUsage.lastDays(ofActionsIn: policy.requireID(), on: sql)
-        let role = try await IAMRoleDefinition.find(policy.customRoleID, on: req.db)
-        let covered =
-            if policy.customRoleID != nil {
-                Set(role?.actions ?? [])
-            } else {
-                policy.permissions.map(PolicyPermission.init).reduce(into: Set<String>()) { $0.formUnion($1.actions) }
-            }
-        let start = policy.countsUsage(with: role)
+        let covered = policy.permissions.map(PolicyPermission.init)
+            .reduce(into: Set<String>()) { $0.formUnion($1.actions) }
+        let start = policy.countsUsage
         let hasHistory = start.map { $0 <= Date().addingTimeInterval(-86400 * Double(PolicyUsage.daysUntilUnused)) }
         let first = PolicyUsage.day(PolicyUsage.daysUntilUnused)
         let used = Set(days.filter { $0.value >= first }.keys)
@@ -449,7 +439,7 @@ struct AccessPolicyController: RouteCollection {
         }
         // A block that never had to act may still be needed.
         let reduced =
-            policy.effect == .allow && policy.customRoleID == nil
+            policy.effect == .allow
             ? PolicyUsage.reduce(policy.permissions, toUsed: used) : []
         // `org:update` was used when something it includes was.
         let unused = actions.map(\.action).filter { action in
@@ -482,10 +472,7 @@ struct AccessPolicyController: RouteCollection {
         var draft = AccessPolicyDraft(current.policy, names: current.names)
         if let name = payload.name { draft.name = name }
         draft.description = payload.description.applied(to: draft.description)
-        if let permissions = payload.permissions {
-            draft.permissions = permissions
-            draft.customRoleID = nil
-        }
+        if let permissions = payload.permissions { draft.permissions = permissions }
         // A policy without an organization has no labels.
         let organizationID = current.policy.organizationID ?? current.id
         if let who = payload.who {
@@ -520,6 +507,7 @@ struct AccessPolicyController: RouteCollection {
         draft.endsAt = payload.until.applied(to: draft.endsAt)
         draft.condition = payload.when.applied(to: draft.condition)
         draft.lockLabelKeys = payload.lockLabelKeys
+        draft.confirmedSignIns = Set(payload.confirmedSignIns ?? [])
 
         let locked = try await AccessPolicyWriter(req: req).update(current, to: draft)
         return try await show(current.id, locked: locked, req: req)
@@ -578,16 +566,17 @@ struct AccessPolicyController: RouteCollection {
         let readable = try await Self.readable(
             report.related.map { AccessPolicyStore.Names(places: $0.places) }, known: above, req: req)
         let visible = report.related.filter { !$0.places.isDisjoint(with: readable) }
-        let actions = try await AccessPolicyReport.actions(
-            of: checked.draft.permissions, customRoleID: checked.draft.customRoleID, on: req.db)
+        let actions = AccessPolicyReport.actions(of: checked.draft.permissions)
         return Preview(
             actions: actions.sorted(), people: report.people, machines: report.machines,
             affected: visible.map {
-                .init(
-                    id: $0.id, name: $0.name, kind: $0.guardrail ? .guardrail : .policy, actions: $0.actions,
-                    conditional: $0.conditional)
+                .init(id: $0.id, name: $0.name, actions: $0.actions, conditional: $0.conditional)
             },
-            hiddenAffected: report.related.count - visible.count, lockedLabelKeys: checked.lockedLabelKeys)
+            hiddenAffected: report.related.count - visible.count, lockedLabelKeys: checked.lockedLabelKeys,
+            signIns: checked.draft.isForInstallation
+                ? try await ServiceAccountSignIn.of(
+                    checked.draft.names.who.filter { $0.type == .serviceAccount }.map(\.id), on: req.db)
+                : nil)
     }
 
     /// POST /api/policies/lookup
@@ -662,10 +651,6 @@ struct AccessPolicyController: RouteCollection {
         let places = shown.reduce(into: Set<IAMNode>()) { $0.formUnion($1.places) }.intersection(readable)
         let placeNames = try await IAMNodeNames.names(of: Array(places), on: db)
         let projects = try await IAMNodeNames.projects(of: Array(places), on: db)
-        let roleIDs = policies.compactMap(\.customRoleID)
-        let roles =
-            roleIDs.isEmpty ? [] : try await IAMRoleDefinition.query(on: db).filter(\.$id ~~ roleIDs).all()
-
         let labels = shown.reduce(into: [IAMPrincipal: LabelTerm]()) { $0.merge($1.labels) { first, _ in first } }
 
         func list(_ principals: Set<IAMPrincipal>) -> [NamedPrincipal] {
@@ -680,12 +665,9 @@ struct AccessPolicyController: RouteCollection {
             let id = try policy.requireID()
             let own = names[id] ?? .init()
             let visible = own.places.intersection(readable)
-            let role = roles.first { $0.id == policy.customRoleID }
             return Policy(
                 id: id, organizationId: policy.organizationID, name: policy.name,
                 description: policy.description, effect: policy.effect, permissions: policy.permissions,
-                customRoleId: policy.customRoleID,
-                customRoleName: role?.name,
                 everyone: policy.everyone, who: list(own.who), except: list(own.except),
                 where: visible.flatMap { place in
                     own.ways(at: place).map { labels in
@@ -706,7 +688,7 @@ struct AccessPolicyController: RouteCollection {
                 origin: policy.origin, originRef: policy.originRef,
                 canChange: policy.origin != .files && !kept.contains(id) && own.places.isSubset(of: changeable),
                 canDetach: policy.origin == .files && own.places.isSubset(of: changeable),
-                lastUsed: lastUsed[id], usageSince: policy.countsUsage(with: role), revision: policy.revision,
+                lastUsed: lastUsed[id], usageSince: policy.countsUsage, revision: policy.revision,
                 createdBy: policy.createdBy, createdAt: policy.createdAt, updatedAt: policy.updatedAt)
         }
     }
@@ -730,7 +712,8 @@ struct AccessPolicyController: RouteCollection {
         return AccessPolicyDraft(
             name: payload.name, description: payload.description, effect: payload.effect,
             permissions: payload.permissions, everyone: payload.everyone ?? false, names: names,
-            condition: payload.when, endsAt: payload.until, lockLabelKeys: payload.lockLabelKeys)
+            condition: payload.when, endsAt: payload.until, lockLabelKeys: payload.lockLabelKeys,
+            confirmedSignIns: Set(payload.confirmedSignIns ?? []))
     }
 
     private static func add(

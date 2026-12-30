@@ -41,11 +41,11 @@ struct SplitActionTests {
             }
             for pattern in old {
                 #expect(
-                    GuardrailRendering.patternsCover([pattern], action: job)
-                        == GuardrailRendering.patternsCover([pattern], action: wider), "\(pattern), \(job)")
+                    ActionPatterns.cover([pattern], action: job)
+                        == ActionPatterns.cover([pattern], action: wider), "\(pattern), \(job)")
             }
             #expect(PolicyPermission(job).covers(job) && !PolicyPermission(job).covers(wider))
-            #expect(!GuardrailRendering.patternsCover([job], action: wider))
+            #expect(!ActionPatterns.cover([job], action: wider))
         }
     }
 
@@ -74,12 +74,11 @@ struct SplitActionTests {
     /// The answer of these policies about an action of someone without a role.
     private struct Asked {
         let set: any CedarCompiledPolicySet
-        let roles = RoleDescriptor.seededDefaults()
 
         init(_ texts: [String]) throws {
             set = try SwiftCedarEngine().compile(
-                schemaText: CedarSchemaBuilder.schemaText(roles: roles),
-                policies: CedarPolicyAssembler.staticPolicies(roles: roles)
+                schemaText: CedarSchemaBuilder.schemaText(),
+                policies: CedarPolicyAssembler.staticPolicies
                     + texts.enumerated().map { CedarPolicySource(id: "policy-\($0)", text: $1) })
         }
 
@@ -88,7 +87,7 @@ struct SplitActionTests {
             let organization = CedarEntityUID(type: .organization, id: UUID())
             let decision = try set.authorize(
                 principal: caller, action: action, resource: organization,
-                context: .record(["grants": CedarRoleGrants().contextValue(roleIDs: Set(roles.map(\.id)))]),
+                context: .record(["policies": policiesContext()]),
                 entitiesJSON: CedarText.json([
                     CedarEntity(
                         uid: caller, attrs: ["memberOfOrgs": .set([]), "systemAdmin": .bool(false)], parents: []),
@@ -285,21 +284,6 @@ struct SplitActionTests {
                 try await policy(fixture, "allow", [wider], for: user, as: token)
                 #expect(try await fixture.able(user.generateAPIKey(on: db)) == jobs)
 
-                // Allowed by a custom role that was stored before the split.
-                let roleID = UUID()
-                try await IAMRoleDefinition(
-                    id: roleID, name: "role-\(index)", ownerType: .organization, ownerID: fixture.organizationID,
-                    cedarText: RoleDescriptor.canonicalPermitText(id: roleID, actions: [wider]),
-                    actions: [wider], managed: false
-                ).create(on: db)
-                try await fixture.app.cedarPolicySet.rebuild(
-                    version: PolicySetVersionService.bump(reason: "test", on: db), on: db)
-                let holder = try await person("role-\(index)", nil)
-                try await RoleBindingService.grant(
-                    principalType: .user, principalID: holder.requireID(), roleID: roleID,
-                    nodeType: .organization, nodeID: fixture.organizationID, createdBy: nil, on: db)
-                #expect(try await fixture.able(holder.generateAPIKey(on: db)) == jobs)
-
                 // An API key limited to it.
                 let key = try await admin.generateAPIKey(
                     on: db, name: "limited",
@@ -307,31 +291,18 @@ struct SplitActionTests {
                         actions: [wider, "org:read"], nodeType: nil, nodeID: nil))
                 #expect(try await fixture.able(key) == jobs)
 
-                // Blocked by a policy, a guardrail, and Cedar text of either kind.
+                // Blocked by a policy of one permission, and by a condition that names it.
                 let blocked = try await person("blocked-\(index)", .admin)
                 try await policy(fixture, "block", [wider], for: blocked, as: token)
                 #expect(try await fixture.able(blocked.generateAPIKey(on: db)) == rest)
 
-                let limited = try await person("guardrail-\(index)", .admin)
                 let written = try await person("text-\(index)", .admin)
-                let key2 = try await limited.generateAPIKey(on: db)
                 let key3 = try await written.generateAPIKey(on: db)
-                _ = try await GuardrailStore.create(
-                    name: "guardrail-\(index)", description: nil, effect: nil, node: organization, actions: [wider],
-                    principalMatch: .user(limited.requireID()), resourceMatch: .any, createdBy: nil, on: db)
-                _ = try await GuardrailStore.createAuthored(
-                    name: "text-\(index)", description: nil, node: organization,
-                    cedarText: """
-                        forbid (principal, action, resource in \(organization.cedarUID.cedarLiteral))
-                        when {
-                            principal in \(IAMPrincipal.user(try written.requireID()).cedarUID.cedarLiteral) &&
-                            action == Action::"\(wider)"
-                        };
-                        """,
-                    createdBy: nil, engine: SwiftCedarEngine(), on: db)
+                try await saveBlock(
+                    ["*"], at: organization, who: [.user(written.requireID())],
+                    when: "action == Action::\"\(wider)\"", on: db)
                 try await fixture.app.cedarPolicySet.rebuild(
-                    version: PolicySetVersionService.bump(reason: "test", on: db), on: db)
-                #expect(try await fixture.able(key2) == rest)
+                    version: PolicySetVersionService.current(on: db), on: db)
                 #expect(try await fixture.able(key3) == rest)
             }
         }
@@ -356,9 +327,6 @@ struct SplitActionTests {
                 let entry = try #require(try answer.principals.first { try $0.principal.id == user.requireID() })
                 #expect(entry.ceilinged == blocked, "\(action)")
             }
-            // An older server doesn't know the job, and would drop a text that names it.
-            let copy = try #require(try await Guardrail.query(on: db).filter(\.$policyID != nil).first()?.cedarText)
-            #expect(copy.contains("org:update") && !copy.contains("org:readAuditLog"))
         }
     }
 

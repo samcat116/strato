@@ -9,9 +9,7 @@ struct ProjectCommand: AsyncParsableCommand {
         abstract: "Manage projects.",
         subcommands: [
             List.self, Get.self, Create.self, Delete.self, Update.self, Stats.self, Path.self, Transfer.self,
-            EnvironmentAdd.self, EnvironmentRemove.self, Members.self, MemberGrant.self, MemberUpdate.self,
-            MemberRevoke.self, GroupGrant.self, GroupRevoke.self, VmPrincipals.self,
-            LabelsCommand<ProjectMetadataTarget>.self,
+            EnvironmentAdd.self, EnvironmentRemove.self, VmPrincipals.self, LabelsCommand<ProjectMetadataTarget>.self,
         ],
         defaultSubcommand: List.self
     )
@@ -143,8 +141,7 @@ struct OrgCommand: AsyncParsableCommand {
         abstract: "Manage organizations and membership.",
         subcommands: [
             List.self, Get.self, Create.self, Switch.self, ListAll.self, Update.self, Delete.self, Members.self,
-            MemberAdd.self,
-            MemberRemove.self, MemberUpdate.self, Hierarchy.self, Resources.self, Summary.self, Projects.self,
+            MemberAdd.self, MemberRemove.self, Hierarchy.self, Resources.self, Summary.self, Projects.self,
             LabelsCommand<OrganizationMetadataTarget>.self,
         ],
         defaultSubcommand: List.self
@@ -163,11 +160,10 @@ struct OrgCommand: AsyncParsableCommand {
                     query: .init(filter: filters.query)
                 ).ok.body.json
                 try printResult(organizations, format: global.output) {
-                    var table = TextTable(headers: ["id", "name", "role", "created"])
+                    var table = TextTable(headers: ["id", "name", "created"])
                     for organization in organizations {
                         table.addRow([
-                            organization.id ?? "", organization.name,
-                            organization.userRole ?? "", formatDate(organization.createdAt),
+                            organization.id ?? "", organization.name, formatDate(organization.createdAt),
                         ])
                     }
                     return table
@@ -194,7 +190,6 @@ struct OrgCommand: AsyncParsableCommand {
                     table.addRow(["id", organization.id ?? ""])
                     table.addRow(["name", organization.name])
                     table.addRow(["description", organization.description])
-                    table.addRow(["your role", organization.userRole ?? ""])
                     table.addRow(["labels", formatMetadata(organization.labels?.additionalProperties)])
                     table.addRow(["annotations", formatMetadata(organization.annotations?.additionalProperties)])
                     table.addRow(["created", formatDate(organization.createdAt)])

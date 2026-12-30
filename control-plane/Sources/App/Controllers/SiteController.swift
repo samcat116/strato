@@ -108,7 +108,7 @@ struct SiteController: RouteCollection {
         // Every caller is filtered the same way, admins included: the
         // `platform-system-admin` tier-1 policy is what lets them see the whole
         // fleet, so their view is a decision the evaluator made — logged, and
-        // narrowable by a tier-2 guardrail — rather than a check they skipped.
+        // narrowable by a policy that blocks — rather than a check they skipped.
         // The org filter above narrows the query first, so an admin who asks
         // for one org's sites does not get every org's back.
         // One batched decision for the page (#687) rather than a full

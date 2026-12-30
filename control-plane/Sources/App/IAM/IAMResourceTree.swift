@@ -265,7 +265,7 @@ enum IAMResourceTree {
     /// rows the walk is about to need in one query instead of one per level. A
     /// stale or unparsable path therefore costs a query, never a wrong chain —
     /// which matters because the chain decides which bindings and which
-    /// guardrails apply.
+    /// blocks apply.
     private struct FolderRows {
         var rows: [UUID: OrganizationalUnit] = [:]
         /// Ids already queried for, so an id the hint named but the table does

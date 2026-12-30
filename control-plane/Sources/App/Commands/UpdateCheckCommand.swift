@@ -4,7 +4,8 @@ import StratoShared
 import Vapor
 
 /// Whether this build can take over the database of the version that runs now:
-/// it knows the schema, and every agent speaks its protocol (#2135).
+/// it knows the schema, nothing in it has to be converted first, and every agent
+/// speaks its protocol (#2135).
 ///
 /// It reads the database of an older version, before any migration, so it asks
 /// for as little as it can and copes with columns that aren't there yet.
@@ -44,7 +45,8 @@ struct UpdateCheck: Sendable, Equatable {
         }
     }
 
-    /// Changes nothing. Throws if the database belongs to a newer version.
+    /// Changes nothing. Throws if the database belongs to a newer version, or if a
+    /// migration needs something done first.
     /// `migrations` are all that this build knows.
     static func agents(in database: any Database, migrations: Migrations, logger: Logger) async throws -> [Agent] {
         try await database.withConnection { connection in
@@ -56,8 +58,9 @@ struct UpdateCheck: Sendable, Equatable {
 
             let migrator = Migrator(
                 databaseFactory: { _ in connection }, migrations: migrations, on: connection.eventLoop)
-            _ = try await SchemaMigrator.previewCompatiblePrepareBatch(
+            let pending = try await SchemaMigrator.previewCompatiblePrepareBatch(
                 migrator: migrator, on: connection, logger: logger)
+            try await SchemaMigrator.requireReady(for: pending, on: connection)
 
             // Through JSON, a column that this version of the table lacks is
             // null, not an error.
@@ -139,6 +142,9 @@ struct UpdateCheckCommand: AsyncCommand {
             context.console.print(
                 "\(version) can't use this database, because it doesn't know \(names.count) change(s) made to it. "
                     + "It is probably older than the version that runs now.")
+            throw Blocked()
+        } catch let error as DropOlderRules.RulesRemain {
+            context.console.print(error.description)
             throw Blocked()
         }
         let check = UpdateCheck(agents: agents, version: version)

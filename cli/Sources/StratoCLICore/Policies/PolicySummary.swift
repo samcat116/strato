@@ -43,8 +43,7 @@ public enum PolicySummary {
     }
 
     static func permissions(_ policy: Policy) -> String {
-        if let role = policy.customRoleName ?? policy.customRoleId { return "custom role \(role)" }
-        return policy.permissions.joined(separator: ", ")
+        policy.permissions.joined(separator: ", ")
     }
 
     static func until(_ policy: Policy, date: (Date) -> String) -> String {

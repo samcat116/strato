@@ -1,5 +1,6 @@
 "use client";
 
+import { roleLabel } from "@/components/workload-identity/identity";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
@@ -54,7 +55,7 @@ export function OrganizationInvitations({ orgId }: { orgId?: string }) {
           <div className="min-w-0 flex-1 break-words">
             <p>{orgId ? `${invite.username} (${invite.userEmail})` : invite.organizationName}</p>
             <p className="text-muted-foreground">
-              {invite.roleDisplayName ?? "No organization role"} · Expires {formatDate(invite.expiresAt)}
+              {invite.role ? roleLabel(invite.role) : "No access yet"} · Expires {formatDate(invite.expiresAt)}
             </p>
           </div>
           {!orgId && (

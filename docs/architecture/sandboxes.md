@@ -1175,8 +1175,8 @@ The caller needs `sandbox:create` on the target project and `sandbox:export` on
 the snapshot, which editors have and viewers don't. `sandbox:read` is not
 enough: whoever creates the fork can run commands in it, so forking hands over
 the source's memory and files, as downloading the snapshot does. `restoreFrom`
-follows the same rule. A custom role that has `sandbox:create` and
-`sandbox:read` but no `sandbox:export` cannot fork.
+follows the same rule. Someone whose policies allow `sandbox:create` and
+`sandbox:read` but not `sandbox:export` cannot fork.
 
 ### Environment variables of a fork
 

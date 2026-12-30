@@ -4,8 +4,8 @@ import Vapor
 
 /// Narrows project-scoped list queries when no `project_id` is supplied
 /// (issue #688). SQL derives a conservative superset from the caller's grants;
-/// the evaluator still decides every candidate, so guardrails, authored
-/// policies, conditions, and truncated ancestor chains retain the final say.
+/// the evaluator still decides every candidate, so policies that block,
+/// conditions, and truncated ancestor chains retain the final say.
 struct ProjectVisibility: Sendable {
 
     /// The projects to narrow a row query to, or nil when no bound can be
@@ -13,8 +13,7 @@ struct ProjectVisibility: Sendable {
     ///
     /// Nil means "every project is a candidate", not "everything is visible":
     /// a system admin, whom `platform-system-admin` allows everywhere, still
-    /// has each project they see decided below — a tier-2 guardrail narrows an
-    /// admin's list the same way it narrows anyone's.
+    /// has each project they see decided below.
     let candidateProjectIDs: [UUID]?
 
     /// True when narrowing found nothing: no project is reachable.
@@ -44,22 +43,13 @@ struct ProjectVisibility: Sendable {
         // policy, not a binding, so a bindings-derived candidate set would be
         // *empty* and would hide rows the evaluator allows. Skipping the
         // narrowing can only put more projects in front of `req.can`, and
-        // every one of them is still decided there — which is what keeps a
-        // tier-2 guardrail able to narrow an admin's list.
+        // every one of them is still decided there.
         guard !caller.isSystemAdmin else { return ProjectVisibility(candidateProjectIDs: nil) }
 
         // Bindings on individual resources (a VM, a volume) are not asked for:
         // they grant on that resource and nothing above it, so they make no
         // project visible. `leafCandidates` asks for them by type.
-        var containers = try await caller.nodes(containerTypes, on: req.db)
-        guard let authored = try await authoredPermitScopes(action: "project:read", leafType: nil, on: req) else {
-            // An authored permit whose reach cannot be bounded. Widening to
-            // "no narrowing" is the only safe answer; the evaluator still
-            // decides every project the rows land in.
-            return ProjectVisibility(candidateProjectIDs: nil)
-        }
-        containers.formUnion(authored)
-
+        let containers = try await caller.nodes(containerTypes, on: req.db)
         return ProjectVisibility(candidateProjectIDs: try await projects(under: containers, on: req.db))
     }
 
@@ -77,79 +67,25 @@ struct ProjectVisibility: Sendable {
         var isEmpty: Bool { projectIDs.isEmpty && leafIDs.isEmpty }
     }
 
-    /// Resolve the caller's candidate leaves of `leafType` for `action`, or nil
-    /// when no bound can be derived and the query must not be narrowed.
+    /// Resolve the caller's candidate leaves of `leafType`, or nil when no bound
+    /// can be derived and the query must not be narrowed.
     ///
-    /// The same derivation as `resolve(on:)`, with the bindings and authored
-    /// permit scopes that sit on individual leaves added back: a role on one
-    /// VM grants on that VM, so it is a candidate even when nothing above it
-    /// is. Nil for a system admin (tier-1 reach, not a binding); the evaluator
+    /// The same derivation as `resolve(on:)`, with the bindings that sit on
+    /// individual leaves added back: a role on one VM grants on that VM, so it
+    /// is a candidate even when nothing above it is. Nil for a system admin (tier-1 reach, not a binding); the evaluator
     /// still decides every candidate.
     static func leafCandidates(
-        action: String, leafType: IAMNodeType, on req: Request
+        leafType: IAMNodeType, on req: Request
     ) async throws -> LeafCandidates? {
         let caller = try await CallerBindings.load(on: req)
         guard !caller.isSystemAdmin else { return nil }
 
-        var nodes = try await caller.nodes(containerTypes + [leafType], on: req.db)
-        guard let authored = try await authoredPermitScopes(action: action, leafType: leafType, on: req) else {
-            return nil
-        }
-        nodes.formUnion(authored)
-
+        let nodes = try await caller.nodes(containerTypes + [leafType], on: req.db)
         let containers = nodes.filter { containerTypes.contains($0.type) }
         let leaves = nodes.filter { $0.type == leafType }.map(\.id)
         return LeafCandidates(
             projectIDs: try await projects(under: containers, on: req.db),
             leafIDs: leaves.sorted { $0.uuidString < $1.uuidString })
-    }
-
-    /// The nodes authored permit policies (issue #606) could grant `action`
-    /// on or inside — containers, plus individual leaves of `leafType` — or
-    /// nil when one of them cannot be bounded.
-    ///
-    /// A reverse lookup cannot enumerate an authored policy's principals (the
-    /// caveat `WhoCanService` reports for the same reason), so every enabled
-    /// permit that could cover the action is assumed to reach this caller and
-    /// its resource scope is added as a candidate container. The scope is
-    /// always a concrete node — `PolicyStore` refuses an unscoped `resource` on
-    /// write — so this widens by a bounded amount rather than to the fleet.
-    ///
-    /// Gated on the compiled set's own authored-policy count, which is also
-    /// what makes the gate exact rather than an optimisation: a policy this
-    /// replica has not compiled yet cannot allow anything either, so skipping
-    /// the query when the set has none can never drop a grant Cedar would make.
-    private static func authoredPermitScopes(
-        action: String, leafType: IAMNodeType?, on req: Request
-    ) async throws -> Set<IAMNode>? {
-        let built = try await IAMDecisionEngine.compiledSet(req.application)
-        guard built.authoredPolicyCount > 0 else { return [] }
-
-        let policies = try await IAMPolicy.query(on: req.db)
-            .filter(\.$enabled == true)
-            .filter(\.$effect == IAMPolicyEffect.permit.rawValue)
-            .all()
-
-        var containers: Set<IAMNode> = []
-        for policy in policies {
-            guard let id = policy.id,
-                let shape = try? CedarAuthoredPolicyInspector.describe(
-                    cedarText: policy.cedarText, policyID: PolicyDescriptor.policyID(id))
-            else {
-                // Unparseable text is not in the compiled set either, so it
-                // grants nothing and needs no candidate.
-                continue
-            }
-            guard shape.actionScope.couldMatch(action) else { continue }
-            guard let scope = shape.resourceScope, let nodeType = scope.type.nodeType else { return nil }
-            guard containerTypes.contains(nodeType) || nodeType == leafType else {
-                // A scope pinned to some other resource below a project cannot
-                // permit acting on the project itself, or on this leaf type.
-                continue
-            }
-            containers.insert(IAMNode(type: nodeType, id: scope.id))
-        }
-        return containers
     }
 
     /// Every project inside the given containers: the projects named directly,

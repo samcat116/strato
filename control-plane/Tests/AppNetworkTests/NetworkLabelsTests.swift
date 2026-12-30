@@ -56,7 +56,7 @@ struct NetworkLabelsTests {
         let infrastructure: String
 
         /// A caller who may update this type but not its labels. Sites and
-        /// agents are for admins, so there it takes a custom role.
+        /// agents are for admins, so there a policy has to name it.
         func labelless(_ kind: Kind) -> String {
             switch kind {
             case .site, .agent: infrastructure
@@ -116,24 +116,19 @@ struct NetworkLabelsTests {
             let project = try await builder.createProject(name: "Net", description: "d", organization: organization)
             let projectID = try project.requireID()
 
-            let infrastructureID = UUID()
-            let actions = ["site:read", "site:manage", "agent:read", "agent:manage"]
-            try await IAMRoleDefinition(
-                id: infrastructureID, name: "infrastructure", ownerType: .organization, ownerID: organizationID,
-                cedarText: RoleDescriptor.canonicalPermitText(id: infrastructureID, actions: actions),
-                actions: actions, managed: false
-            ).save(on: app.db)
-            try await PolicySetVersionService.bump(reason: "test infrastructure role", on: app.db)
-            await app.announcePolicySetChange()
-
             var tokens: [String] = []
             for (name, role) in [
-                ("admin", "admin"), ("editor", "editor"), ("infra", infrastructureID.uuidString),
+                ("admin", "admin"), ("editor", "editor"), ("infra", "member"),
             ] {
                 let user = try await builder.createUser(username: "net-\(name)", email: "net-\(name)@example.com")
                 try await builder.addUserToOrganization(user: user, organization: organization, role: role)
                 user.currentOrganizationId = organizationID
                 try await user.save(on: app.db)
+                if name == "infra" {
+                    try await saveAllow(
+                        ["site:read", "site:manage", "agent:read", "agent:manage"], to: .user(user.requireID()),
+                        at: IAMNode(type: .organization, id: organizationID), on: app.db)
+                }
                 tokens.append(try await user.generateAPIKey(on: app.db))
             }
 

@@ -92,8 +92,8 @@ struct CedarPolicyMatches: Equatable, Sendable {
                 """),
     ]
 
-    /// The same type guards as `RoleDescriptor.canonicalPermitText`, for the same
-    /// reason. A group matches through a person's group edges; a machine in one is
+    /// The type guards are for the strict validator, which refuses `in` between
+    /// types that can never be related. A group matches through a person's group edges; a machine in one is
     /// named itself (`EntitySliceLoader`).
     private static func namesCaller(_ side: String) -> String {
         """
@@ -109,17 +109,13 @@ struct CedarPolicyMatches: Equatable, Sendable {
 
     /// The decision with the policies behind it in place of the fixed ones, so
     /// that a log or a refusal can name what decided.
-    func naming(_ verdict: CedarCheckDecision, policiesByRole: [UUID: Set<UUID>]) -> CedarCheckDecision {
-        let rolePolicies = Dictionary(
-            uniqueKeysWithValues: policiesByRole.map { (RoleDescriptor.policyID($0.key), $0.value) })
+    func naming(_ verdict: CedarCheckDecision) -> CedarCheckDecision {
         var ids = Set<String>()
         for id in verdict.determiningPolicyIDs {
             switch id {
-            case Self.allowID: ids.formUnion(allows.map { PolicyDescriptor.policyID($0.policy.id) })
-            case Self.blockID: ids.formUnion(blocks.map { PolicyDescriptor.policyID($0.policy.id) })
-            default:
-                ids.insert(id)
-                ids.formUnion((rolePolicies[id] ?? []).map(PolicyDescriptor.policyID))
+            case Self.allowID: ids.formUnion(allows.map { AccessPolicy.decisionID($0.policy.id) })
+            case Self.blockID: ids.formUnion(blocks.map { AccessPolicy.decisionID($0.policy.id) })
+            default: ids.insert(id)
             }
         }
         return CedarCheckDecision(
@@ -168,7 +164,7 @@ struct ConditionalPolicyDescriptor: Equatable, Sendable {
     /// permission isn't listed, so that a condition about that permission
     /// is still true for the job (`IAMRoleRegistry.splitActions`).
     var source: CedarPolicySource {
-        let policyID = PolicyDescriptor.policyID(id)
+        let policyID = AccessPolicy.decisionID(id)
         let principal = callers.count == 1 ? "principal is \(callers.first!.cedarEntityType.rawValue)" : "principal"
         let action =
             if permissions.contains(.everything) {

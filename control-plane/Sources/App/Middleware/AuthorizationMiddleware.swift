@@ -31,7 +31,7 @@ import Vapor
 //
 // There is no system-admin short-circuit here anymore: admins are allowed by
 // the `platform-system-admin` tier-1 policy inside the evaluator, so their
-// activity lands in the decision log and tier-2 guardrails bind them too.
+// activity lands in the decision log and policies that block bind them too.
 struct AuthorizationMiddleware: AsyncMiddleware {
 
     enum RouteClass: Equatable {

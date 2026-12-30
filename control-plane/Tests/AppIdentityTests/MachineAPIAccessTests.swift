@@ -277,20 +277,9 @@ struct MachineAPIAccessTests {
             let vmPath = "/api/vms/\(try vm.requireID())/exec"
             let body = #"{"command":["/usr/bin/id"]}"#
             #expect(try await fixture.send(.POST, vmPath, as: `operator`, json: body).status == .forbidden)
-            let roleID = UUID()
-            try await PolicySetVersionService.withPolicySetChange(on: db) { db in
-                try await IAMRoleDefinition(
-                    id: roleID, name: "shell", ownerType: .project, ownerID: fixture.project.requireID(),
-                    cedarText: RoleDescriptor.canonicalPermitText(id: roleID, actions: ["vm:exec"]),
-                    actions: ["vm:exec"]
-                ).create(on: db)
-                try await PolicySetVersionService.bump(reason: "test role", changedBy: nil, on: db)
-            }
-            await fixture.app.announcePolicySetChange()
-            try await RoleBinding(
-                principalType: .serviceAccount, principalID: `operator`.id, roleID: roleID, nodeType: .virtualMachine,
-                nodeID: vm.requireID()
-            ).save(on: db)
+            try await saveAllow(
+                ["vm:exec"], to: .serviceAccount(`operator`.id),
+                at: IAMNode(type: .virtualMachine, id: vm.requireID()), on: db)
             let viewer = try await fixture.machine("onlooker", role: .viewer)
             for path in [vmPath, "/api/sandboxes/\(try sandbox.requireID())/exec"] {
                 #expect(try await fixture.send(.POST, path, as: viewer, json: body).status == .forbidden, "\(path)")

@@ -356,8 +356,7 @@ struct PolicyFileSet {
                 name: file.name, description: file.description?.trimmingCharacters(in: .whitespacesAndNewlines),
                 effect: file.effect, permissions: file.permissions, everyone: file.everyone ?? false, names: own,
                 condition: file.when, endsAt: file.until)
-            drafts.append(
-                try await blaming(file.name) { try draft.validated(nameChanged: true, permissionsChanged: true) })
+            drafts.append(try await blaming(file.name) { try draft.validated(nameChanged: true) })
         }
         return drafts
     }
@@ -548,8 +547,8 @@ extension AccessPolicyDraft {
     /// list things in. A file holds its end to the second.
     fileprivate func saysTheSame(as other: AccessPolicyDraft) -> Bool {
         effect == other.effect && (description ?? "") == (other.description ?? "")
-            && Set(permissions) == Set(other.permissions) && customRoleID == other.customRoleID
-            && everyone == other.everyone && names == other.names && condition == other.condition
+            && Set(permissions) == Set(other.permissions) && everyone == other.everyone && names == other.names
+            && condition == other.condition
             && endsAt.map { Int($0.timeIntervalSince1970) } == other.endsAt.map { Int($0.timeIntervalSince1970) }
     }
 }

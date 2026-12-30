@@ -8,8 +8,7 @@ import Vapor
 /// It is the same narrow-then-decide split, for the same reason. Narrowing
 /// derives, in SQL, the records the caller could conceivably reach and decides
 /// nothing; every candidate that carries a row still goes through the ordinary
-/// `user:read` check, so guardrail forbids, authored forbids, and conditioned
-/// bindings land exactly as they do on `GET /api/users/:userID`.
+/// `user:read` check, so blocks and conditions land exactly as they do on `GET /api/users/:userID`.
 ///
 /// What it replaced was a full-table fetch of every account in the
 /// installation, each one then evaluated on its own — the shape `/api/vms` and
@@ -29,8 +28,7 @@ struct UserDirectoryVisibility: Sendable {
     /// can be derived and the query must not be narrowed at all.
     ///
     /// Nil means "every account is a candidate", not "everything is visible":
-    /// a system admin still has each record they see decided below, so a tier-2
-    /// guardrail narrows an admin's directory the same way it narrows anyone's.
+    /// a system admin still has each record they see decided below.
     let candidateUserIDs: [UUID]?
 
     // MARK: - Narrowing
@@ -48,55 +46,7 @@ struct UserDirectoryVisibility: Sendable {
         var candidates = Set(try await caller.nodes([.user], on: req.db).map(\.id))
         // `platform-user-self`: a person's own record, always a candidate.
         if let userID = req.actingUserID { candidates.insert(userID) }
-        guard let authored = try await authoredPermitRecords(on: req) else {
-            // An authored permit whose reach cannot be bounded. Widening to "no
-            // narrowing" is the only safe answer; every record it puts in front
-            // of the evaluator is still decided there.
-            return UserDirectoryVisibility(candidateUserIDs: nil)
-        }
-        candidates.formUnion(authored)
-
         return UserDirectoryVisibility(candidateUserIDs: Array(candidates))
-    }
-
-    /// The user records authored permit policies (issue #606) could grant
-    /// `user:read` on, or nil when one of them cannot be bounded.
-    ///
-    /// A reverse lookup cannot enumerate an authored policy's principals (the
-    /// caveat `WhoCanService` reports for the same reason), so every enabled
-    /// permit that could cover the action is assumed to reach this caller and
-    /// its resource scope becomes a candidate. A scope naming anything but a
-    /// user record is skipped rather than widened: a user is parentless, so a
-    /// policy confined to a container can never reach one.
-    ///
-    /// Gated on the compiled set's own authored-policy count, which makes the
-    /// gate exact rather than an optimisation: a policy this replica has not
-    /// compiled yet cannot allow anything either.
-    private static func authoredPermitRecords(on req: Request) async throws -> Set<UUID>? {
-        let built = try await IAMDecisionEngine.compiledSet(req.application)
-        guard built.authoredPolicyCount > 0 else { return [] }
-
-        let policies = try await IAMPolicy.query(on: req.db)
-            .filter(\.$enabled == true)
-            .filter(\.$effect == IAMPolicyEffect.permit.rawValue)
-            .all()
-
-        var records: Set<UUID> = []
-        for policy in policies {
-            guard let id = policy.id,
-                let shape = try? CedarAuthoredPolicyInspector.describe(
-                    cedarText: policy.cedarText, policyID: PolicyDescriptor.policyID(id))
-            else {
-                // Unparseable text is not in the compiled set either, so it
-                // grants nothing and needs no candidate.
-                continue
-            }
-            guard shape.actionScope.couldMatch("user:read") else { continue }
-            guard let scope = shape.resourceScope, let nodeType = scope.type.nodeType else { return nil }
-            guard nodeType == .user else { continue }
-            records.insert(scope.id)
-        }
-        return records
     }
 
     // MARK: - Deciding

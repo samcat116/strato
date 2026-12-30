@@ -192,12 +192,7 @@ struct PasskeyController: RouteCollection {
 
     /// Rejects non-session credentials for state-changing passkey operations.
     private func requireSessionAuth(_ req: Request) throws {
-        guard !req.isAPIKeyAuthenticated, req.cliSession == nil else {
-            throw Abort(
-                .forbidden,
-                reason: "Passkeys can only be managed from a signed-in browser session"
-            )
-        }
+        try req.requireBrowserSession(orRefuse: "Passkeys can only be managed from a signed-in browser session")
     }
 
     private func findOwnedCredential(_ req: Request, user: User) async throws -> UserCredential {

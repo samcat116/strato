@@ -144,7 +144,7 @@ struct ResourceQuotaController: RouteCollection {
     ///
     /// The membership filters above only bound the candidate set to the
     /// caller's organizations; they are not the item route's gate. Each scope
-    /// goes through its own decision here (STR-116), so a guardrail forbid or a
+    /// goes through its own decision here (STR-116), so a block or a
     /// revoked binding narrows the list the same way it narrows the object read
     /// — otherwise the list keeps showing a quota the item route now 403s.
     ///
@@ -601,7 +601,7 @@ struct ResourceQuotaController: RouteCollection {
 
     /// A folder's quota is a limit the organization puts on it. `quota:manage` is
     /// therefore asked at the organization, so an admin of the folder alone can't
-    /// raise the limit, and at the folder, so a guardrail there counts.
+    /// raise the limit, and at the folder, so a block there counts.
     private func requireFolderQuotaAdmin(folderID: UUID, organizationID: UUID, on req: Request) async throws {
         try await OrganizationAccessService.requireOrganizationAction(
             "quota:manage", organizationID: organizationID, on: req)

@@ -11,8 +11,6 @@ struct PolicyCommand: AsyncParsableCommand {
             Name who and where by type and name or ID, such as user/bob@example.com, group/payments,
             project/billing or vm/billing/web-1. Put the project in front when a name fits more than one.
             label/team=payments means everyone in the groups that carry the label.
-
-            Custom policies written in Cedar moved to 'strato custom-policy'.
             """,
         subcommands: [
             List.self, Get.self, Create.self, Update.self, Delete.self, Plan.self, Apply.self, Export.self,
@@ -296,9 +294,6 @@ struct PolicyCommand: AsyncParsableCommand {
             let permissions = content.allow + content.block
             guard current.hiddenPlaces == 0 || !content.places.isEmpty else {
                 throw CLIError.config("This policy also applies to places you can't see, so there is no preview of it.")
-            }
-            guard current.customRoleId == nil || !permissions.isEmpty else {
-                throw CLIError.config("This policy uses a custom role. Pass --allow to preview it with permissions.")
             }
             let keepsWho = content.who.isEmpty
             func same(_ named: [Components.Schemas.AccessPolicyNamedPrincipal]) -> [Components.Schemas.AccessPolicyWho]

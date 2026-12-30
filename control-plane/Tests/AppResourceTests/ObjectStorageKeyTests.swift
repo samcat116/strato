@@ -173,22 +173,10 @@ struct ObjectStorageKeyTests {
             let person = try await fixture.builder.createUser(username: "reader", email: "reader@example.com")
             try await fixture.builder.addUserToOrganization(user: person, organization: organization)
             let actions = ["bucket:read", "bucket:readObjects", "objectstorage:createKey", "objectstorage:read"]
-            let roleID = UUID()
-            try await IAMRoleDefinition(
-                id: roleID, name: "key-maker", ownerType: .organization, ownerID: organization.requireID(),
-                cedarText: RoleDescriptor.canonicalPermitText(id: roleID, actions: actions), actions: actions,
-                managed: false
-            ).save(on: fixture.app.db)
-            try await RoleBinding(
-                principalType: .user, principalID: person.requireID(), roleID: roleID, nodeType: .project,
-                nodeID: fixture.project.requireID()
-            ).save(on: fixture.app.db)
+            try await saveAllow(
+                actions, to: .user(person.requireID()),
+                at: IAMNode(type: .project, id: fixture.project.requireID()), on: fixture.app.db)
             let token = try await person.generateAPIKey(on: fixture.app.db)
-            let version = try await PolicySetVersionService.withPolicySetChange(on: fixture.app.db) { db in
-                try await PolicySetVersionService.bump(reason: "test role", on: db)
-                return try await PolicySetVersionService.current(on: db)
-            }
-            await fixture.app.cedarPolicySet.rebuild(version: version, on: fixture.app.db)
             #expect(try await create(space, "w", "readWrite", buckets: [bucket.id], token: token).status == .forbidden)
             let made = try key(try await create(space, "r", buckets: [bucket.id], token: token))
             #expect(try await space.send(.DELETE, try path(space, "/\(made.id)"), token: token).status == .forbidden)

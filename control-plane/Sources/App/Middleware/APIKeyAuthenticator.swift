@@ -72,6 +72,11 @@ extension Request {
         return nil
     }
 
+    /// Refuses API keys and CLI logins, for what a person does in the browser.
+    func requireBrowserSession(orRefuse reason: String) throws {
+        guard credential == nil else { throw Abort(.forbidden, reason: reason) }
+    }
+
     /// When a token that runs out by itself does so. What such a token gets
     /// must not outlive it. API keys are looked up again instead, because they
     /// can also be revoked.

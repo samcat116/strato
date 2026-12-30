@@ -121,13 +121,11 @@ final class IAMBatchDecisionTests {
         try await RoleBindingService.grant(
             principalType: .user, principalID: member.id!, role: .editor,
             nodeType: .virtualMachine, nodeID: vms[0].id!, createdBy: nil, on: app.db)
-        // A conditioned binding, which the loader skips and *counts* — the count
-        // rides along on the decision into the log, so the batch has to carry it
-        // per target rather than smear one batch-wide number across the page.
-        try await insertConditionedRoleBinding(
-            principalType: .user, principalID: member.id!, role: .admin,
-            nodeType: .project, nodeID: folderProject.id!,
-            condition: #"{"mfa": true}"#, on: app.db)
+        // The compiled set decides a condition, so it has to reach the right targets.
+        try await savePolicy(
+            "conditional", .allow, ["admin"], who: [.user(member.id!)],
+            at: [IAMNode(type: .project, id: folderProject.id!)],
+            when: "resource has environment && resource.environment == \"production\"", on: app.db)
 
         let version = try await PolicySetVersionService.current(on: app.db)
         await app.cedarPolicySet.rebuild(version: version, on: app.db)
@@ -165,10 +163,9 @@ final class IAMBatchDecisionTests {
             }
 
             let batched = try await EntitySliceLoader.load(targets, action: "vm:read", on: app.db)
-            // The fixture's conditioned binding has to actually reach somebody,
-            // or the skipped-count comparisons below are vacuous.
-            let skipsSomething = batched.values.contains { $0.skippedConditionedBindings > 0 }
-            #expect(skipsSomething, "fixture no longer exercises conditioned bindings")
+            // The fixture's condition has to actually reach somebody.
+            let conditional = batched.values.contains { $0.allows.contains { $0.policy.condition != nil } }
+            #expect(conditional, "fixture no longer exercises conditions")
 
             for target in targets {
                 let single = try await EntitySliceLoader.load(
@@ -205,14 +202,12 @@ final class IAMBatchDecisionTests {
                         agrees,
                         "\(action) for \(target.principal.subject) on \(target.node.type.rawValue): batch says \(String(describing: fromBatch?.verdict.allowed)), single says \(single.verdict.allowed)"
                     )
-                    let sameCeilings = fromBatch?.denyingCeilingIDs == single.denyingCeilingIDs
+                    let sameCeilings = fromBatch?.denyingBlockIDs == single.denyingBlockIDs
                     #expect(sameCeilings, "ceiling marks diverged for \(action) on \(target.node.type.rawValue)")
                     // Everything else the decision carries into the log row.
-                    let sameSkipped =
-                        fromBatch?.slice.skippedConditionedBindings == single.slice.skippedConditionedBindings
                     #expect(
-                        sameSkipped,
-                        "skipped-conditioned-binding count diverged for \(action) on \(target.node.type.rawValue)")
+                        fromBatch?.slice.allows == single.slice.allows,
+                        "policies diverged for \(action) on \(target.node.type.rawValue)")
                     let sameOrg =
                         fromBatch?.slice.chain.first(where: { $0.type == .organization })?.id
                         == single.slice.chain.first(where: { $0.type == .organization })?.id

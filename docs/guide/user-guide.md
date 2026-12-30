@@ -105,8 +105,6 @@ there see which one. To find out for somebody else, choose **Check Access** on
 the resource's **Access** tab, then pick the person or machine and the
 permission. The answer names the policies that allow or block it.
 
-Policies written in Cedar are on **Custom Policies**.
-
 ### Match on labels
 
 Instead of a name, choose a label in **Who**. It stands for everyone and

@@ -39,28 +39,22 @@ export function identityPlace(identity: WorkloadIdentity): string {
   return identity.projectName ? `${kind} in ${identity.projectName}` : kind;
 }
 
+/** What the server calls a policy whose name the viewer may not read. */
+const UNNAMED_POLICY = "policy";
+
 export const seededRoles = ["viewer", "operator", "editor", "admin"] as const;
 
-/** The built-in roles are stored in lower case; an organization's own as typed. */
+/** The built-in roles are stored in lower case. */
 export function roleLabel(name: string): string {
   return (seededRoles as readonly string[]).includes(name)
     ? name[0].toUpperCase() + name.slice(1)
     : name;
 }
 
-/** "Custom policy deploy-vms", for access that Cedar text gives. */
-export function policyText({ name }: WorkloadIdentity["policies"][number]): string {
-  return name ? `Custom policy ${name}` : "A custom policy you can't read";
-}
-
-/** What the server calls a policy that no single role describes. */
-const SET_BY_POLICY = "(set by a policy)";
-
-export function roleText(role: WorkloadIdentityRole): string {
-  if (role.roleName === SET_BY_POLICY) {
-    return `Some permissions on ${role.nodeName ?? "something you can't see"}`;
-  }
-  return `${roleLabel(role.roleName)} on ${role.nodeName ?? "something you can't see"}`;
+/** "Viewer on Edge", or the name of the policy if it gives no whole role. */
+export function roleText({ roleName, nodeName }: WorkloadIdentityRole): string {
+  const access = roleName === UNNAMED_POLICY ? "A policy" : roleLabel(roleName);
+  return `${access} on ${nodeName ?? "something you can't see"}`;
 }
 
 /** What stops an identity from working, or undefined when nothing known does. */

@@ -56,8 +56,7 @@ struct APIKeyController: RouteCollection {
         // mint a wider successor.
         let restriction: CredentialRestriction
         if let payload = createRequest.restriction {
-            restriction = try await CredentialRestriction.resolve(
-                payload, issuedUnder: req.credentialRestriction, on: req.db)
+            restriction = try CredentialRestriction.resolve(payload, issuedUnder: req.credentialRestriction)
         } else {
             restriction = .unrestricted
             guard req.credentialRestriction.covers(restriction) else {
@@ -134,8 +133,7 @@ struct APIKeyController: RouteCollection {
 
         if let payload = updateRequest.restriction {
             apiKey.store(
-                restriction: try await CredentialRestriction.resolve(
-                    payload, issuedUnder: req.credentialRestriction, on: req.db))
+                restriction: try CredentialRestriction.resolve(payload, issuedUnder: req.credentialRestriction))
         }
 
         if let isActive = updateRequest.isActive {

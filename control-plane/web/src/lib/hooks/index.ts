@@ -158,19 +158,7 @@ export {
   useAddGroupMachine,
   useRemoveGroupMachine,
 } from "./use-groups";
-export {
-  useRoles,
-  useBindableRoles,
-  useUpdateRole,
-  useDeleteRole,
-  useValidateRole,
-  useActionCatalog,
-  usePolicies,
-  useUpdatePolicy,
-  useDeletePolicy,
-  useValidatePolicy,
-  iamErrorMessage,
-} from "./use-iam";
+export { useActionCatalog } from "./use-iam";
 export {
   useCreateQuota,
   useUpdateQuota,

@@ -16,9 +16,7 @@ extension APIResultCommand {
     var requiredNullableIDs: [String] { [] }
     var tableColumns: [String]? { nil }
 
-    func run() async throws { try await printResult() }
-
-    func printResult() async throws {
+    func run() async throws {
         try await runHandlingCLIErrors {
             let client = try CLIEnvironment.resolve(global).makeClient(explicitNulls: requiredNullableIDs)
             let value = try await request(client)
@@ -30,34 +28,8 @@ extension APIResultCommand {
     }
 }
 
-/// Commands for roles, guardrails and custom policies, which policies replace
-/// (#2009, #2011). Each run says so, on standard error so that scripts still read
-/// clean output.
-protocol SupersededByPolicies: APIResultCommand {}
-
-let supersededByPolicies = "'strato policy' replaces this command, which a later release removes."
-
-extension SupersededByPolicies {
-    func run() async throws {
-        FileHandle.standardError.write(Data("Note: \(supersededByPolicies)\n".utf8))
-        try await printResult()
-    }
-}
-
 /// Use a vertical table for details and a compact set of identifying fields for collections.
 func resourceTable(_ value: some Encodable, columns: [String]? = nil) throws -> TextTable {
-    // Preserve the API envelopes in JSON. Tables show one row per item and
-    // leave full policy documents to the detail commands.
-    switch value {
-    case let list as Components.Schemas.IAMRoleListResponse:
-        return try resourceTable(list.roles, columns: ["id", "name", "ownerType", "ownerId", "managed"])
-    case let list as Components.Schemas.IAMPolicyListResponse:
-        return try resourceTable(list.policies, columns: ["id", "name", "effect", "enabled", "ownerType", "ownerId"])
-    case let list as Components.Schemas.IAMGuardrailListResponse:
-        return try resourceTable(list.guardrails, columns: ["id", "name", "effect", "shape", "enabled"])
-    default:
-        break
-    }
     let json = try JSONSerialization.jsonObject(with: Data(renderJSONLine(value).utf8), options: .fragmentsAllowed)
     func cell(_ value: Any?) throws -> String {
         guard let value, !(value is NSNull) else { return "" }

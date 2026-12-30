@@ -69,8 +69,8 @@ enum OrganizationAdmins {
     static func wouldLast(
         _ draft: AccessPolicyDraft, of organizationID: UUID, on db: any Database
     ) async throws -> Bool {
-        guard draft.effect == .allow, draft.customRoleID == nil,
-            draft.permissions.contains(IAMRole.admin.rawValue), draft.condition == nil, draft.endsAt == nil,
+        guard draft.effect == .allow, draft.permissions.contains(IAMRole.admin.rawValue), draft.condition == nil,
+            draft.endsAt == nil,
             draft.names.places.contains(IAMNode(type: .organization, id: organizationID)),
             draft.names.narrowing.places[IAMNode(type: .organization, id: organizationID)] == nil
         else { return false }

@@ -250,7 +250,6 @@ struct VolumeAttachmentTests {
                 database: databaseName, owningDatabase: false)
             secondApp = contender
             try await configure(contender)
-            contender.guardrailAnalyzer = PermissiveGuardrailAnalyzer()
 
             let tableLock = blockResourceEventWrites(on: lockApp, gate: gate)
             eventTableLock = tableLock

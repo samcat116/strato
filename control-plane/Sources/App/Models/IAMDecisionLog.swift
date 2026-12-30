@@ -6,7 +6,7 @@ import Vapor
 /// what HTTP happened; this records what was *decided* — the canonical action
 /// and node, the verdict, the deciding policy, the policy-set
 /// version, and the tier that produced the outcome. This is what makes
-/// guardrail denials debuggable and later feeds the policy simulator.
+/// denials debuggable and later feeds the policy simulator.
 ///
 /// No foreign keys on purpose: decisions must outlive the users and resources
 /// they describe, exactly like the audit trail.
@@ -57,16 +57,14 @@ final class IAMDecisionLog: Model, @unchecked Sendable {
     var decision: String
 
     /// JSON array of the policy ids that determined Cedar's decision
-    /// (`policy-<id>`, `guardrail-<id>`, `platform-system-admin`, …).
+    /// (`policy-<id>`, `platform-system-admin`, …).
     @OptionalField(key: "determining_policies")
     var determiningPoliciesJSON: String?
 
-    /// The tier that produced Cedar's decision: `platform`, `guardrail`,
-    /// `credential` (the request's own credential restriction, STR-115),
-    /// `policy` (a policy, or an authored permit/forbid, issue #606), `grant` (a
-    /// role binding without a policy, and every one before #2002), or
-    /// `default-deny` — plus `unknown`, which is unreachable with today's
-    /// policy ids and therefore means a new id prefix arrived without
+    /// The tier that produced Cedar's decision: `platform`, `credential` (the
+    /// request's own credential restriction, STR-115), `policy`, or
+    /// `default-deny`, and on older rows also `guardrail` and `grant` — plus
+    /// `unknown`, which is unreachable with today's policy ids and therefore means a new id prefix arrived without
     /// `CedarCheckDecision.tier` learning about it.
     @OptionalField(key: "tier")
     var tier: String?
@@ -78,11 +76,6 @@ final class IAMDecisionLog: Model, @unchecked Sendable {
     /// The policy-set version the evaluated set was compiled from.
     @OptionalField(key: "policy_version")
     var policyVersion: Int?
-
-    /// Conditioned bindings the slice skipped — a deny may be explained by a
-    /// grant the loader deliberately would not flatten.
-    @OptionalField(key: "skipped_conditioned_bindings")
-    var skippedConditionedBindings: Int?
 
     /// The credential the request authenticated with — `api_key` or
     /// `cli_session` (STR-115). Nil for a browser session and for an agent's

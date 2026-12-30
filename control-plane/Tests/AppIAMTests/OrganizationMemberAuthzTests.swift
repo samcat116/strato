@@ -7,20 +7,15 @@ import AppTestSupport
 @testable import App
 
 /// Pins the issue #482 audit decision for org member management:
-/// `addMember` / `removeMember` / `updateMemberRole` / `getMembers` authorize
-/// through the Cedar evaluator (`org:update` / `org:read`, and `iam:setPolicy`
-/// where a role is granted, changed or removed), not through inline
-/// `UserOrganization.role` reads, and system admins bypass like everywhere
-/// else in the API.
+/// `addMember` / `removeMember` / `getMembers` authorize through the Cedar
+/// evaluator (`org:manageMembers` / `org:read`, and `iam:setPolicy` where
+/// someone gets or loses access), and system admins bypass like everywhere else
+/// in the API.
 @Suite("Organization Member Authorization Tests", .serialized, .postgresFixture)
 final class OrganizationMemberAuthzTests {
     private struct AddRequest: Content {
         let userEmail: String
-        let role: UUID?
-    }
-
-    private struct UpdateRequest: Content {
-        let role: UUID?
+        let access: String?
     }
 
     private func withMemberAuthzApp(
@@ -66,20 +61,13 @@ final class OrganizationMemberAuthzTests {
             // evaluator denies member management.
             try await app.test(.POST, "/api/organizations/\(org.id!)/members") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: callerToken)
-                try req.content.encode(AddRequest(userEmail: target.email, role: nil))
+                try req.content.encode(AddRequest(userEmail: target.email, access: nil))
             } afterResponse: { res in
                 #expect(res.status == .forbidden)
             }
 
             try await app.test(.DELETE, "/api/organizations/\(org.id!)/members/\(target.id!)") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: callerToken)
-            } afterResponse: { res in
-                #expect(res.status == .forbidden)
-            }
-
-            try await app.test(.PATCH, "/api/organizations/\(org.id!)/members/\(target.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: callerToken)
-                try req.content.encode(UpdateRequest(role: IAMRole.admin.seededID))
             } afterResponse: { res in
                 #expect(res.status == .forbidden)
             }
@@ -119,36 +107,22 @@ final class OrganizationMemberAuthzTests {
 
             try await app.test(.POST, "/api/organizations/\(org.id!)/members") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: sysAdminToken)
-                try req.content.encode(AddRequest(userEmail: target.email, role: nil))
+                try req.content.encode(AddRequest(userEmail: target.email, access: nil))
             } afterResponse: { res in
                 #expect(res.status == .created)
             }
         }
     }
 
-    @Test("Someone who may only update the organization can't hand out or take away roles")
-    func organizationUpdateGrantsNoRoles() async throws {
+    @Test("Someone who may only update the organization can't hand out or take away access")
+    func organizationUpdateGrantsNoAccess() async throws {
         try await withMemberAuthzApp { app, org, caller, callerToken, target in
             let organizationID = try org.requireID()
             let node = IAMNode(type: .organization, id: organizationID)
             let builder = TestDataBuilder(db: app.db)
             let member = try await builder.createUser(username: "authzmember", email: "authzmember@example.com")
             try await builder.addUserToOrganization(user: member, organization: org, role: "viewer")
-            let roleID = UUID()
-            let actions = ["org:read", "org:update"]
-            try await IAMRoleDefinition(
-                id: roleID, name: "Front office", ownerType: .organization, ownerID: organizationID,
-                cedarText: RoleDescriptor.canonicalPermitText(id: roleID, actions: actions),
-                actions: actions, managed: false
-            ).save(on: app.db)
-            _ = try await RoleBindingService.grant(
-                principalType: .user, principalID: caller.requireID(), roleID: roleID,
-                nodeType: .organization, nodeID: organizationID, createdBy: nil, on: app.db)
-            let version = try await PolicySetVersionService.withPolicySetChange(on: app.db) { db in
-                try await PolicySetVersionService.bump(reason: "test role", on: db)
-                return try await PolicySetVersionService.current(on: db)
-            }
-            await app.cedarPolicySet.rebuild(version: version, on: app.db)
+            try await saveAllow(["org:read", "org:update"], to: .user(caller.requireID()), at: node, on: app.db)
 
             func send(_ method: HTTPMethod, _ path: String, _ body: (some Content)? = String?.none) async throws
                 -> HTTPStatus
@@ -163,19 +137,15 @@ final class OrganizationMemberAuthzTests {
                 return status
             }
 
-            let admin = IAMRole.admin.seededID
-            #expect(
-                try await send(.PATCH, "/\(caller.requireID())", UpdateRequest(role: admin)) == .forbidden)
-            #expect(try await send(.PATCH, "/\(member.requireID())", UpdateRequest(role: nil)) == .forbidden)
             #expect(try await send(.DELETE, "/\(member.requireID())") == .forbidden)
             #expect(
-                try await send(.POST, "", AddRequest(userEmail: target.email, role: admin)) == .forbidden)
+                try await send(.POST, "", AddRequest(userEmail: target.email, access: "admin")) == .forbidden)
             #expect(
                 try await RoleBinding.query(on: app.db)
                     .filter(\.$principalID == member.requireID()).filter(\.$nodeID == node.id).count() == 1)
 
-            // Inviting someone who gets no role is still theirs to do.
-            #expect(try await send(.POST, "", AddRequest(userEmail: target.email, role: nil)) == .created)
+            // Inviting someone without giving access is still theirs to do.
+            #expect(try await send(.POST, "", AddRequest(userEmail: target.email, access: nil)) == .created)
         }
     }
 }

@@ -8,7 +8,6 @@ import type {
   InvitableAccount,
   OrganizationInvitation,
   CreateOrganizationRequest,
-  GrantWriteResponse,
   UpdateOrganizationRequest,
 } from "@/types/api";
 
@@ -70,7 +69,7 @@ export const organizationsApi = {
   addMember(
     orgId: string,
     invitee: AddOrganizationMemberRequest
-  ): Promise<GrantWriteResponse> {
+  ): Promise<void> {
     return api.post(`/api/organizations/${orgId}/members`, invitee);
   },
 
