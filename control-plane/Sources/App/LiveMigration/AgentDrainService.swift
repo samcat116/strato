@@ -316,6 +316,13 @@ struct AgentDrainService {
                     vmID: item.$vm.id, targetAgentID: nil, requestedByID: agent.drainRequestedByID, on: app.db))
         } catch {
             let refusal = error as? VMMoveRefusal
+            // Somebody else, or another replica, was a moment faster.
+            if refusal == .alreadyMoving,
+                let migration = try await VMMigration.active(forVM: item.$vm.id, on: app.db)
+            {
+                item.follow(migration)
+                return
+            }
             item.reason =
                 refusal?.detail ?? (error as? any AbortError)?.reason ?? "The move could not be started."
             if refusal == nil {
