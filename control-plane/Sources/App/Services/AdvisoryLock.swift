@@ -46,7 +46,8 @@ enum AdvisoryLockNamespace: Int32, CaseIterable, Sendable {
     case agentPlacement = 17
     // Security-group project and rule count admissions acquire no other advisory locks.
     case securityGroupAdmission = 18
-    // One resource's external ID changes. Nothing else is locked while holding it.
+    // The external IDs of one organization's SCIM resources change. SCIM takes it
+    // before it locks system admins.
     case scimExternalID = 19
     // Who is system admin, so that the last one can't be removed.
     case systemAdmins = 20

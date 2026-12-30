@@ -1150,10 +1150,13 @@ extension UserController {
         return trimmed
     }
 
+    static let maximumDisplayNameLength = 128
+
     static func validateDisplayName(_ raw: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (1...128).contains(Validate.length(trimmed)) else {
-            throw Abort(.badRequest, reason: "Display name must be between 1 and 128 characters")
+        guard (1...maximumDisplayNameLength).contains(Validate.length(trimmed)) else {
+            throw Abort(
+                .badRequest, reason: "Display name must be between 1 and \(maximumDisplayNameLength) characters")
         }
         return trimmed
     }

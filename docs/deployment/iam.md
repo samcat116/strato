@@ -442,7 +442,15 @@ buffering off for `/api`, for example with
 `scim:manage`; the `admin` role carries both. An identity provider can search
 users by `id`, `externalId`, `userName`, `displayName`, `emails`, and `active`,
 and groups by `id`, `externalId`, `displayName`, and `members`. Conditions can be
-joined with `and`. Any other filter gets HTTP 400 with `invalidFilter`.
+joined with `and`. Any other filter gets HTTP 400 with `invalidFilter`. Results
+can be sorted by the same attributes, except `emails` and `members`.
+`/Schemas` lists what Strato stores, and `If-Match` keeps two writers from
+overwriting each other.
+
+An identity provider that removes someone and adds them again later creates a new
+account. It has none of the old one's passkeys, sessions, API keys, groups or
+roles. The old account stays for the audit log, under the name `removed-` and its
+ID. A username or email address that anyone else has still gets HTTP 409.
 
 **JWT-SVIDs.** With `SPIFFE_JWT_SVID_AUTH_ENABLED=true` (Helm:
 `spire.controlPlane.jwtSvidAuth.enabled`), registered workloads authenticate to
