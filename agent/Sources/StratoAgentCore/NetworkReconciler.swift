@@ -62,7 +62,7 @@ public enum OVNNaming {
         name.hasPrefix(externalRouterPortPrefix) ? String(name.dropFirst(externalRouterPortPrefix.count)) : nil
     }
     /// The external port of the router with this name.
-    static func externalRouterPortName(routerName: String) -> String {
+    public static func externalRouterPortName(routerName: String) -> String {
         externalRouterPortName(routerKey: String(routerName.dropFirst(routerName.hasPrefix("lr-") ? 3 : 0)))
     }
     private static let externalRouterPortPrefix = "lrp-ext-"
@@ -432,7 +432,10 @@ public struct NetworkTopologyPlan: Equatable, Sendable {
     public let switches: [DesiredSwitch]
     public let routers: [DesiredRouter]
 
-    public init(switches: [DesiredSwitch], routers: [DesiredRouter]) {
+    public let usesTranslationBridge: Bool
+
+    public init(switches: [DesiredSwitch], routers: [DesiredRouter], usesTranslationBridge: Bool = false) {
+        self.usesTranslationBridge = usesTranslationBridge
         self.switches = switches
         self.routers = routers
     }
@@ -464,6 +467,12 @@ public struct NetworkTopologyPlan: Equatable, Sendable {
                 switchRouterPortNames.insert(port.switchPortName)
             }
             if router.needsUplink, !withdrawn.contains(router.name) {
+                if usesTranslationBridge {
+                    let port = NAT64.Port(key: router.routerKey)
+                    routerPortNames.insert(port.name)
+                    switchRouterPortNames.insert(port.peer)
+                    externalSwitchNames.insert(NAT64.switchName)
+                }
                 externalSwitchNames.insert(router.externalSwitchName)
                 if !router.usesUplinkSwitch { routerKeysOnOwnSwitch.insert(router.routerKey) }
                 routerPortNames.insert(router.externalRouterPortName)
@@ -665,7 +674,8 @@ public enum NetworkReconciler {
     /// * A router in `routerKeysOnOwnSwitch` stays on its own switch, address or
     ///   not. `UplinkSwitchMove` moves one that carries traffic.
     public static func plan(
-        networks: [DesiredNetworkState], routerKeysOnOwnSwitch: Set<String> = [], announced: Set<UUID> = []
+        networks: [DesiredNetworkState], routerKeysOnOwnSwitch: Set<String> = [], announced: Set<UUID> = [],
+        usesTranslationBridge: Bool = false
     ) -> NetworkTopologyPlan {
         // Sorted by (name, id): names are unique only within a project (issue
         // #765), so name alone is not a total order and Swift's sort is not
@@ -787,7 +797,7 @@ public enum NetworkReconciler {
                     uplinkMoveAttempt: members.lazy.compactMap(\.optionalUplinkMoveAttempt).max()))
         }
 
-        return NetworkTopologyPlan(switches: switches, routers: routers)
+        return NetworkTopologyPlan(switches: switches, routers: routers, usesTranslationBridge: usesTranslationBridge)
     }
 
     /// The OVN objects protected from teardown for the networks a sync skipped
@@ -807,6 +817,10 @@ public enum NetworkReconciler {
             protected.routerNames.insert(routerName)
             protected.externalSwitchNames.insert(OVNNaming.externalSwitchName(routerKey: network.routerKey))
             protected.externalSwitchNames.insert(OVNNaming.uplinkSwitchName)
+            let translation = NAT64.Port(key: network.routerKey)
+            protected.routerPortNames.insert(translation.name)
+            protected.switchRouterPortNames.insert(translation.peer)
+            protected.externalSwitchNames.insert(NAT64.switchName)
             protected.routerPortNames.insert(OVNNaming.externalRouterPortName(routerKey: network.routerKey))
             protected.switchRouterPortNames.insert(
                 OVNNaming.externalSwitchRouterPortName(routerKey: network.routerKey))
@@ -1179,7 +1193,7 @@ extension NetworkReconciler {
         actuator: any NetworkActuator,
         logger: Logger,
         protected: ProtectedTopology = ProtectedTopology(),
-        announced: Set<UUID> = []
+        announced: Set<UUID> = [], usesTranslationBridge: Bool = false
     ) async throws -> [ReconcileStepFailure] {
         for network in networks { try network.validateProtocol() }
         // Only assigned addresses let a router use the uplink switch or take an
@@ -1188,7 +1202,8 @@ extension NetworkReconciler {
             networks.contains(where: { $0.optionalUplinkAddress != nil })
             ? try await actuator.observeTopology() : nil
         let topology = plan(
-            networks: networks, routerKeysOnOwnSwitch: before?.routerKeysOnOwnSwitch ?? [], announced: announced)
+            networks: networks, routerKeysOnOwnSwitch: before?.routerKeysOnOwnSwitch ?? [], announced: announced,
+            usesTranslationBridge: usesTranslationBridge)
         var failures: [ReconcileStepFailure] = []
 
         for desired in topology.switches {

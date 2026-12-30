@@ -248,7 +248,8 @@ public struct HostRouting: Sendable, Equatable {
     /// loopback, on `bridge`, or on devices that lead to VMs.
     public func ownAddresses(bridge: String?) -> [Address] {
         addresses.filter { address in
-            !["lo", bridge].contains(address.device) && !SharedUplinkAddress.devices.contains(address.device)
+            !["lo", bridge, NAT64.bridge, NAT64.device].contains(address.device)
+                && !SharedUplinkAddress.devices.contains(address.device)
                 && !address.device.hasPrefix(resolverHostInterfacePrefix)
         }
     }

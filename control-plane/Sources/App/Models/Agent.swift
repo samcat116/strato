@@ -211,6 +211,9 @@ final class Agent: Model, Content, @unchecked Sendable {
     @OptionalField(key: "uplink_ready")
     var uplinkReady: Bool?
 
+    @OptionalField(key: "nat64_ready")
+    var nat64Ready: Bool?
+
     /// The addresses of the host's network devices with their prefixes. Nil until
     /// the agent has reported them.
     @OptionalField(key: "host_addresses")

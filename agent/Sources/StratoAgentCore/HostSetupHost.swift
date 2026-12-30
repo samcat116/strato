@@ -19,7 +19,7 @@ struct HostSetupHost: Sendable {
         output: { executable, arguments in
             guard FileManager.default.isExecutableFile(atPath: executable),
                 let result = try? await execute(executable, arguments, timeout: .seconds(20)),
-                result.terminationStatus == 0
+                result.terminationStatus == 0 || NAT64.isVersionHelp(result, arguments: arguments)
             else { return nil }
             return result.combinedOutput
         },

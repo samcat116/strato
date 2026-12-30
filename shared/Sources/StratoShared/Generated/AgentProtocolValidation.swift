@@ -1621,6 +1621,7 @@ extension Strato_Agent_V1_DesiredSiteUplink {
         try gatewayHosts.validateProtocol()
         if hasHosts { try hosts.validateProtocol() }
         if hasAnnouncedNetworks { try announcedNetworks.validateProtocol() }
+        if hasTranslation { try translation.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -1628,6 +1629,42 @@ extension Strato_Agent_V1_DesiredSiteUplink {
         if hasGatewayHosts { try gatewayHosts.normalizeProtocolValues() }
         if hasHosts { try hosts.normalizeProtocolValues() }
         if hasAnnouncedNetworks { try announcedNetworks.normalizeProtocolValues() }
+        if hasTranslation { try translation.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_DesiredTranslation {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasPrefix)
+        try requireProtocolField(hasManaged)
+        try requireProtocolField(hasRunTranslator)
+        try requireProtocolField(hasSynthesize)
+        try requireProtocolField(hasAddresses)
+        try addresses.validateProtocol()
+        try requireProtocolField(hasTranslateAll)
+        try requireProtocolField(hasNetworks)
+        try networks.validateProtocol()
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasAddresses { try addresses.normalizeProtocolValues() }
+        if hasNetworks { try networks.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_DesiredTranslationNetworksSection {
+    public func validateProtocol() throws {
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+    }
+}
+
+extension Strato_Agent_V1_DesiredTranslationAddressesSection {
+    public func validateProtocol() throws {
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
     }
 }
 

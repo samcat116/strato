@@ -93,7 +93,7 @@ struct DesiredStateAssembler {
         let requiredNetworkIDs =
             ownVMNetworkIDs.union(sandboxNetworkIDs).union(scope.networkIDs)
         let (networksByID, uplinkAddresses, siteUplink) = try await networkSnapshot(
-            ids: requiredNetworkIDs, siteID: site.requireID(), on: db)
+            ids: requiredNetworkIDs, siteID: site.requireID(), agentID: agentUUID, on: db)
 
         // Whether this agent can realize a sandbox NIC at all (STR-103), which
         // is what decides if `SandboxSpec.network` goes on the wire to it.

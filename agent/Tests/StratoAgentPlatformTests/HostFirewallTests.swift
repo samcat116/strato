@@ -62,6 +62,8 @@ struct HostFirewallTests {
         await host.tamper(nil)
         #expect(await eventually { await host.loaded == rules.script })
         #expect(await host.loads == 5)
+        #expect(await host.withdrawals == 3)
+        #expect(await firewall.isProtected)
     }
 
     @Test("When the rules don't load, the caller hears about it")
@@ -138,6 +140,9 @@ private actor FakeHost: HostFirewallHosting {
     private(set) var loads = 0
     private(set) var unloads = 0
     private var failures = 0
+    private(set) var withdrawals = 0
+
+    func protectionFailed() { withdrawals += 1 }
     private var watchers: [AsyncStream<Void>.Continuation] = []
 
     init(saved: String? = nil) { self.saved = saved }

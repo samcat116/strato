@@ -39,6 +39,10 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
   const [editedGateway6, setGateway6] = useState<string>();
   const [editedShared, setShared] = useState<string>();
   const [editedShared6, setShared6] = useState<string>();
+  const [editedNat64, setNat64] = useState<"off" | "gateway" | "network">();
+  const [editedPrefix, setPrefix] = useState<string>();
+  const nat64 = editedNat64 ?? data?.nat64 ?? "off";
+  const prefix = editedPrefix ?? data?.nat64Prefix ?? "64:ff9b::/96";
   const [editedAllowAll, setAllowAll] = useState<boolean>();
   const [editedHostIds, setHostIds] = useState<string[]>();
 
@@ -59,6 +63,8 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
   const isRemoving = !gateway.trim();
   const isEdited = [
     editedType,
+    editedNat64,
+    editedPrefix,
     editedASNumber,
     editedGateway,
     editedGateway6,
@@ -68,11 +74,14 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
     editedHostIds,
   ].some((value) => value !== undefined);
   const isComplete =
+    (nat64 === "off" || !!gateway6.trim() || (nat64 === "gateway" && type === "lan")) &&
     (allowAll || !!hostIds.length) &&
     (!isBGP || /^\d+$/.test(asNumber.trim())) &&
     (!isPeered || (!!shared.trim() && !gateway6.trim() === !shared6.trim()));
   const discardEdits = () => {
     setType(undefined);
+    setNat64(undefined);
+    setPrefix(undefined);
     setASNumber(undefined);
     setGateway(undefined);
     setGateway6(undefined);
@@ -103,6 +112,8 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
             ? {}
             : {
                 type,
+                nat64: nat64 === "off" ? undefined : nat64,
+                nat64Prefix: nat64 === "network" ? prefix.trim() || undefined : undefined,
                 gateway: gateway.trim(),
                 gateway6: gateway6.trim() || undefined,
                 asNumber: isBGP ? Number(asNumber) : undefined,
@@ -116,7 +127,7 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
           JSON.stringify(saved.staticRoutes) !== JSON.stringify(data?.staticRoutes);
         queryClient.setQueryData(queryKey, saved);
         await Promise.all([
-          queryClient.invalidateQueries({ queryKey }),
+          queryClient.invalidateQueries({ queryKey: ["sites"] }),
           // A new gateway can move a project off the address it had.
           queryClient.invalidateQueries({ queryKey: ["sites", site.id, "uplink-addresses"] }),
           queryClient.invalidateQueries({ queryKey: ["networks"] }),
@@ -211,6 +222,31 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
           onChange={(event) => setGateway6(event.target.value)}
         />
       </Field>
+      <Field
+        id="uplink-nat64"
+        label="NAT64"
+        info="Gives IPv6-only networks access to IPv4 destinations by name through the built-in resolver."
+        hint={nat64 === "gateway"
+          ? "Gateway hosts need IPv4 internet access. Routed sites also need an IPv6 gateway."
+          : nat64 === "network" ? "Your network must translate the prefix over the IPv6 uplink." : undefined}
+      >
+        <NativeSelect
+          id="uplink-nat64"
+          disabled={!data}
+          value={nat64}
+          onChange={(event) => setNat64(event.target.value as typeof nat64)}
+        >
+          <option value="off">Off</option>
+          <option value="gateway">On the gateway hosts</option>
+          <option value="network">Provided by the network</option>
+        </NativeSelect>
+      </Field>
+      {nat64 === "network" && (
+        <Field id="uplink-nat64-prefix" label="NAT64 prefix">
+          <Input id="uplink-nat64-prefix" className="font-mono" placeholder="64:ff9b::/96"
+            value={prefix} onChange={(event) => setPrefix(event.target.value)} />
+        </Field>
+      )}
       {isPeered && (
         <>
           <Field

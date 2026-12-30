@@ -12,7 +12,7 @@ enum SiteUplinkService {
 
     /// Nil when nobody has set a type for the site.
     static func desired(
-        siteID: UUID, secrets: SecretsEncryptionService, on db: any Database
+        siteID: UUID, agentID: UUID? = nil, secrets: SecretsEncryptionService, on db: any Database
     ) async throws -> DesiredSiteUplink? {
         guard let site = try await Site.find(siteID, on: db), let kind = site.uplinkType,
             let gateway = site.uplinkGateway
@@ -23,12 +23,15 @@ enum SiteUplinkService {
         // others.
         let reflectors = hosts.filter { !$0.administrativelyOffline && $0.address(near: shared) != nil }
             .sorted { $0.createdAt < $1.createdAt }.prefix(SiteUplinkPeering.maxRouteReflectors).map(\.id)
-        return DesiredSiteUplink(
+        let complete = hosts.allSatisfy { $0.hostAddresses != nil }
+        let gateways = hosts.filter { isGatewayHost($0.id, at: site) && $0.canCarryTraffic(at: site) }
+        var desired = DesiredSiteUplink(
             type: kind.wireType, gatewayCIDR: gateway, gatewayCIDR6: site.uplinkGateway6,
             asNumber: kind == .peered
                 ? SiteUplinkPeering.asNumber : site.uplinkASNumber.flatMap(UInt32.init(exactly:)),
             addressPools: try await addressPools(of: site, on: db),
-            gatewayHosts: hosts.filter { isGatewayHost($0.id, at: site) && $0.canCarryTraffic }
+            gatewayHosts:
+                gateways
                 .map { SiteUplinkGatewayHost(agentId: $0.id, name: $0.name) },
             hosts: hosts.map {
                 SiteUplinkHost(
@@ -40,6 +43,25 @@ enum SiteUplinkService {
             // everything else from them too.
             peerSecret: site.uplinkPeerSecret.flatMap { try? secrets.decrypt($0) },
             announcedNetworks: try await NetworkAnnouncementService.desired(at: site, on: db))
+        if let mode = site.nat64, mode != .off {
+            var translation = Strato_Agent_V1_DesiredTranslation()
+            translation.prefix = site.nat64Prefix ?? SiteNAT64.standardPrefix
+            translation.managed = mode == .gateway
+            translation.runTranslator =
+                mode == .gateway && complete && agentID.map { isGatewayHost($0, at: site) } == true
+            translation.translateAll = site.hasIPv6Uplink == false
+            translation.synthesize =
+                mode == .gateway
+                ? complete && !gateways.isEmpty && (kind == .lan || site.hasIPv6Uplink == true)
+                : site.hasIPv6Uplink == true
+            let protected =
+                hosts.flatMap { $0.hostAddresses ?? [] }.compactMap { IPv4CIDR($0)?.base.description }
+                + [site.uplinkSharedAddress, site.gatewayAddress?.description].compactMap { $0 }
+            translation.addresses.values = mode == .gateway ? Set(protected).sorted() : []
+            translation.networks.values = []
+            desired.translation = translation
+        }
+        return desired
     }
 
     /// The ranges that the site's floating IPs and project routers have addresses
@@ -61,6 +83,8 @@ enum SiteUplinkService {
         let supported: Bool?
         let chassisName: String?
         let uplinkReady: Bool?
+        let nat64Ready: Bool?
+        let supportsNAT64: Bool?
         let administrativelyOffline: Bool
         let hostAddresses: [String]?
         let createdAt: Date
@@ -74,8 +98,9 @@ enum SiteUplinkService {
         /// Whether the host can be a gateway now. An agent that is only
         /// disconnected doesn't count against it: OVN runs without the agent, and
         /// notices by itself when the host is gone.
-        var canCarryTraffic: Bool {
-            !administrativelyOffline && uplinkReady == true && chassisName != nil && supported != false
+        func canCarryTraffic(at site: Site) -> Bool {
+            (site.nat64 != .gateway || (nat64Ready == true && supportsNAT64 == true)) && !administrativelyOffline
+                && uplinkReady == true && chassisName != nil && supported != false
         }
     }
 
@@ -96,6 +121,8 @@ enum SiteUplinkService {
             """
             SELECT id, name, protocol_capabilities::jsonb
                 @> to_jsonb(\(bind: capability(for: type))::text) AS supported,
+                protocol_capabilities::jsonb @> to_jsonb(\(bind: AgentProtocolCompatibility.nat64)::text)
+                    AS "supportsNAT64", nat64_ready AS "nat64Ready",
                 ovn_chassis_name AS "chassisName", uplink_ready AS "uplinkReady",
                 administratively_offline AS "administrativelyOffline",
                 host_addresses AS "hostAddresses", COALESCE(created_at, 'epoch') AS "createdAt"
@@ -110,6 +137,7 @@ enum SiteUplinkService {
     static func validated(_ request: UpdateSiteUplinkRequest) throws -> UpdateSiteUplinkRequest {
         guard let type = request.type else {
             guard request.gateway == nil, request.gateway6 == nil, request.asNumber == nil,
+                request.nat64 == nil, request.nat64Prefix == nil,
                 request.gatewayHostIds == nil, request.sharedAddress == nil, request.sharedAddress6 == nil
             else {
                 throw Abort(.badRequest, reason: "type is required. Leave out every field to remove the settings")
@@ -133,6 +161,22 @@ enum SiteUplinkService {
                     reason: "gateway6 must be the gateway's IPv6 address with its prefix, like 2001:db8::1/64")
             }
             result.gateway6 = "\(gateway6.base)/\(gateway6.prefix)"
+        }
+        let mode = request.nat64 ?? .off
+        if mode != .network, request.nat64Prefix != nil {
+            throw Abort(.badRequest, reason: "Only network NAT64 accepts a custom prefix")
+        }
+        if mode == .network || (mode == .gateway && type.isRouted) {
+            guard request.gateway6 != nil else {
+                throw Abort(.badRequest, reason: "NAT64 needs an IPv6 gateway at this site")
+            }
+        }
+        if mode == .network {
+            guard let prefix = IPv6CIDR(request.nat64Prefix ?? SiteNAT64.standardPrefix),
+                [32, 40, 48, 56, 64, 96].contains(prefix.prefix), prefix.base == prefix.networkAddress,
+                !prefix.base.isMulticast, !prefix.base.isLinkLocal, prefix.base != IPv6Address("::")
+            else { throw Abort(.badRequest, reason: "Enter an IPv6 NAT64 network with an RFC 6052 prefix length") }
+            result.nat64Prefix = prefix.description
         }
         try validateASNumber(request.asNumber, for: type)
         (result.sharedAddress, result.sharedAddress6) = try sharedAddresses(request)
@@ -178,11 +222,23 @@ enum SiteUplinkService {
     /// Whether the agents of all hosts can do what a site of its type needs. One
     /// that has not registered yet counts as able.
     static func hasOutdatedHosts(_ site: Site, on db: any Database) async throws -> Bool {
-        try await hosts(of: site.requireID(), type: site.uplinkType, on: db).contains { $0.supported == false }
+        try await hosts(of: site.requireID(), type: site.uplinkType, on: db).contains {
+            $0.supported == false || ((site.nat64 ?? .off) != .off && $0.supportsNAT64 == false)
+        }
     }
 
     /// Refuses a host whose agent can't exchange routes at a routed site.
     static func assertCanJoin(_ site: Site, agentID: UUID, on db: any Database) async throws {
+        if let mode = site.nat64, mode != .off,
+            try await db.requireSQL().raw(
+                """
+                SELECT id FROM agents WHERE id = \(bind: agentID) AND NOT protocol_capabilities::jsonb
+                    @> to_jsonb(\(bind: AgentProtocolCompatibility.nat64)::text)
+                """
+            ).first() != nil
+        {
+            throw Abort(.conflict, reason: "Update this agent before joining a site with NAT64")
+        }
         guard let type = site.uplinkType, type.isRouted else { return }
         let sql = try db.requireSQL()
         let outdated = try await sql.raw(
@@ -236,6 +292,14 @@ enum SiteUplinkService {
                 throw Abort(.badRequest, reason: "Agent \(stranger) is not a member of this site")
             }
         }
+        if let mode = request.nat64, mode != .off {
+            let outdated = hosts.filter { $0.supportsNAT64 == false }.map(\.name)
+            guard outdated.isEmpty else {
+                throw Abort(.conflict, reason: "Update these agents for NAT64: \(outdated.joined(separator: ", "))")
+            }
+        }
+        site.nat64 = request.nat64
+        site.nat64Prefix = request.nat64Prefix
         site.uplinkType = request.type
         site.uplinkGateway = request.gateway
         site.uplinkGateway6 = request.gateway6
@@ -317,6 +381,15 @@ enum SiteUplinkService {
                 )
             }
         }
+        if site.nat64 == .gateway {
+            warnings += hosts.filter { $0.hostAddresses == nil }
+                .map { "Waiting for \($0.name) to report its addresses before starting NAT64." }
+            warnings += hosts.filter { isGatewayHost($0.id, at: site) && $0.nat64Ready != true }
+                .map { "NAT64 is not ready on \($0.name). Check Tayga and IPv4 internet access." }
+        }
+        if site.nat64 == .network || (site.nat64 == .gateway && site.uplinkType?.isRouted == true) {
+            if site.hasIPv6Uplink != true { warnings.append("NAT64 needs an IPv6 uplink address range.") }
+        }
         let shared = site.uplinkSharedAddress.flatMap(IPv4Address.init)
         let shared6 = site.uplinkSharedAddress6.flatMap(IPv6Address.init)
         var staticRoutes: [SiteUplinkResponse.StaticRoute] = []
@@ -359,12 +432,14 @@ enum SiteUplinkService {
         return SiteUplinkResponse(
             type: site.uplinkType, gateway: site.uplinkGateway, gateway6: site.uplinkGateway6,
             asNumber: site.uplinkASNumber, gatewayHostIds: site.uplinkGatewayHostIDs,
+            nat64: site.nat64 ?? .off, nat64Prefix: site.nat64Prefix,
             sharedAddress: site.uplinkSharedAddress, sharedAddress6: site.uplinkSharedAddress6,
             staticRoutes: staticRoutes,
             hosts: hosts.map {
                 .init(
                     agentId: $0.id, name: $0.name, isGatewayHost: isGatewayHost($0.id, at: site),
-                    isSupported: $0.supported != false, canCarryTraffic: $0.canCarryTraffic,
+                    isSupported: $0.supported != false && ((site.nat64 ?? .off) == .off || $0.supportsNAT64 != false),
+                    canCarryTraffic: $0.canCarryTraffic(at: site),
                     address: $0.address(near: shared))
             },
             projectGateways: gateways, warnings: warnings)

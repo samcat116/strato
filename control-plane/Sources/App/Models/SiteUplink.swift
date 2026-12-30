@@ -19,6 +19,12 @@ enum SiteUplinkKind: String, Codable, Sendable {
     var isRouted: Bool { self != .lan }
 }
 
+enum SiteNAT64: String, Codable, Sendable {
+    case off, gateway, network
+
+    static let standardPrefix = "64:ff9b::/96"
+}
+
 /// Full-replace (PUT) semantics: without a `type` the settings are removed.
 struct UpdateSiteUplinkRequest: Content, ValidatedRequestBody {
     var type: SiteUplinkKind?
@@ -35,6 +41,8 @@ struct UpdateSiteUplinkRequest: Content, ValidatedRequestBody {
     /// The hosts that may carry a project's outbound traffic. Omit it to allow
     /// every host, including ones that join later.
     var gatewayHostIds: [UUID]?
+    var nat64: SiteNAT64?
+    var nat64Prefix: String?
 
     mutating func validate() throws {
         self = try SiteUplinkService.validated(self)
@@ -78,6 +86,8 @@ struct SiteUplinkResponse: Content {
     /// Nil unless it is a BGP site.
     let asNumber: Int64?
     let gatewayHostIds: [UUID]?
+    let nat64: SiteNAT64
+    let nat64Prefix: String?
     let sharedAddress: String?
     let sharedAddress6: String?
     /// Empty unless the site is peered and has address pools.

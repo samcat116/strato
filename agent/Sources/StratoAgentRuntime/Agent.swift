@@ -139,6 +139,7 @@ actor Agent {
     /// observation loop refreshes them.
     var chassisName: String?
     var uplinkReady: Bool?
+    var nat64Ready: Bool?
     var networkDatabaseSite: UUID?
     var hostAddresses: [String]?
     /// The ports of this host's network cards, refreshed by the same loop.

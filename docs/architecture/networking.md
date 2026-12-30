@@ -212,10 +212,10 @@ re-designated.
 
 `subnet` and `gateway` are null on a network that has only IPv6. What differs:
 
-- **Egress needs an IPv6 uplink.** Guests reach only destinations that have an
-  IPv6 address themselves, and many services, GitHub among them, have none. There
-  is no NAT64. If the site's uplink settings have no IPv6 gateway, or a range of
-  uplink addresses has no IPv6 part, the network reports `uplinkWarning`.
+- **IPv6 destinations need an IPv6 uplink.** For IPv4-only destinations,
+  configure [NAT64](#nat64) at the site and enable the network's resolver.
+  A LAN site with just IPv4 outside can provide translated access through its
+  gateway hosts. It still cannot reach IPv6-only destinations.
 - **IPv4-only features are refused.** Load balancers and floating IPs need an IPv4
   subnet. `privateObjectStorage` can be set, but does nothing until there is one
   and every NIC on the network has an IPv4 address. Until then the network
@@ -240,6 +240,117 @@ re-designated.
 
 A network without IPv6 is still possible in the API and the CLI
 (`ipv6Enabled: false` with a `subnet`).
+
+### NAT64
+
+Set `nat64` in the site's uplink dialog or in the complete replacement document
+for `PUT /api/sites/{siteId}/uplink`. Upgrade all agents at the site first.
+Both enabled modes require `network/nat64-v1`. Agents apply changes on sync.
+
+| Value | How a guest reaches an IPv4 destination |
+| --- | --- |
+| `off` (default) | It needs IPv4. Strato leaves DNS answers alone. |
+| `gateway` | Tayga on the project's gateway host translates `64:ff9b::/96`. |
+| `network` | The site's upstream translator handles traffic over the normal IPv6 uplink. Strato provides DNS64 only. |
+
+For example, a LAN with an upstream translator can use this `uplink.json`.
+
+```json
+{
+  "type": "lan",
+  "gateway": "192.0.2.1/24",
+  "gateway6": "2001:db8:10::1/64",
+  "nat64": "network",
+  "nat64Prefix": "2001:db8:64::/96"
+}
+```
+
+```sh
+strato site uplink-update "$site" --file uplink.json
+strato site uplink "$site"
+```
+
+Keep any existing gateway host selections and routing settings in the file.
+Only `network` accepts `nat64Prefix`. Use the prefix routed to the translator,
+with zero host bits and length 32, 40, 48, 56, 64 or 96. It defaults to
+`64:ff9b::/96`. Check upstream reachability separately. The agents cannot
+monitor that translator. To run Tayga instead, remove `nat64Prefix` and set
+`nat64` to `gateway`. On an IPv4-only LAN also omit `gateway6` and pass
+`--clear-ipv6`. Setting `off` removes the managed routes and service.
+
+#### DNS and reachability
+
+The built-in resolver synthesizes AAAA answers in its catch-all forwarding
+block only for networks with external access and no IPv4 subnet. Keep the
+resolver enabled and configure working DNS upstreams. With the resolver off,
+guests ask the configured DNS servers directly. Adding IPv4 to the network
+turns off synthesis. In gateway mode synthesis waits for host address reports
+and a ready gateway.
+
+With native IPv6, an existing AAAA answer wins. On an IPv4-only LAN,
+`translate_all` makes CoreDNS use the A record even for a dual-stack name.
+An IPv6-only name then has no usable destination. Applications that use IPv4
+literals need IPv4 or a CLAT in the guest. Guest DNSSEC validators can reject
+synthesized answers. Tayga's strict well-known prefix policy excludes private
+IPv4 destinations even when DNS returns a synthesized address. Pings larger
+than the path MTU can go unanswered.
+
+#### Gateway hosts
+
+Install the agent's pinned Tayga binary and `iputils-ping`. Each eligible
+host needs IPv4 internet access, a default IPv4 route, TUN, nftables and
+systemd. Leave `192.168.240.0/20` free of other host routes and site pools.
+The host masquerades that pool to its outgoing IPv4 address. External
+services see the host as the source. Allow for this in accounting and limits.
+
+- On `bgp` and `peered` sites the router's existing IPv6 path reaches the
+  host kernel. Configure `gateway6` and provide IPv6 uplink addresses.
+- On a LAN every host has the same isolated OVS bridge `br-nat64`, with no
+  physical port. The kernel must support per-interface IPv6
+  `force_forwarding`. The site switch `ls-nat64` connects a second gateway
+  port of each project router to `64:ff9b:1:6464::1`. The port has a stable
+  address in the reserved transit subnet. Explicit per-port SNAT separates
+  projects even when they use the same guest addresses. Both gateway ports
+  use the same chassis priorities and follow the same two-host moves.
+
+`strato-nat64-firewall.service` loads `inet strato_nat64` before
+`strato-tayga.service` installs the route. The rules restrict input from
+the tunnel and bridge, block translated access to reported site host
+addresses, and block new inbound traffic to the translator pool. The agent
+watches for firewall reloads and stops its translator on restoration failure.
+Keep host address reports current as hosts join or change addresses.
+
+Check **Agents → Tayga** and the site's uplink warnings. A failed tunnel
+ping triggers a local restart and retries before the host loses gateway
+eligibility. A move also moves native egress and resets open translated
+connections. If every candidate fails, the existing bindings stay in place.
+A probe checks the local translator. It cannot verify the internet path.
+
+#### Validation and sizing
+
+An isolated Linux container test with Tayga 0.9.7 and CoreDNS returned HTTP
+200 from an IPv4-only server by name to an IPv6-only client. The server
+observed the gateway IPv4 address. A dual-stack name retained its native
+answer with normal DNS64 and used the translated address with
+`translate_all`. A separate OVN northbound database test exercised paired
+two-host binding changes. Neither test measures physical failover.
+
+**Real-host measurements are pending** in [issue #2156](https://github.com/samcat116/strato/issues/2156).
+One worker is provisional. For a dedicated test site record the following
+before sizing a deployment.
+
+1. Compare native IPv6 and NAT64 throughput, packets per second and CPU on
+   the same physical NICs with the same MTU, offload settings and stream
+   counts. Repeat across worker counts and record the hardware and versions.
+2. On exactly two hosts, time the interval between successful fresh HTTP
+   requests during a local restart, sustained translator failure and gateway
+   power loss. Track long-lived connections separately. Repeat with three
+   hosts and verify native IPv6 and floating IPs after each move.
+3. Reboot a gateway and compare firewall and route timestamps. Verify
+   protection after a firewall reload and when a new host joins.
+4. Repeat DNS and traffic checks with an upstream NAT64 site and on a
+   routed site with live BGP sessions. Include two projects with identical
+   private ranges and a dual-stack control network.
 
 ### CIDR admission
 
@@ -1462,8 +1573,7 @@ installer does that.
 
 - **Controller failover is manual** (`PUT /api/sites/:id`).
 - **Floating IPs, their pools, and load balancers are IPv4-only.**
-- **There is no NAT64**, so guests without IPv4 can't reach destinations that have
-  only IPv4.
+- **[NAT64](#nat64) is opt-in.** Moving a gateway resets translated connections.
 - **IPv6 egress uses NAT66** over the network's ULA prefix.
 - **OVN stops sending router advertisements** when a router's NAT rules or load
   balancers change. `ovn-northd` 26.03.0 to 26.03.3 and 26.09.0 then drop the

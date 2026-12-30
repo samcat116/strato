@@ -60,6 +60,7 @@ export function parseDhcpForm(form: DhcpFormState): {
 interface NetworkServicesFieldsProps {
   externalAccess: boolean;
   onExternalAccessChange: (value: boolean) => void;
+  nat64?: "off" | "gateway" | "network";
   /** Why guests may not get out after all. */
   uplinkWarning?: string | null;
   /** Whether the network has an IPv4 subnet, or gets one with this change. */
@@ -104,6 +105,7 @@ interface NetworkServicesFieldsProps {
 export function NetworkServicesFields({
   externalAccess,
   onExternalAccessChange,
+  nat64,
   uplinkWarning,
   hasIpv4,
   dhcp,
@@ -124,7 +126,10 @@ export function NetworkServicesFields({
           id="networkExternalAccess"
           label="External access"
           hint={
-            externalAccess && uplinkWarning ? (
+            externalAccess && !hasIpv4 && !uplinkWarning && nat64 ? (
+              nat64 === "off" ? "Guests can't reach IPv4-only destinations. NAT64 is off."
+                : "NAT64 needs the built-in resolver to supply IPv4-only names to guests."
+            ) : externalAccess && uplinkWarning ? (
               <span className="text-warning text-pretty">{uplinkWarning}</span>
             ) : undefined
           }
@@ -145,7 +150,9 @@ export function NetworkServicesFields({
           id="networkResolver"
           label="Built-in DNS resolver"
           hint={
-            resolverEnabled && resolverAddresses.length > 0 ? (
+            !hasIpv4 && !resolverEnabled && externalAccess ? (
+              <span className="text-warning">Guests query DNS servers directly and receive no NAT64 addresses from Strato.</span>
+            ) : resolverEnabled && resolverAddresses.length > 0 ? (
               <>
                 Answers at{" "}
                 <span className="font-mono text-foreground">

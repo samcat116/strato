@@ -103,6 +103,14 @@ struct NetworkCommand: AsyncParsableCommand {
                     if !uplinkAddresses.isEmpty {
                         table.addRow(["uplink address", uplinkAddresses.joined(separator: ", ")])
                     }
+                    if let mode = network.nat64 {
+                        table.addRow(["NAT64", mode.rawValue])
+                        if mode == .off {
+                            table.addRow(["IPv4 access", "Guests cannot reach IPv4-only destinations."])
+                        } else if !network.resolverEnabled {
+                            table.addRow(["DNS64", "Resolver disabled. Strato supplies no NAT64 addresses."])
+                        }
+                    }
                     if let warning = network.uplinkWarning {
                         table.addRow(["uplink", warning])
                     }
@@ -151,8 +159,8 @@ struct NetworkCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "Create a network.",
             discussion: """
-                A network has IPv6, and IPv4 only when you pass --subnet. Without IPv4, its guests can't reach \
-                hosts on the internet that have no IPv6 address.
+                A network has IPv6, and IPv4 only when you pass --subnet. Without IPv4, guests need site \
+                NAT64 and the built-in resolver to reach IPv4-only destinations by name.
                 """)
 
         @OptionGroup var global: GlobalOptions

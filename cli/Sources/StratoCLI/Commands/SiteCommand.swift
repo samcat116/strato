@@ -126,6 +126,7 @@ struct SiteCommand: AsyncParsableCommand {
             commandName: "uplink-update",
             abstract: "Replace all site uplink settings. Omitted fields are cleared.",
             discussion: """
+                Set nat64 to off (default), gateway, or network. Only network accepts nat64Prefix (default 64:ff9b::/96).
                 Supply an UpdateSiteUplinkRequest with type, gateway and gateway6. For IPv4 only, omit gateway6 \
                 and pass --clear-ipv6. Include asNumber for BGP or sharedAddress and sharedAddress6 for peering \
                 as appropriate. Omitting gatewayHostIds allows all hosts. Use --clear to revert to agent settings.

@@ -79,6 +79,7 @@ public struct HostRequirementCheck: Sendable {
             switch entry.id {
             case HostSoftwareCatalog.frr.id: usesFRR
             case HostSoftwareCatalog.coredns.id: usesResolver
+            case HostSoftwareCatalog.tayga.id: false  // Checked when the site requests translation.
             default:
                 switch entry.installWhen {
                 case .base: true

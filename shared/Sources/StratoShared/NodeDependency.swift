@@ -23,6 +23,7 @@ extension Strato_Agent_V1_NodeDependencyID: Codable {
         case .sandboxGuestImage: return "sandbox_guest_image"
         case .siteUplink: return "site_uplink"
         case .coredns: return "coredns"
+        case .tayga: return "tayga"
         case .alloy: return "alloy"
         case .unspecified, .UNRECOGNIZED: return ""
         }
@@ -43,6 +44,7 @@ extension Strato_Agent_V1_NodeDependencyID: Codable {
         case "sandbox_guest_image": self = .sandboxGuestImage
         case "site_uplink": self = .siteUplink
         case "coredns": self = .coredns
+        case "tayga": self = .tayga
         case "alloy": self = .alloy
         default: return nil
         }
@@ -51,7 +53,7 @@ extension Strato_Agent_V1_NodeDependencyID: Codable {
     public static var knownCases: [Self] {
         [
             .spire, .libvirt, .ovnOvs, .frr, .cephClient, .cephCluster, .hostMemoryProfile, .hostStorage, .qemuImg,
-            .firecracker, .sandboxGuestImage, .siteUplink, .coredns, .alloy,
+            .firecracker, .sandboxGuestImage, .siteUplink, .coredns, .alloy, .tayga,
         ]
     }
 
@@ -530,6 +532,7 @@ extension Strato_Agent_V1_NodeDependencyObservation {
     /// decode this observation, or nil when every major-1 peer can: the enums of
     /// dependencies and of the capabilities they affect are closed.
     public var requiredProtocolCapability: String? {
+        if _jsonId == .tayga { return AgentProtocolCompatibility.nat64 }
         if _jsonId == .siteUplink { return AgentProtocolCompatibility.siteUplinkDependency }
         if [.coredns, .alloy].contains(_jsonId) { return AgentProtocolCompatibility.companionDependencies }
         if _jsonId == .cephCluster { return AgentProtocolCompatibility.cephCluster }

@@ -129,6 +129,13 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
             if let newValue { updatePreview = newValue } else { clearUpdatePreview() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalNat64Ready: Bool? {
+        get { hasNat64Ready ? nat64Ready : nil }
+        set {
+            if let newValue { nat64Ready = newValue } else { clearNat64Ready() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_AgentUpdatePreview {
@@ -2329,6 +2336,65 @@ extension Strato_Agent_V1_DesiredSiteUplink {
         get { hasAnnouncedNetworks ? announcedNetworks : nil }
         set {
             if let newValue { announcedNetworks = newValue } else { clearAnnouncedNetworks() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalTranslation: Strato_Agent_V1_DesiredTranslation? {
+        get { hasTranslation ? translation : nil }
+        set {
+            if let newValue { translation = newValue } else { clearTranslation() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_DesiredTranslation {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalPrefix: String? {
+        get { hasPrefix ? prefix : nil }
+        set {
+            if let newValue { prefix = newValue } else { clearPrefix() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalManaged: Bool? {
+        get { hasManaged ? managed : nil }
+        set {
+            if let newValue { managed = newValue } else { clearManaged() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRunTranslator: Bool? {
+        get { hasRunTranslator ? runTranslator : nil }
+        set {
+            if let newValue { runTranslator = newValue } else { clearRunTranslator() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSynthesize: Bool? {
+        get { hasSynthesize ? synthesize : nil }
+        set {
+            if let newValue { synthesize = newValue } else { clearSynthesize() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAddresses: Strato_Agent_V1_DesiredTranslationAddressesSection? {
+        get { hasAddresses ? addresses : nil }
+        set {
+            if let newValue { addresses = newValue } else { clearAddresses() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalTranslateAll: Bool? {
+        get { hasTranslateAll ? translateAll : nil }
+        set {
+            if let newValue { translateAll = newValue } else { clearTranslateAll() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalNetworks: Strato_Agent_V1_DesiredTranslationNetworksSection? {
+        get { hasNetworks ? networks : nil }
+        set {
+            if let newValue { networks = newValue } else { clearNetworks() }
         }
     }
 }

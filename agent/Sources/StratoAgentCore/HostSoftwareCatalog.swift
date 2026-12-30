@@ -312,6 +312,23 @@ public enum HostSoftwareCatalog {
         )
     }()
 
+    static let tayga: Entry = {
+        let version = "0.9.7"
+        let release = Release(repository: "https://github.com/apalrd/tayga", version: version, tag: version) {
+            let digest =
+                $0 == .arm64
+                ? "f613c3b61ba663da8d0865da6085b295a4d981e6ee3126a6fa6b73430938ca14"
+                : "9508582a58b4682e7294aec2cfa1e2640fe8438fe9462ad19dcc9d76799d0165"
+            return ("tayga-\(version)-linux-\($0.go)", .pinned(digest))
+        }
+        return Entry(
+            "tayga", software: "Tayga", installWhen: .ovn, provisioning: .pinnedRelease, ownership: .strato,
+            release: release, binaries: ["/usr/local/bin/tayga"], services: ["strato-tayga.service"],
+            configuration: ["/var/lib/strato/nat64"],
+            check: "TaygaDependencyModule: translation through the host TUN device",
+            notes: "Only needed on gateway hosts at sites with managed NAT64.")
+    }()
+
     static let coredns: Entry = {
         let selected = "1.12.0"
         let release = Release(repository: "https://github.com/coredns/coredns", version: selected, tag: "v\(selected)")
@@ -445,13 +462,13 @@ public enum HostSoftwareCatalog {
         ovnCentral, frr,
         .init(
             "network-tools", software: "Resolver and routed uplink tools", installWhen: .ovn, provisioning: .apt,
-            ownership: .sharedHost, packages: [.init("procps"), .init("nftables")],
+            ownership: .sharedHost, packages: [.init("procps"), .init("nftables"), .init("iputils-ping")],
             binaries: ["ip", "tc", "sysctl", "nft"],
             check: "HostPreflight: ip, tc, OVN/OVS tools and reverse-path filtering; resolver/uplink functional probes",
             notes:
                 "ip and tc come from iproute2, already expected by the installer; no explicit iproute2 package in its list today."
         ),
-        spireAgent, coredns, alloy, spiffeHelper,
+        spireAgent, coredns, tayga, alloy, spiffeHelper,
         .init(
             "telemetry-tools", software: "Telemetry archive tools", installWhen: .telemetry, provisioning: .apt,
             ownership: .sharedHost, packages: [.init("unzip")], binaries: ["unzip"],

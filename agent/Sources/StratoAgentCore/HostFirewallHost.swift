@@ -27,6 +27,11 @@ public struct HostFirewallHost: HostFirewallHosting {
 
     // MARK: - Rules
 
+    public func protectionFailed() async throws {
+        guard table == .nat64, NAT64.ownsUnit(at: unitDirectory + "/" + NAT64.unit) else { return }
+        try await systemctl(["stop", NAT64.unit])
+    }
+
     public func load() async throws {
         try await check(run(try nft(), ["-f", scriptPath]))
     }

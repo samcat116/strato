@@ -28,7 +28,7 @@ extension NetworkServiceLinux {
 
     static func isExternal(_ logicalSwitch: OVNLogicalSwitch) -> Bool {
         let role = logicalSwitch.external_ids?[externalRoleKey]
-        return role == externalRoleValue || role == uplinkRoleValue
+        return role == externalRoleValue || role == uplinkRoleValue || role == "nat64"
     }
 
     /// The key of the router an external switch was made for. Nil for the uplink
@@ -133,7 +133,7 @@ extension NetworkServiceLinux {
 
     /// Create `port`, move it here from another switch, or correct its options.
     /// Options that `port` doesn't name are left alone.
-    private func ensureExternalSwitchPort(_ port: OVNLogicalSwitchPort, onSwitch switchName: String) async throws {
+    func ensureExternalSwitchPort(_ port: OVNLogicalSwitchPort, onSwitch switchName: String) async throws {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }

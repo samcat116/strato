@@ -56,6 +56,7 @@ struct HostSoftwareDownload: Equatable, Sendable {
         let member =
             switch entry.id {
             case HostSoftwareCatalog.spireAgent.id: "spire-\(version)/bin/spire-agent"
+            case HostSoftwareCatalog.tayga.id: asset.name
             case HostSoftwareCatalog.alloy.id: "alloy-linux-\(architecture.go)"
             default: entry.id
             }
@@ -82,14 +83,16 @@ struct HostSoftwareDownload: Equatable, Sendable {
             throw Failure.wrongChecksum(asset.name)
         }
 
-        let (tool, arguments) =
-            asset.name.hasSuffix(".zip")
-            ? ("/usr/bin/unzip", ["-o", "-q", archive, asset.member, "-d", directory])
-            : ("/usr/bin/tar", ["-xzf", archive, "-C", directory, asset.member])
-        do {
-            try await host.run(tool, arguments)
-        } catch {
-            throw Failure.unpacking(asset.name, reason: "\(error)")
+        if archive != "\(directory)/\(asset.member)" {
+            let (tool, arguments) =
+                asset.name.hasSuffix(".zip")
+                ? ("/usr/bin/unzip", ["-o", "-q", archive, asset.member, "-d", directory])
+                : ("/usr/bin/tar", ["-xzf", archive, "-C", directory, asset.member])
+            do {
+                try await host.run(tool, arguments)
+            } catch {
+                throw Failure.unpacking(asset.name, reason: "\(error)")
+            }
         }
         let program = "\(directory)/\(asset.member)"
         try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program)

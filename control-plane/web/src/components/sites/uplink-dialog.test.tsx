@@ -51,6 +51,20 @@ describe("UplinkDialog", () => {
     );
   });
 
+  it("reads upstream NAT64 and clears its prefix when switching to gateway hosts", async () => {
+    const update = open(site({
+      type: "lan", gateway: "192.0.2.1/24", gateway6: "2001:db8::1/64",
+      nat64: "network", nat64Prefix: "2001:db8:64::/96",
+    }));
+    await screen.findByDisplayValue("2001:db8:64::/96");
+    fireEvent.change(field("NAT64"), { target: { value: "gateway" } });
+    expect(screen.queryByLabelText("NAT64 prefix")).toBeNull();
+    fireEvent.click(save());
+    await waitFor(() => expect(update).toHaveBeenCalledWith("s1", {
+      type: "lan", gateway: "192.0.2.1/24", gateway6: "2001:db8::1/64", nat64: "gateway",
+    }));
+  });
+
   it("limits the gateway hosts, and needs at least one", async () => {
     const update = open({
       staticRoutes: [],

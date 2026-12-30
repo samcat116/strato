@@ -32,6 +32,7 @@ struct HostSoftwareCatalogTests {
             (HostSoftwareCatalog.spireAgent, "SPIRE_VERSION", "download_spire_agent", "name"),
             (HostSoftwareCatalog.alloy, "ALLOY_VERSION", "install_alloy", "zip"),
             (HostSoftwareCatalog.spiffeHelper, "SPIFFE_HELPER_VERSION", "install_spiffe_helper", "tarball"),
+            (HostSoftwareCatalog.tayga, "TAYGA_VERSION", "install_tayga", "asset"),
             (HostSoftwareCatalog.coredns, "COREDNS_VERSION", "install_coredns", "tarball"),
         ] {
             let release = try #require(entry.release)
@@ -54,6 +55,7 @@ struct HostSoftwareCatalogTests {
                     #expect(body.contains("${name}_sha256sum.txt"))
                 case "alloy":
                     #expect(body.contains("${base}/SHA256SUMS"))
+                case "tayga": #expect(body.contains(digest))
                 case "coredns":
                     #expect(body.contains("${base}/${tarball}.sha256"))
                 case "spiffe-helper":

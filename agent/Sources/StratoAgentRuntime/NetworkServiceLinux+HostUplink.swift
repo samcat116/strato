@@ -285,7 +285,10 @@ extension NetworkServiceLinux {
             let routing = try HostRouting(
                 addressJSON: await run("ip", ["-j", "addr", "show"]), routeJSON: [], ruleJSON: "", devices: [],
                 guestDevices: [])
-            return routing.ownAddresses(bridge: hostUplinkBridge ?? hostUplink?.bridge ?? uplinkConfig?.bridge)
+            // LAN bridges can carry the host's own IPv4 address. Include it
+            // in the inventory for all of the site's NAT64 gateways.
+            let bridge = hostUplinkBridge ?? hostUplink?.bridge ?? uplinkConfig?.bridge
+            return routing.ownAddresses(bridge: siteUplink?.uplinkType == .lan ? nil : bridge)
         } catch {
             logger.warning("Can't read this host's addresses", metadata: ["error": .string("\(error)")])
             return nil
@@ -327,7 +330,7 @@ extension NetworkServiceLinux {
         }
     }
 
-    private func observeRouting(guestDevices: Set<String>) async throws -> HostRouting {
+    func observeRouting(guestDevices: Set<String>) async throws -> HostRouting {
         let devices = try FileManager.default.contentsOfDirectory(atPath: "/sys/class/net")
         let hasIPv6 = FileManager.default.fileExists(atPath: "/proc/sys/net/ipv6")
         return try HostRouting(

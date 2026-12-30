@@ -551,6 +551,7 @@ struct NetworkResponse: Content {
     let uplinkAddress6: String?
     /// Set when the router shares its uplink address with other projects.
     let uplinkWarning: String?
+    let nat64: SiteNAT64?
     /// How the site announces the network's private subnets to the outside
     /// (STR-448). Nil while it doesn't.
     let announcement: NetworkAnnouncementKind?
@@ -593,6 +594,7 @@ struct NetworkResponse: Content {
         self.uplinkAddress = uplink.assignment(for: network)?.address
         self.uplinkAddress6 = uplink.assignment(for: network)?.address6
         self.uplinkWarning = uplink.warning(for: network)
+        self.nat64 = network.subnet == nil && network.externalAccess ? uplink.nat64[network.$site.id] : nil
         self.announcement = network.announcement
         self.conditions = network.conditions
         self.labels = network.labels

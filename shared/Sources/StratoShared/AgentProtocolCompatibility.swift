@@ -14,7 +14,8 @@ public enum AgentProtocolCompatibility {
         var offer = Strato_Agent_V1_ProtocolOffer()
         offer.major = major
         offer.capabilities = [
-            hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
+            hostRuntimeDependencies, siteUplinkDependency, nat64, siteUplink, uplinkAddresses, uplinkSwitchMove,
+            peeredSite,
             bgpSite, vmGuestIdentity, sandboxStreams, sandboxFiles, cephImageBase, cephLiveClone, volumeRestore,
             volumeSnapshotExport, cephCluster, cephObserver, sandboxDiskSize, companionDependencies, requestTraces,
             objectStorage, privateObjectStorage, cephObjectGateway, ipv6OnlyNetworks, updatePreview,
@@ -48,6 +49,9 @@ public enum AgentProtocolCompatibility {
     /// `uplink_move_attempt` asks for it, and reports `uplink_switch` (STR-439).
     /// An agent without this capability ignores the request.
     public static let uplinkSwitchMove = "network/uplink-switch-move-v1"
+
+    /// The agent understands site translation, DNS64 and the Tayga dependency.
+    public static let nat64 = "network/nat64-v1"
 
     /// The agent takes its uplink from `DesiredStateMessage.site_uplink` (STR-433).
     /// An agent without this capability ignores the field and keeps the uplink in

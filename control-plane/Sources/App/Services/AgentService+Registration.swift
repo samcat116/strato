@@ -478,7 +478,22 @@ extension AgentService {
         }
         // After the lock: the doorbell reads from the pool, and this lease can be
         // its only connection.
-        if changesUplink { await syncDesiredState(agentId: agentID.uuidString) }
+        if changesUplink {
+            // NAT64 filters and resolvers also run on hosts other than the controller.
+            do {
+                if let siteID = try await Agent.find(agentID, on: app.db)?.$site.id,
+                    try await Site.find(siteID, on: app.db)?.nat64 == .gateway
+                {
+                    for id in try await Agent.query(on: app.db).filter(\.$site.$id == siteID).all(\.$id) {
+                        await ringDesiredStateDoorbell(agentId: id.uuidString)
+                    }
+                    return
+                }
+            } catch {
+                app.logger.warning("Cannot notify NAT64 hosts of a change in uplink health: \(error)")
+            }
+            await syncDesiredState(agentId: agentID.uuidString)
+        }
     }
 
     /// Returns whether what agents are sent about their site's network may have
@@ -579,15 +594,17 @@ extension AgentService {
     private func applyUplinkFacts(_ message: AgentHeartbeatMessage, to agent: Agent) -> Bool {
         let chassisName = message.optionalChassisName ?? agent.ovnChassisName
         let uplinkReady = message.optionalUplinkReady ?? agent.uplinkReady
+        let nat64Ready = message.optionalNat64Ready ?? agent.nat64Ready
         let addresses = message.hasHostAddresses ? message.hostAddresses.values : agent.hostAddresses
         let databaseSite =
             message.optionalNetworkDatabaseSiteID.flatMap(UUID.init(uuidString:)) ?? agent.networkDatabaseSiteID
         guard
             chassisName != agent.ovnChassisName || uplinkReady != agent.uplinkReady || addresses != agent.hostAddresses
-                || databaseSite != agent.networkDatabaseSiteID
+                || databaseSite != agent.networkDatabaseSiteID || nat64Ready != agent.nat64Ready
         else { return false }
         agent.ovnChassisName = chassisName
         agent.uplinkReady = uplinkReady
+        agent.nat64Ready = nat64Ready
         agent.hostAddresses = addresses
         agent.networkDatabaseSiteID = databaseSite
         return true
@@ -966,6 +983,12 @@ extension AgentService {
                 if !contained {
                     refusalReason = "site's organization scope does not contain the agent's"
                 }
+            }
+            if refusalReason == nil,
+                !message.protocolOffer.capabilities.contains(AgentProtocolCompatibility.nat64),
+                let mode = try await Site.find(siteID, on: db)?.nat64, mode != .off
+            {
+                refusalReason = "agent is too old for the site's NAT64 settings"
             }
             if refusalReason == nil,
                 !message.protocolOffer.capabilities.contains(AgentProtocolCompatibility.ipv6OnlyNetworks),

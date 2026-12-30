@@ -8920,6 +8920,7 @@ export interface components {
             id?: string;
             /** @description Unique within the owning project, not globally. */
             name: string;
+            nat64?: components["schemas"]["SiteNAT64"];
             /** @description The IPv4 subnet. Absent when the network has only IPv6. */
             subnet?: string;
             gateway?: string;
@@ -10846,7 +10847,7 @@ export interface components {
         };
         NodeDependencyObservation: {
             /** @enum {string} */
-            id: "spire" | "libvirt" | "ovn_ovs" | "frr" | "ceph_client" | "ceph_cluster" | "host_memory_profile" | "host_storage" | "qemu_img" | "firecracker" | "sandbox_guest_image" | "site_uplink" | "coredns" | "alloy";
+            id: "spire" | "libvirt" | "ovn_ovs" | "frr" | "ceph_client" | "ceph_cluster" | "host_memory_profile" | "host_storage" | "qemu_img" | "firecracker" | "sandbox_guest_image" | "site_uplink" | "coredns" | "alloy" | "tayga";
             /** @enum {string} */
             role: "identity" | "compute" | "networking" | "routing" | "storage" | "telemetry";
             /** @enum {string} */
@@ -12147,6 +12148,7 @@ export interface components {
             networkControllerAgentId?: string | null;
             /** @description Heartbeat-derived status of the designated network controller; omitted when the site designates none. Reported as soon as the heartbeat lapses, before the API begins refusing work. */
             networkControllerStatus?: components["schemas"]["AgentStatus"];
+            nat64?: components["schemas"]["SiteNAT64"];
             /** @description Whether networks at the site can reach the outside over IPv6. Absent while the site has no uplink settings, because its hosts' own configuration decides then. */
             hasIPv6Uplink?: boolean;
             /** @description Why the designated network controller cannot author this site's topology right now — offline past the grace window, or re-registered without the capabilities it was designated under. Null while it can. When non-null, creating networked workloads, pinning networks to this site, attaching floating IPs and attaching security groups here are refused with 409. */
@@ -12189,7 +12191,15 @@ export interface components {
          * @enum {string}
          */
         SiteUplinkType: "lan" | "bgp" | "peered";
+        /**
+         * @description Disabled by default. Use gateway for Tayga or network for upstream translation.
+         * @enum {string}
+         */
+        SiteNAT64: "off" | "gateway" | "network";
         UpdateSiteUplinkRequest: {
+            nat64?: components["schemas"]["SiteNAT64"];
+            /** @description RFC 6052 IPv6 prefix for network NAT64 only. Defaults to 64:ff9b::/96. */
+            nat64Prefix?: string;
             type?: components["schemas"]["SiteUplinkType"];
             /**
              * @description The outside network's gateway with its prefix, from /8 to /30. Required with `type`. At a `peered` site, an address of the address pool, which every host answers for.
@@ -12223,6 +12233,9 @@ export interface components {
             gatewayHostIds?: string[];
         };
         SiteUplink: {
+            nat64?: components["schemas"]["SiteNAT64"];
+            /** @description RFC 6052 IPv6 prefix for network NAT64 only. Defaults to 64:ff9b::/96. */
+            nat64Prefix?: string;
             type?: components["schemas"]["SiteUplinkType"];
             gateway?: string;
             gateway6?: string;

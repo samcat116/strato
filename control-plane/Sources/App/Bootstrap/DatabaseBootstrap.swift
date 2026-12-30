@@ -410,5 +410,6 @@ extension Application {
         // #2200: how a provider takes the client secret.
         migrations.add(AddOIDCTokenEndpointAuthMethods())
         migrations.add(CreateServiceAccountAccessTokens())
+        migrations.add(AddSiteNAT64())
     }
 }

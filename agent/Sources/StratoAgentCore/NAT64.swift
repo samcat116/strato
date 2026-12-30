@@ -1,0 +1,212 @@
+import Crypto
+import Foundation
+import StratoShared
+
+/// The transit subnet and probe addresses are inside the NAT64 range reserved
+/// from tenant allocation. The IPv4 pool must be free on each gateway host.
+public enum NAT64 {
+    public static let prefix = "64:ff9b::/96"
+    public static let bridge = "br-nat64"
+    public static let switchName = "ls-nat64"
+
+    /// Stable per project, even when two routers have identical tenant subnets
+    /// and no individual uplink addresses. Keep the low addresses for the host.
+    public struct Port: Sendable {
+        public static let namePrefix = "lrp-nat64-"
+        public let name: String
+        public let peer: String
+        public let address: String
+        public let mac: String
+
+        public init(key: String) {
+            name = Self.namePrefix + key
+            peer = "lsp-nat64-\(key)"
+            let bytes = Array(SHA256.hash(data: Data(key.utf8)))
+            let id = bytes.prefix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) } | (1 << 63)
+            address = IPv6Address(hi: 0x0064_ff9b_0001_6464, lo: id).description
+            mac = "02:" + bytes[8..<13].map { String(format: "%02x", $0) }.joined(separator: ":")
+        }
+    }
+
+    public static let physnet = "strato-nat64"
+    public static let gateway = "64:ff9b:1:6464::1"
+    public static let probe = "64:ff9b:1:6465::2"
+    public static let device = "strato64"
+    public static let pool = "192.168.240.0/20"
+    public static let directory = "/var/lib/strato/nat64"
+    /// Tayga 0.9.7 writes its version to stderr and exits 1 even for --help.
+    public static func isVersionHelp(_ result: ProcessResult, arguments: [String]) -> Bool {
+        arguments == ["--help"] && result.terminationStatus == 1 && result.combinedOutput.hasPrefix("TAYGA version ")
+    }
+
+    public static var binary: String {
+        let sibling = URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath().deletingLastPathComponent()
+            .appendingPathComponent("tayga").path
+        return FileManager.default.isExecutableFile(atPath: sibling) ? sibling : "/usr/local/bin/tayga"
+    }
+    public static let unit = "strato-tayga.service"
+
+    private static let marker = "# Written by strato-agent for NAT64."
+
+    public static func ownsUnit(at path: String) -> Bool {
+        (try? String(contentsOfFile: path, encoding: .utf8))?.hasPrefix(marker + "\n") == true
+    }
+
+    public static func conflict(_ host: HostRouting, pools: [String]) -> String? {
+        guard let range = IPv4CIDR(pool) else { return pool }
+        let routes = host.routes.filter { $0.device != device }.map(\.destination)
+        let addresses = host.addresses.filter { $0.device != device }.map(\.cidr)
+        return (routes + addresses + pools).first {
+            guard let other = IPv4CIDR($0.contains("/") ? $0 : "\($0)/32") else { return false }
+            return other.prefix != 0 && range.overlaps(other)
+        }
+    }
+
+    public static let configuration = """
+        tun-device \(device)
+        ipv4-addr 192.168.240.1
+        ipv6-addr \(probe)
+        prefix \(prefix)
+        wkpf-strict yes
+        workers 1
+        dynamic-pool \(pool)
+        data-dir \(directory)
+
+        """
+
+    /// Never interpolate arbitrary host names or addresses in a packet filter.
+    public static func firewall(ingress: String, addresses: [String], links: [String] = []) throws -> String {
+        let hosts = Set(addresses.compactMap { IPv4Address($0)?.description })
+        guard
+            ([ingress] + links).allSatisfy({ name in
+                !name.isEmpty && name.utf8.count <= 15 && name != "." && name != ".."
+                    && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }
+            }),
+            hosts.count == Set(addresses).count
+        else { throw HostFirewallError.unavailable("Invalid NAT64 bridge or host address") }
+        let elements = hosts.isEmpty ? "" : "elements = { \(hosts.sorted().joined(separator: ", ")) }"
+        let outputs = Set(links + [ingress]).sorted().map { "\"\($0)\"" }.joined(separator: ", ")
+        let lanGuard =
+            ingress == bridge
+            ? """
+            iifname "\(bridge)" ip6 daddr \(prefix) oifname "\(device)" accept
+                iifname "\(bridge)" counter drop
+            """ : ""
+        return """
+            table inet strato_nat64
+            delete table inet strato_nat64
+            table inet strato_nat64 {
+                set hosts4 {
+                    type ipv4_addr
+                    \(elements)
+                }
+                chain input_filter {
+                    type filter hook input priority filter - 15; policy accept;
+                    iifname { "\(device)", "\(ingress)" } jump from_guest
+                }
+                chain from_guest {
+                    ct state { established, related } ct direction reply accept
+                    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, echo-request } accept
+                    icmp type echo-request accept
+                    counter drop
+                }
+                chain forward_filter {
+                    type filter hook forward priority filter - 15; policy accept;
+                    ip6 daddr \(prefix) iifname != "\(ingress)" counter drop
+                    ip6 daddr \(prefix) oifname != "\(device)" counter drop
+                ip daddr \(pool) ct state { established, related } ct direction reply accept
+                    ip daddr \(pool) counter drop
+                    iifname "\(device)" ip daddr @hosts4 counter drop
+                    iifname "\(device)" ct status dnat counter drop
+                    iifname "\(device)" oifname != { \(outputs) } counter drop
+                    \(lanGuard)
+                }
+                chain translate {
+                    type nat hook postrouting priority srcnat; policy accept;
+                    iifname "\(device)" ip saddr \(pool) masquerade
+                }
+            }
+
+            """
+    }
+
+    /// A persistent TUN lets systemd configure routes before starting Tayga.
+    /// Stop removes the device and all routes that point at it. The service
+    /// outlives the agent, and checks the saved firewall again on every start.
+    public static func service(binary: String, lan: Bool, links: [String] = []) -> String {
+        // Enable IPv4 return forwarding on the actual uplinks only. Remember
+        // which settings were already enabled, including by the routed uplink.
+        let enable = links.map { link in
+            "ExecStartPre=/bin/sh -ec 'p=/proc/sys/net/ipv4/conf/\(link)/forwarding; "
+                + "if grep -qx 0 $$p; then touch /run/strato-tayga/\(link); echo 1 > $$p; fi'"
+        }.joined(separator: "\n")
+        let restore = links.map { link in
+            "ExecStopPost=-/bin/sh -ec 'if test -f /run/strato-tayga/\(link); then "
+                + "echo 0 > /proc/sys/net/ipv4/conf/\(link)/forwarding; fi'"
+        }.joined(separator: "\n")
+        let forwarding =
+            lan
+            ? """
+            ExecStartPre=/usr/sbin/sysctl -qw net.ipv6.conf.\(bridge).force_forwarding=1
+            ExecStartPre=/usr/sbin/sysctl -qw net.ipv6.conf.\(device).force_forwarding=1
+            """ : ""
+        return """
+            \(marker)
+            [Unit]
+            Description=Strato NAT64
+            Requires=strato-nat64-firewall.service
+            After=strato-nat64-firewall.service network-online.target openvswitch-switch.service
+            Wants=network-online.target
+            StartLimitIntervalSec=0
+
+            [Service]
+            RuntimeDirectory=strato-tayga
+            Restart=always
+            RestartSec=1s
+            ExecStartPre=/usr/sbin/nft -f /var/lib/strato/nat64-firewall.nft
+            ExecStartPre=\(binary) --mktun --config \(directory)/tayga.conf
+            ExecStartPre=/usr/sbin/ip link set dev \(device) up
+            ExecStartPre=/usr/sbin/ip -6 address add 64:ff9b:1:6465::1/64 dev \(device) nodad
+            ExecStartPre=/usr/sbin/sysctl -qw net.ipv4.conf.\(device).forwarding=1
+            \(forwarding)
+            \(enable)
+            ExecStartPre=/usr/sbin/ip -4 route add \(pool) dev \(device)
+            ExecStartPre=/usr/sbin/ip -6 route add \(prefix) dev \(device)
+            ExecStart=\(binary) --nodetach --journal --config \(directory)/tayga.conf
+            ExecStopPost=-\(binary) --rmtun --config \(directory)/tayga.conf
+            \(restore)
+            NoNewPrivileges=yes
+
+            [Install]
+            WantedBy=multi-user.target
+
+            """
+    }
+}
+
+public struct TaygaDependencyModule: NodeDependencyModule {
+    public let id = NodeDependencyID.tayga
+    public let role = NodeDependencyRole.networking
+    public let ownership = NodeDependencyOwnership.reconcile
+    public let affectedCapabilities: [NodeCapability] = []
+    let status: @Sendable () async -> HostUplinkStatus
+    let version: @Sendable () async -> String?
+
+    public init(
+        status: @escaping @Sendable () async -> HostUplinkStatus, version: @escaping @Sendable () async -> String?
+    ) {
+        self.status = status
+        self.version = version
+    }
+
+    public func inspect() async -> NodeDependencyInspection {
+        let state = await status()
+        var reason: NodeDependencyFailureReason?
+        if case .failed(let message) = state {
+            reason = .init(code: .functionalProbeFailed, message: message)
+        }
+        return NodeDependencyInspection(
+            supervisorState: .notApplicable, installedVersion: await version(), compatibility: .compatible,
+            functionalState: reason == nil ? .healthy : .unhealthy, reason: reason, isNeeded: state != .notNeeded)
+    }
+}

@@ -207,6 +207,9 @@ extension NetworkServiceLinux {
                     chassisName: move.to, priority: GatewayChassisPlan.maxHosts, isFromSite: true)
                 try await apply(
                     GatewayChassisPlan.steps(targets: [target], existing: existing), toPort: move.port.name)
+                if usesTranslationBridge, let key = OVNNaming.routerKey(fromExternalRouterPortName: move.port.name) {
+                    try await mirrorGateway(key: key, targets: [target])
+                }
                 logger.notice(
                     hosts[move.from] == .unreachable
                         ? "A gateway host stopped answering; moved its gateway to the other one"

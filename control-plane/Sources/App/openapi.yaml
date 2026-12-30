@@ -15994,6 +15994,8 @@ components:
         name:
           type: string
           description: Unique within the owning project, not globally.
+        nat64:
+          $ref: "#/components/schemas/SiteNAT64"
         subnet:
           type: string
           description: The IPv4 subnet. Absent when the network has only IPv6.
@@ -19700,7 +19702,7 @@ components:
       properties:
         id:
           type: string
-          enum: [spire, libvirt, ovn_ovs, frr, ceph_client, ceph_cluster, host_memory_profile, host_storage, qemu_img, firecracker, sandbox_guest_image, site_uplink, coredns, alloy]
+          enum: [spire, libvirt, ovn_ovs, frr, ceph_client, ceph_cluster, host_memory_profile, host_storage, qemu_img, firecracker, sandbox_guest_image, site_uplink, coredns, alloy, tayga]
         role:
           type: string
           enum: [identity, compute, networking, routing, storage, telemetry]
@@ -22178,6 +22180,8 @@ components:
             heartbeat lapses, before the API begins refusing work.
           allOf:
             - $ref: '#/components/schemas/AgentStatus'
+        nat64:
+          $ref: "#/components/schemas/SiteNAT64"
         hasIPv6Uplink:
           type: boolean
           description: >-
@@ -22273,9 +22277,18 @@ components:
         announces its addresses to an upstream BGP router. `peered`: the hosts
         exchange routes with each other, behind a router with static routes to an
         address that they share.
+    SiteNAT64:
+      type: string
+      enum: ["off", gateway, network]
+      description: Disabled by default. Use gateway for Tayga or network for upstream translation.
     UpdateSiteUplinkRequest:
       type: object
       properties:
+        nat64:
+          $ref: "#/components/schemas/SiteNAT64"
+        nat64Prefix:
+          type: string
+          description: RFC 6052 IPv6 prefix for network NAT64 only. Defaults to 64:ff9b::/96.
         type:
           $ref: "#/components/schemas/SiteUplinkType"
         gateway:
@@ -22326,6 +22339,11 @@ components:
       type: object
       required: [staticRoutes, hosts, projectGateways, warnings]
       properties:
+        nat64:
+          $ref: "#/components/schemas/SiteNAT64"
+        nat64Prefix:
+          type: string
+          description: RFC 6052 IPv6 prefix for network NAT64 only. Defaults to 64:ff9b::/96.
         type:
           $ref: "#/components/schemas/SiteUplinkType"
         gateway:

@@ -42,6 +42,7 @@ struct HostSetupTestHost {
             HostSoftwareCatalog.packages(when: [.base, .ovn, .telemetry], on: .x86_64).map(\.name))
         versions = [
             "/usr/local/bin/spire-agent": "1.16.1", "/usr/local/bin/coredns": "CoreDNS-1.12.0\nlinux/amd64, go1.23.3",
+            "/usr/local/bin/tayga": "TAYGA version 0.9.7",
             "/usr/local/bin/spiffe-helper": "0.11.0",
         ]
         try write("", to: "/usr/bin/apt-get")
@@ -94,8 +95,11 @@ struct HostSetupTestHost {
     /// replaced that.
     private func sha256(_ path: String) throws -> String {
         let name = (path as NSString).lastPathComponent
-        let assets = [HostSoftwareCatalog.coredns, HostSoftwareCatalog.alloy, HostSoftwareCatalog.spireAgent]
-            .flatMap { $0.release?.assets ?? [] }
+        let assets = [
+            HostSoftwareCatalog.tayga, HostSoftwareCatalog.coredns, HostSoftwareCatalog.alloy,
+            HostSoftwareCatalog.spireAgent,
+        ]
+        .flatMap { $0.release?.assets ?? [] }
         guard !state.withLockedValue({ $0.replacesReleases }),
             let digest = assets.first(where: { $0.name == name })?.checksum.sha256
         else { return try FileHashing.sha256Hex(ofFileAt: path) }
@@ -203,7 +207,7 @@ struct HostSetupTestHost {
         try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program)
         try? files.createDirectory(atPath: releases, withIntermediateDirectories: true)
         try? files.removeItem(atPath: "\(releases)/\(name)")
-        if name.hasSuffix(".zip") {
+        if name.hasSuffix(".zip") || name.hasPrefix("tayga-") {
             try files.copyItem(atPath: program, toPath: "\(releases)/\(name)")
         } else {
             try await run("/usr/bin/tar", ["-czf", "\(releases)/\(name)", "-C", build, member])

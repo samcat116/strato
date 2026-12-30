@@ -283,7 +283,7 @@ extension NetworkServiceLinux {
 
     /// The static routes attached to a router, resolved from its
     /// `static_routes` refs. Mirrors `snatRules(onRouter:)`.
-    fileprivate func staticRoutes(onRouter routerName: String) async throws -> [OVNLogicalRouterStaticRoute] {
+    func staticRoutes(onRouter routerName: String) async throws -> [OVNLogicalRouterStaticRoute] {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }

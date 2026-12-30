@@ -226,6 +226,15 @@ export function NetworkTable({
                     {[network.uplinkAddress, network.uplinkAddress6].filter(Boolean).join(", ")}
                   </div>
                 )}
+                {!network.subnet && network.externalAccess && network.nat64 && (
+                  <div className="text-xs text-muted-foreground max-w-xs text-pretty">
+                    {network.nat64 === "off"
+                      ? "NAT64 is off. Guests can't reach IPv4-only destinations."
+                      : network.resolverEnabled
+                        ? "NAT64 for IPv4-only names"
+                        : "Resolver off. Strato supplies no NAT64 addresses."}
+                  </div>
+                )}
                 {network.uplinkWarning && (
                   <div className="text-xs text-warning" title={network.uplinkWarning}>
                     {network.subnet ? "Shares its uplink address" : "Limited external access"}

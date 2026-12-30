@@ -16,6 +16,7 @@ extension NetworkServiceLinux {
         guard !disconnecting else { throw CancellationError() }
         if isConnected { return }
         // Doesn't need OVN, and the control plane may be out of reach for now.
+        await nat64Firewall.resume()
         await uplinkFirewall.resume()
         await resolverFirewall.resume()
         await protectResolverPorts()

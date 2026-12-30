@@ -93,7 +93,7 @@ public actor GuestDaemonPackageStore {
         defer { try? files.removeItem(atPath: staged) }
         try await retry.run("Retrying the download of a VM daemon's package", url: url, logger: logger) {
             do {
-                try? files.removeItem(atPath: staged)
+                try? FileManager.default.removeItem(atPath: staged)
                 try await download(url, staged)
                 let actual = try FileHashing.sha256Hex(ofFileAt: staged)
                 guard actual == asset.sha256 else {

@@ -54,6 +54,10 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     var didWarnPeeredWitnessDisabled = false
     /// Whether BGP connects this host to an upstream router, if FRR says.
     let hasUpstreamSession: @Sendable () async -> Bool?
+    /// Protection for translated traffic, independent of the site uplink firewall.
+    let nat64Firewall: HostFirewall
+    var translatorStatus: HostUplinkStatus?
+    var translatorTask: Task<Void, Never>?
     /// Keeps VMs away from this host's own services at a routed site (STR-444).
     let uplinkFirewall: HostFirewall
     /// Keeps VMs away from them on the interfaces of the networks' resolvers.
@@ -160,6 +164,7 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
         self.linkLocalServiceRatePPS = linkLocalServiceRatePPS
         self.resolverSupervisor = resolverSupervisor
         self.hasUpstreamSession = hasUpstreamSession
+        self.nat64Firewall = HostFirewall(host: HostFirewallHost(.nat64), logger: logger)
         self.uplinkFirewall = HostFirewall(host: HostFirewallHost(.uplink), logger: logger)
         self.resolverFirewall = HostFirewall(host: HostFirewallHost(.resolver), logger: logger)
         self.logger = logger

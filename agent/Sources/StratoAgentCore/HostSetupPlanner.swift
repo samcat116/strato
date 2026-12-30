@@ -391,6 +391,10 @@ public struct HostSetupPlanner {
                 $0 + " The SPIRE server has to be updated first."
             },
             needsOperator: true, restarts: [HostSetupService.spire])
+        if usesOVN {
+            steps += await programStep(
+                HostSoftwareCatalog.tayga, group: .agent, path: "\(options.binDirectory)/tayga", arguments: ["--help"])
+        }
         let coredns = "\(options.binDirectory)/coredns"
         // A path in the agent's config is the operator's own CoreDNS.
         if usesOVN, config?.resolver?.corednsBinaryPath ?? coredns == coredns {

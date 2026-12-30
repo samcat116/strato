@@ -123,17 +123,26 @@ extension DesiredStateAssembler {
     /// generations in one transaction. Separate reads could pair a new address
     /// with the old generation, or a new generation with the old gateway. Agents
     /// could not tell such a sync from a correct one.
-    func networkSnapshot(ids: Set<UUID>, siteID: UUID, on db: any Database) async throws -> NetworkSnapshot {
+    func networkSnapshot(ids: Set<UUID>, siteID: UUID, agentID: UUID, on db: any Database) async throws
+        -> NetworkSnapshot
+    {
         try await db.transaction { db in
             let sql = try db.requireSQL()
             // A read-only snapshot is never refused, so this needs no retry.
             try await sql.raw("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").run()
             let networks = try await logicalNetworks(ids: ids, on: db)
             let assigned = try await SiteUplinkAddressService.assignments(for: Array(networks.values), on: db)
+            var uplink = try await SiteUplinkService.desired(
+                siteID: siteID, agentID: agentID, secrets: app.secretsEncryption, on: db)
+            if uplink?.hasTranslation == true {
+                uplink?.translation.networks.values = networks.compactMap { id, network in
+                    network.$site.id == siteID && network.externalAccess && network.subnet == nil ? id.uuidString : nil
+                }.sorted()
+            }
             return (
                 networks,
                 Dictionary(uniqueKeysWithValues: assigned.map { ([$0.$site.id, $0.$project.id], $0) }),
-                try await SiteUplinkService.desired(siteID: siteID, secrets: app.secretsEncryption, on: db)
+                uplink
             )
         }
     }

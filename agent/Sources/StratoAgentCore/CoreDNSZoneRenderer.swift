@@ -80,10 +80,11 @@ public enum CoreDNSZoneRenderer {
         /// The name of the S3 gateway whose connections this host takes at the
         /// network's IPv4 resolver address (ADR 0024). Nil when it takes none.
         public let objectGatewayHost: String?
+        public let dns64: DNS64?
 
         public init(
             networkId: UUID, bindAddresses: [String], zones: [DesiredDNSZone], upstreams: [String],
-            searchDomain: String?, objectGatewayHost: String? = nil
+            searchDomain: String?, objectGatewayHost: String? = nil, dns64: DNS64? = nil
         ) {
             self.networkId = networkId
             self.bindAddresses = bindAddresses
@@ -91,6 +92,21 @@ public enum CoreDNSZoneRenderer {
             self.upstreams = upstreams
             self.searchDomain = searchDomain
             self.objectGatewayHost = objectGatewayHost
+            self.dns64 = dns64
+        }
+    }
+
+    public struct DNS64: Equatable, Sendable {
+        let prefix: String
+        let translateAll: Bool
+
+        public init?(networkID: UUID, site: DesiredSiteUplink?) {
+            guard let translation = site?.optionalTranslation, translation.synthesize,
+                translation.networks.values.contains(networkID.uuidString),
+                let range = IPv6CIDR(translation.prefix), [32, 40, 48, 56, 64, 96].contains(range.prefix)
+            else { return nil }
+            prefix = range.description
+            translateAll = translation.translateAll
         }
     }
 
@@ -222,6 +238,11 @@ public enum CoreDNSZoneRenderer {
                 cache 30
                 reload 10s
             """
+        if let dns64 = network.dns64, !network.upstreams.isEmpty {
+            root += "\n    dns64 {\n        prefix \(dns64.prefix)"
+            if dns64.translateAll { root += "\n        translate_all" }
+            root += "\n    }"
+        }
         if !network.upstreams.isEmpty {
             root += "\n    forward . \(network.upstreams.joined(separator: " "))"
         }
