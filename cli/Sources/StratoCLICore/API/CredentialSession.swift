@@ -124,8 +124,23 @@ public actor CredentialSession {
     }
 
     private func rotate(_ credentials: StoredCredentials) async throws -> StoredCredentials {
+        if let serviceAccount = credentials.serviceAccount {
+            guard let proofSigner = try signer(for: credentials) else {
+                throw CLIError.notLoggedIn("The service account login has no DPoP key.")
+            }
+            let token = try await OutsideTokenFlow(client: tokenEndpoint(proofSigner)).exchange(serviceAccount)
+            let updated = credentials.renewed(
+                accessToken: token.accessToken,
+                expiresAt: Date().addingTimeInterval(TimeInterval(token.expiresIn)))
+            try store.store(updated, for: contextName)
+            cached = updated
+            return updated
+        }
+        guard let refreshToken = credentials.refreshToken else {
+            throw CLIError.notLoggedIn("This login has no way to obtain another token.")
+        }
         let output = try await tokenEndpoint(signer(for: credentials)).oauthToken(
-            body: .urlEncodedForm(.init(grantType: .refreshToken, refreshToken: credentials.refreshToken)))
+            body: .urlEncodedForm(.init(grantType: .refreshToken, refreshToken: refreshToken)))
 
         let ok: Operations.OauthToken.Output.Ok
         switch output {

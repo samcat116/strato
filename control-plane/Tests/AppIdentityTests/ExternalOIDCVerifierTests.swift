@@ -343,6 +343,23 @@ struct ExternalOIDCVerifierTests {
                 try await ServiceAccountAccessToken.query(on: f.app.db)
                     .filter(\.$tokenHash == ServiceAccountAccessToken.hash(issued.accessToken)).first())
             #expect(row.dpopBinding != nil)
+            try await f.app.test(.POST, "/oauth/revoke") { req in
+                try req.content.encode(["token": issued.accessToken], as: .urlEncodedForm)
+            } afterResponse: { response in
+                #expect(response.status == .badRequest)
+                let error = try? response.content.decode(OAuthErrorResponse.self)
+                #expect(error?.error == "invalid_dpop_proof")
+            }
+            try await f.app.test(.POST, "/oauth/revoke") { req in
+                try req.content.encode(["token": issued.accessToken], as: .urlEncodedForm)
+                req.headers.replaceOrAdd(name: "DPoP", value: try client.proof(.POST, "/oauth/revoke"))
+            } afterResponse: { response in
+                #expect(response.status == .ok)
+                #expect(response.headers.first(name: "X-Strato-Service-Account-Revoke") == "supported")
+            }
+            let revoked = try await ServiceAccountAccessToken.query(on: f.app.db)
+                .filter(\.$tokenHash == ServiceAccountAccessToken.hash(issued.accessToken)).first()
+            #expect(revoked == nil)
         }
     }
 

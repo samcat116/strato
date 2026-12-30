@@ -5299,7 +5299,8 @@ paths:
       operationId: oauthRevoke
       summary: Revoke a CLI token (RFC 7009)
       description: >-
-        Public. Revokes the CLI session identified by an access or refresh token.
+        Public. Revokes the CLI session identified by an access or refresh token,
+        or a service account access token issued by outside OIDC exchange.
         Returns `200` even for unknown or malformed input, so callers cannot
         probe which tokens exist. A token with `token_type: DPoP` takes a proof of
         its key.
@@ -5319,6 +5320,11 @@ paths:
       responses:
         "200":
           description: The request was accepted (no body).
+          headers:
+            X-Strato-Service-Account-Revoke:
+              description: Present on servers that support revoking service account access tokens.
+              schema:
+                type: string
         "400":
           description: The token takes a DPoP proof (`invalid_dpop_proof`).
           content:

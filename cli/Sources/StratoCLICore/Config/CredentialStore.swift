@@ -1,19 +1,23 @@
 import Foundation
 
-/// The token pair stored for one context, and the key that it is bound to.
+/// The login stored for one context, and the key that it is bound to.
 public struct StoredCredentials: Codable, Sendable, Equatable {
     public var accessToken: String
-    public var refreshToken: String
+    public var refreshToken: String?
+    /// A service account obtains a new outside token instead of using a refresh token.
+    public var serviceAccount: ServiceAccountLogin?
     /// When the access token expires; used to refresh proactively.
     public var expiresAt: Date?
     /// Without it these tokens are worth nothing. `nil` for bearer tokens.
     public var deviceKey: DeviceKey?
 
     public init(
-        accessToken: String, refreshToken: String, expiresAt: Date? = nil, deviceKey: DeviceKey? = nil
+        accessToken: String, refreshToken: String? = nil, expiresAt: Date? = nil, deviceKey: DeviceKey? = nil,
+        serviceAccount: ServiceAccountLogin? = nil
     ) {
         self.accessToken = accessToken
         self.refreshToken = refreshToken
+        self.serviceAccount = serviceAccount
         self.expiresAt = expiresAt
         self.deviceKey = deviceKey
     }
@@ -23,6 +27,13 @@ public struct StoredCredentials: Codable, Sendable, Equatable {
         var renewed = self
         renewed.accessToken = accessToken
         renewed.refreshToken = refreshToken
+        renewed.expiresAt = expiresAt
+        return renewed
+    }
+
+    public func renewed(accessToken: String, expiresAt: Date) -> StoredCredentials {
+        var renewed = self
+        renewed.accessToken = accessToken
         renewed.expiresAt = expiresAt
         return renewed
     }
@@ -55,6 +66,11 @@ public struct CredentialStore: Sendable {
         var all = try loadAll()
         guard all.removeValue(forKey: context) != nil else { return }
         try saveAll(all)
+    }
+
+    /// Serialize sign-out with refreshes in this and other CLI processes.
+    public func withRefreshLock<T: Sendable>(_ body: () async throws -> T) async throws -> T {
+        try await RefreshLock.withLock(in: directory, body)
     }
 
     private func loadAll() throws -> [String: StoredCredentials] {

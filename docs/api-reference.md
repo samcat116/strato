@@ -34,6 +34,9 @@ schemes are accepted:
   same [device login](./architecture/iam.md#cli-logins-bound-to-a-key). Its token
   goes with a signature (`Authorization: DPoP <token>` and a `DPoP` header) if the
   client showed a key, and otherwise as a bearer token.
+- **Service account CI login** — `strato login --service-account <id>` exchanges
+  an outside OIDC token for a one-hour Strato access token bound to the CLI's
+  key. See [CI sign-in](./guide/cli.md#sign-in-from-ci-as-a-service-account).
 - **API key** (`Authorization: Bearer <key>`) — mint one with
   `POST /api/api-keys`. A key acts on behalf of its owner and may carry a
   **restriction**: an action list (`vm:read`, `vm:*`, `*`) and optionally one

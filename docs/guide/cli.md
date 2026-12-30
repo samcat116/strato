@@ -2,6 +2,20 @@
 
 [Install the CLI and sign in](./getting-started.md#install-the-cli). Use `strato --help` to find a command family and `strato vm create --help` to see its arguments. These examples use shell variables for IDs. Supply the IDs for your deployment.
 
+## Sign in from CI as a service account
+
+Give the service account an [outside OIDC trust](../architecture/iam.md#outside-oidc-issuers-for-service-accounts) and the roles its job needs. In GitHub Actions, grant the job `permissions: id-token: write`, then sign in without a browser:
+
+```bash
+strato login --server https://strato.example.com --service-account "$SERVICE_ACCOUNT" \
+  --oidc-audience https://strato.example.com
+strato api /api/projects
+```
+
+The CLI asks the runner for a fresh outside token, exchanges it for a one-hour Strato token, and binds that token to this login's key. Later commands renew it by asking the runner again. The outside token is never stored in the CLI config. If the trust uses a different audience, pass that value with `--oidc-audience`.
+
+Outside GitHub Actions, use `--oidc-token-file PATH` or `--oidc-token-env NAME` with `--service-account`. The CLI rereads that source when renewal is needed. The file or environment variable must contain a fresh token at that time. `strato logout` revokes the current Strato token on the server.
+
 ## Find resources and follow changes
 
 ```bash
