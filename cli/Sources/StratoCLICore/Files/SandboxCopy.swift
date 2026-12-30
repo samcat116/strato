@@ -57,6 +57,9 @@ public struct SandboxCopy: Sendable {
         var destination = SandboxCopyEndpoint.destination(destination, for: source)
         let files = FileManager.default
         if download.isArchive {
+            guard try TarArchive.isComplete(download.file) else {
+                throw CLIError.network("The download of '\(source)' was cut off. Nothing was changed here")
+            }
             let isNew = !files.fileExists(atPath: destination)
             try files.createDirectory(atPath: destination, withIntermediateDirectories: true)
             // Usually on the same disk as everything below the destination, so

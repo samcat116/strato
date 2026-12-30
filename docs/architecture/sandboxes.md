@@ -720,8 +720,14 @@ They need no program in the image, not even `tar` or a shell.
   renamed once it has arrived whole. An archive that fails partway leaves what it
   had unpacked, and the request fails. A download checks that it can open
   everything before it answers, so a missing or unreadable file has a proper
-  status. If it breaks later, the HTTP connection is cut off, which clients
-  report as an incomplete transfer.
+  status. If it breaks later, the HTTP connection is cut off. Most clients report
+  that as an incomplete transfer, but some, such as Apple's `URLSession`, only do
+  so for an answer with a `Content-Length`. So the control plane reads a file that
+  hides its size, as those under `/proc` do, before it answers, up to 1 MiB. An
+  archive never has a length. Its last 1024 bytes, the end marker, are sent only
+  once the sandbox has sent everything. An archive without the marker is
+  incomplete, even if `tar` accepts it. `strato sandbox cp` checks for it before it
+  unpacks anything, and on macOS refuses a file without a length.
 - **Readiness.** A suspended sandbox is woken. It and a starting sandbox answer
   `503` with `Retry-After`, which `curl --retry` obeys. This differs from exec's
   `202`, which would look like a finished download.

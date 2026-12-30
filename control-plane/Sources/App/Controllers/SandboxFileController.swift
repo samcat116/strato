@@ -52,7 +52,9 @@ extension SandboxController {
     /// Answers with the file's bytes, or with a tar archive of a directory's
     /// contents. The sandbox is asked before the answer starts, so whatever it
     /// can object to beforehand has a proper status. A transfer that breaks
-    /// later ends the connection early, which every HTTP client reports.
+    /// later ends the connection early. Not every HTTP client reports that for an
+    /// answer without a length (#2172), so files have one if at all possible, and
+    /// an archive only gets its end once the sandbox has sent everything.
     func downloadFiles(req: Request) async throws -> Response {
         // It wakes a suspended sandbox, which a page in a preview must not do
         // with its visitor's session.

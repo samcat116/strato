@@ -37,12 +37,21 @@ struct SandboxFileTransfer: Sendable {
 
     struct Download: Sendable {
         let isArchive: Bool
-        /// Bytes that will follow. Known for most single files only.
+        /// Bytes that will follow. Known for single files, except long ones that
+        /// hide their size.
         let sizeBytes: Int?
         let mode: UInt32
-        /// What came with the reply.
+        /// What was read before the answer.
         fileprivate let first: Data
+        /// `first` is everything.
+        fileprivate var isWhole = false
     }
+
+    /// How much of a file that hides its size is read to find out.
+    static let maxBytesToMeasure = 1 << 20
+
+    /// The two empty blocks that end a tar archive.
+    static let archiveEndBytes = 1024
 
     private let stream: any SandboxByteStream
     private let limits: SandboxFileTransferLimits
@@ -120,6 +129,7 @@ struct SandboxFileTransfer: Sendable {
             case .content(let isArchive, let size, let mode):
                 let size = size.map(Int.init(clamping:))
                 if let size, size > limits.maxBytes { throw tooLarge }
+                if !isArchive, size == nil { return try await measure(first, mode: mode) }
                 return Download(isArchive: isArchive, sizeBytes: isArchive ? nil : size, mode: mode, first: first)
             case .failed(let failure, let message): throw Self.abort(for: failure, message)
             case .stored: throw Self.brokenReply
@@ -127,8 +137,26 @@ struct SandboxFileTransfer: Sendable {
         }
     }
 
+    /// Empty files and those under `/proc` come without a size. Not every
+    /// client notices a broken download without a `Content-Length` (#2172), so
+    /// this reads the file, unless it is long.
+    private func measure(_ first: Data, mode: UInt32) async throws -> Download {
+        var contents = first
+        while contents.count <= Self.maxBytesToMeasure {
+            guard contents.count <= limits.maxBytes else { throw tooLarge }
+            guard let data = try await stream.read() else {
+                return Download(isArchive: false, sizeBytes: contents.count, mode: mode, first: contents, isWhole: true)
+            }
+            noteProgress()
+            contents.append(data)
+        }
+        return Download(isArchive: false, sizeBytes: nil, mode: mode, first: contents)
+    }
+
     /// Passes the contents to `write`, in order. If this throws, what was
-    /// passed on is incomplete.
+    /// passed on is incomplete, and an archive lacks its end. The sandbox may
+    /// have sent that all the same: its `tar` library ends an archive even after
+    /// an error.
     ///
     /// - Parameter abandon: Must make a `write` that is stuck return.
     func copy(
@@ -137,16 +165,25 @@ struct SandboxFileTransfer: Sendable {
     ) async throws {
         try await watched(abandon: abandon) {
             var size = 0
+            var held = Data()
             var next: Data? = download.first
             while let data = next {
                 size += data.count
                 guard size <= limits.maxBytes else { throw tooLarge }
                 noteProgress()
-                if !data.isEmpty { try await write(ByteBuffer(bytes: data)) }
+                var ready = data
+                if download.isArchive {
+                    held.append(data)
+                    ready = held.prefix(max(0, held.count - Self.archiveEndBytes))
+                    held = Data(held.dropFirst(ready.count))
+                }
+                // Nothing may be ready yet, but writing sends the answer's headers.
+                if !data.isEmpty { try await write(ByteBuffer(bytes: ready)) }
                 noteProgress()
-                next = try await stream.read()
+                next = download.isWhole ? nil : try await stream.read()
             }
             if let expected = download.sizeBytes, size != expected { throw Self.brokenReply }
+            if !held.isEmpty { try await write(ByteBuffer(bytes: held)) }
         }
     }
 
