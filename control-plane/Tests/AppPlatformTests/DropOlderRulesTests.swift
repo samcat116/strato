@@ -93,7 +93,7 @@ struct DropOlderRulesTests {
                     INSERT INTO policies (id, organization_id, name, effect, permissions, everyone, condition, revision,
                         origin, usage_since)
                     VALUES (\(bind: UUID()), \(bind: organization), 'nights', 'block', '{vm:stop}', true,
-                        'context.grants.role.contains(principal)', 1, 'manual', now())
+                        '(context).grants.role.contains(principal)', 1, 'manual', now())
                     """,
                     "DELETE FROM policies WHERE name = 'nights'"
                 ),
@@ -127,6 +127,21 @@ struct DropOlderRulesTests {
             try await upgrade(app)
             #expect(try await !hasColumn("users", "is_system_admin", on: sql))
             #expect(try await !hasColumn("iam_roles", "id", on: sql))
+        }
+    }
+
+    @Test("A condition that reads the roles is found however it is written")
+    func grantsInConditions() throws {
+        let reading = [
+            "context.grants.role_x.contains(principal)", "(context) . grants.x.contains(principal)",
+            #"context["grants"].x.contains(principal)"#, #"context["gr\u{61}nts"].x.contains(principal)"#,
+            "context has grants", "resource is VM && !(if true then context else context).grants.x.contains(principal)",
+        ]
+        for condition in reading {
+            #expect(try CedarConditionInspector.reads(attribute: "grants", in: condition), "\(condition)")
+        }
+        for condition in [#"resource.name == "context.grants""#, "context has newLabels // context.grants\n"] {
+            #expect(try !CedarConditionInspector.reads(attribute: "grants", in: condition), "\(condition)")
         }
     }
 

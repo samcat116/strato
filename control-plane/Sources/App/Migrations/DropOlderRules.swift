@@ -81,12 +81,16 @@ struct DropOlderRules: AsyncMigration, GuardedMigration {
             rules += try await names("SELECT name FROM policies WHERE custom_role_id IS NOT NULL ORDER BY name")
                 .map { "the policy '\($0)', which gives a custom role" }
             // Conditions could ask who has a role, which no longer means anything.
-            rules += try await names(
-                """
-                SELECT name FROM policies
-                WHERE condition ~ 'context\\s*(\\.\\s*grants\\M|\\[\\s*"grants"\\s*\\])' ORDER BY name
-                """
-            ).map { "the policy '\($0)', whose condition asks who has a role" }
+            // One that doesn't parse decided nothing before either.
+            for row in try await sql.raw(
+                "SELECT name, condition FROM policies WHERE condition IS NOT NULL ORDER BY name"
+            ).all() {
+                let condition = try row.decode(column: "condition", as: String.self)
+                if (try? CedarConditionInspector.reads(attribute: "grants", in: condition)) == true {
+                    let name = try row.decode(column: "name", as: String.self)
+                    rules.append("the policy '\(name)', whose condition asks who has a role")
+                }
+            }
         }
         if try await has("oidc_providers", "default_role_id") {
             rules += try await names(

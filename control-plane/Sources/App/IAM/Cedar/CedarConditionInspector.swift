@@ -57,6 +57,18 @@ enum CedarConditionInspector {
         return keys
     }
 
+    /// Whether a condition reads an attribute, or asks for it with `has`, on anything.
+    static func reads(attribute: String, in condition: String) throws -> Bool {
+        func found(_ value: JSONValue) -> Bool {
+            if let items = value.arrayValue { return items.contains(where: found) }
+            guard let fields = value.objectValue else { return false }
+            return fields.contains { name, field in
+                (name == "." || name == "has") && field.objectValue?["attr"]?.stringValue == attribute || found(field)
+            }
+        }
+        return found(.object(try parse(condition: condition)))
+    }
+
     /// The resources that a condition names.
     static func referencedNodes(in condition: String) throws -> Set<IAMNode> {
         var nodes = Set<IAMNode>()
