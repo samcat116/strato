@@ -502,6 +502,11 @@ struct AccessPolicyWriter {
             }
             if organizationID == nil { try await SystemAdmins.lock(on: db) }
             try await AccessPolicyStore.keep(kept, on: db)
+            if organizationID == nil {
+                for case let checked? in changes.map(\.checked) {
+                    try await SystemAdmins.requireConfirmedSignIns(of: checked.draft, on: db)
+                }
+            }
             if let organizationID {
                 // Not FOR UPDATE: a role grant elsewhere holds a folder or project and
                 // then refers to the organization, which would be a deadlock.

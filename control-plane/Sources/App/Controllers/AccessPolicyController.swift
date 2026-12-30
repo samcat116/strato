@@ -105,6 +105,8 @@ struct AccessPolicyController: RouteCollection {
         let until: Date?
         let when: String?
         let lockLabelKeys: [String]?
+        /// The `signIns` of the preview that the caller has seen.
+        let confirmedSignIns: [UUID]?
 
         mutating func validate() throws {
             try AccessPolicyController.validate(
@@ -154,10 +156,11 @@ struct AccessPolicyController: RouteCollection {
         let until: Edit<Date>
         let when: Edit<String>
         let lockLabelKeys: [String]?
+        let confirmedSignIns: [UUID]?
 
         enum CodingKeys: String, CodingKey {
             case revision, name, description, effect, permissions, everyone, who, except, `where`, unlabeled, until,
-                when, lockLabelKeys
+                when, lockLabelKeys, confirmedSignIns
         }
 
         init(from decoder: any Decoder) throws {
@@ -178,6 +181,7 @@ struct AccessPolicyController: RouteCollection {
             until = try Edit(container, .until)
             when = try Edit(container, .when)
             lockLabelKeys = try container.decodeIfPresent([String].self, forKey: .lockLabelKeys)
+            confirmedSignIns = try container.decodeIfPresent([UUID].self, forKey: .confirmedSignIns)
         }
 
         mutating func validate() throws {
@@ -503,6 +507,7 @@ struct AccessPolicyController: RouteCollection {
         draft.endsAt = payload.until.applied(to: draft.endsAt)
         draft.condition = payload.when.applied(to: draft.condition)
         draft.lockLabelKeys = payload.lockLabelKeys
+        draft.confirmedSignIns = Set(payload.confirmedSignIns ?? [])
 
         let locked = try await AccessPolicyWriter(req: req).update(current, to: draft)
         return try await show(current.id, locked: locked, req: req)
@@ -707,7 +712,8 @@ struct AccessPolicyController: RouteCollection {
         return AccessPolicyDraft(
             name: payload.name, description: payload.description, effect: payload.effect,
             permissions: payload.permissions, everyone: payload.everyone ?? false, names: names,
-            condition: payload.when, endsAt: payload.until, lockLabelKeys: payload.lockLabelKeys)
+            condition: payload.when, endsAt: payload.until, lockLabelKeys: payload.lockLabelKeys,
+            confirmedSignIns: Set(payload.confirmedSignIns ?? []))
     }
 
     private static func add(

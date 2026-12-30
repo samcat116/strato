@@ -14,6 +14,9 @@ struct AccessPolicyDraft: Sendable {
     /// The label keys to lock where the policy applies, or nil for the ones that it
     /// newly reads. Not part of what is saved.
     var lockLabelKeys: [String]?
+    /// What the author saw sign in as the service accounts that this makes system
+    /// admin (`ServiceAccountSignIn.id`). Saving refuses any other.
+    var confirmedSignIns: Set<UUID> = []
 
     static let maximumPermissions = 256
     /// The pairs of who and where that one policy may have. Each is a row.

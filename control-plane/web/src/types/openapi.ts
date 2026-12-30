@@ -13013,6 +13013,8 @@ export interface components {
             when?: string;
             /** @description The label keys to lock at every organization and folder in `where`, so that nobody below can change the label to get around the policy. Left out, a block locks the keys that `when` newly reads or that newly narrow the place, and so does an allow for what only a system administrator can allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at those places. Keys can't be locked at a project or a single resource. */
             lockLabelKeys?: string[];
+            /** @description The IDs of the `signIns` that the preview returned, for a policy that makes a service account system administrator. Saving is refused with `409` while something else signs in as the account, such as an identity that was added after the preview. */
+            confirmedSignIns?: string[];
         };
         AccessPolicyPreviewRequest: {
             /**
@@ -13047,6 +13049,8 @@ export interface components {
             when?: string;
             /** @description The label keys to lock at every organization and folder in `where`, so that nobody below can change the label to get around the policy. Left out, a block locks the keys that `when` newly reads or that newly narrow the place, and so does an allow for what only a system administrator can allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at those places. Keys can't be locked at a project or a single resource. */
             lockLabelKeys?: string[];
+            /** @description The IDs of the `signIns` that the preview returned, for a policy that makes a service account system administrator. Saving is refused with `409` while something else signs in as the account, such as an identity that was added after the preview. */
+            confirmedSignIns?: string[];
         };
         /** @description Fields left out stay as they are. `null` removes a description, an end or a condition. A list replaces the whole list. */
         AccessPolicyUpdateRequest: {
@@ -13078,6 +13082,8 @@ export interface components {
             when?: string | null;
             /** @description The label keys to lock at every organization and folder in `where`, so that nobody below can change the label to get around the policy. Left out, a block locks the keys that `when` newly reads or that newly narrow the place, and so does an allow for what only a system administrator can allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at those places. Keys can't be locked at a project or a single resource. */
             lockLabelKeys?: string[];
+            /** @description The IDs of the `signIns` that the preview returned, for a policy that makes a service account system administrator. Saving is refused with `409` while something else signs in as the account, such as an identity that was added after the preview. */
+            confirmedSignIns?: string[];
         };
         AccessPolicyPreview: {
             /** @description Every permission it covers today. */
@@ -13096,6 +13102,11 @@ export interface components {
             signIns?: components["schemas"]["ServiceAccountSignIn"][];
         };
         ServiceAccountSignIn: {
+            /**
+             * Format: uuid
+             * @description The registration or trust, for `confirmedSignIns`.
+             */
+            id: string;
             /** Format: uuid */
             serviceAccountId: string;
             /** @enum {string} */

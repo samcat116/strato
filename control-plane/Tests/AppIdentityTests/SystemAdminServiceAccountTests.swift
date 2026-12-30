@@ -45,10 +45,16 @@ struct SystemAdminServiceAccountTests {
 
         @discardableResult
         func makeSystemAdmin(_ changes: [String: Any] = [:]) async throws -> AccessPolicyController.Policy {
-            let body = try policy(for: "service_account", account.requireID(), changes)
+            let confirmed = try await ["confirmedSignIns": signIns()].merging(changes) { $1 }
+            let body = try policy(for: "service_account", account.requireID(), confirmed)
             let response = try await app.send(.POST, "/api/policies", json: body, token: root)
             try #require(response.status == .created, "\(response.body.string)")
             return try response.content.decode(AccessPolicyController.Policy.self)
+        }
+
+        /// The IDs of what signs in as the account now.
+        func signIns() async throws -> [String] {
+            try await ServiceAccountSignIn.of([account.requireID()], on: app.db).map(\.id.uuidString)
         }
 
         func isSystemAdmin() async throws -> Bool {
@@ -267,7 +273,35 @@ struct SystemAdminServiceAccountTests {
         }
     }
 
-    @Test("Renewing an ended policy waits for a change of the account, and the audit log keeps it")
+    @Test("A sign-in that was added after the preview keeps the account from becoming system admin")
+    func addedAfterPreview() async throws {
+        try await withFixture { fixture in
+            let seen = try await fixture.signIns()
+            let added = try await fixture.app.send(
+                .POST, "\(fixture.accountPath)/oidc-trusts", json: Self.trust, token: fixture.olga)
+            #expect(added.status == .created, "\(added.body.string)")
+
+            for confirmed in [seen, []] {
+                let refused = try await fixture.app.send(
+                    .POST, "/api/policies",
+                    json: fixture.policy(
+                        for: "service_account", fixture.account.requireID(), ["confirmedSignIns": confirmed]),
+                    token: fixture.root)
+                #expect(refused.status == .conflict, "\(refused.body.string)")
+                #expect(refused.body.string.contains("signs in as 'robot'"), "\(refused.body.string)")
+            }
+            #expect(try await !fixture.isSystemAdmin())
+
+            // Once it is system admin, an edit has nothing new to confirm.
+            let policy = try await fixture.makeSystemAdmin()
+            let edit = try await fixture.app.send(
+                .PATCH, "/api/policies/\(policy.id)", json: ["revision": policy.revision, "description": "Runs it"],
+                token: fixture.root)
+            #expect(edit.status == .ok, "\(edit.body.string)")
+        }
+    }
+
+    @Test("Renewing an ended policy waits for a change of the account and refuses a sign-in it added")
     func renewed() async throws {
         try await withFixture { fixture in
             let app = fixture.app
@@ -280,17 +314,28 @@ struct SystemAdminServiceAccountTests {
 
             // As a change by the project's admin does it, still uncommitted.
             let accountID = try fixture.account.requireID()
+            let renew = { @Sendable (signIns: [String]) in
+                try await app.send(
+                    .PATCH, "/api/policies/\(policy.id)",
+                    json: ["revision": policy.revision, "until": NSNull(), "confirmedSignIns": signIns],
+                    token: fixture.root)
+            }
+            let seen = try await fixture.signIns()
             let renewal = try await app.db.transaction { db in
                 try await AuthorizedAccountChange.none.confirm([accountID], on: db)
-                let renewal = Task {
-                    try await app.send(
-                        .PATCH, "/api/policies/\(policy.id)",
-                        json: ["revision": policy.revision, "until": NSNull()], token: fixture.root)
-                }
+                let renewal = Task { try await renew(seen) }
                 try await waitForLockWaiters(1, on: app.db)
+                try await WorkloadRegistration(
+                    spiffeID: "spiffe://strato.local/ops/olga", kind: .serviceAccount, serviceAccountID: accountID
+                ).save(on: db)
                 return renewal
             }
-            let response = try await renewal.value
+            let refused = try await renewal.value
+            #expect(refused.status == .conflict, "\(refused.body.string)")
+            #expect(refused.body.string.contains("olga' signs in as 'robot'"), "\(refused.body.string)")
+            #expect(try await !fixture.isSystemAdmin())
+
+            let response = try await renew(fixture.signIns())
             #expect(response.status == .ok, "\(response.body.string)")
             #expect(try await fixture.isSystemAdmin())
             let grants = try await AuditEvent.query(on: app.db)
@@ -315,8 +360,10 @@ struct SystemAdminServiceAccountTests {
                 json: [
                     "revision": policy.revision,
                     "who": [["type": "service_account", "id": fixture.account.requireID().uuidString]],
+                    "confirmedSignIns": fixture.signIns(),
                 ], token: fixture.root)
             #expect(handover.status == .conflict, "\(handover.body.string)")
+            #expect(handover.body.string.contains("no system admin left"), "\(handover.body.string)")
         }
     }
 

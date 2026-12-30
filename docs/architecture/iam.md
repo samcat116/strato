@@ -617,7 +617,10 @@ Moving its project changes nobody's way to it, so that takes no more than usual.
 Each change asks again with the account's row locked. A policy that names the
 account waits for that row, so a sign-in can't slip in while the account becomes
 system admin. What signed in as it before stays: a preview of the policy lists it in
-`signIns`, and so does the page that adds a system admin. Strato can't see who holds
+`signIns`, and so does the page that adds a system admin. Saving takes the IDs of
+those as `confirmedSignIns`, and gets a `409` when anything else signs in as the
+account by then (`SystemAdmins.requireConfirmedSignIns`). That also goes for renewing
+a policy that has ended. Strato can't see who holds
 such an identity. Anyone who can push to a repository that an OIDC trust names, or
 is root on a host where SPIRE issues the SPIFFE ID, can act as the account.
 

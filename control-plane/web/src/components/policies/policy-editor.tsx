@@ -56,7 +56,7 @@ import { Chip, EffectBadge, FieldGroup } from "./policy-parts";
 import { PlaceLabels } from "./place-labels";
 import { PolicySummary } from "./policy-summary";
 import { PolicyUse } from "./policy-use";
-import { SystemAdminSignIns } from "./system-admin-sign-ins";
+import { SystemAdminSignIns, useSystemAdminSignIns } from "./system-admin-sign-ins";
 import {
   useNameOptions,
   usePermissionOptions,
@@ -131,6 +131,7 @@ export function PolicyEditor({
   const readOnly = !!policy && !policy.canChange;
   const options = useOptions(organizationId, draft);
   const file = usePolicyFile(organizationId, draft, setDraft, options, policy?.effect);
+  const signIns = useSystemAdminSignIns(draft, !organizationId, policy?.id);
   /** A form edit wins over the file, which follows it. */
   const edit = (changes: DraftEdit) => {
     file.reset();
@@ -147,19 +148,20 @@ export function PolicyEditor({
 
   const save = async () => {
     setError(null);
-    const locks = locksLabels ? {} : { lockLabelKeys: [] };
+    const wishes = { ...(!locksLabels && { lockLabelKeys: [] }), ...signIns.confirmation };
     try {
       if (policy) {
         const data = updateRequest(policy, initial, draft);
-        if (data) await update.mutateAsync({ id: policy.id, data: { ...data, ...locks } });
+        if (data) await update.mutateAsync({ id: policy.id, data: { ...data, ...wishes } });
         toast.success(`Saved ${draft.name}`);
       } else {
-        await create.mutateAsync({ ...createRequest(draft), ...locks });
+        await create.mutateAsync({ ...createRequest(draft), ...wishes });
         toast.success(`Created ${draft.name}`);
       }
       router.push(back.href);
     } catch (failure) {
       setError(errorMessage(failure, "The policy couldn't be saved"));
+      signIns.refresh();
     }
   };
 
@@ -233,7 +235,9 @@ export function PolicyEditor({
                 )}
                 <Button
                   type="submit"
-                  disabled={pending || !draft.name || !!missing || !!file.problem || file.isResolving}
+                  disabled={
+                    pending || !draft.name || !!missing || !!file.problem || file.isResolving || signIns.isLoading
+                  }
                   title={
                     file.problem ? "Fix the file first" : !draft.name ? "Give it a name first" : (missing ?? undefined)
                   }
@@ -267,7 +271,7 @@ export function PolicyEditor({
               </fieldset>
             </CardContent>
           </Card>
-          {!organizationId && <SystemAdminSignIns draft={draft} replaces={policy?.id} />}
+          {!organizationId && <SystemAdminSignIns {...signIns} />}
           {organizationId && <div className="min-w-0 space-y-6">
             <Card>
               <CardHeader className="flex flex-row items-center justify-between">

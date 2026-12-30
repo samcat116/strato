@@ -23596,6 +23596,14 @@ components:
             allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at
             those places. Keys can't be locked at a project or a single resource.
           items: { type: string }
+        confirmedSignIns:
+          type: array
+          description: >-
+            The IDs of the `signIns` that the preview returned, for a policy that makes
+            a service account system administrator. Saving is refused with `409` while
+            something else signs in as the account, such as an identity that was added
+            after the preview.
+          items: { type: string, format: uuid }
 
     AccessPolicyPreviewRequest:
       type: object
@@ -23674,6 +23682,14 @@ components:
             allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at
             those places. Keys can't be locked at a project or a single resource.
           items: { type: string }
+        confirmedSignIns:
+          type: array
+          description: >-
+            The IDs of the `signIns` that the preview returned, for a policy that makes
+            a service account system administrator. Saving is refused with `409` while
+            something else signs in as the account, such as an identity that was added
+            after the preview.
+          items: { type: string, format: uuid }
 
     AccessPolicyUpdateRequest:
       type: object
@@ -23757,6 +23773,14 @@ components:
             allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at
             those places. Keys can't be locked at a project or a single resource.
           items: { type: string }
+        confirmedSignIns:
+          type: array
+          description: >-
+            The IDs of the `signIns` that the preview returned, for a policy that makes
+            a service account system administrator. Saving is refused with `409` while
+            something else signs in as the account, such as an identity that was added
+            after the preview.
+          items: { type: string, format: uuid }
 
     AccessPolicyPreview:
       type: object
@@ -23799,8 +23823,12 @@ components:
 
     ServiceAccountSignIn:
       type: object
-      required: [serviceAccountId, kind, identity]
+      required: [id, serviceAccountId, kind, identity]
       properties:
+        id:
+          type: string
+          format: uuid
+          description: The registration or trust, for `confirmedSignIns`.
         serviceAccountId: { type: string, format: uuid }
         kind:
           type: string

@@ -166,7 +166,10 @@ From the API, it is a policy like any other:
 ```
 
 For a service account, `who` has the type `service_account`. Send the same body to
-`POST /api/policies/preview` to see what signs in as it.
+`POST /api/policies/preview` first. Its `signIns` are the identities that sign in as
+the account. Once you have checked them, add their IDs to the policy as
+`confirmedSignIns`. Strato refuses the policy when something else signs in as the
+account by then.
 
 ## Access left over from creating a resource
 

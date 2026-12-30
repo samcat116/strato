@@ -87,6 +87,24 @@ enum SystemAdmins {
         return try await User.query(on: db).filter(\.$id ~~ people).canSignIn().first() != nil
     }
 
+    /// Refuses to make a service account system admin while something signs in as it
+    /// that the author of the policy hasn't seen: its project's admins can add that
+    /// until the account is held. Call it in the transaction that saves the policy,
+    /// with the accounts held.
+    static func requireConfirmedSignIns(of draft: AccessPolicyDraft, on db: any Database) async throws {
+        let accounts = draft.names.who.filter { $0.type == .serviceAccount }.map(\.id)
+        // For one that is system admin already, only system admins could change it.
+        let new = try await Set(accounts).subtracting(among(accounts, .serviceAccount, on: db))
+        let signIns = try await ServiceAccountSignIn.of(Array(new), on: db)
+        guard let unseen = signIns.first(where: { !draft.confirmedSignIns.contains($0.id) }) else { return }
+        let name = try await ServiceAccount.find(unseen.serviceAccountId, on: db)?.name ?? "A service account"
+        throw Abort(
+            .conflict,
+            reason:
+                "'\(unseen.identity)' signs in as '\(name)' and would become system admin too, which this request doesn't confirm. Preview the policy, check its 'signIns', and send their IDs as 'confirmedSignIns'"
+        )
+    }
+
     /// Refuses to remove the last lasting system admin. Call it in the transaction
     /// that removes the person, before anything else.
     static func requireAnother(besides userID: UUID, on db: any Database) async throws {
@@ -141,6 +159,8 @@ enum SystemAdmins {
 struct ServiceAccountSignIn: Codable, Hashable, Sendable {
     enum Kind: String, Codable { case spiffe, oidc }
 
+    /// The registration or trust. Neither can be edited, so the ID stands for all of it.
+    let id: UUID
     let serviceAccountId: UUID
     let kind: Kind
     /// The SPIFFE ID, or the subject of an outside OIDC token.
@@ -154,14 +174,16 @@ struct ServiceAccountSignIn: Codable, Hashable, Sendable {
             .filter(\.$serviceAccount.$id ~~ accounts).sort(\.$spiffeID).all()
         let trusts = try await ServiceAccountOIDCTrust.query(on: db)
             .filter(\.$serviceAccount.$id ~~ accounts).sort(\.$issuer).sort(\.$subject).all()
-        return registrations.compactMap { row in
-            row.$serviceAccount.id.map {
-                ServiceAccountSignIn(serviceAccountId: $0, kind: .spiffe, identity: row.spiffeID, issuer: nil)
+        return try registrations.compactMap { row in
+            try row.$serviceAccount.id.map {
+                try ServiceAccountSignIn(
+                    id: row.requireID(), serviceAccountId: $0, kind: .spiffe, identity: row.spiffeID, issuer: nil)
             }
         }
             + trusts.map {
-                ServiceAccountSignIn(
-                    serviceAccountId: $0.$serviceAccount.id, kind: .oidc, identity: $0.subject, issuer: $0.issuer)
+                try ServiceAccountSignIn(
+                    id: $0.requireID(), serviceAccountId: $0.$serviceAccount.id, kind: .oidc, identity: $0.subject,
+                    issuer: $0.issuer)
             }
     }
 }

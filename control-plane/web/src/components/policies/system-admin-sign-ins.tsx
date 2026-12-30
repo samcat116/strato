@@ -6,13 +6,16 @@ import { errorMessage } from "@/lib/errors";
 import { useAccessPolicyPreview } from "@/lib/hooks";
 import { createRequest, type PolicyDraft } from "./policy-model";
 
+type SignIns = ReturnType<typeof useSystemAdminSignIns>;
+
 /**
  * What signs in as the service accounts that a policy makes system admin. The
  * admins of their projects chose these identities, and each becomes system admin.
+ * So a save says which ones were on the page, and the server refuses any other.
  */
-export function SystemAdminSignIns({ draft, replaces }: { draft: PolicyDraft; replaces?: string }) {
-  const accounts = draft.who.filter(({ type }) => type === "service_account");
-  const { data, error } = useAccessPolicyPreview(
+export function useSystemAdminSignIns(draft: PolicyDraft, isForInstallation: boolean, replaces?: string) {
+  const accounts = isForInstallation ? draft.who.filter(({ type }) => type === "service_account") : [];
+  const { data, error, isPlaceholderData, refetch } = useAccessPolicyPreview(
     accounts.length === 0
       ? null
       : {
@@ -21,6 +24,19 @@ export function SystemAdminSignIns({ draft, replaces }: { draft: PolicyDraft; re
           ...(replaces && { replaces }),
         }
   );
+  return {
+    accounts,
+    signIns: data?.signIns,
+    error,
+    isLoading: accounts.length > 0 && !error && (!data || isPlaceholderData),
+    /** What a save adds to the policy. */
+    confirmation: accounts.length > 0 ? { confirmedSignIns: data?.signIns?.map(({ id }) => id) ?? [] } : {},
+    /** Asks again after a save that was refused. */
+    refresh: () => (accounts.length > 0 ? void refetch() : undefined),
+  };
+}
+
+export function SystemAdminSignIns({ accounts, signIns: all, error }: SignIns) {
   if (accounts.length === 0) return null;
   return (
     <Card>
@@ -36,18 +52,18 @@ export function SystemAdminSignIns({ draft, replaces }: { draft: PolicyDraft; re
       <CardContent className="space-y-4 text-sm" aria-live="polite">
         {error ? (
           <p className="text-destructive">{errorMessage(error, "The identities couldn't be loaded")}</p>
-        ) : !data ? (
+        ) : !all ? (
           <p className="text-muted-foreground">Checking…</p>
         ) : (
           accounts.map((account) => {
-            const signIns = data.signIns?.filter(({ serviceAccountId }) => serviceAccountId === account.id);
+            const signIns = all.filter(({ serviceAccountId }) => serviceAccountId === account.id);
             return (
               <div key={account.id} className="space-y-1">
                 <p className="font-medium">{account.name ?? account.id}</p>
-                {!signIns?.length && <p className="text-muted-foreground">Nothing signs in as it yet.</p>}
+                {signIns.length === 0 && <p className="text-muted-foreground">Nothing signs in as it yet.</p>}
                 <ul className="space-y-1">
-                  {signIns?.map(({ kind, identity, issuer }) => (
-                    <li key={`${issuer} ${identity}`} className="break-all font-mono text-xs">
+                  {signIns.map(({ id, kind, identity, issuer }) => (
+                    <li key={id} className="break-all font-mono text-xs">
                       {identity}
                       {kind === "oidc" && <span className="text-muted-foreground"> from {issuer}</span>}
                     </li>
