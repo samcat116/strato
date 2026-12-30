@@ -234,6 +234,43 @@ struct AgentUpdaterHostCheckTests {
         }
     }
 
+    @Test(
+        "What is missing is matched with the step that brings it",
+        arguments: [
+            (HostSoftwareCatalog.coredns.id + "/coredns", HostSoftwareCatalog.coredns.id),
+            (HostSoftwareCatalog.libvirt.id + "/version", HostSoftwareCatalog.libvirt.id + "-version"),
+            (HostSoftwareCatalog.frr.id + "/zebra", "packages"),
+        ])
+    func matchesSteps(problem: String, step: String) async throws {
+        try await withHost { host in
+            let result = try await preview(
+                host, check: #"echo '{"schemaVersion":1,"problems":[{"id":"\#(problem)","message":"Missing"}]}'"#,
+                setup:
+                    #"echo '{"done":[],"host":{"mode":"managed","changes":[{"id":"\#(step)","summary":"Bring it","needsOperator":true}]}}'"#
+            )
+            #expect(result.obstacles == [AgentUpdateObstacle(summary: "Missing", changeId: step)])
+        }
+    }
+
+    @Test("An agent that can't write beside its binary can still look, but not update")
+    func directoryNotWritable() async throws {
+        try await withHost { host in
+            var (updater, sha256) = try stage(
+                host, contract: Self.setsUpHost, check: Self.ready, currentProblems: [],
+                setup: #"echo '{"done":[],"host":{"mode":"managed","changes":[]}}'"#)
+            updater.isWritableDirectory = { _ in false }
+            let url = "https://example.test/strato-agent"
+            let result = try await updater.preview(
+                artifactURL: url, sha256: sha256, artifactKind: .binary, tarballMember: nil)
+            #expect(result.hostSetup?.changes == [])
+            await #expect(throws: AgentUpdateError.self) {
+                try await updater.applyUpdate(
+                    artifactURL: url, sha256: sha256, artifactKind: .binary, tarballMember: nil)
+            }
+            #expect(try host.current() == "old agent")
+        }
+    }
+
     @Test("A preview still says what is missing on a host that can't be compared, and of an older version")
     func previewsWithoutPlan() async throws {
         try await withHost { host in

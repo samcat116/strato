@@ -135,6 +135,27 @@ it("asks for what the update needs before it, not after it", async () => {
   show({ version: "v0.1.7", hosts: [host({ obstacles })] });
   expect(await screen.findByText("You do this before the update")).toBeVisible();
   expect(screen.queryByText("sudo strato-agent host setup")).toBeNull();
+  expect(screen.getByText(/download the new version's agent/)).toBeVisible();
+});
+
+it("doesn't send anyone to a setup that a conflict stops", async () => {
+  const conflict = "Update it with the host's packages.";
+  show({
+    version: "v0.1.7",
+    hosts: [
+      host({
+        obstacles: [{ summary: "OVN is too old", changeId: "ovn" }],
+        hostSetup: {
+          mode: "managed",
+          makesChanges: true,
+          changes: [{ ...ovn, conflict }],
+          recentChanges: [],
+        },
+      }),
+    ],
+  });
+  expect(await screen.findByText(conflict)).toBeVisible();
+  expect(screen.queryByText(/download the new version's agent/)).toBeNull();
 });
 
 it("keeps the control plane's update when only that is behind", async () => {

@@ -154,6 +154,8 @@ public struct AgentUpdater: Sendable {
     private let willSetUpHost: (@Sendable () async -> Bool)?
     /// Replaced by tests that check what reaches the disk before the swap.
     var durableFiles = DurableFileWriter()
+    /// Replaced by tests, which can run as root.
+    var isWritableDirectory: @Sendable (String) -> Bool = { FileManager.default.isWritableFile(atPath: $0) }
     /// Replaced by tests.
     var hostCheckRetryDelay: Duration = .seconds(5)
 
@@ -228,17 +230,16 @@ public struct AgentUpdater: Sendable {
         tarballMember: String?
     ) async throws -> (hostSetup: HostSetupReport?, obstacles: [AgentUpdateObstacle]) {
         try await withStagedBinary(
-            artifactURL: artifactURL, sha256: sha256, artifactKind: artifactKind, tarballMember: tarballMember
+            artifactURL: artifactURL, sha256: sha256, artifactKind: artifactKind, tarballMember: tarballMember,
+            installs: false
         ) { stagedBinary in
             let contract = try await self.contract(of: stagedBinary)
             let hostSetup = contract.setsUpHost ? try await planHostSetup(with: stagedBinary) : nil
             guard let hostCheck, contract.checksHost else { return (hostSetup, [AgentUpdateObstacle]()) }
             let steps = Set(hostSetup?.changes.map(\.id) ?? [])
             let obstacles = try await newProblems(hostCheck, with: stagedBinary).map { problem in
-                // Both are named after the entry in the list of host software.
-                let software = String(problem.id.prefix { $0 != "/" })
-                return AgentUpdateObstacle(
-                    summary: problem.message, changeId: steps.contains(software) ? software : nil)
+                AgentUpdateObstacle(
+                    summary: problem.message, changeId: Self.stepIDs(for: problem).first(where: steps.contains))
             }
             return (hostSetup, obstacles)
         } finish: { result, _, _ in
@@ -246,9 +247,18 @@ public struct AgentUpdater: Sendable {
         }
     }
 
+    /// The steps of ``HostSetupPlanner`` that can bring what a host lacks. Both
+    /// are named after an entry in ``HostSoftwareCatalog``.
+    static func stepIDs(for problem: HostRequirementReport.Problem) -> [String] {
+        let parts = problem.id.split(separator: "/", maxSplits: 1).map(String.init)
+        guard let software = parts.first else { return [] }
+        return [software, parts.last == "version" ? "\(software)-version" : "packages"]
+    }
+
     /// Downloads and verifies a build, has it used, and removes it again.
     ///
     /// - Parameters:
+    ///   - installs: Whether the build has to be able to replace the running one.
     ///   - ask: Runs the new build. Its files stay if that has to be broken off,
     ///     because something may still use them.
     ///   - finish: Gets the answer, the path of the new build and that of the
@@ -258,6 +268,7 @@ public struct AgentUpdater: Sendable {
         sha256: String,
         artifactKind: AgentUpdateArtifactKind,
         tarballMember: String?,
+        installs: Bool = true,
         ask: (_ stagedBinary: String) async throws -> Answer,
         finish: (_ answer: Answer, _ stagedBinary: String, _ binaryPath: String) async throws -> Result
     ) async throws -> Result {
@@ -277,10 +288,12 @@ public struct AgentUpdater: Sendable {
         }
 
         let binaryPath = try resolveBinaryPath()
-        let directory = (binaryPath as NSString).deletingLastPathComponent
-        // Fail before downloading anything if the swap could never succeed.
-        guard FileManager.default.isWritableFile(atPath: directory) else {
-            throw AgentUpdateError.binaryDirectoryNotWritable(directory)
+        var directory = (binaryPath as NSString).deletingLastPathComponent
+        if !isWritableDirectory(directory) {
+            // Fail before downloading anything if the swap could never succeed.
+            guard !installs else { throw AgentUpdateError.binaryDirectoryNotWritable(directory) }
+            // An agent that doesn't run as root. It can still ask the new version.
+            directory = FileManager.default.temporaryDirectory.path
         }
 
         // All staging lives in a hidden workspace next to the binary: same

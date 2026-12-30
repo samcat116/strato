@@ -151,7 +151,8 @@ export function UpdateHosts({
           );
         })}
       </ResourceTable>
-      {effects.some(({ before }) => before.length > 0) && (
+      {/* A change with a conflict says itself what to do. */}
+      {effects.some(({ before }) => before.some(({ conflict }) => !conflict)) && (
         <p className="text-sm">
           For what comes before the update, download the new version&apos;s
           agent to the host and run its <code className="text-xs">host setup</code>.
