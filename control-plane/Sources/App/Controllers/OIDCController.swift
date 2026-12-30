@@ -98,6 +98,18 @@ struct OIDCController: RouteCollection {
 
         try await requireRoleAdministration(for: provider, req: req)
 
+        // discoveryChanged is false here: omission-clearing exists to purge
+        // endpoints left over from a *previous* IdP configuration, and at
+        // create time every stored value came from this very request — an
+        // explicitly supplied optional endpoint (e.g. a manual logout URL for
+        // an IdP whose metadata omits end_session_endpoint) must survive the
+        // initial discovery fetch.
+        if let discoveryURL = createRequest.discoveryURL, !discoveryURL.isEmpty,
+            let discovery = try await discover(url: discoveryURL, refusingMismatch: true, on: req)
+        {
+            applyDiscoveredConfiguration(discovery, to: provider, discoveryChanged: false)
+        }
+
         try await req.db.transaction { db in
             // Checked again under a lock: two identical requests can both pass
             // the check above.
@@ -108,18 +120,6 @@ struct OIDCController: RouteCollection {
             try await keepRoles(createRequest.defaultRoleID, createRequest.roleMappings, on: db)
             try await GroupManager.requirePeopleOnly(in: provider.managedGroupIDs, on: db)
             try await provider.save(on: db)
-        }
-
-        // If discovery URL is provided, attempt to fetch configuration.
-        // discoveryChanged is false here: omission-clearing exists to purge
-        // endpoints left over from a *previous* IdP configuration, and at
-        // create time every stored value came from this very request — an
-        // explicitly supplied optional endpoint (e.g. a manual logout URL for
-        // an IdP whose metadata omits end_session_endpoint) must survive the
-        // initial discovery fetch.
-        if let discoveryURL = createRequest.discoveryURL, !discoveryURL.isEmpty {
-            try await fetchAndUpdateProviderConfiguration(
-                provider: provider, discoveryURL: discoveryURL, discoveryChanged: false, on: req)
         }
 
         return OIDCProviderResponse(from: provider)
@@ -201,6 +201,8 @@ struct OIDCController: RouteCollection {
         // rather than silently disabling the iss check.
         if (provider.discoveryURL ?? "").isEmpty {
             provider.issuer = nil
+            // They belong to the discovered token endpoint, not to the manual one.
+            provider.tokenEndpointAuthMethodsArray = nil
         }
         if let scopes = updateRequest.scopes { provider.setScopesArray(scopes) }
         if let enabled = updateRequest.enabled { provider.enabled = enabled }
@@ -243,29 +245,30 @@ struct OIDCController: RouteCollection {
 
         try await requireRoleAdministration(for: provider, req: req)
 
-        try await req.db.transaction { db in
-            try await keepRoles(updateRequest.defaultRoleID, updateRequest.roleMappings, on: db)
-            try await GroupManager.requirePeopleOnly(in: provider.managedGroupIDs, on: db)
-            try await provider.save(on: db)
-        }
-
         // Mirror creation: when a discovery URL is (re)submitted, refresh the
         // stored endpoints from its document. Without this, rotating to a new
         // issuer saves fine but logins keep using the previous issuer's
-        // endpoints. Fetch failures are logged, not fatal, same as on create.
-        if let discoveryURL = provider.discoveryURL, updateRequest.discoveryURL != nil, !discoveryURL.isEmpty {
+        // endpoints.
+        let discoveryChanged = provider.discoveryURL != previousDiscoveryURL
+        if let discoveryURL = provider.discoveryURL, updateRequest.discoveryURL != nil,
+            let discovery = try await discover(url: discoveryURL, refusingMismatch: discoveryChanged, on: req)
+        {
             // A field this request set to a NEW non-empty value is an explicit
             // manual fallback and survives metadata omission; an unchanged
             // resubmitted form value is not explicit, so a discovery change
             // still purges it (it may belong to the previous IdP).
-            try await fetchAndUpdateProviderConfiguration(
-                provider: provider, discoveryURL: discoveryURL,
-                discoveryChanged: discoveryURL != previousDiscoveryURL,
+            applyDiscoveredConfiguration(
+                discovery, to: provider, discoveryChanged: discoveryChanged,
                 explicitUserinfoEndpoint: provider.userinfoEndpoint != nil
                     && provider.userinfoEndpoint != previousUserinfoEndpoint,
                 explicitEndSessionEndpoint: provider.endSessionEndpoint != nil
-                    && provider.endSessionEndpoint != previousEndSessionEndpoint,
-                on: req)
+                    && provider.endSessionEndpoint != previousEndSessionEndpoint)
+        }
+
+        try await req.db.transaction { db in
+            try await keepRoles(updateRequest.defaultRoleID, updateRequest.roleMappings, on: db)
+            try await GroupManager.requirePeopleOnly(in: provider.managedGroupIDs, on: db)
+            try await provider.save(on: db)
         }
 
         return OIDCProviderResponse(from: provider)
@@ -742,31 +745,32 @@ struct OIDCController: RouteCollection {
         }
     }
 
-    private func fetchAndUpdateProviderConfiguration(
-        provider: OIDCProvider, discoveryURL: String, discoveryChanged: Bool,
-        explicitUserinfoEndpoint: Bool = false, explicitEndSessionEndpoint: Bool = false,
-        on req: Request
-    )
-        async throws
-    {
+    /// Reads the discovery document of a provider that is about to be saved.
+    ///
+    /// Without a usable document the provider is saved all the same, with what it had,
+    /// and Test can read it later.
+    ///
+    /// - Parameter refusingMismatch: Whether a document that names another issuer is the
+    ///   caller's mistake. It is for a new URL. The form sends an unchanged one along with
+    ///   every edit, and whoever wants to switch such a provider off must be able to.
+    private func discover(
+        url: String, refusingMismatch: Bool, on req: Request
+    ) async throws -> OIDCDiscoveryDocument? {
+        let discovery: OIDCDiscoveryDocument
         do {
-            let discovery = try await fetchDiscoveryDocument(url: discoveryURL, on: req)
-
-            // Same HTTPS validation as manual fields — checked before any
-            // assignment so a bad document leaves the provider untouched.
-            try OIDCValidation.validateIssuer(of: discovery, fetchedFrom: discoveryURL)
+            discovery = try await fetchDiscoveryDocument(url: url, on: req)
             try OIDCValidation.validateDiscoveredEndpoints(discovery)
-
-            applyDiscoveredConfiguration(
-                discovery, to: provider, discoveryChanged: discoveryChanged,
-                explicitUserinfoEndpoint: explicitUserinfoEndpoint,
-                explicitEndSessionEndpoint: explicitEndSessionEndpoint)
-
-            try await provider.save(on: req.db)
         } catch {
             req.logger.warning("Failed to fetch OIDC discovery document from discovery URL: \(error)")
-            // Don't fail the creation if discovery fails, just log the warning
+            return nil
         }
+        do {
+            try OIDCValidation.validateIssuer(of: discovery, fetchedFrom: url)
+        } catch  where !refusingMismatch {
+            req.logger.warning("Ignored an OIDC discovery document: \(error)")
+            return nil
+        }
+        return discovery
     }
 
     private func fetchDiscoveryDocument(url: String, on req: Request) async throws -> OIDCDiscoveryDocument {

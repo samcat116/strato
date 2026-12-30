@@ -858,6 +858,80 @@ final class OIDCAuthFlowTests {
         }
     }
 
+    @Test("Saving a new discovery URL is refused if its document names another issuer")
+    func savingChecksIssuer() async throws {
+        let url = "https://idp.example.com/.well-known/openid-configuration"
+        let otherURL = "https://idp.example.com/tenant/.well-known/openid-configuration"
+        try await withFlowApp(discoveryURL: url) { app, org, provider, idp in
+            let admin = try await TestDataBuilder(db: app.db).createUser(
+                username: "orgadmin", email: "orgadmin@example.com")
+            try await TestDataBuilder(db: app.db).addUserToOrganization(user: admin, organization: org, role: "admin")
+            let key = try await admin.generateAPIKey(on: app.db)
+            var document = discoveryDocument(jwksURI: jwksPath)
+            document.tokenEndpointAuthMethodsSupported = ["client_secret_basic"]
+            idp.stub(
+                urlContaining: "openid-configuration",
+                json: String(decoding: try JSONEncoder().encode(document), as: UTF8.self))
+            let providers = "/api/organizations/\(org.id!)/oidc-providers"
+            func send(_ method: HTTPMethod, _ path: String, _ body: [String: String]) async throws -> HTTPStatus {
+                var status: HTTPStatus?
+                try await app.test(method, path) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: key)
+                    try req.content.encode(body)
+                } afterResponse: { res in
+                    status = res.status
+                }
+                return try #require(status)
+            }
+            func stored() async throws -> OIDCProvider {
+                try #require(try await OIDCProvider.find(provider.id, on: app.db))
+            }
+
+            let new = ["name": "Tenant", "clientID": "c", "clientSecret": "s"]
+            let refused = new.merging(["discoveryURL": otherURL]) { $1 }
+            #expect(try await send(.POST, providers, refused) == .badRequest)
+            #expect(try await OIDCProvider.query(on: app.db).count() == 1)
+            #expect(try await send(.POST, providers, new.merging(["discoveryURL": url]) { $1 }) == .ok)
+
+            let path = "\(providers)/\(provider.id!)"
+            #expect(try await send(.PUT, path, ["name": "Renamed", "discoveryURL": otherURL]) == .badRequest)
+            #expect(try await stored().name == "Flow IdP")
+            #expect(try await stored().discoveryURL == url)
+
+            #expect(try await send(.PUT, path, ["discoveryURL": url]) == .ok)
+            #expect(try await stored().tokenEndpointAuthMethodsArray == ["client_secret_basic"])
+            // The manual endpoint may want the secret another way.
+            #expect(try await send(.PUT, path, ["discoveryURL": ""]) == .ok)
+            #expect(try await stored().tokenEndpointAuthMethods == nil)
+            #expect(try await stored().issuer == nil)
+        }
+    }
+
+    @Test("A provider whose document names another issuer by now can still be edited")
+    func editingAfterMismatch() async throws {
+        let url = "https://idp.example.com/tenant/.well-known/openid-configuration"
+        try await withFlowApp(discoveryURL: url) { app, org, provider, idp in
+            let admin = try await TestDataBuilder(db: app.db).createUser(
+                username: "orgadmin", email: "orgadmin@example.com")
+            try await TestDataBuilder(db: app.db).addUserToOrganization(user: admin, organization: org, role: "admin")
+            let key = try await admin.generateAPIKey(on: app.db)
+            idp.stub(
+                urlContaining: "openid-configuration",
+                json: String(
+                    decoding: try JSONEncoder().encode(discoveryDocument(jwksURI: "https://other.example.com/jwks")),
+                    as: UTF8.self))
+            try await app.test(.PUT, "/api/organizations/\(org.id!)/oidc-providers/\(provider.id!)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: key)
+                try req.content.encode(["name": "Renamed", "discoveryURL": url])
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+            }
+            let stored = try #require(try await OIDCProvider.find(provider.id, on: app.db))
+            #expect(stored.name == "Renamed")
+            #expect(stored.jwksURI == jwksPath)
+        }
+    }
+
     @Test("Callback without the initiating session is rejected")
     func testCallbackWithoutSessionRejected() async throws {
         try await withFlowApp { app, org, provider, _ in

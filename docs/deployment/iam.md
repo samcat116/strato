@@ -72,8 +72,8 @@ takes `iam:setPolicy` on the organization on top of `org:manageSignIn`. The buil
 ### What Strato checks and sends
 
 **Issuer.** The `issuer` in a provider's discovery document has to belong to the
-URL that the document came from. Otherwise the provider can't be added or
-tested, and the message names both values. Microsoft's shared and named tenants
+URL that the document came from. Otherwise a provider can't be added with that
+URL, moved to it or tested, and the message names both values. Microsoft's shared and named tenants
 are the exception, as their documents name a tenant by its ID or by a
 placeholder.
 
