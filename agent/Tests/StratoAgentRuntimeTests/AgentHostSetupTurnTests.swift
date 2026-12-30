@@ -45,10 +45,10 @@ struct AgentHostSetupTurnTests {
     @Test("It makes what is left once for each turn, and only when it is its turn")
     func turns() async throws {
         try await withAgent(before: Self.report(Self.coredns), after: Self.report(Self.frr)) { agent, runs in
-            await agent.handleHostSetupPermission(nil, desiredUpdate: nil)
+            try await agent.receive(nil, desiredUpdate: nil)
             #expect(runs() == 0)
             for _ in 0..<2 {
-                await agent.handleHostSetupPermission(HostSetupPermission(assignedAtMs: 5), desiredUpdate: nil)
+                try await agent.receive(HostSetupPermission(assignedAtMs: 5), desiredUpdate: nil)
                 await agent.hostSetupTask?.value
             }
             #expect(runs() == 1)
@@ -68,7 +68,7 @@ struct AgentHostSetupTurnTests {
             } inspect: {
                 Self.report()
             }
-            await agent.handleHostSetupPermission(HostSetupPermission(assignedAtMs: 5), desiredUpdate: nil)
+            try await agent.receive(HostSetupPermission(assignedAtMs: 5), desiredUpdate: nil)
             await agent.hostSetupTask?.value
             #expect(seen.withLockedValue { $0 } == ObservedAgentUpdateStatus.dispositionSettingUpHost)
         }
@@ -77,11 +77,52 @@ struct AgentHostSetupTurnTests {
     @Test("A turn that comes before the agent has looked at its host starts once it has")
     func turnBeforeInspection() async throws {
         try await withAgent(before: nil) { agent, runs in
-            await agent.handleHostSetupPermission(HostSetupPermission(assignedAtMs: 5), desiredUpdate: nil)
+            try await agent.receive(HostSetupPermission(assignedAtMs: 5), desiredUpdate: nil)
             #expect(await agent.hostSetupTask == nil)
             await agent.finishInspection(Self.report(Self.coredns))
             await agent.hostSetupTask?.value
             #expect(runs() == 1)
+        }
+    }
+
+    @Test("A turn that is withdrawn before the agent has looked at its host doesn't start")
+    func turnWithdrawnBeforeInspection() async throws {
+        let permission = HostSetupPermission(assignedAtMs: 5)
+        let update = DesiredAgentUpdate(
+            targetVersion: "v2", artifactURL: "https://example.test/agent", sha256: "ab", artifactKind: .binary,
+            assignedAtMs: 6)
+        for later in [
+            DesiredStateMessage(syncId: "s", vms: []),
+            DesiredStateMessage(
+                syncId: "s", vms: [], desiredAgentUpdate: update,
+                hostSetupPermission: HostSetupPermission(assignedAtMs: 6)),
+        ] {
+            try await withAgent(before: nil) { agent, runs in
+                try await agent.receive(permission, desiredUpdate: nil)
+                // It has arrived, and waits behind another sync.
+                await agent.noteHostSetupPermission(in: try MessageEnvelope(message: later))
+                await agent.finishInspection(Self.report(Self.coredns))
+                #expect(await agent.hostSetupTask == nil)
+                #expect(runs() == 0)
+            }
+        }
+    }
+
+    @Test("A sync that is handled late doesn't bring back what a newer one withdrew")
+    func withdrawalOvertakesOlderSyncs() async throws {
+        let permission = HostSetupPermission(assignedAtMs: 5)
+        let update = DesiredAgentUpdate(
+            targetVersion: "v2", artifactURL: "https://example.test/agent", sha256: "ab", artifactKind: .binary,
+            assignedAtMs: 5)
+        for desired in [nil, update] {
+            try await withAgent(before: Self.report(Self.coredns)) { agent, runs in
+                let withdrawal = try MessageEnvelope(message: DesiredStateMessage(syncId: "s", vms: []))
+                await agent.noteHostSetupPermission(in: withdrawal)
+                await agent.handleHostSetupPermission(permission, desiredUpdate: desired)
+                #expect(await agent.hostSetupTask == nil)
+                #expect(await agent.beginHostSetup(for: update) == false)
+                #expect(runs() == 0)
+            }
         }
     }
 
@@ -93,8 +134,7 @@ struct AgentHostSetupTurnTests {
         let granted = HostSetupPermission(assignedAtMs: 5)
         for (later, may) in [(granted, true), (nil, false), (HostSetupPermission(assignedAtMs: 6), false)] {
             try await withAgent(before: nil) { agent, _ in
-                await agent.handleHostSetupPermission(granted, desiredUpdate: update)
-                await agent.startDownload()
+                try await agent.receive(granted, desiredUpdate: update)
                 let sync = DesiredStateMessage(syncId: "s", vms: [], hostSetupPermission: later)
                 await agent.noteHostSetupPermission(in: try MessageEnvelope(message: sync))
                 #expect(await agent.beginHostSetup(for: update) == may)
@@ -110,7 +150,7 @@ struct AgentHostSetupTurnTests {
             targetVersion: "v2", artifactURL: "https://example.test/agent", sha256: "ab", artifactKind: .binary)
         for (before, desired) in [(Self.report(Self.frr), nil), (nil, nil), (Self.report(Self.coredns), update)] {
             try await withAgent(before: before) { agent, runs in
-                await agent.handleHostSetupPermission(HostSetupPermission(assignedAtMs: 5), desiredUpdate: desired)
+                try await agent.receive(HostSetupPermission(assignedAtMs: 5), desiredUpdate: desired)
                 #expect(await agent.hostSetupTask == nil)
                 #expect(runs() == 0)
             }
@@ -121,7 +161,7 @@ struct AgentHostSetupTurnTests {
     func failure() async throws {
         try await withAgent(before: Self.report(Self.coredns), after: Self.report(Self.coredns), fails: true) {
             agent, runs in
-            await agent.handleHostSetupPermission(HostSetupPermission(assignedAtMs: 5), desiredUpdate: nil)
+            try await agent.receive(HostSetupPermission(assignedAtMs: 5), desiredUpdate: nil)
             await agent.hostSetupTask?.value
             let status = try #require(await agent.hostSetupStatus)
             #expect(status.disposition == ObservedAgentUpdateStatus.dispositionFailed)
@@ -129,9 +169,9 @@ struct AgentHostSetupTurnTests {
             #expect(status.reason == "couldn't set this host up: alloy is down")
             #expect(status.assignedAtMs == 5)
 
-            await agent.handleHostSetupPermission(nil, desiredUpdate: nil)
+            try await agent.receive(nil, desiredUpdate: nil)
             #expect(await agent.hostSetupStatus == nil)
-            await agent.handleHostSetupPermission(HostSetupPermission(assignedAtMs: 6), desiredUpdate: nil)
+            try await agent.receive(HostSetupPermission(assignedAtMs: 6), desiredUpdate: nil)
             await agent.hostSetupTask?.value
             #expect(runs() == 2)
         }
@@ -140,7 +180,7 @@ struct AgentHostSetupTurnTests {
     @Test("Changes that don't stick are a failure, so that the turn ends")
     func stillBehind() async throws {
         try await withAgent(before: Self.report(Self.coredns), after: Self.report(Self.coredns)) { agent, _ in
-            await agent.handleHostSetupPermission(HostSetupPermission(assignedAtMs: 5), desiredUpdate: nil)
+            try await agent.receive(HostSetupPermission(assignedAtMs: 5), desiredUpdate: nil)
             await agent.hostSetupTask?.value
             #expect(
                 await agent.hostSetupStatus?.reason.hasSuffix("still lacks this afterwards: Update CoreDNS.") == true)
@@ -163,5 +203,12 @@ extension Agent {
         startHostSetupTurn()
     }
 
-    fileprivate func startDownload() { isHostSetupAhead = true }
+    /// A sync that arrives and is handled at once.
+    fileprivate func receive(_ permission: HostSetupPermission?, desiredUpdate: DesiredAgentUpdate?) throws {
+        noteHostSetupPermission(
+            in: try MessageEnvelope(
+                message: DesiredStateMessage(
+                    syncId: "s", vms: [], desiredAgentUpdate: desiredUpdate, hostSetupPermission: permission)))
+        handleHostSetupPermission(permission, desiredUpdate: desiredUpdate)
+    }
 }

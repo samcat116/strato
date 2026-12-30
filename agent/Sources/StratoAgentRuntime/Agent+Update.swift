@@ -47,7 +47,6 @@ extension Agent {
     func makeAgentUpdater(for update: DesiredAgentUpdate) async -> AgentUpdater {
         var willSetUpHost: (@Sendable () async -> Bool)?
         if hostSetupPermission != nil, HostSetupInstaller.canChangeThisHost {
-            isHostSetupAhead = true
             willSetUpHost = { [weak self] in await self?.beginHostSetup(for: update) ?? false }
         }
         return AgentUpdater(
@@ -61,19 +60,17 @@ extension Agent {
             willSetUpHost: willSetUpHost)
     }
 
-    /// Takes the permission from a sync as it arrives. The update holds up the
-    /// syncs behind it, and its download can take long enough for an operator to
-    /// turn automatic updates off.
+    /// Takes the permission from a sync as it arrives, and nowhere else. Syncs wait
+    /// behind the one that updates this agent, and an operator can turn automatic
+    /// updates off meanwhile.
     func noteHostSetupPermission(in envelope: MessageEnvelope) {
-        guard isHostSetupAhead, envelope.type == .desiredState,
-            let message = try? envelope.decode(as: DesiredStateMessage.self)
+        guard envelope.type == .desiredState, let message = try? envelope.decode(as: DesiredStateMessage.self)
         else { return }
         hostSetupPermission = message.optionalHostSetupPermission
     }
 
     /// - Returns: Whether the update may still change this host.
     func beginHostSetup(for update: DesiredAgentUpdate) async -> Bool {
-        isHostSetupAhead = false
         guard let hostSetupPermission, hostSetupPermission.assignedAtMs == update.assignedAtMs else {
             logger.notice("This host stays as it is, because automatic changes were turned off during the update")
             return false
@@ -93,17 +90,16 @@ extension Agent {
     /// the control plane lets it (#2134). The version before this one makes them
     /// during the update, if it knows how and may.
     func handleHostSetupPermission(_ permission: HostSetupPermission?, desiredUpdate: DesiredAgentUpdate?) {
-        hostSetupPermission = permission
-        isHostSetupTurn = permission != nil && desiredUpdate == nil
-        isHostSetupAhead = false
+        hostSetupTurn = desiredUpdate == nil ? permission : nil
         // Whoever withdrew it has seen why it failed.
-        if !isHostSetupTurn, hostSetupTask == nil { hostSetupStatus = nil }
+        if hostSetupTurn == nil, hostSetupTask == nil { hostSetupStatus = nil }
         startHostSetupTurn()
     }
 
     /// Does nothing until this agent has looked at its host.
     func startHostSetupTurn() {
-        guard isHostSetupTurn, let permission = hostSetupPermission, hostSetupTask == nil,
+        guard let permission = hostSetupTurn, hostSetupPermission?.assignedAtMs == permission.assignedAtMs,
+            hostSetupTask == nil,
             !updateRestartPending, !shutdownRequested,
             hostSetupAttempt.map({ $0 < permission.assignedAtMs }) ?? true,
             let hostSetup, !hostSetup.automaticChanges.isEmpty

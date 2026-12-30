@@ -501,6 +501,9 @@ final class AgentAutoUpdateTests {
                 timeIntervalSinceNow: -(AgentMaintenanceLoop.autoUpdateHealthBudgetSeconds + 60))
             try await row.save(on: app.db)
             await self.sweep(app)
+            // It may have started just now, so the next one waits for another sweep.
+            #expect(try await permissions() == [false, false])
+            await self.sweep(app)
             #expect(try await permissions() == [false, true])
 
             // It comes back with the target version while the other one is at it. Its
@@ -536,7 +539,7 @@ final class AgentAutoUpdateTests {
             row.updateAttemptedAt = Date(
                 timeIntervalSinceNow: -(AgentMaintenanceLoop.autoUpdateHealthBudgetSeconds + 60))
             try await row.save(on: app.db)
-            await self.sweep(app)
+            for _ in 0..<2 { await self.sweep(app) }
             #expect(try await self.reload(parked, on: app).hostSetupPermission != nil)
 
             let other = try await self.makeAgent(app: app, org: org, name: "bb", version: Self.target)
@@ -544,7 +547,39 @@ final class AgentAutoUpdateTests {
             try await other.save(on: app.db)
             await self.sweep(app)
             #expect(try await self.reload(parked, on: app).hostSetupPermission == nil)
+            #expect(try await self.reload(other, on: app).hostSetupPermission == nil)
+
+            await self.sweep(app)
+            #expect(try await self.reload(parked, on: app).hostSetupPermission == nil)
             #expect(try await self.reload(other, on: app).hostSetupPermission != nil)
+        }
+    }
+
+    @Test("a parked agent that started on its host just before it lost its turn keeps it")
+    func parkedAgentStartsWhileHandingOver() async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let parked = try await self.makeAgent(app: app, org: org, name: "aa")
+            await self.sweep(app)
+            let row = try await self.reload(parked, on: app)
+            row.updateBlockedReason = "2 reconcile work item(s) are in flight"
+            row.updateAttemptedAt = Date(
+                timeIntervalSinceNow: -(AgentMaintenanceLoop.autoUpdateHealthBudgetSeconds + 60))
+            try await row.save(on: app.db)
+            for _ in 0..<2 { await self.sweep(app) }
+            let other = try await self.makeAgent(app: app, org: org, name: "bb", version: Self.target)
+            other.hostSetup = Self.hostSetup(Self.coredns)
+            try await other.save(on: app.db)
+            await self.sweep(app)
+
+            // Its report was on the way while the sweep took the turn.
+            let status = ObservedAgentUpdateStatus(
+                targetVersion: Self.target, disposition: ObservedAgentUpdateStatus.dispositionSettingUpHost,
+                reason: "making changes")
+            await app.agentService.applyObservedStateReport(
+                try self.report(from: parked, status: status), fromAgentKey: parked.identity.key)
+            await self.sweep(app)
+            #expect(try await self.reload(parked, on: app).hostSetupPermission != nil)
+            #expect(try await self.reload(other, on: app).hostSetupPermission == nil)
         }
     }
 

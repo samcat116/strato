@@ -35,6 +35,7 @@ extension Agent {
     private func routeInboundMessage(_ frame: ControlPlaneInboundFrame) async {
         let envelope = frame.envelope
         let heardAt = ContinuousClock.now
+        noteHostSetupPermission(in: envelope)
         await messageQueue.enqueue(keys: envelope.serializationKeys) { [weak self] in
             guard let self else { return }
             await self.handleMessage(

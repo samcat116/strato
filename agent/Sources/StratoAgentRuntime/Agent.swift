@@ -148,11 +148,11 @@ actor Agent {
     /// looked, and on a host that Strato's installer didn't set up.
     var hostSetup: HostSetupReport?
     /// Whether, and for which assignment, this agent may change its host (#2134).
+    /// From the newest sync that arrived, which can still wait behind others.
     var hostSetupPermission: HostSetupPermission?
-    /// Whether that is for this version's own turn, and not for an update.
-    var isHostSetupTurn = false
-    /// While an update downloads, before it changes this host.
-    var isHostSetupAhead = false
+    /// The turn of the version that runs, from the last sync that was handled. It
+    /// counts only as long as the permission is the same.
+    var hostSetupTurn: HostSetupPermission?
     /// The assignment for which it did, or tried to.
     var hostSetupAttempt: Int64?
     var hostSetupTask: Task<Void, Never>?
