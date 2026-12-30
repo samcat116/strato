@@ -63,6 +63,26 @@ struct CloudInitMetaDataTests {
         #expect(documents.values.allSatisfy { !$0.contains("packages: [nginx]") })
     }
 
+    @Test("A guest whose NICs have only IPv6 loads its user data over IPv6")
+    func imdsUserDataAddress() {
+        let token = UUID(uuidString: "11111111-2222-4333-8444-555555555555")!
+        func nic(ipv4: Bool, metadata: Bool = true) -> ResolvedNetworkAttachment {
+            ResolvedNetworkAttachment(
+                network: "n", attachment: .tap(interface: "tap0"), macAddress: "52:54:00:aa:bb:cc",
+                ipAddress: ipv4 ? "192.168.1.5" : nil, netmask: ipv4 ? "255.255.255.0" : nil,
+                ip6Address: "fd12::100", prefixLength6: 64, metadataEnabled: metadata)
+        }
+        func host(_ nics: [ResolvedNetworkAttachment]) -> String? {
+            CloudInitProvisioner.imdsUserDataDocument(token: token, networkAttachments: nics)
+                .split(separator: "\n").last.flatMap { $0.split(separator: "/").dropFirst().first }.map(String.init)
+        }
+        #expect(host([nic(ipv4: false)]) == "[fd00:ec2::254]")
+        #expect(host([nic(ipv4: false), nic(ipv4: true)]) == "169.254.169.254")
+        #expect(host([nic(ipv4: false), nic(ipv4: true, metadata: false)]) == "[fd00:ec2::254]")
+        #expect(host([nic(ipv4: true)]) == "169.254.169.254")
+        #expect(host([]) == "169.254.169.254")
+    }
+
     @Test("IMDS source cannot create an unauthenticated seed")
     func imdsSeedRequiresToken() {
         #expect(throws: CloudInitProvisionerError.self) {

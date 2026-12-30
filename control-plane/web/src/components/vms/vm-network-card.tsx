@@ -28,6 +28,7 @@ import {
   NicSecurityGroupNames,
 } from "@/components/security-groups/nic-security-groups";
 import { useSecurityGroups } from "@/lib/hooks/use-security-groups";
+import { networkLabel } from "@/lib/network-label";
 import { useNetworks } from "@/lib/hooks/use-networks";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
 import { usePendingMutation } from "@/lib/stores/mutations-store";
@@ -408,7 +409,7 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
               .filter((network) => network.id)
               .map((network) => (
                 <option key={network.id} value={network.id!}>
-                  {network.name} ({network.subnet})
+                  {networkLabel(network)}
                 </option>
               ))}
           </NativeSelect>

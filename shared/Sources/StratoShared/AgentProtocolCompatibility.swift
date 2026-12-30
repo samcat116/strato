@@ -17,7 +17,7 @@ public enum AgentProtocolCompatibility {
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
             bgpSite, vmGuestIdentity, sandboxStreams, sandboxFiles, cephImageBase, cephLiveClone, volumeRestore,
             volumeSnapshotExport, cephCluster, cephObserver, sandboxDiskSize, companionDependencies, requestTraces,
-            objectStorage, privateObjectStorage, cephObjectGateway,
+            objectStorage, privateObjectStorage, cephObjectGateway, ipv6OnlyNetworks,
         ]
         return offer
     }
@@ -64,6 +64,11 @@ public enum AgentProtocolCompatibility {
     /// site (STR-448). An agent without this capability ignores those networks,
     /// and as the network controller it takes their routers' settings off again.
     public static let bgpSite = "network/bgp-site-v1"
+
+    /// The agent routes a network that has no IPv4 subnet, and sets up guests that
+    /// have only an IPv6 address. An agent without this capability gives such a
+    /// network no router, so its guests get no default route.
+    public static let ipv6OnlyNetworks = "network/ipv6-only-v1"
 
     /// The agent gives a VM with `VMSpec.guest_identity_enabled` a vsock device
     /// and installs the identity daemon in it (STR-172). An agent without this

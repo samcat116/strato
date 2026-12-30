@@ -30,6 +30,10 @@ enum SiteUplinkAddressService {
         "This site has no range of uplink addresses. Its projects can't reach the outside, and can't be reached, "
         + "until you set one."
 
+    static let noIPv6Warning =
+        "This network has only IPv6 and its site has no IPv6 uplink, so its guests can't reach the internet. Add an "
+        + "IPv4 subnet, or ask a site administrator to set up IPv6."
+
     static func outdatedControllerWarning(_ controller: String) -> String {
         "The site's network controller '\(controller)' runs an agent that does not support uplink addresses "
             + "for each project, so projects with external access still share one address. Update that agent."
@@ -305,14 +309,17 @@ enum SiteUplinkAddressService {
         private var rows: [Key: SiteUplinkAddress] = [:]
         private var sharingSites: Set<UUID> = []
         private var outdatedControllers: [UUID: String] = [:]
+        private var sitesWithoutIPv6: Set<UUID> = []
 
         fileprivate init(
-            rows: [SiteUplinkAddress], sharingSites: Set<UUID>, outdatedControllers: [UUID: String]
+            rows: [SiteUplinkAddress], sharingSites: Set<UUID>, outdatedControllers: [UUID: String],
+            sitesWithoutIPv6: Set<UUID>
         ) {
             self.rows = Dictionary(
                 uniqueKeysWithValues: rows.map { (Key(siteID: $0.$site.id, projectID: $0.$project.id), $0) })
             self.sharingSites = sharingSites
             self.outdatedControllers = outdatedControllers
+            self.sitesWithoutIPv6 = sitesWithoutIPv6
         }
 
         /// Nil for a network without external access, whose router has no uplink,
@@ -324,6 +331,7 @@ enum SiteUplinkAddressService {
 
         func warning(for network: LogicalNetwork) -> String? {
             guard network.externalAccess else { return nil }
+            if network.subnet == nil, sitesWithoutIPv6.contains(network.$site.id) { return noIPv6Warning }
             if let controller = outdatedControllers[network.$site.id] {
                 return outdatedControllerWarning(controller)
             }
@@ -333,14 +341,19 @@ enum SiteUplinkAddressService {
 
     static func index(for networks: [LogicalNetwork], on db: any Database) async throws -> Index {
         let siteIDs = Array(Set(networks.filter(\.externalAccess).map { $0.$site.id }))
-        guard !siteIDs.isEmpty else { return Index(rows: [], sharingSites: [], outdatedControllers: [:]) }
+        guard !siteIDs.isEmpty else {
+            return Index(rows: [], sharingSites: [], outdatedControllers: [:], sitesWithoutIPv6: [])
+        }
         let rows = try await assignments(for: networks, on: db)
         let sharing = try await Site.query(on: db)
             .filter(\.$id ~~ siteIDs).filter(\.$uplinkCIDR == nil).all(\.$id)
         let projects = sharing.isEmpty ? [:] : try await projectsWithExternalAccess(siteIDs: sharing, on: db)
         return Index(
             rows: rows, sharingSites: Set(projects.filter { $0.value.count > 1 }.keys),
-            outdatedControllers: try await outdatedControllers(siteIDs: siteIDs, on: db))
+            outdatedControllers: try await outdatedControllers(siteIDs: siteIDs, on: db),
+            sitesWithoutIPv6: Set(
+                try await Site.query(on: db).filter(\.$id ~~ siteIDs).all()
+                    .filter { $0.hasIPv6Uplink == false }.compactMap(\.id)))
     }
 
     /// The names of network controllers that would ignore the addresses, by site.

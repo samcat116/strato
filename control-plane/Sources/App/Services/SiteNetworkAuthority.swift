@@ -304,6 +304,12 @@ enum SiteNetworkAuthority {
                     let member = try await Agent.find(agentID, on: tx),
                     member.$site.id == siteID, canAuthorTopology(member, at: instant)
                 else { return nil }
+                guard try await !IPv6OnlyNetworkSupport.isOutdated(agentID: agentID, for: siteID, on: tx) else {
+                    logger.warning(
+                        "Not designating a network controller whose agent is too old for the site's networks",
+                        metadata: ["strato.agent.name": .string(agent.name), "site": .string(site.name)])
+                    return nil
+                }
                 site.$networkControllerAgent.id = agentID
                 try await site.save(on: tx)
                 return site
@@ -340,12 +346,14 @@ enum SiteNetworkAuthority {
     /// re-checks this — `designateIfUnset` only looks at designations that are
     /// *unset*.
     ///
-    /// Hands the job back only when the site has another eligible member.
+    /// Hands the job over only when the site has another eligible member, to one
+    /// that is online if there is one. Otherwise the next of them to register
+    /// claims it.
     /// Clearing an irreplaceable designation would trade one silent failure for
     /// another: `designateIfUnset` would have nothing to pick, and the refusal
     /// would stop naming the node the operator actually has to fix.
     ///
-    /// Returns whether the designation was cleared. Best effort like
+    /// Returns whether the agent lost the designation. Best effort like
     /// `designateIfUnset`: it must never fail the registration that ran it.
     @discardableResult
     static func revalidateDesignation(
@@ -358,13 +366,25 @@ enum SiteNetworkAuthority {
             else {
                 return false
             }
-            guard let fault = capabilityFault(agent, at: instant) else { return false }
+            let fault: String
+            if let missing = capabilityFault(agent, at: instant) {
+                fault = missing.phrase
+            } else if try await IPv6OnlyNetworkSupport.isOutdated(agentID: agentID, for: siteID, on: db) {
+                fault = "re-registered with an agent that is too old for the site's networks without IPv4"
+            } else {
+                return false
+            }
 
+            let outdated =
+                try await IPv6OnlyNetworkSupport.siteHasIPv6OnlyNetwork(siteID, on: db)
+                ? Set(IPv6OnlyNetworkSupport.outdatedHosts(at: siteID, on: db).map(\.id)) : []
             let eligiblePeers = try await Agent.query(on: db)
                 .filter(\.$site.$id == siteID)
                 .filter(\.$id != agentID)
                 .all()
-                .filter { canAuthorTopology($0, at: instant) }
+                .filter { peer in
+                    canAuthorTopology(peer, at: instant) && peer.id.map(outdated.contains) != true
+                }
 
             logger.warning(
                 "Site network controller re-registered unable to author topology",
@@ -372,22 +392,26 @@ enum SiteNetworkAuthority {
                     "strato.agent.name": .string(agent.name),
                     "strato.agent.id": .string(agentID.uuidString),
                     "site": .string(site.name),
-                    "fault": .string(fault.phrase),
+                    "fault": .string(fault),
                     "eligiblePeers": .stringConvertible(eligiblePeers.count),
                 ])
             guard !eligiblePeers.isEmpty else { return false }
+
+            let successor = eligiblePeers.filter { $0.isOnline(at: instant) && !$0.administrativelyOffline }
+                .min { $0.name < $1.name }
 
             // Conditional on still being the designated controller, so a
             // replacement another replica designated concurrently survives.
             try await Site.query(on: db)
                 .filter(\.$id == siteID)
                 .filter(\.$networkControllerAgent.$id == agentID)
-                .set(\.$networkControllerAgent.$id, to: nil)
+                .set(\.$networkControllerAgent.$id, to: successor?.id)
                 .update()
             logger.warning(
-                "Cleared the site's network controller designation; an eligible member takes it on its next registration",
+                "Took the site's network controller designation from an agent that can't do the job",
                 metadata: [
                     "strato.agent.name": .string(agent.name),
+                    "successor": .string(successor?.name ?? "the next eligible member to register"),
                     "site": .string(site.name),
                 ])
             return true

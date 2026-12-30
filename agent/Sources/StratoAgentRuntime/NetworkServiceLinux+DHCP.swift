@@ -100,7 +100,7 @@ extension NetworkServiceLinux {
     /// family. Nil when DHCP is disabled for the network or that family's
     /// subnet/gateway aren't known (OVN needs a CIDR and a server identity to
     /// answer). A nil member leaves the guest on the static cloud-init path
-    /// for that family.
+    /// for that family, or without it when the NIC has no address there.
     func resolveDHCPOptions(for config: VMNetworkConfig) async throws -> (v4: String?, v6: String?) {
         guard config.dhcpEnabled else {
             // DHCP was turned off for the network: delete its managed
@@ -120,9 +120,12 @@ extension NetworkServiceLinux {
                 dnsServers: config.dnsServers, domainName: config.domainName, leaseTime: config.leaseTime,
                 metadataEnabled: config.metadataEnabled, resolverAddresses: config.resolverAddresses)
         } else {
-            logger.warning(
-                "DHCP enabled but subnet/gateway unknown; using static guest config",
-                metadata: ["network": .string(config.networkName)])
+            // Expected for a NIC that has only IPv6.
+            if config.subnet6 == nil {
+                logger.warning(
+                    "DHCP enabled but subnet/gateway unknown; using static guest config",
+                    metadata: ["network": .string(config.networkName)])
+            }
             v4 = nil
         }
 

@@ -222,6 +222,13 @@ struct VMController: RouteCollection {
                         .conflict,
                         reason: "This network is pinned to a different site than the VM's agent")
                 }
+                if try await IPv6OnlyNetworkSupport.unusableHosts(
+                    forNetworkIDs: [network.requireID()], on: db
+                ).contains(where: { $0.id == agent.id }) {
+                    throw Abort(
+                        .conflict,
+                        reason: IPv6OnlyNetworkSupport.reason([agent.name], consequence: "Update the agent"))
+                }
                 if let mtu = request.mtu, network.subnet6 != nil, mtu < 1_280 {
                     throw Abort(.badRequest, reason: "interface.mtu must be at least 1280 on an IPv6 network")
                 }
@@ -268,15 +275,16 @@ struct VMController: RouteCollection {
                     ).save(on: db)
                 }
 
-                let allocation = try await IPAMService.allocateIP(for: network, on: db)
-                try await VMInterfaceAddress(
-                    interfaceID: interfaceID,
-                    logicalNetworkID: networkID,
-                    family: .ipv4,
-                    address: allocation.ipAddress,
-                    prefixLength: allocation.prefixLength,
-                    gateway: allocation.gateway
-                ).save(on: db)
+                if let allocation = try await IPAMService.allocateIP(for: network, on: db) {
+                    try await VMInterfaceAddress(
+                        interfaceID: interfaceID,
+                        logicalNetworkID: networkID,
+                        family: .ipv4,
+                        address: allocation.ipAddress,
+                        prefixLength: allocation.prefixLength,
+                        gateway: allocation.gateway
+                    ).save(on: db)
+                }
                 if let allocation6 = try await IPAMService.allocateIPv6(
                     for: network, mtu: request.mtu, on: db)
                 {

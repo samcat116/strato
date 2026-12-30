@@ -72,6 +72,38 @@ struct PrivateObjectStorageTests {
         AgentProtocolCompatibility.objectStorage, AgentProtocolCompatibility.privateObjectStorage,
     ]
 
+    @Test("A network without IPv4 is told that private object storage needs it, and hosts don't set it up")
+    func ipv6OnlyNetwork() async throws {
+        try await withObjectStorageSpace { space in
+            try await setHost(space, Self.capabilities + [AgentProtocolCompatibility.ipv6OnlyNetworks])
+            let (project, site) = (try space.fixture.project.requireID(), try space.fixture.site.requireID())
+            let network = try decoded(
+                try await space.send(
+                    .POST, "/api/networks",
+                    #"{"name":"six","projectId":"\#(project)","siteId":"\#(site)","privateObjectStorage":true}"#))
+            #expect(network.privateObjectStorageWarning?.contains("IPv4") == true)
+            let networkID = try #require(network.id)
+            try await attach([networkID], in: space)
+            #expect(try await desired(space) == nil)
+
+            // Guests from before the IPv4 subnet would lose the gateway's own
+            // IPv6 address, so it waits until all have an IPv4 address.
+            let dual = try decoded(
+                try await space.send(.PUT, "/api/networks/\(networkID)", #"{"subnet":"10.77.0.0/24"}"#))
+            #expect(dual.privateObjectStorageWarning?.contains("no IPv4 address") == true)
+            #expect(try await desired(space) == nil)
+
+            let db = space.fixture.app.db
+            let nic = try #require(
+                try await VMNetworkInterface.query(on: db).filter(\.$logicalNetwork.$id == networkID).first())
+            try await VMInterfaceAddress(
+                interfaceID: nic.requireID(), logicalNetworkID: networkID, family: .ipv4, address: "10.77.0.10",
+                prefixLength: 24, gateway: "10.77.0.1"
+            ).save(on: db)
+            #expect(try await desired(space)?.networkIds.values == [networkID.uuidString])
+        }
+    }
+
     @Test("A host learns of the gateway for its guests' networks that asked for it")
     func desiredState() async throws {
         try await withObjectStorageSpace { space in

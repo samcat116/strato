@@ -203,9 +203,43 @@ re-designated.
 - **Deletion.** Deleting a network removes its ports first, then its
   `DHCP_Options` rows and the switch once nothing is attached. A remaining
   workload port defers both to a later pass.
-- **Dual stack.** A network gets a generated ULA `/64` beside its IPv4 subnet by
-  default. Each NIC has one address row per family. IPv6 is delivered by router
-  advertisements and DHCPv6.
+- **IPv6 first.** Every new network has an IPv6 `/64`: a generated ULA one, or the
+  one you give. IPv4 is an option, on creation or later. Each NIC has one address
+  row per family that its network had when the NIC was created. IPv6 is delivered
+  by router advertisements and DHCPv6. See [Networks without IPv4](#networks-without-ipv4).
+
+### Networks without IPv4
+
+`subnet` and `gateway` are null on a network that has only IPv6. What differs:
+
+- **Egress needs an IPv6 uplink.** Guests reach only destinations that have an
+  IPv6 address themselves, and many services, GitHub among them, have none. There
+  is no NAT64. If the site's uplink settings have no IPv6 gateway, or a range of
+  uplink addresses has no IPv6 part, the network reports `uplinkWarning`.
+- **IPv4-only features are refused.** Load balancers and floating IPs need an IPv4
+  subnet. `privateObjectStorage` can be set, but does nothing until there is one
+  and every NIC on the network has an IPv4 address. Until then the network
+  reports `privateObjectStorageWarning`.
+- **Adding IPv4** with `PUT /api/networks/{id}` works while NICs are attached.
+  They keep their addresses, and new NICs get one of each family. IPv4 can't be
+  removed again.
+- **The router port's MAC** comes from the network's ID (`02:06:`,
+  `NetworkRouterMAC`) and is stored in `router_mac`. Networks created with an IPv4
+  subnet derive it from their IPv4 gateway. It must not change when IPv4 is added,
+  because guests' IPv6 default route leads to the link-local address made from it.
+- **Metadata** is at `fd00:ec2::254` only. A VM with `metadataSource: imds` whose
+  NICs all lack IPv4 includes its user data from that address. Firecracker's MMDS
+  answers over IPv4 only, so Firecracker VMs need IPv4 for metadata, and one with
+  user data is refused without it.
+- **Agents** need the `network/ipv6-only-v1` capability. An older agent would leave
+  the network without a router, so creating one is a `409` that names the hosts to
+  update. At a site that has such a network, a host with an older agent can't be
+  moved in or become the network controller, and gets no workloads on that
+  network. That stays so when the network gets IPv4, because an older agent
+  would change the router's MAC. Existing networks are not affected.
+
+A network without IPv6 is still possible in the API and the CLI
+(`ipv6Enabled: false` with a `subnet`).
 
 ### CIDR admission
 
@@ -225,7 +259,8 @@ No tenant IPv6 subnet may overlap `fd00:ec2::/32`
 addresses: `validateAddressing6` rejects a typed one and `makeULASubnet64` skips
 it when generating. A stored subnet that overlaps it keeps running, but every
 startup logs a warning naming the network, and any IPv6 edit of that network
-returns `400` until it is moved. IPv4 has no such check: a tenant subnet inside
+returns `400` until it is moved. The NAT64 ranges `64:ff9b::/96` and
+`64:ff9b:1::/48` are refused too. IPv4 has no such check: a tenant subnet inside
 `169.254.0.0/16` is accepted and collides with the service addresses.
 
 ### MAC addresses and observed addresses
@@ -277,12 +312,15 @@ Logical-network and security-group API responses expose the resulting
 
 ## Configure a network from the CLI
 
-Use `strato network create` to place a project network at a site. New networks
-default to dual stack with a generated IPv6 /64. Supply `--subnet6` for an
-explicit prefix, optionally with `--gateway6`. Use `--no-ipv6` for IPv4 only.
+Use `strato network create` to place a project network at a site. A new network
+has a generated private IPv6 /64. Supply `--subnet6` for a prefix of your own,
+optionally with `--gateway6`. Add `--subnet` for IPv4 as well, without which
+guests can't reach destinations that have only IPv4. With `--no-ipv6` the network
+has IPv4 only.
 
 ```bash
-strato network create private --project "$project" --site "$site" \
+strato network create private --project "$project" --site "$site"
+strato network create web --project "$project" --site "$site" \
   --subnet 10.2.0.0/24 --subnet6 fd42:1::/64 --no-external-access
 strato network update "$network" --dhcp --lease-time 3600
 strato network get "$network"
@@ -291,7 +329,8 @@ strato network get "$network"
 The lease time is in seconds. `--external-access` allows guests to use the
 site uplink, and `--no-external-access` disables that access. Detach floating
 IPs before disabling external access. Use `--name`, `--subnet` and `--gateway`
-on update to change the network name or IPv4 addressing.
+on update to change the network name or IPv4 addressing, or to add IPv4 to a
+network without it.
 
 When creating a VM, choose `--network <uuid>` or `--network-name <name>` and
 optionally repeat `--security-group <uuid>`. For more than one interface,
@@ -395,7 +434,7 @@ Guests read metadata over HTTP behind a mandatory IMDSv2-style token handshake.
   after a host reboot the row returns and OVN answers ARP while nothing
   terminates the address.
 - **IPv6.** The IPv6 address is always added, also on IPv4-only networks. A guest
-  can use it only on a dual-stack network, where it has a source address.
+  can use it only on a network with IPv6, where it has a source address.
 - **Metadata source.** New x86_64 QEMU VMs default to `metadataSource: imds`:
   the seed ISO keeps `meta-data` and `network-config` and includes user data
   from `/latest/nocloud/<per-VM capability>/user-data`. ARM64 QEMU and
@@ -459,13 +498,16 @@ on-link route:
   121 ignore option 3. `router` stays set for clients that do not request 121.
 - **The NoCloud `network-config`** (`CloudInitProvisioner.networkConfigYAML`)
   carries the IPv4 route for statically addressed NICs and the IPv6 route for
-  every NIC on a dual-stack network. DHCPv6 has no equivalent of option 121, and
+  every NIC on a network with IPv6. DHCPv6 has no equivalent of option 121, and
   a router advertisement cannot advertise a route to a localport.
 
 Both are on-link routes with an explicit zero next hop (`0.0.0.0` / `::`).
 cloud-init's `eni` and `sysconfig` renderers fail on a route without a gateway.
-On those two renderers the IPv6 route is not installed; netplan,
-systemd-networkd, and NetworkManager install it.
+netplan, systemd-networkd, and NetworkManager install the IPv6 route.
+NetworkManager also does so from the `sysconfig` files of RHEL 9 and its
+relatives. Guests that apply those files with the old `ifup` scripts, or use
+Debian's `ifupdown`, reject its next hop, so they can't reach metadata or the
+resolver on a network without IPv4.
 
 In the seed, one NIC per family carries the routes: the first that can. Option
 121 is per network, so a VM with NICs on two metadata-enabled DHCP networks gets
@@ -784,9 +826,9 @@ router port claims it. It comes from the site's
 `[ovn_uplink] external_cidr` in the network controller's agent config. Without
 either, routers and east-west routing work and `externalAccess` has no effect.
 
-**Dual stack.** An `externalAccess` network contributes two SNAT subnets, its
-IPv4 subnet and its IPv6 prefix, because router advertisements give guests an
-IPv6 default route. The uplink takes an optional `external_cidr6`/`gateway6`
+**Both families.** An `externalAccess` network contributes a SNAT subnet for each
+family it has. IPv6 needs one because router advertisements give guests an IPv6
+default route. The uplink takes an optional `external_cidr6`/`gateway6`
 pair: a second address on the gateway port, the IPv6 SNAT address, and a `::/0`
 route. The families reconcile independently. With an IPv4-only uplink the IPv6
 SNAT rule is skipped with a warning and IPv6 egress does not work.
@@ -1122,8 +1164,8 @@ ip -6 route add fd12:3456:789a::/64 via 2001:db8::d1
 
 ## Floating IPs
 
-A floating IP is an external IPv4 address attached to a VM NIC or a load
-balancer.
+A floating IP is an external IPv4 address attached to a VM NIC with an IPv4
+address, or to a load balancer.
 
 - **Pools.** A `FloatingIPPool` has an external IPv4 CIDR, an optional gateway to
   exclude, a site, and an owning organization or folder. Its name is unique
@@ -1414,7 +1456,9 @@ installer does that.
 ## Known limitations
 
 - **Controller failover is manual** (`PUT /api/sites/:id`).
-- **Floating IPs and pools are IPv4-only.**
+- **Floating IPs, their pools, and load balancers are IPv4-only.**
+- **There is no NAT64**, so guests without IPv4 can't reach destinations that have
+  only IPv4.
 - **IPv6 egress uses NAT66** over the network's ULA prefix.
 - **OVN stops sending router advertisements** when a router's NAT rules or load
   balancers change. `ovn-northd` 26.03.0 to 26.03.3 and 26.09.0 then drop the

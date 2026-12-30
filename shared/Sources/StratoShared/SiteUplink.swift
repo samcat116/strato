@@ -80,14 +80,14 @@ public typealias SiteUplinkAnnouncedNetwork = Strato_Agent_V1_SiteUplinkAnnounce
 extension Strato_Agent_V1_SiteUplinkAnnouncedNetwork {
 
     public init(
-        networkId: UUID, type: NetworkAnnouncementType, routeTable: UInt32, subnet: String, nextHop: String,
+        networkId: UUID, type: NetworkAnnouncementType, routeTable: UInt32, subnet: String?, nextHop: String,
         subnet6: String? = nil, nextHop6: String? = nil
     ) {
         self.init()
         self.networkID = networkId.uuidString
         self.announcementType = type
         self.routeTable = routeTable
-        self.subnet = subnet
+        self.subnet = subnet ?? ""
         self.nextHop = nextHop
         self.optionalSubnet6 = subnet6
         self.optionalNextHop6 = nextHop6

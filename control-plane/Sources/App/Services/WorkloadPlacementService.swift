@@ -140,6 +140,16 @@ actor WorkloadPlacementService {
                 storageEligibleAgents = schedulableAgents.filter { reachableIDs.contains($0.id) }
             }
 
+            // Host DHCP serves Apple VMs, not the logical network.
+            let networkEligibleAgents =
+                currentVM.hypervisorType == .appleVirtualization
+                ? storageEligibleAgents
+                : try await excludingHostsWithoutIPv6OnlyNetworks(
+                    storageEligibleAgents,
+                    networkIDs: VMNetworkInterface.query(on: tx)
+                        .filter(\.$vm.$id == currentVMID).all().map(\.logicalNetworkID),
+                    on: tx)
+
             // Reserve from an unlocked snapshot; every requirement is checked
             // again under the row lock before this becomes desired state.
             let plannedRequirements = SchedulerService.placementRequirements(
@@ -150,7 +160,7 @@ actor WorkloadPlacementService {
                 selectedAgentId = try await app.scheduler.selectAndReserveAgent(
                     requirements: plannedRequirements,
                     vmId: vmId,
-                    from: storageEligibleAgents,
+                    from: networkEligibleAgents,
                     coordination: app.coordination,
                     strategy: strategy,
                     vmName: currentVM.name
@@ -409,6 +419,8 @@ actor WorkloadPlacementService {
             }
         }
 
+        schedulableAgents = try await excludingHostsWithoutIPv6OnlyNetworks(
+            schedulableAgents, networkIDs: nic.map(\.logicalNetworkID), on: db)
         let placementCandidates = schedulableAgents
         let placementArchitecture = requiredArchitecture
         let reservedAgent = NIOLockedValueBox<String?>(nil)
@@ -524,6 +536,20 @@ actor WorkloadPlacementService {
                 "workload attaches networks pinned to different sites; no host can satisfy both")
         }
         return siteIDs.first
+    }
+
+    /// Leaves out hosts too old for the workload's networks without IPv4, and
+    /// says so when nothing else is left.
+    private func excludingHostsWithoutIPv6OnlyNetworks(
+        _ agents: [SchedulableAgent], networkIDs: [UUID], on db: Database
+    ) async throws -> [SchedulableAgent] {
+        let unusable = try await IPv6OnlyNetworkSupport.unusableHosts(forNetworkIDs: networkIDs, on: db)
+        let excluded = Set(unusable.map(\.id.uuidString))
+        let usable = agents.filter { !excluded.contains($0.id) }
+        guard usable.isEmpty, !agents.isEmpty else { return usable }
+        throw AgentServiceError.schedulingFailed(
+            IPv6OnlyNetworkSupport.reason(
+                agents.filter { excluded.contains($0.id) }.map(\.name), consequence: "Update the agent"))
     }
 
     // MARK: - Agent Selection

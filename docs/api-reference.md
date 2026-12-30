@@ -119,7 +119,7 @@ create that the attach endpoint enforces.
 
 For Firecracker VMs, `userData` is delivered through MMDS rather than a seed
 disk. Creation requires instance metadata and at least one selected network
-with metadata and DHCP enabled. Delivery does not install a guest consumer: the
+with metadata, DHCP and an IPv4 subnet. Delivery does not install a guest consumer: the
 operator-provided rootfs must include cloud-init's `Ec2` datasource and the
 kernel command line must not disable cloud-init.
 

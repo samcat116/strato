@@ -1707,7 +1707,7 @@ final class SandboxTests {
             let allocation = try await app.db.transaction { transaction in
                 try await IPAMService.allocateIP(for: network, on: transaction)
             }
-            #expect(allocation.ipAddress == "192.168.1.4")
+            #expect(allocation?.ipAddress == "192.168.1.4")
         }
     }
 

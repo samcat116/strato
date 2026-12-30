@@ -136,6 +136,36 @@ struct AgentDrainTests {
         }
     }
 
+    @Test("The plan says which VMs wait for a newer agent, and still lists the others")
+    func outdatedAgents() async throws {
+        try await withLiveMigrationLab { lab in
+            let network = LogicalNetwork(
+                name: "six", subnet: nil, gateway: nil, subnet6: "fd00:66::/64", gateway6: "fd00:66::1",
+                projectID: try lab.fixture.project.requireID(), siteID: try lab.site.requireID())
+            try await network.save(on: lab.app.db)
+            let six = try await lab.addVM("six")
+            try await VMNetworkInterface(
+                vmID: six.requireID(), logicalNetworkID: network.requireID(), macAddress: "52:54:00:00:00:01"
+            ).save(on: lab.app.db)
+
+            func plan() async throws -> [String: String?] {
+                let plan = try await drain(.GET, "drain", on: lab)
+                #expect(outcomes(plan) == ["traveller": .moves, "six": .stays])
+                return Dictionary(uniqueKeysWithValues: plan.workloads.map { ($0.name ?? "?", $0.reason) })
+            }
+            // The first host is the site's network controller.
+            #expect(try await plan()["six"]??.contains("Update the agent.") == true)
+            try await lab.app.db.requireSQL().raw(
+                """
+                UPDATE agents SET protocol_capabilities =
+                    protocol_capabilities::jsonb || to_jsonb(\(bind: AgentProtocolCompatibility.ipv6OnlyNetworks)::text)
+                WHERE id = \(bind: #require(UUID(uuidString: lab.source)))
+                """
+            ).run()
+            #expect(try await plan()["six"]??.contains("too old for the VM's network") == true)
+        }
+    }
+
     @Test("A host is emptied two VMs at a time, and what cannot move is left alone")
     func wholeDrain() async throws {
         try await withLiveMigrationLab { lab in

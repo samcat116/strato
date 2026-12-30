@@ -132,6 +132,8 @@ struct VMMigrationService {
         let sourceID: UUID
         let volumes: [Volume]
         let hasInterfaces: Bool
+        /// The hosts whose agents are too old for a network of the VM.
+        let outdatedHosts: Set<UUID>
 
         static func load(_ vm: VM, on db: any Database) async throws -> Subject {
             try await SubjectFacts.load(for: [vm], on: db).subject(vm)
@@ -142,7 +144,8 @@ struct VMMigrationService {
     private struct SubjectFacts {
         let moving: Set<UUID>
         let withCheckpoints: Set<UUID>
-        let withInterfaces: Set<UUID>
+        let networks: [UUID: [UUID]]
+        let networkLimits: [UUID: IPv6OnlyNetworkSupport.Limit]
         let volumes: [UUID: [Volume]]
         let sources: [UUID: Agent]
         let instant: ClusterInstant
@@ -159,7 +162,9 @@ struct VMMigrationService {
                 sourceIDs.isEmpty ? [] : try await Agent.query(on: db).filter(\.$id ~~ Array(sourceIDs)).all()
             return SubjectFacts(
                 moving: Set(moving), withCheckpoints: Set(checkpoints),
-                withInterfaces: Set(interfaces.compactMap(\.$vm.id)),
+                networks: Dictionary(grouping: interfaces, by: \.$vm.id).mapValues { $0.map(\.logicalNetworkID) },
+                networkLimits: try await IPv6OnlyNetworkSupport.limits(
+                    ofNetworkIDs: Set(interfaces.map(\.logicalNetworkID)), on: db),
                 volumes: Dictionary(grouping: volumes.filter { $0.$vm.id != nil }, by: { $0.$vm.id! }),
                 sources: Dictionary(
                     sources.compactMap { agent in agent.id.map { ($0, agent) } }, uniquingKeysWith: { one, _ in one }),
@@ -215,12 +220,18 @@ struct VMMigrationService {
             guard source.supportsLiveMigration else {
                 throw VMMoveRefusal.stays("live migration is not enabled on its host.")
             }
-            let hasInterfaces = withInterfaces.contains(vmID)
+            let networks = networks[vmID] ?? []
+            let hasInterfaces = !networks.isEmpty
             guard !hasInterfaces || source.supportsInterVMNetworking(at: instant) else {
                 throw VMMoveRefusal.stays("its network exists only on its current host.")
             }
+            let limits = networks.compactMap { networkLimits[$0] }
+            if let refusal = limits.lazy.compactMap(\.controllerRefusal).first {
+                throw VMMoveRefusal(.hosts, "\(refusal).")
+            }
             return Subject(
-                vm: vm, source: source, sourceID: sourceID, volumes: volumes, hasInterfaces: hasInterfaces)
+                vm: vm, source: source, sourceID: sourceID, volumes: volumes, hasInterfaces: hasInterfaces,
+                outdatedHosts: Set(limits.flatMap(\.outdated).map(\.id)))
         }
     }
 
@@ -339,6 +350,9 @@ struct VMMigrationService {
             }
             guard !subject.hasInterfaces || target.supportsInterVMNetworking(at: instant) else {
                 return "it cannot provide the VM's network"
+            }
+            guard !subject.outdatedHosts.contains(targetID) else {
+                return "its agent is too old for the VM's network, which has no IPv4"
             }
             for volume in subject.volumes {
                 guard

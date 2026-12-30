@@ -868,10 +868,11 @@ extension Strato_Agent_V1_DesiredNetworkState {
     public init(
         networkId: UUID,
         name: String,
-        subnet: String,
+        subnet: String?,
         gateway: String?,
         subnet6: String? = nil,
         gateway6: String? = nil,
+        routerMAC: String? = nil,
         routerKey: String,
         externalAccess: Bool,
         dhcpEnabled: Bool = false,
@@ -892,10 +893,12 @@ extension Strato_Agent_V1_DesiredNetworkState {
         self.init()
         self._jsonNetworkId = networkId
         self._jsonName = name
-        self._jsonSubnet = subnet
+        // Present but empty without IPv4: see the field's comment in the schema.
+        self._jsonSubnet = subnet ?? ""
         self._jsonGateway = gateway
         self._jsonSubnet6 = subnet6
         self._jsonGateway6 = gateway6
+        self.optionalRouterMac = routerMAC
         self._jsonRouterKey = routerKey
         self._jsonExternalAccess = externalAccess
         self._jsonDhcpEnabled = dhcpEnabled

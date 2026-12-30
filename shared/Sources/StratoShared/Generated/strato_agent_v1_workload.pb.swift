@@ -6505,8 +6505,13 @@ public nonisolated struct Strato_Agent_V1_DesiredNetworkState: @unchecked Sendab
   /// Clears the value of `name`. Subsequent reads from it will return its default value.
   public mutating func clearName() {_uniqueStorage()._name = nil}
 
-  /// The network's subnet in CIDR form, e.g. `192.168.1.0/24`. Used as the
+  /// The network's IPv4 subnet in CIDR form, e.g. `192.168.1.0/24`. Used as the
   /// SNAT `logical_ip` and to size the router port's address.
+  ///
+  /// Empty when the network has no IPv4. The field stays present because
+  /// older agents reject a whole sync that lacks it; they treat the network as
+  /// switch-only instead, so the control plane sends such networks only to
+  /// sites where every agent offers `network/ipv6-only-v1`.
   /// Required:
   public var subnet: String {
     get {_storage._subnet ?? String()}
@@ -6517,9 +6522,10 @@ public nonisolated struct Strato_Agent_V1_DesiredNetworkState: @unchecked Sendab
   /// Clears the value of `subnet`. Subsequent reads from it will return its default value.
   public mutating func clearSubnet() {_uniqueStorage()._subnet = nil}
 
-  /// The L3 gateway address the router presents on this network (the router
+  /// The IPv4 gateway address the router presents on this network (the router
   /// port's IP). Already reserved by control-plane IPAM as a non-allocatable
-  /// host address. Absence disables L3 for the network (switch only).
+  /// host address. Absence of both this and `gateway6` disables L3 for the
+  /// network (switch only).
   /// Optional:
   public var gateway: String {
     get {_storage._gateway ?? String()}
@@ -6531,8 +6537,7 @@ public nonisolated struct Strato_Agent_V1_DesiredNetworkState: @unchecked Sendab
   public mutating func clearGateway() {_uniqueStorage()._gateway = nil}
 
   /// The network's IPv6 subnet in CIDR form (a /64, e.g.
-  /// `fd12:3456:789a::/64`), when the network is dual-stack. Absence on
-  /// v4-only networks.
+  /// `fd12:3456:789a::/64`). Absence on v4-only networks.
   /// Optional:
   public var subnet6: String {
     get {_storage._subnet6 ?? String()}
@@ -6543,8 +6548,8 @@ public nonisolated struct Strato_Agent_V1_DesiredNetworkState: @unchecked Sendab
   /// Clears the value of `subnet6`. Subsequent reads from it will return its default value.
   public mutating func clearSubnet6() {_uniqueStorage()._subnet6 = nil}
 
-  /// The IPv6 gateway (router-port address) inside `subnet6`, when
-  /// dual-stack. The agent adds it to the router port and announces it via
+  /// The IPv6 gateway (router-port address) inside `subnet6`, when the
+  /// network has one. The agent adds it to the router port and announces it via
   /// Router Advertisements (dhcpv6_stateful mode) — DHCPv6 itself cannot
   /// convey a default route.
   /// Optional:
@@ -6810,6 +6815,20 @@ public nonisolated struct Strato_Agent_V1_DesiredNetworkState: @unchecked Sendab
   public var hasUplinkMoveAttempt: Bool {_storage._uplinkMoveAttempt != nil}
   /// Clears the value of `uplinkMoveAttempt`. Subsequent reads from it will return its default value.
   public mutating func clearUplinkMoveAttempt() {_uniqueStorage()._uplinkMoveAttempt = nil}
+
+  /// The MAC address of this network's router port. Guests' IPv6 default route
+  /// leads to the link-local address made from it, so it must not change when an
+  /// IPv4 subnet is added to a network. Present on networks created without
+  /// IPv4. When absent, the agent derives the MAC from `gateway`.
+  /// Optional:
+  public var routerMac: String {
+    get {_storage._routerMac ?? String()}
+    set {_uniqueStorage()._routerMac = newValue}
+  }
+  /// Returns true if `routerMac` has been explicitly set.
+  public var hasRouterMac: Bool {_storage._routerMac != nil}
+  /// Clears the value of `routerMac`. Subsequent reads from it will return its default value.
+  public mutating func clearRouterMac() {_uniqueStorage()._routerMac = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -8266,6 +8285,7 @@ public nonisolated struct Strato_Agent_V1_SiteUplinkAnnouncedNetwork: Sendable {
   /// Clears the value of `routeTable`. Subsequent reads from it will return its default value.
   public mutating func clearRouteTable() {self._routeTable = nil}
 
+  /// The IPv4 subnet. Empty when the network has only IPv6.
   /// Required:
   public var subnet: String {
     get {_subnet ?? String()}
@@ -8276,7 +8296,7 @@ public nonisolated struct Strato_Agent_V1_SiteUplinkAnnouncedNetwork: Sendable {
   /// Clears the value of `subnet`. Subsequent reads from it will return its default value.
   public mutating func clearSubnet() {self._subnet = nil}
 
-  /// The project router's address on the uplink.
+  /// The project router's IPv4 address on the uplink.
   /// Required:
   public var nextHop: String {
     get {_nextHop ?? String()}
@@ -26325,7 +26345,7 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkACLRule: SwiftProtobuf.Messa
 
 nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredNetworkState"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}network_id\0\u{1}name\0\u{1}subnet\0\u{1}gateway\0\u{1}subnet6\0\u{1}gateway6\0\u{3}router_key\0\u{3}external_access\0\u{3}dhcp_enabled\0\u{3}dns_servers\0\u{3}domain_name\0\u{3}lease_time\0\u{3}metadata_enabled\0\u{3}resolver_enabled\0\u{3}resolver_addresses\0\u{1}generation\0\u{3}floating_i_ps\0\u{3}load_balancers\0\u{3}network_ac_ls\0\u{3}uplink_address\0\u{3}uplink_address6\0\u{3}uplink_move_attempt\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}network_id\0\u{1}name\0\u{1}subnet\0\u{1}gateway\0\u{1}subnet6\0\u{1}gateway6\0\u{3}router_key\0\u{3}external_access\0\u{3}dhcp_enabled\0\u{3}dns_servers\0\u{3}domain_name\0\u{3}lease_time\0\u{3}metadata_enabled\0\u{3}resolver_enabled\0\u{3}resolver_addresses\0\u{1}generation\0\u{3}floating_i_ps\0\u{3}load_balancers\0\u{3}network_ac_ls\0\u{3}uplink_address\0\u{3}uplink_address6\0\u{3}uplink_move_attempt\0\u{3}router_mac\0")
 
   fileprivate class _StorageClass {
     var _networkID: String? = nil
@@ -26350,6 +26370,7 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
     var _uplinkAddress: String? = nil
     var _uplinkAddress6: String? = nil
     var _uplinkMoveAttempt: UInt32? = nil
+    var _routerMac: String? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -26382,6 +26403,7 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
       _uplinkAddress = source._uplinkAddress
       _uplinkAddress6 = source._uplinkAddress6
       _uplinkMoveAttempt = source._uplinkMoveAttempt
+      _routerMac = source._routerMac
     }
   }
 
@@ -26422,6 +26444,7 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
         case 20: try { try decoder.decodeSingularStringField(value: &_storage._uplinkAddress) }()
         case 21: try { try decoder.decodeSingularStringField(value: &_storage._uplinkAddress6) }()
         case 22: try { try decoder.decodeSingularUInt32Field(value: &_storage._uplinkMoveAttempt) }()
+        case 23: try { try decoder.decodeSingularStringField(value: &_storage._routerMac) }()
         default: break
         }
       }
@@ -26500,6 +26523,9 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
       try { if let v = _storage._uplinkMoveAttempt {
         try visitor.visitSingularUInt32Field(value: v, fieldNumber: 22)
       } }()
+      try { if let v = _storage._routerMac {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 23)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -26531,6 +26557,7 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
         if _storage._uplinkAddress != rhs_storage._uplinkAddress {return false}
         if _storage._uplinkAddress6 != rhs_storage._uplinkAddress6 {return false}
         if _storage._uplinkMoveAttempt != rhs_storage._uplinkMoveAttempt {return false}
+        if _storage._routerMac != rhs_storage._routerMac {return false}
         return true
       }
       if !storagesAreEqual {return false}

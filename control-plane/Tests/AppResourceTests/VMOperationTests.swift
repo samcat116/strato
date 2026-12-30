@@ -154,6 +154,27 @@ final class VMOperationTests {
         }
     }
 
+    @Test("VM interface attach rejects a network without IPv4 on a host with an older agent")
+    func networkInterfaceAttachNeedsCurrentAgentWithoutIPv4() async throws {
+        try await withVMTestApp { app, user, vm, token in
+            let agentID = try await placeOnAgent(app: app, vm: vm)
+            let agent = try #require(try await Agent.find(UUID(uuidString: agentID), on: app.db))
+            let network = LogicalNetwork(
+                name: "six", subnet: nil, gateway: nil, subnet6: "fd00:66::/64", gateway6: "fd00:66::1",
+                projectID: vm.$project.id, siteID: agent.$site.id)
+            try await network.save(on: app.db)
+
+            try await app.test(.POST, "/api/vms/\(vm.id!)/interfaces") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try req.content.encode(AttachInterfaceBody(networkId: network.id!))
+            } afterResponse: { res in
+                #expect(res.status == .conflict)
+                #expect(res.body.string.contains("reboot-agent"))
+            }
+            #expect(try await VM.find(vm.id, on: app.db)?.generation == 1)
+        }
+    }
+
     @Test("Detaching the final NIC retains it for confirmation and a failed detach can be retried")
     func detachFinalNetworkInterfaceAndRetry() async throws {
         try await withVMTestApp { app, user, vm, token in

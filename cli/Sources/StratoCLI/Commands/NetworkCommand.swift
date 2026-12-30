@@ -38,11 +38,12 @@ struct NetworkCommand: AsyncParsableCommand {
                     return (page.items, page.total, page.offset)
                 }
                 try printResult(networks, format: global.output) {
-                    var table = TextTable(headers: ["id", "name", "subnet", "gateway", "dhcp", "attached"])
+                    var table = TextTable(
+                        headers: ["id", "name", "ipv6 subnet", "ipv4 subnet", "ipv4 gateway", "dhcp", "attached"])
                     for network in networks {
                         table.addRow([
-                            network.id ?? "", network.name, network.subnet,
-                            network.gateway ?? "",
+                            network.id ?? "", network.name, network.subnet6 ?? "",
+                            network.subnet ?? "", network.gateway ?? "",
                             network.dhcpEnabled ? "yes" : "no",
                             String(network.attachedInterfaceCount),
                         ])
@@ -70,10 +71,10 @@ struct NetworkCommand: AsyncParsableCommand {
                     var table = TextTable(headers: ["field", "value"])
                     table.addRow(["id", network.id ?? ""])
                     table.addRow(["name", network.name])
-                    table.addRow(["subnet", network.subnet])
-                    table.addRow(["gateway", network.gateway ?? ""])
                     table.addRow(["ipv6 subnet", network.subnet6 ?? ""])
                     table.addRow(["ipv6 gateway", network.gateway6 ?? ""])
+                    table.addRow(["ipv4 subnet", network.subnet ?? ""])
+                    table.addRow(["ipv4 gateway", network.gateway ?? ""])
                     table.addRow(["dhcp", network.dhcpEnabled ? "enabled" : "disabled"])
                     table.addRow(["lease time (s)", network.leaseTime.map(String.init) ?? "default"])
                     table.addRow(["external access", network.externalAccess ? "enabled" : "disabled"])
@@ -98,12 +99,9 @@ struct NetworkCommand: AsyncParsableCommand {
                     if let warning = network.zoneResolutionWarning {
                         table.addRow(["zone resolution", warning])
                     }
-                    if let address = network.uplinkAddress {
-                        table.addRow(
-                            [
-                                "uplink address",
-                                [address, network.uplinkAddress6].compactMap { $0 }.joined(separator: ", "),
-                            ])
+                    let uplinkAddresses = [network.uplinkAddress, network.uplinkAddress6].compactMap { $0 }
+                    if !uplinkAddresses.isEmpty {
+                        table.addRow(["uplink address", uplinkAddresses.joined(separator: ", ")])
                     }
                     if let warning = network.uplinkWarning {
                         table.addRow(["uplink", warning])
@@ -122,10 +120,12 @@ struct NetworkCommand: AsyncParsableCommand {
     }
 
     struct ConnectivityOptions: ParsableArguments {
-        @Flag(name: .long, inversion: .prefixedNo, help: "Enable IPv6. New networks default to dual stack.")
+        @Flag(
+            name: .long, inversion: .prefixedNo,
+            help: "Enable IPv6. New networks have it unless you pass --no-ipv6.")
         var ipv6: Bool?
 
-        @Option(name: .long, help: "IPv6 /64 subnet. New networks generate one when IPv6 is enabled.")
+        @Option(name: .long, help: "IPv6 /64 subnet. Without it, a new network gets a generated private (ULA) one.")
         var subnet6: String?
 
         @Option(name: .long, help: "IPv6 gateway. On creation, requires --subnet6.")
@@ -148,7 +148,12 @@ struct NetworkCommand: AsyncParsableCommand {
     }
 
     struct Create: AsyncParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "Create a network.")
+        static let configuration = CommandConfiguration(
+            abstract: "Create a network.",
+            discussion: """
+                A network has IPv6, and IPv4 only when you pass --subnet. Without IPv4, its guests can't reach \
+                hosts on the internet that have no IPv6 address.
+                """)
 
         @OptionGroup var global: GlobalOptions
         @OptionGroup var metadataOptions: NewMetadataOptions
@@ -157,10 +162,10 @@ struct NetworkCommand: AsyncParsableCommand {
         @Argument(help: "Network name.")
         var name: String
 
-        @Option(name: .long, help: "IPv4 subnet in CIDR form, e.g. 10.1.0.0/24.")
-        var subnet: String
+        @Option(name: .long, help: "IPv4 subnet in CIDR form, e.g. 10.1.0.0/24. Without it, the network has no IPv4.")
+        var subnet: String?
 
-        @Option(name: .long, help: "Gateway address (defaults to the subnet's first host).")
+        @Option(name: .long, help: "IPv4 gateway (defaults to the subnet's first host). Requires --subnet.")
         var gateway: String?
 
         @Option(name: .long, help: "Project id (defaults to the context's project).")
@@ -208,6 +213,12 @@ struct NetworkCommand: AsyncParsableCommand {
             if connectivity.gateway6 != nil && connectivity.subnet6 == nil {
                 throw ValidationError("--gateway6 requires --subnet6 when creating a network.")
             }
+            if gateway != nil && subnet == nil {
+                throw ValidationError("--gateway requires --subnet when creating a network.")
+            }
+            if connectivity.ipv6 == false && subnet == nil {
+                throw ValidationError("--no-ipv6 requires --subnet, because a network needs IPv6 or IPv4.")
+            }
         }
 
         func run() async throws {
@@ -249,7 +260,7 @@ struct NetworkCommand: AsyncParsableCommand {
         @Option(name: .long, help: "New network name.")
         var name: String?
 
-        @Option(name: .long, help: "New IPv4 subnet in CIDR notation.")
+        @Option(name: .long, help: "New IPv4 subnet in CIDR notation. Adds IPv4 to a network without it.")
         var subnet: String?
 
         @Option(name: .long, help: "New IPv4 gateway.")

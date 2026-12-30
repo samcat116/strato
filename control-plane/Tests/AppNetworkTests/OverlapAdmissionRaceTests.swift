@@ -97,7 +97,7 @@ struct OverlapAdmissionRaceTests {
             let networks = try await LogicalNetwork.query(on: app.db).filter(\.$project.$id == projectID).all()
             for (index, network) in networks.enumerated() {
                 for other in networks.dropFirst(index + 1) {
-                    #expect(!NetworkController.subnetsOverlap(network.subnet, other.subnet))
+                    #expect(!NetworkController.subnetsOverlap(network.subnet ?? "", other.subnet ?? ""))
                     if let a = network.subnet6, let b = other.subnet6 {
                         #expect(!NetworkController.subnetsOverlap(a, b))
                     }
@@ -203,7 +203,7 @@ struct OverlapAdmissionRaceTests {
                     }
                     // What every create does: it read the network before the lock.
                     try await app.db.transaction { db in
-                        let allocation = try await IPAMService.allocateIP(for: network, on: db)
+                        let allocation = try #require(try await IPAMService.allocateIP(for: network, on: db))
                         try await LoadBalancer(
                             name: "racing", projectID: projectID, logicalNetworkID: networkID,
                             vip: allocation.ipAddress, protocolName: .tcp

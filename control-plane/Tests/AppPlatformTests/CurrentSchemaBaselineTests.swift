@@ -94,6 +94,7 @@ struct CurrentSchemaBaselineTests {
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces, the
             // site of a host's OVN database and the STR-465 labels.
             try await AddAgentDrains().revert(on: app.db)
+            try await MakeNetworkIPv4Optional().revert(on: app.db)
             try await AddAgentHostSetup().revert(on: app.db)
             try await BindCLISessionsToKeys().revert(on: app.db)
             try await AddLabelsToPolicies().revert(on: app.db)
@@ -253,6 +254,7 @@ struct CurrentSchemaBaselineTests {
             try await AddLabelsToPolicies().prepare(on: app.db)
             try await BindCLISessionsToKeys().prepare(on: app.db)
             try await AddAgentHostSetup().prepare(on: app.db)
+            try await MakeNetworkIPv4Optional().prepare(on: app.db)
             try await AddAgentDrains().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
@@ -350,12 +352,13 @@ struct CurrentSchemaBaselineTests {
             // triggers of the history.
             // #2010 adds one policies column, and #1961 one agents column.
             // Keys for CLI logins add two columns and a check to each of two tables.
+            // Networks without IPv4 add one logical_networks column with a check.
             // #2133 adds five agents columns with a foreign key and two checks, and one
             // table (nine columns, primary key, two foreign keys, a unique, a check and
             // another index).
             #expect(upgradedCounts.tables == 109)
-            #expect(upgradedCounts.columns == 1472)
-            #expect(upgradedCounts.constraints == 565)
+            #expect(upgradedCounts.columns == 1473)
+            #expect(upgradedCounts.constraints == 566)
             #expect(upgradedCounts.indexes == 393)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 56)
@@ -405,6 +408,7 @@ struct CurrentSchemaBaselineTests {
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
             try await AddAgentDrains().revert(on: app.db)
+            try await MakeNetworkIPv4Optional().revert(on: app.db)
             try await AddAgentHostSetup().revert(on: app.db)
             try await BindCLISessionsToKeys().revert(on: app.db)
             try await AddLabelsToPolicies().revert(on: app.db)
@@ -515,6 +519,7 @@ struct CurrentSchemaBaselineTests {
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
             try await AddAgentDrains().revert(on: app.db)
+            try await MakeNetworkIPv4Optional().revert(on: app.db)
             try await AddAgentHostSetup().revert(on: app.db)
             try await BindCLISessionsToKeys().revert(on: app.db)
             try await AddLabelsToPolicies().revert(on: app.db)

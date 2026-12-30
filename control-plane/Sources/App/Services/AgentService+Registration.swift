@@ -962,6 +962,12 @@ extension AgentService {
                     refusalReason = "site's organization scope does not contain the agent's"
                 }
             }
+            if refusalReason == nil,
+                !message.protocolOffer.capabilities.contains(AgentProtocolCompatibility.ipv6OnlyNetworks),
+                try await IPv6OnlyNetworkSupport.siteHasIPv6OnlyNetwork(siteID, on: db)
+            {
+                refusalReason = "agent is too old for the site's networks without IPv4"
+            }
             if let refusalReason {
                 app.logger.error(
                     "Ignoring enrollment site assignment: \(refusalReason)",
@@ -973,26 +979,6 @@ extension AgentService {
 
         if agent.id == nil { agent.id = targetAgentID }
         try await saveActiveAgent(agent, on: db)
-
-        // A site with no designated network controller reconciles no topology
-        // at all, so the first OVN-capable node to join one takes the job
-        // (issue #743). Without this the common single-node deployment — new
-        // org, its default site, one enrolled node — comes up with switches
-        // authored by nobody and every VM parked on a logical switch that
-        // never appears, with no API-visible symptom. An existing designation
-        // is never displaced. The sync pushed right after this registration
-        // carries the new controller its authoritative topology.
-        //
-        // Re-validation runs first: every condition the designation was made
-        // under is a property of *this* registration, and an agent that came
-        // back in user-mode or on a rolled-back binary would otherwise keep the
-        // job while authoring nothing (issue #833). When it hands the job back,
-        // an eligible peer claims it on its own next registration.
-        let persistedSiteID = agent.$site.id
-        await SiteNetworkAuthority.revalidateDesignation(
-            agent: agent, siteID: persistedSiteID, at: registrationInstant, on: db, logger: app.logger)
-        await SiteNetworkAuthority.designateIfUnset(
-            agent: agent, siteID: persistedSiteID, at: registrationInstant, on: db, logger: app.logger)
 
         // Record that the node completed its first registration. Bootstrap
         // redemption already erased the token hash atomically before minting
@@ -1013,6 +999,29 @@ extension AgentService {
         try await InventorySessionFence.replace(session, agentID: targetAgentID, on: db)
         try await AgentProtocolSession.persist(
             message.protocolOffer, agentID: targetAgentID, sessionID: session, on: db)
+
+        // A site with no designated network controller reconciles no topology
+        // at all, so the first OVN-capable node to join one takes the job
+        // (issue #743). Without this the common single-node deployment — new
+        // org, its default site, one enrolled node — comes up with switches
+        // authored by nobody and every VM parked on a logical switch that
+        // never appears, with no API-visible symptom. An existing designation
+        // is never displaced. The sync pushed right after this registration
+        // carries the new controller its authoritative topology.
+        //
+        // Re-validation runs first: every condition the designation was made
+        // under is a property of *this* registration, and an agent that came
+        // back in user-mode or on a rolled-back binary would otherwise keep the
+        // job while authoring nothing (issue #833). The job goes to an eligible
+        // peer that is online, or else to the next one that registers.
+        //
+        // Both ask what the agent offers, so they follow its protocol session.
+        let persistedSiteID = agent.$site.id
+        await SiteNetworkAuthority.revalidateDesignation(
+            agent: agent, siteID: persistedSiteID, at: registrationInstant, on: db, logger: app.logger)
+        await SiteNetworkAuthority.designateIfUnset(
+            agent: agent, siteID: persistedSiteID, at: registrationInstant, on: db, logger: app.logger)
+
         try await ResourceAdmissionService.invalidateSession(agentID: targetAgentID, on: db)
         return RegistrationPersistence(
             agent: agent, previousDependencyObservations: previousDependencyObservations,

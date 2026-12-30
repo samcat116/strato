@@ -60,8 +60,10 @@ export function parseDhcpForm(form: DhcpFormState): {
 interface NetworkServicesFieldsProps {
   externalAccess: boolean;
   onExternalAccessChange: (value: boolean) => void;
-  /** Why an existing network's guests may not get out after all. */
+  /** Why guests may not get out after all. */
   uplinkWarning?: string | null;
+  /** Whether the network has an IPv4 subnet, or gets one with this change. */
+  hasIpv4: boolean;
   dhcp: DhcpFormState;
   onDhcpChange: (value: DhcpFormState) => void;
   resolverEnabled: boolean;
@@ -103,6 +105,7 @@ export function NetworkServicesFields({
   externalAccess,
   onExternalAccessChange,
   uplinkWarning,
+  hasIpv4,
   dhcp,
   onDhcpChange,
   resolverEnabled,
@@ -158,7 +161,7 @@ export function NetworkServicesFields({
         <CheckboxField
           id="networkMetadata"
           label="Instance metadata service"
-          info="Lets guests read their own metadata at 169.254.169.254, and at fd00:ec2::254 on dual-stack networks."
+          info="Lets guests read their own metadata at fd00:ec2::254, or 169.254.169.254 over IPv4."
           checked={metadataEnabled}
           onCheckedChange={onMetadataEnabledChange}
         />
@@ -166,9 +169,13 @@ export function NetworkServicesFields({
           id="networkPrivateObjectStorage"
           label="Private object storage"
           hint={
-            privateObjectStorage && !resolverEnabled
-              ? "Needs the built-in DNS resolver."
-              : undefined
+            !privateObjectStorage
+              ? undefined
+              : !hasIpv4
+                ? "Needs an IPv4 subnet."
+                : !resolverEnabled
+                  ? "Needs the built-in DNS resolver."
+                  : undefined
           }
           info="Guests reach the site's S3 gateway through their host, so they can use buckets without external access. The gateway's name stays the same."
           checked={privateObjectStorage}
@@ -187,7 +194,7 @@ export function NetworkServicesFields({
         >
           <Input
             id="dnsServers"
-            placeholder="1.1.1.1, 8.8.8.8"
+            placeholder="2606:4700:4700::1111, 1.1.1.1"
             value={dhcp.dnsServers}
             onChange={(e) =>
               onDhcpChange({ ...dhcp, dnsServers: e.target.value })

@@ -19,7 +19,7 @@ Documentation: <https://samcat116.github.io/strato/>
 - **Sandboxes**: disposable Firecracker microVMs booted from OCI images, with
   exec, file copy, port forwarding, snapshots, and fork.
 - **Networking** on OVN/OVS: multi-node overlay networks, security groups,
-  network ACLs, floating IPs, IPv4/IPv6 dual-stack, and DNS.
+  network ACLs, floating IPs, IPv6 with optional IPv4, and DNS.
 - **Identity and access**: passkey (WebAuthn) login, API keys, optional
   OIDC/SCIM federation, and built-in Cedar-based IAM over an
   organization → folder → project hierarchy.

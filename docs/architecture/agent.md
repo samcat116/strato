@@ -681,8 +681,8 @@ bootstrap is deliberately per-backend. Firecracker has no seed disk and does
 not use this selector; it exposes the EC2-compatible tree through MMDS instead.
 VM creation still rejects `metadataSource: imds` for Firecracker because that
 value specifically selects QEMU's NoCloud seed, but it accepts
-caller user data when VM metadata is enabled and at least one NIC has both
-metadata and DHCP enabled.
+caller user data when VM metadata is enabled and at least one NIC is on a
+network with metadata, DHCP and an IPv4 subnet.
 
 That acceptance is a delivery guarantee, not a claim about arbitrary guest
 bytes. The release pipeline publishes sandbox guest bundles, not normal VM
