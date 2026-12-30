@@ -6,8 +6,8 @@ on:
     branches: [main]
     paths:
       - 'deploy/agent/install.sh'
-      - 'deploy/agent/integration/Dockerfile'
-      - 'deploy/agent/integration/run.sh'
+      - 'deploy/agent/integration/**'
+      - 'deploy/ovn-central/**'
       - 'deploy/compose/docker-compose.yml'
       - 'deploy/compose/setup.sh'
       - 'deploy/compose/spiffe/**'
@@ -29,11 +29,15 @@ concurrency:
 
 jobs:
   installer:
-    name: Ubuntu systemd installer (user networking)
+    name: Ubuntu systemd installer (${{ matrix.networking }} networking)
     # The privileged test host must be on an ephemeral hosted VM, never ARC,
     # a developer machine, or a real hypervisor.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        networking: [ovn, user]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,12 +56,16 @@ jobs:
           [[ "$release_tag" =~ ^main-[0-9a-f]{12}$ ]] || { echo "No valid published main release tag"; exit 1; }
           gh release view "$release_tag" --json isDraft,assets --jq \
             '.isDraft == false and ([.assets[].name] | contains(["strato-agent-linux-x86_64.tar.gz", "strato-agent-linux-x86_64.tar.gz.sha256"]))' | grep -qx true
+          previous="$(gh release view --json tagName --jq .tagName)"
           printf 'INSTALLER_TEST_RELEASE=%s\n' "$release_tag" >> "$GITHUB_ENV"
+          printf 'INSTALLER_TEST_PREVIOUS_RELEASE=%s\n' "$previous" >> "$GITHUB_ENV"
           echo "Installer checkout: $GITHUB_SHA"
           echo "Released agent/control-plane under test: $release_tag"
+          echo "Last stable release: $previous"
       - name: Check fixture syntax and lint
         run: |
-          bash -n deploy/agent/integration/run.sh
-          shellcheck --severity=warning deploy/agent/integration/run.sh
+          cd deploy/agent/integration
+          for script in *.sh; do bash -n "$script"; done
+          shellcheck --severity=warning --external-sources --source-path=SCRIPTDIR ./*.sh
       - name: Run installer in disposable systemd hosts
-        run: bash deploy/agent/integration/run.sh
+        run: bash "deploy/agent/integration/${{ matrix.networking }}-networking.sh"

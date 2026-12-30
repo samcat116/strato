@@ -1,156 +1,24 @@
 #!/usr/bin/env bash
-# This test mutates root-owned state in disposable containers. It may run only
-# on a GitHub-hosted Linux VM, never on a developer or self-hosted runner.
+# The installer with --network-mode user: refusals, reruns, a host of an old
+# installer, and hosts with an Alloy of their own. See README.md.
 set -euo pipefail
+# shellcheck source=lib.sh
+. "$(dirname "$0")/lib.sh"
 
-[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
-    "${RUNNER_OS:-}" == Linux ]] || {
-  echo 'Installer integration requires an ephemeral GitHub-hosted Linux runner.' >&2
-  exit 1
-}
-release="${INSTALLER_TEST_RELEASE:?published release required}"
-[[ "$release" =~ ^main-[0-9a-f]{12}$ ]] || exit 1
-repo="$(cd "$(dirname "$0")/../../.." && pwd)"
-work="$(mktemp -d "${RUNNER_TEMP:?}/strato-installer.XXXXXX")"
-project="strato-installer-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
 node="$project-node"
 old_node="$project-ubuntu24"
 legacy_node="$project-legacy"
 operator_node="$project-operator"
-image="$project-systemd"
 old_image="$project-systemd24"
-network="${project}_default"
-compose=(docker compose -p "$project" -f "$work/compose/docker-compose.yml" -f "$work/compose/installer-ci.yml")
 
-cleanup() {
-  local rc=$? failed_node
-  # Service state and bounded logs aid debugging; never print the root-only
-  # bootstrap cache, SPIRE key/token files, or generated .env.
-  if (( rc != 0 )); then
-    "${compose[@]}" ps -a || true
-    for failed_node in "$node" "$legacy_node" "$operator_node"; do
-      if docker inspect "$failed_node" >/dev/null 2>&1; then
-        docker exec "$failed_node" systemctl --failed --no-pager || true
-        docker exec "$failed_node" journalctl --no-pager -n 100 -u strato-agent.service \
-          -u spire-agent.service -u spiffe-helper.service -u strato-alloy.service -u alloy.service || true
-      fi
-    done
-  fi
-  docker rm -f "$node" "$old_node" "$legacy_node" "$operator_node" >/dev/null 2>&1 || true
-  "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
-  docker image rm "$image" "$old_image" >/dev/null 2>&1 || true
-  rm -rf -- "$work"
-  return "$rc"
-}
-trap cleanup EXIT
-
-# Copy a new Compose configuration into an exclusive temporary project. Only
-# the test network may access the control plane; do not publish host ports,
-# and don't start the frontend or nginx (we only need the API).
-cp -R "$repo/deploy/compose" "$work/compose"
-rm -f "$work/compose/.env" "$work/compose/docker-compose.override.yml"
-bash "$work/compose/setup.sh"
-cat > "$work/compose/installer-ci.yml" <<'YAML'
-services:
-  spire-server:
-    ports: !reset []
-  control-plane-netns:
-    ports: !reset []
-YAML
-export STRATO_VERSION="$release"
-export STRATO_HOSTNAME=control-plane
-export EXTERNAL_HOSTNAME=control-plane:8443
-export SPIRE_SERVER_PUBLIC_ADDRESS=spire-server:8085
-
-"${compose[@]}" up -d --wait --wait-timeout 420 \
-  control-plane envoy spire-api-bridge spire-bundle-refresher key-service
-
-# Bootstrap seeds an administrator who still has to register a passkey, and no
-# browser runs here. The database is disposable, so write that person's CLI login
-# into it: one hour, longer than this job may run. Mask it before it can appear
-# in logs.
-"${compose[@]}" run --rm -T bootstrap bootstrap --env production \
-  --admin-email installer@example.com --username installer >/dev/null
-access_token="st_$(openssl rand -hex 32)"
-printf '::add-mask::%s\n' "$access_token"
-"${compose[@]}" exec -T db psql -qX -v ON_ERROR_STOP=1 -U vapor_username -d vapor_database <<SQL
-INSERT INTO cli_sessions (id, user_id, client_name, restriction_actions, access_token_hash,
-    access_token_prefix, access_token_expires_at, refresh_token_hash, refresh_token_expires_at)
-SELECT gen_random_uuid(), id, 'installer fixture', '{*}',
-    '$(printf %s "$access_token" | sha256sum | cut -d' ' -f1)', 'st_fixture', now() + interval '1 hour',
-    '$(openssl rand -hex 32)', now() + interval '1 hour'
-FROM users WHERE username = 'installer';
-SQL
-api() {
-  local method="$1" path="$2" body="${3:-}"
-  local args=(-fsS --max-time 30 -X "$method" -H "Authorization: Bearer $access_token")
-  [[ -z "$body" ]] || args+=(-H 'Content-Type: application/json' -d "$body")
-  "${compose[@]}" exec -T control-plane curl "${args[@]}" "http://localhost:8080$path"
-}
-
-org="$(api GET /api/organizations | jq -er '(if type == "array" then . else .items end)[0].id')"
-site="$(api GET /api/sites | jq -er '.items[0].id')"
-enroll() {
-  local agent_name="$1" fixture_token
-  fixture_token="$(api POST /api/agent-enrollments "$(jq -nc --arg name "$agent_name" --arg org "$org" --arg site "$site" \
-    '{agentName:$name,organizationId:$org,siteId:$site,expirationHours:1}')" | jq -er '.bootstrapToken')"
-  [[ "$fixture_token" == enroll_v1_* ]] || return 1
-  printf '::add-mask::%s\n' "$fixture_token" >&2
-  printf '%s\n' "$fixture_token"
-}
 token="$(enroll installer-fixture)"
 
-docker build -t "$image" "$repo/deploy/agent/integration"
-docker build --build-arg UBUNTU_VERSION=24.04 -t "$old_image" "$repo/deploy/agent/integration"
+build_image "$old_image" --build-arg UBUNTU_VERSION=24.04 "$repo/deploy/agent/integration"
 
-boot_host() {
-  local name="$1" host_image="$2"
-  # Privilege permits systemd and libvirt on the ephemeral VM. Private cgroup
-  # and network namespaces, no host filesystem/socket mounts, no host KVM or
-  # GPU devices passed explicitly; do not create any guest. Test host is not
-  # a deployment target.
-  # The installer executes the verified downloaded agent in mktemp's
-  # directory before installing it; Docker tmpfs defaults to noexec.
-  docker run -d --name "$name" --hostname "$name" --network "$network" \
-    --privileged --cgroupns private --tmpfs /run --tmpfs /run/lock \
-    --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777 "$host_image" >/dev/null
-  local _attempt
-  for _attempt in $(seq 1 60); do
-    if docker exec "$name" systemctl is-active --quiet multi-user.target 2>/dev/null; then break; fi
-    sleep 1
-  done
-  docker exec "$name" systemctl is-active --quiet multi-user.target
-  # docker cp does not copy into a container's tmpfs mounts. Use a regular
-  # path readable by the unprivileged refusal case, not /tmp.
-  docker cp "$repo/deploy/agent/install.sh" "$name:/usr/local/share/installer-under-test.sh"
-  docker exec "$name" chmod 0755 /usr/local/share/installer-under-test.sh
-  # In the real installer, HTTP bootstrap is permitted only via loopback.
-  # Route that loopback endpoint to this job's same-network control plane.
-  docker exec "$name" systemd-run --quiet --unit=installer-test-api /usr/bin/socat \
-    TCP-LISTEN:18080,bind=127.0.0.1,reuseaddr,fork TCP:control-plane:8080
-  for _attempt in $(seq 1 30); do
-    if docker exec "$name" curl -fsS --max-time 3 http://127.0.0.1:18080/health/ready >/dev/null 2>&1; then
-      return 0
-    fi
-    sleep 1
-  done
-  echo "Fixture API is not reachable from $name" >&2
-  return 1
-}
-
-boot_host "$node" "$image"
+boot_host "$node"
 boot_host "$old_node" "$old_image"
 
 options=(--network-mode user)
-install_on() {
-  local name="$1" uid="$2" version="$3" enrollment="$4"
-  local installer="${5:-/usr/local/share/installer-under-test.sh}"
-  docker exec --user "$uid" "$name" bash "$installer" \
-    --enrollment-token "$enrollment" \
-    --enrollment-api-url http://127.0.0.1:18080/api/agent-enrollments/bootstrap \
-    --version "$version" "${options[@]}"
-}
-
 # A second run doesn't repeat the first one's options and must keep them.
 rerun_on() {
   local name="$1" version="$2" enrollment="$3" options=()
@@ -186,43 +54,6 @@ docker rm -f "$old_node" >/dev/null
 
 echo 'Fresh install'
 install_on "$node" 0 "$release" "$token"
-
-agent_online() {
-  local agent_name="$1"
-  api GET /api/agents | jq -er --arg name "$agent_name" --arg release "$release" '
-    .items[] | select(.name == $name and .status == "online" and .version == $release)
-    | select(.lastHeartbeat != null)
-    | [.id, .lastHeartbeat] | @tsv'
-}
-
-services_healthy() {
-  local host="$1" alloy_service="$2" cert_dir="$3" unit
-  for unit in spire-agent strato-agent spiffe-helper "$alloy_service"; do
-    docker exec "$host" systemctl is-active --quiet "$unit.service" || return 1
-  done
-  docker exec "$host" /usr/local/bin/spire-agent healthcheck \
-    -socketPath /var/run/spire/sockets/workload.sock >/dev/null 2>&1 &&
-  docker exec "$host" test -s "$cert_dir/svid.pem"
-}
-
-wait_healthy() {
-  local host="$1" agent_name="$2" not_before="$3"
-  local alloy_service="${4:-strato-alloy}" cert_dir="${5:-/var/lib/strato/alloy/certs}"
-  local _attempt entry id heartbeat heartbeat_epoch
-  for _attempt in $(seq 1 90); do
-    if entry="$(agent_online "$agent_name" 2>/dev/null)" && [[ -n "$entry" ]] &&
-       read -r id heartbeat <<<"$entry" &&
-       heartbeat_epoch="$(date -d "$heartbeat" +%s)" &&
-       [[ "$heartbeat_epoch" -ge "$not_before" ]] &&
-       services_healthy "$host" "$alloy_service" "$cert_dir"; then
-      printf '%s\n' "$id"
-      return 0
-    fi
-    sleep 2
-  done
-  echo "$agent_name never sent a fresh heartbeat at the expected version with running companion services" >&2
-  return 1
-}
 
 agent_id="$(wait_healthy "$node" installer-fixture 0)"
 docker exec "$node" /usr/local/bin/strato-agent --version | grep -F "$release"
@@ -316,7 +147,7 @@ curl --proto '=https' --fail --silent --show-error --location --retry 3 --max-ti
 printf '%s  %s\n' "$legacy_sha" "$work/legacy-install.sh" | sha256sum --check
 echo "Legacy released installer: main-${legacy_revision:0:12}; released control-plane/agent pair: $release"
 
-boot_host "$legacy_node" "$image"
+boot_host "$legacy_node"
 legacy_token="$(enroll installer-legacy-fixture)"
 docker cp "$work/legacy-install.sh" "$legacy_node:/usr/local/share/legacy-installer.sh"
 echo 'Install using historical released installer'
@@ -359,7 +190,7 @@ docker rm -f "$legacy_node" >/dev/null
 
 # Separately cover the first installation on a host that an operator already
 # configured with Alloy. At this point no Strato files or enrollment exist.
-boot_host "$operator_node" "$image"
+boot_host "$operator_node"
 prepare_operator_alloy "$operator_node"
 docker exec "$operator_node" test ! -e /usr/local/bin/strato-agent
 docker exec "$operator_node" test ! -e /var/lib/strato/enrollment-bootstrap-v1
