@@ -566,7 +566,7 @@ struct AccessPolicyWriter {
         for change in changes {
             let hadEnded = change.replaced?.policy.endsAt.map { $0 <= Date() } ?? false
             let before = hadEnded ? [] : change.replaced?.names.who ?? []
-            let after = change.checked?.draft.names.who ?? []
+            let after = change.checked.map { $0.draft.hasEnded ? [] : $0.draft.names.who } ?? []
             let events =
                 after.subtracting(before).map { ($0, "iam.platform_admin_granted", "grant") }
                 + before.subtracting(after).map { ($0, "iam.platform_admin_revoked", "revoke") }

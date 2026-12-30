@@ -312,15 +312,21 @@ struct SystemAdminServiceAccountTests {
                 .set(\.$expiresAt, to: ended).update()
             #expect(try await !fixture.isSystemAdmin())
 
-            // As a change by the project's admin does it, still uncommitted.
             let accountID = try fixture.account.requireID()
+            // An edit that leaves it ended makes nobody system admin.
+            let edit = try await app.send(
+                .PATCH, "/api/policies/\(policy.id)", json: ["revision": policy.revision, "description": "Ran it"],
+                token: fixture.root)
+            #expect(edit.status == .ok, "\(edit.body.string)")
+            let revision = try edit.content.decode(AccessPolicyController.Policy.self).revision
             let renew = { @Sendable (signIns: [String]) in
                 try await app.send(
                     .PATCH, "/api/policies/\(policy.id)",
-                    json: ["revision": policy.revision, "until": NSNull(), "confirmedSignIns": signIns],
+                    json: ["revision": revision, "until": NSNull(), "confirmedSignIns": signIns],
                     token: fixture.root)
             }
             let seen = try await fixture.signIns()
+            // As a change by the project's admin does it, still uncommitted.
             let renewal = try await app.db.transaction { db in
                 try await AuthorizedAccountChange.none.confirm([accountID], on: db)
                 let renewal = Task { try await renew(seen) }

@@ -92,6 +92,7 @@ enum SystemAdmins {
     /// until the account is held. Call it in the transaction that saves the policy,
     /// with the accounts held.
     static func requireConfirmedSignIns(of draft: AccessPolicyDraft, on db: any Database) async throws {
+        guard !draft.hasEnded else { return }
         let accounts = draft.names.who.filter { $0.type == .serviceAccount }.map(\.id)
         // For one that is system admin already, only system admins could change it.
         let new = try await Set(accounts).subtracting(among(accounts, .serviceAccount, on: db))

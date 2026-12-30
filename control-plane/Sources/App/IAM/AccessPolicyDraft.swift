@@ -98,6 +98,9 @@ struct AccessPolicyDraft: Sendable {
         }
     }
 
+    /// Whether it gives or blocks nothing any more.
+    var hasEnded: Bool { endsAt.map { $0 <= Date() } ?? false }
+
     /// Whether it makes somebody system admin, which no other policy can.
     var isForInstallation: Bool { permissions.contains(SystemAdmins.permission) }
 
