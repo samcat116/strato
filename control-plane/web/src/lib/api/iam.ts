@@ -12,7 +12,7 @@ import type {
   IAMPolicyValidateResponse,
   IAMRole,
   IAMRoleListResponse,
-  IAMRoleOwnerType,
+  IAMRuleOwnerType,
   IAMRoleUpdateRequest,
   IAMRoleValidateRequest,
   IAMRoleValidateResponse,
@@ -21,7 +21,7 @@ import type {
 export const iamApi = {
   // Roles
   listRoles(
-    ownerType: IAMRoleOwnerType,
+    ownerType: IAMRuleOwnerType,
     ownerId: string,
     signal?: AbortSignal
   ): Promise<IAMRoleListResponse> {
@@ -63,7 +63,7 @@ export const iamApi = {
 
   // Authored policies
   listPolicies(
-    ownerType: IAMRoleOwnerType,
+    ownerType: IAMRuleOwnerType,
     ownerId: string,
     signal?: AbortSignal
   ): Promise<IAMPolicyListResponse> {

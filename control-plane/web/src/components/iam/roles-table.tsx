@@ -10,10 +10,10 @@ import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { useDeleteRole, iamErrorMessage } from "@/lib/hooks";
 import { toast } from "sonner";
-import type { IAMRole, IAMRoleOwnerType } from "@/types/api";
+import type { IAMRole, IAMRuleOwnerType } from "@/types/api";
 
 interface RolesTableProps {
-  ownerType: IAMRoleOwnerType;
+  ownerType: IAMRuleOwnerType;
   ownerId: string;
   roles: IAMRole[];
   isLoading?: boolean;

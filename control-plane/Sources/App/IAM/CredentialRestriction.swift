@@ -216,7 +216,7 @@ struct CredentialRestrictionPayload: Content, Equatable {
     var nodeType: String?
     var nodeID: UUID?
 
-    private enum CodingKeys: String, CodingKey {
+    private enum CodingKeys: String, CodingKey, CaseIterable {
         case role
         case actions
         case nodeType
@@ -237,6 +237,7 @@ struct CredentialRestrictionPayload: Content, Equatable {
             "nodeID",
             throwing: DecodingError.dataCorrupted(
                 .init(codingPath: decoder.codingPath, debugDescription: "nodeID is not supported; use nodeId")))
+        try decoder.rejectUnknownFields(besides: CodingKeys.self)
         let values = try decoder.container(keyedBy: CodingKeys.self)
         role = try values.decodeIfPresent(UUID.self, forKey: .role)
         actions = try values.decodeIfPresent([String].self, forKey: .actions)

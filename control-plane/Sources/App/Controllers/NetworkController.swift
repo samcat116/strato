@@ -36,9 +36,7 @@ struct NetworkController: RouteCollection {
         // network readable outside it.
         let projectScope: [UUID]?
         var visibility: ProjectVisibility?
-        if let projectIdString = req.query[String.self, at: "project_id"],
-            let projectId = UUID(uuidString: projectIdString)
-        {
+        if let projectId = try req.uuidQuery("project_id") {
             try await req.authorize(
                 "project:read", on: IAMNode(type: .project, id: projectId), "You don't have access to this project")
 

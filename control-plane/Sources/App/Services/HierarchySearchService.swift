@@ -6,6 +6,14 @@ import Fluent
 /// Extracted from `HierarchyController`; handlers keep authentication and response
 /// wrapping while the query building lives here.
 struct HierarchySearchService {
+    /// What a search can be narrowed to. No result is ever an organization:
+    /// the API documents the value, and it finds nothing.
+    enum EntityType: String, CaseIterable {
+        case organization
+        case folder = "ou"
+        case project
+        case vm
+    }
 
     /// The results the caller may actually read.
     ///
@@ -40,7 +48,7 @@ struct HierarchySearchService {
     /// Global search includes folders and projects. The organization route
     /// also includes VMs and shares a single limit across all project matches.
     static func search(
-        organizationIDs: [UUID], includeVMs: Bool, query: String, entityType: String?, on req: Request
+        organizationIDs: [UUID], includeVMs: Bool, query: String, entityType: EntityType?, on req: Request
     ) async throws -> [HierarchySearchResult] {
         // Nowhere to search is an empty result the evaluator still decides.
         guard !organizationIDs.isEmpty else { return try await readable([], on: req) }
@@ -48,7 +56,7 @@ struct HierarchySearchService {
         var results: [HierarchySearchResult] = []
 
         // Search OUs if not filtered to specific type
-        if entityType == nil || entityType == "ou" {
+        if entityType == nil || entityType == .folder {
             let ous = try await OrganizationalUnit.query(on: db)
                 .filter(\.$organization.$id ~~ organizationIDs)
                 .group(.or) { or in
@@ -75,7 +83,7 @@ struct HierarchySearchService {
         }
 
         // Search Projects
-        if entityType == nil || entityType == "project" {
+        if entityType == nil || entityType == .project {
             // The join belongs on the query, not inside the `or` group: a join
             // added within the group closure is dropped from the emitted SQL
             // while its filter survives, and the statement then names a table
@@ -129,7 +137,7 @@ struct HierarchySearchService {
         }
 
         // Search VMs
-        if includeVMs, entityType == nil || entityType == "vm" {
+        if includeVMs, entityType == nil || entityType == .vm {
             let vms = try await VM.query(on: db)
                 .join(Project.self, on: \VM.$project.$id == \Project.$id)
                 .join(

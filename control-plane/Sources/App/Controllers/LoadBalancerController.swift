@@ -28,7 +28,7 @@ struct LoadBalancerController: RouteCollection {
     @Sendable
     func list(req: Request) async throws -> PagedResponse<LoadBalancerResponse> {
         let paging = try ListPaging.decode(from: req)
-        let requestedProjectId = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:))
+        let requestedProjectId = try req.uuidQuery("project_id")
 
         var query = try LoadBalancer.query(on: req.db)
             .filter(req.metadataFilters())

@@ -84,7 +84,7 @@ struct AgentController: RouteCollection {
         } else {
             guard await spireDeprovisioningUnavailable(req) else { return }
         }
-        guard req.query[Bool.self, at: "skipSpireDeprovision"] == true else {
+        guard try req.boolQuery("skipSpireDeprovision") == true else {
             throw Abort(
                 .serviceUnavailable,
                 reason:
@@ -115,7 +115,7 @@ struct AgentController: RouteCollection {
         if service.trustDomain == trustDomain {
             return service
         }
-        guard req.query[Bool.self, at: "skipSpireDeprovision"] == true else {
+        guard try req.boolQuery("skipSpireDeprovision") == true else {
             throw Abort(
                 .serviceUnavailable,
                 reason:

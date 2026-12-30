@@ -12,10 +12,10 @@ import { usePolicies } from "@/lib/hooks";
 import { ReplacedByPolicies } from "./older-rules";
 import { PoliciesTable } from "./policies-table";
 import { PolicyFormDialog } from "./policy-form-dialog";
-import type { IAMPolicy, IAMRoleOwnerType } from "@/types/api";
+import type { IAMPolicy, IAMRuleOwnerType } from "@/types/api";
 
 interface PoliciesSectionProps {
-  ownerType: IAMRoleOwnerType;
+  ownerType: IAMRuleOwnerType;
   ownerId: string;
   /** Whether the current user can edit and delete policies (owner admin). */
   canManage: boolean;

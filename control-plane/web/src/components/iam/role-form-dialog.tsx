@@ -26,10 +26,10 @@ import {
   iamErrorMessage,
 } from "@/lib/hooks";
 import { toast } from "sonner";
-import type { IAMRole, IAMRoleOwnerType } from "@/types/api";
+import type { IAMRole, IAMRuleOwnerType } from "@/types/api";
 
 interface RoleFormDialogProps {
-  ownerType: IAMRoleOwnerType;
+  ownerType: IAMRuleOwnerType;
   ownerId: string;
   /** The role to edit or, if managed, view. */
   role: IAMRole;
@@ -63,7 +63,7 @@ function RoleForm({
   role,
   onClose,
 }: {
-  ownerType: IAMRoleOwnerType;
+  ownerType: IAMRuleOwnerType;
   ownerId: string;
   role: IAMRole;
   onClose: () => void;

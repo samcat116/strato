@@ -49,7 +49,7 @@ struct AuditEventController: RouteCollection {
         query: ListQuery, organizationID: UUID?, on req: Request
     ) async throws -> AuditEventListResponse {
         let limit = try req.intQuery("limit", default: 50, in: 1...500)
-        let offset = try req.intQuery("offset", default: 0, in: 0...Int.max)
+        let offset = try req.offsetQuery()
 
         let dbQuery = AuditEvent.query(on: req.db)
         if let organizationID {

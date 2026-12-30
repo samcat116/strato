@@ -14,10 +14,10 @@ import {
   iamErrorMessage,
 } from "@/lib/hooks";
 import { toast } from "sonner";
-import type { IAMPolicy, IAMRoleOwnerType } from "@/types/api";
+import type { IAMPolicy, IAMRuleOwnerType } from "@/types/api";
 
 interface PoliciesTableProps {
-  ownerType: IAMRoleOwnerType;
+  ownerType: IAMRuleOwnerType;
   ownerId: string;
   policies: IAMPolicy[];
   isLoading?: boolean;

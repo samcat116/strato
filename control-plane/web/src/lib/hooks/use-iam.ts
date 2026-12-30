@@ -5,14 +5,14 @@ import type {
   IAMPolicyUpdateRequest,
   IAMPolicyValidateRequest,
   IAMNodeType,
-  IAMRoleOwnerType,
+  IAMRuleOwnerType,
   IAMRoleUpdateRequest,
   IAMRoleValidateRequest,
 } from "@/types/api";
 
 // ---- Roles ----
 
-export function useRoles(ownerType: IAMRoleOwnerType, ownerId: string) {
+export function useRoles(ownerType: IAMRuleOwnerType, ownerId: string) {
   return useQuery({
     queryKey: ["iam-roles", ownerType, ownerId],
     queryFn: ({ signal }) => iamApi.listRoles(ownerType, ownerId, signal),
@@ -30,7 +30,7 @@ export function useBindableRoles(nodeType: IAMNodeType, nodeId: string) {
   });
 }
 
-export function useUpdateRole(ownerType: IAMRoleOwnerType, ownerId: string) {
+export function useUpdateRole(ownerType: IAMRuleOwnerType, ownerId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({
@@ -48,7 +48,7 @@ export function useUpdateRole(ownerType: IAMRoleOwnerType, ownerId: string) {
   });
 }
 
-export function useDeleteRole(ownerType: IAMRoleOwnerType, ownerId: string) {
+export function useDeleteRole(ownerType: IAMRuleOwnerType, ownerId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (roleId: string) => iamApi.deleteRole(roleId),
@@ -81,7 +81,7 @@ export function useActionCatalog() {
 
 // ---- Authored policies ----
 
-export function usePolicies(ownerType: IAMRoleOwnerType, ownerId: string) {
+export function usePolicies(ownerType: IAMRuleOwnerType, ownerId: string) {
   return useQuery({
     queryKey: ["iam-policies", ownerType, ownerId],
     queryFn: ({ signal }) => iamApi.listPolicies(ownerType, ownerId, signal),
@@ -90,7 +90,7 @@ export function usePolicies(ownerType: IAMRoleOwnerType, ownerId: string) {
   });
 }
 
-export function useUpdatePolicy(ownerType: IAMRoleOwnerType, ownerId: string) {
+export function useUpdatePolicy(ownerType: IAMRuleOwnerType, ownerId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({
@@ -108,7 +108,7 @@ export function useUpdatePolicy(ownerType: IAMRoleOwnerType, ownerId: string) {
   });
 }
 
-export function useDeletePolicy(ownerType: IAMRoleOwnerType, ownerId: string) {
+export function useDeletePolicy(ownerType: IAMRuleOwnerType, ownerId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (policyId: string) => iamApi.deletePolicy(policyId),

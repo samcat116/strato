@@ -449,3 +449,19 @@ enum ImageError: Error, LocalizedError, Sendable {
         }
     }
 }
+
+/// What an image error is to a client. A name or file it sent is its own to
+/// fix; the rest says too much about the server to pass on.
+extension ImageError: AbortError {
+    var status: HTTPResponseStatus {
+        switch self {
+        case .invalidFormat: return .badRequest
+        case .fileTooLarge: return .payloadTooLarge
+        default: return .internalServerError
+        }
+    }
+
+    var reason: String {
+        status == .internalServerError ? "Something went wrong." : errorDescription ?? status.reasonPhrase
+    }
+}

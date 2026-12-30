@@ -209,7 +209,7 @@ struct GuardrailController: RouteCollection {
         let node = try IAMNode(resourceType: nodeType, resourceId: nodeId)
         try await requireRuleAdministration(on: node, write: false, req: req)
 
-        let effective = req.query[Bool.self, at: "effective"] ?? false
+        let effective = try req.boolQuery("effective") ?? false
         if effective {
             let ancestors = try await IAMResourceTree.ancestors(of: node, on: req.db)
             let guardrails = try await GuardrailStore.effective(along: ancestors, on: req.db)

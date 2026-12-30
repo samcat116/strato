@@ -158,8 +158,8 @@ struct StorageDeviceController: RouteCollection {
 
     func list(req: Request) async throws -> PagedResponse<StorageDeviceResponse> {
         let paging = try ListPaging.decode(from: req)
-        let siteFilter = try optionalUUIDQuery("site_id", from: req)
-        let agentFilter = try optionalUUIDQuery("agent_id", from: req)
+        let siteFilter = try req.uuidQuery("site_id")
+        let agentFilter = try req.uuidQuery("agent_id")
         let visible = try await AgentController().visibleAgents(req: req)
             .filter { siteFilter == nil || $0.siteId == siteFilter }
             .filter { agentFilter == nil || $0.id == agentFilter }
@@ -269,13 +269,5 @@ struct StorageDeviceController: RouteCollection {
         }
         if isReplanned { await req.agentService.syncDesiredStateToFleet() }
         return response
-    }
-
-    private func optionalUUIDQuery(_ name: String, from req: Request) throws -> UUID? {
-        guard let raw = req.query[String.self, at: name] else { return nil }
-        guard let value = UUID(uuidString: raw) else {
-            throw Abort(.badRequest, reason: "Invalid \(name)")
-        }
-        return value
     }
 }

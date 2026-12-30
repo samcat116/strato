@@ -531,6 +531,8 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /api/vms/{vmID}:
     parameters:
@@ -585,6 +587,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422":
           description: >-
             The requested size exceeds the ceilings the running VM was started
@@ -621,6 +624,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteVM
       parameters:
@@ -639,6 +643,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/vms/{vmID}/guest-config:
     parameters:
     - $ref: '#/components/parameters/VMID'
@@ -704,6 +709,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '422':
           description: Guest configuration violates shared validation rules.
           content:
@@ -766,6 +773,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "503":
           description: >-
             The installation has no key service, or it did not answer.
@@ -820,6 +828,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: removeVMBucketAccess
       summary: Take a bucket away from a VM
@@ -853,6 +862,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/vms/{vmID}/retry-placement:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -879,6 +889,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/vms/{vmID}/interfaces:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -895,6 +906,7 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/NetworkInterface"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -921,6 +933,8 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/vms/{vmID}/interfaces/{interfaceID}:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -936,10 +950,12 @@ paths:
       tags: [Virtual Machines]
       responses:
         "202": { $ref: "#/components/responses/AcceptedVMMutation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/vms/{vmID}/interfaces/{interfaceID}/retry:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -952,10 +968,12 @@ paths:
       tags: [Virtual Machines]
       responses:
         "202": { $ref: "#/components/responses/AcceptedVMMutation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/vms/{vmID}/stop:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -972,6 +990,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/vms/{vmID}/restart:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -993,6 +1012,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/vms/{vmID}/pause:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -1009,6 +1029,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/vms/{vmID}/resume:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -1025,6 +1046,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/vms/{vmID}/status:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -1092,6 +1114,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "429": { description: VM concurrent exec session limit reached. }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /api/vm-cpu-types:
@@ -1151,6 +1174,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/vm-fleet-runs/{runID}:
     parameters:
       - name: runID
@@ -1216,6 +1240,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/vms/{vmID}/exec-sessions:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -1234,6 +1259,7 @@ paths:
                 maxItems: 4
                 items:
                   $ref: "#/components/schemas/LiveVMExecSession"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -1290,6 +1316,8 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
         "429": { description: VM session cap or project command rate limit reached. }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /api/vms/{vmID}/migrate:
@@ -1324,6 +1352,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/vms/{vmID}/migrations:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -1391,6 +1420,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/vms/{vmID}/snapshots:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -1440,6 +1470,8 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/vms/{vmID}/snapshots/{snapshotID}:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -1470,6 +1502,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteVMSnapshot
       parameters:
@@ -1489,6 +1522,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/vms/{vmID}/snapshots/{snapshotID}/restore:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -1511,6 +1545,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
 
   /api/operations/{operationID}:
     parameters:
@@ -1571,6 +1606,8 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/sandboxes/{sandboxID}:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -1611,6 +1648,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteSandbox
       parameters:
@@ -1628,6 +1666,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/sandboxes/{sandboxID}/certificate-issuance:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -1661,6 +1700,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "503":
           description: >-
             The installation has no key service, or it did not answer.
@@ -1684,6 +1724,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/sandboxes/{sandboxID}/stop:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -1720,6 +1761,8 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/sandboxes/{sandboxID}/restart:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -1736,6 +1779,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/sandboxes/{sandboxID}/exec:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -1767,6 +1811,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /api/sandboxes/{sandboxID}/exec/run:
     parameters:
@@ -1802,6 +1847,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "502":
           description: >-
             The command did not start, or it may have run and its result was
@@ -1845,6 +1891,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "501": { $ref: "#/components/responses/NotImplemented" }
   /api/sandbox-previews:
     get:
@@ -2159,6 +2206,8 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/sandboxes/{sandboxID}/snapshots/{snapshotID}:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -2189,6 +2238,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteSandboxSnapshot
       parameters:
@@ -2205,6 +2255,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/sandboxes/{sandboxID}/snapshots/{snapshotID}/restore:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -2226,6 +2277,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/sandboxes/{sandboxID}/snapshots/{snapshotID}/fork:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -2262,6 +2314,8 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/sandboxes/{sandboxID}/snapshots/{snapshotID}/export:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -2286,6 +2340,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/sandboxes/{sandboxID}/snapshots/{snapshotID}/artifacts/{artifactKind}:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -2317,6 +2372,7 @@ paths:
               schema:
                 type: string
                 format: binary
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2395,6 +2451,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/projects/{projectID}/images/{imageID}:
     parameters:
       - $ref: "#/components/parameters/ProjectID"
@@ -2410,6 +2467,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Image"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2434,6 +2492,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteImage
       summary: Delete an image
@@ -2445,6 +2504,7 @@ paths:
       tags: [Images]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2473,6 +2533,7 @@ paths:
               schema:
                 type: string
                 format: binary
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2491,6 +2552,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ImageStatusResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2526,7 +2588,9 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/projects/{projectID}/images/{imageID}/artifacts/fetch:
     parameters:
       - $ref: "#/components/parameters/ProjectID"
@@ -2553,6 +2617,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/projects/{projectID}/images/{imageID}/artifacts/{kind}:
     parameters:
       - $ref: "#/components/parameters/ProjectID"
@@ -2644,6 +2709,7 @@ paths:
                 $ref: "#/components/schemas/VolumeListPage"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
     post:
       operationId: createVolume
       parameters:
@@ -2661,6 +2727,8 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
 
   /api/projects/{projectID}/storage-pools:
     parameters:
@@ -2727,6 +2795,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteVolume
       parameters:
@@ -2754,6 +2823,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/volumes/{volumeId}/attach:
     parameters:
       - $ref: "#/components/parameters/VolumeID"
@@ -2787,6 +2857,8 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/volumes/{volumeId}/detach:
     parameters:
       - $ref: "#/components/parameters/VolumeID"
@@ -2803,6 +2875,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/volumes/{volumeId}/resize:
     parameters:
       - $ref: "#/components/parameters/VolumeID"
@@ -2848,6 +2921,8 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/volumes/{volumeId}/io-limits:
     parameters:
       - $ref: "#/components/parameters/VolumeID"
@@ -2886,6 +2961,8 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/volumes/{volumeId}/snapshot:
     parameters:
       - $ref: "#/components/parameters/VolumeID"
@@ -2914,6 +2991,8 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/volumes/{volumeId}/clone:
     parameters:
       - $ref: "#/components/parameters/VolumeID"
@@ -2943,6 +3022,8 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/volumes/{volumeId}/snapshots:
     parameters:
       - $ref: "#/components/parameters/VolumeID"
@@ -2995,6 +3076,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteVolumeSnapshot
       parameters:
@@ -3011,6 +3093,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
 
   /api/volumes/{volumeId}/snapshots/{snapshotId}/restore:
     parameters:
@@ -3036,6 +3119,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
 
   /api/volumes/{volumeId}/snapshots/{snapshotId}/export:
     parameters:
@@ -3062,6 +3146,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
 
   /api/networks:
     get:
@@ -3082,6 +3167,7 @@ paths:
                 $ref: "#/components/schemas/NetworkListPage"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
     post:
       operationId: createNetwork
       summary: Create a logical network
@@ -3103,6 +3189,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/networks/{networkId}:
     parameters:
       - $ref: "#/components/parameters/NetworkID"
@@ -3143,6 +3230,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteNetwork
       summary: Delete a logical network
@@ -3196,6 +3284,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
 
   /api/networks/{networkId}/acl:
     parameters:
@@ -3280,6 +3369,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/networks/{networkId}/acl/rules/{ruleId}:
     parameters:
       - $ref: "#/components/parameters/NetworkID"
@@ -3339,6 +3429,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/buckets/{bucketId}:
     parameters:
       - $ref: "#/components/parameters/BucketID"
@@ -3379,6 +3470,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteBucket
       summary: Delete an S3 bucket
@@ -3460,6 +3552,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/load-balancers/{loadBalancerId}:
     parameters:
       - $ref: "#/components/parameters/LoadBalancerID"
@@ -3497,6 +3590,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteLoadBalancer
       summary: Delete a load balancer
@@ -3546,6 +3640,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/load-balancers/{loadBalancerId}/listeners/{listenerId}:
     parameters:
       - $ref: "#/components/parameters/LoadBalancerID"
@@ -3570,6 +3665,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteLoadBalancerListener
       summary: Delete a load balancer listener
@@ -3619,6 +3715,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/load-balancers/{loadBalancerId}/backends/{backendId}:
     parameters:
       - $ref: "#/components/parameters/LoadBalancerID"
@@ -3649,6 +3746,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/FloatingIPPoolListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
     post:
       operationId: createFloatingIPPool
@@ -3674,6 +3772,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/floating-ip-pools/{poolId}:
     parameters:
       - $ref: "#/components/parameters/PoolID"
@@ -3713,6 +3812,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteFloatingIPPool
       summary: Delete a floating IP pool
@@ -3743,6 +3843,7 @@ paths:
                 $ref: "#/components/schemas/FloatingIPListPage"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
     post:
       operationId: allocateFloatingIP
       parameters:
@@ -3766,6 +3867,8 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
   /api/floating-ips/{floatingIpId}:
     parameters:
       - $ref: "#/components/parameters/FloatingIPID"
@@ -3808,6 +3911,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: releaseFloatingIP
       summary: Release a floating IP
@@ -3860,6 +3964,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/floating-ips/{floatingIpId}/detach:
     parameters:
       - $ref: "#/components/parameters/FloatingIPID"
@@ -3920,6 +4025,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/security-groups/{securityGroupId}:
     parameters:
       - $ref: "#/components/parameters/SecurityGroupID"
@@ -3960,6 +4066,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteSecurityGroup
       summary: Delete a security group
@@ -4006,6 +4113,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/security-groups/{securityGroupId}/rules/{ruleId}:
     parameters:
       - $ref: "#/components/parameters/SecurityGroupID"
@@ -4052,6 +4160,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/security-groups/{securityGroupId}/detach:
     parameters:
       - $ref: "#/components/parameters/SecurityGroupID"
@@ -4083,6 +4192,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/dns-zones:
     get:
       operationId: listDNSZones
@@ -4128,6 +4238,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/dns-zones/{zoneId}:
     parameters:
       - $ref: "#/components/parameters/DNSZoneID"
@@ -4171,6 +4282,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteDNSZone
       summary: Delete a DNS zone
@@ -4217,6 +4329,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/dns-zones/{zoneId}/recordset:
     parameters:
       - $ref: "#/components/parameters/DNSZoneID"
@@ -4290,6 +4403,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/dns-zones/{zoneId}/records/{recordId}:
     parameters:
       - $ref: "#/components/parameters/DNSZoneID"
@@ -4331,6 +4445,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteDNSRecord
       summary: Delete an authored record
@@ -4374,6 +4489,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/dns-zones/{zoneId}/networks/{networkId}:
     parameters:
       - $ref: "#/components/parameters/DNSZoneID"
@@ -4415,6 +4531,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UserListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
     post:
@@ -4443,6 +4560,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/users/register:
     post:
       operationId: selfRegisterUser
@@ -4476,6 +4594,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/public/registration:
     get:
       operationId: getRegistrationPolicy
@@ -4593,6 +4712,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteUser
       summary: Delete a user
@@ -4668,6 +4788,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/users/me/passkeys/{credentialID}:
     parameters:
       - $ref: "#/components/parameters/PasskeyCredentialID"
@@ -4695,6 +4816,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteMyPasskey
       summary: Delete a passkey
@@ -4735,6 +4857,7 @@ paths:
                 $ref: "#/components/schemas/PasskeyRegistrationBeginResponse"
         "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /auth/register/finish:
     post:
       operationId: finishPasskeyRegistration
@@ -4760,6 +4883,7 @@ paths:
                 $ref: "#/components/schemas/PasskeyRegistrationFinishResponse"
         "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /auth/login/begin:
     post:
       operationId: beginPasskeyAuthentication
@@ -4784,6 +4908,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/PasskeyAuthenticationBeginResponse"
         "400": { $ref: "#/components/responses/BadRequest" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /auth/login/finish:
     post:
       operationId: finishPasskeyAuthentication
@@ -4807,6 +4932,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /auth/dbsc/start:
     post:
       operationId: registerDeviceSession
@@ -4971,6 +5097,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /auth/claim/finish:
     post:
       operationId: finishAccountClaim
@@ -5003,6 +5130,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/api-keys:
     get:
       operationId: listAPIKeys
@@ -5042,6 +5170,7 @@ paths:
                 $ref: "#/components/schemas/CreateAPIKeyResponse"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/api-keys/{apiKeyID}:
     parameters:
       - $ref: "#/components/parameters/APIKeyID"
@@ -5081,6 +5210,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteAPIKey
       summary: Delete an API key
@@ -5125,6 +5255,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OAuthErrorResponse"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /oauth/token:
     post:
       operationId: oauthToken
@@ -5166,6 +5298,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OAuthErrorResponse"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /oauth/revoke:
     post:
       operationId: oauthRevoke
@@ -5197,6 +5331,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OAuthErrorResponse"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
   /api/oauth/device/{userCode}:
     parameters:
       - $ref: "#/components/parameters/DeviceUserCode"
@@ -5242,6 +5378,7 @@ paths:
         "403":
           description: The requested restriction is broader than the one the client asked for.
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/oauth/device/{userCode}/deny:
     parameters:
       - $ref: "#/components/parameters/DeviceUserCode"
@@ -5327,6 +5464,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/organizations/all:
     get:
       operationId: listAllOrganizations
@@ -5483,6 +5621,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteOrganization
       summary: Delete an organization
@@ -5569,6 +5708,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/organizations/{organizationID}/members/{userID}:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -5617,6 +5757,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/organizations/{organizationID}/ous:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -5670,6 +5811,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/organizations/{organizationID}/ous/{ouID}:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -5717,6 +5859,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteFolder
       summary: Delete a folder
@@ -5797,6 +5940,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/organizations/{organizationID}/ous/{ouID}/ous:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -5848,6 +5992,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/organizations/{organizationID}/ous/{ouID}/members:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -5911,6 +6056,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/organizations/{organizationID}/ous/{ouID}/members/{userID}:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -5955,6 +6101,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: revokeFolderMember
       deprecated: true
@@ -6008,6 +6155,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/organizations/{organizationID}/ous/{ouID}/groups/{groupID}:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -6074,6 +6222,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/organizations/{organizationID}/groups/{groupID}:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -6120,6 +6269,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteGroup
       summary: Delete a group
@@ -6176,6 +6326,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: removeGroupMembers
       summary: Remove members from a group
@@ -6195,6 +6346,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/organizations/{organizationID}/groups/{groupID}/members/{userID}:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -6259,6 +6411,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/organizations/{organizationID}/groups/{groupID}/machines/{machineType}/{machineID}:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -6464,6 +6617,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/projects:
     get:
       operationId: listProjects
@@ -6531,6 +6685,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteProject
       summary: Delete a project
@@ -6617,6 +6772,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteProjectObjectStorage
       summary: Give up a project's object storage on a site
@@ -6684,6 +6840,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/projects/{projectID}/object-storage/{siteId}/keys/{keyId}:
     parameters:
       - $ref: "#/components/parameters/ProjectID"
@@ -6753,6 +6910,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
 
   /api/projects/{projectID}/stats:
     parameters:
@@ -6829,6 +6987,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/projects/{projectID}/environments:
     parameters:
       - $ref: "#/components/parameters/ProjectID"
@@ -6854,6 +7013,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/projects/{projectID}/environments/{environment}:
     parameters:
       - $ref: "#/components/parameters/ProjectID"
@@ -6931,6 +7091,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/organizations/{organizationID}/ous/{ouID}/projects:
     parameters:
       - name: organizationID
@@ -6988,6 +7149,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/projects/{projectID}/members:
     parameters:
       - $ref: "#/components/parameters/ProjectID"
@@ -7041,6 +7203,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/projects/{projectID}/resource-bindings:
     parameters:
       - $ref: "#/components/parameters/ProjectID"
@@ -7162,6 +7325,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: revokeProjectMember
       deprecated: true
@@ -7213,6 +7377,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/projects/{projectID}/groups/{groupID}:
     parameters:
       - $ref: "#/components/parameters/ProjectID"
@@ -7287,6 +7452,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/projects/{projectID}/registry-credentials/{credentialID}:
     parameters:
       - $ref: "#/components/parameters/ProjectID"
@@ -7315,6 +7481,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteRegistryPullSecret
       summary: Delete a registry pull secret
@@ -7345,6 +7512,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ResourceQuotaListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /api/quotas/{quotaID}:
     parameters:
@@ -7390,6 +7558,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteResourceQuota
       summary: Delete a resource quota
@@ -7476,6 +7645,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/organizations/{organizationID}/ous/{ouID}/quotas:
     parameters:
       - name: organizationID
@@ -7532,6 +7702,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/projects/{projectID}/quotas:
     parameters:
       - $ref: "#/components/parameters/ProjectID"
@@ -7578,6 +7749,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/agents:
     get:
       operationId: listAgents
@@ -7673,6 +7845,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/agent-enrollments:
     get:
       operationId: listAgentEnrollments
@@ -7696,6 +7869,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AgentEnrollmentListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
     post:
@@ -7736,6 +7910,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "502":
           description: SPIRE provisioning failed; no enrollment was created.
           content:
@@ -7770,6 +7945,12 @@ paths:
           content:
             text/x-shellscript:
               schema: { type: string }
+        "503":
+          description: The control plane doesn't know its own version or address, so it has no installer to offer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /api/agent-enrollments/bootstrap:
     post:
@@ -7903,6 +8084,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deregisterAgent
       summary: Deregister an agent
@@ -8208,6 +8390,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: cancelAgentUpdate
       summary: Cancel an agent's update assignment
@@ -8280,6 +8463,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/sites:
     get:
       operationId: listSites
@@ -8328,6 +8512,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/sites/{siteId}:
     parameters:
       - $ref: "#/components/parameters/SiteID"
@@ -8374,6 +8559,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteSite
       summary: Delete a site
@@ -8417,6 +8603,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
 
   /api/sites/{siteId}/uplink:
     parameters:
@@ -8471,6 +8658,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
 
   /api/sites/{siteId}/uplink-addresses:
     parameters:
@@ -8525,6 +8713,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
 
   /api/sites/{siteId}/uplink-addresses/move:
     parameters:
@@ -8610,6 +8799,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     put:
       operationId: updateSiteCephCluster
       summary: Update a site's external Ceph client configuration
@@ -8641,6 +8831,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteSiteCephCluster
       summary: Remove a site's Ceph cluster from Strato
@@ -8717,6 +8908,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
     delete:
       operationId: deleteSiteObjectStorage
@@ -8777,6 +8969,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
   /api/sites/{siteId}/ceph-cluster/managed:
@@ -8812,6 +9005,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
 
   /api/sites/{siteId}/ceph-cluster/storage-controller:
     parameters:
@@ -8843,6 +9037,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
 
   /api/sites/{siteId}/ceph-cluster/hosts/{agentId}:
     parameters:
@@ -8988,6 +9183,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
 
   /api/sites/{siteId}/ceph-cluster/upgrade:
     parameters:
@@ -9020,6 +9216,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: stopSiteCephClusterUpgrade
       summary: Stop the upgrade of a site's Ceph cluster
@@ -9074,6 +9271,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
 
   /api/sites/{siteId}/ceph-cluster/projects/{projectID}:
     parameters:
@@ -9131,6 +9329,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteSiteCephProjectAccess
       summary: Remove a project's scoped Ceph access for a site
@@ -9236,6 +9435,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/service-accounts/{serviceAccountID}:
     parameters:
       - $ref: "#/components/parameters/ServiceAccountID"
@@ -9277,6 +9477,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteServiceAccount
       summary: Delete a service account
@@ -9321,6 +9522,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: clearServiceAccountProjectRole
       deprecated: true
@@ -9383,6 +9585,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/service-accounts/{serviceAccountID}/registrations/{registrationID}:
     parameters:
       - $ref: "#/components/parameters/ServiceAccountID"
@@ -9445,6 +9648,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/service-accounts/{serviceAccountID}/oidc-trusts/{trustID}:
     parameters:
       - $ref: "#/components/parameters/ServiceAccountID"
@@ -9552,6 +9756,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/workload-registrations/{registrationID}:
     parameters:
       - $ref: "#/components/parameters/WorkloadRegistrationID"
@@ -9608,6 +9813,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: revokeProjectWorkloadGrant
       deprecated: true
@@ -9770,6 +9976,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/authorization/who-can:
     post:
       operationId: whoCanPerformAction
@@ -9803,6 +10010,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/iam/guardrails:
     get:
       operationId: listGuardrails
@@ -9855,6 +10063,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "410": { $ref: "#/components/responses/Gone" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/iam/guardrails/{guardrailID}:
     parameters:
       - $ref: "#/components/parameters/GuardrailID"
@@ -9899,6 +10108,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteGuardrail
       summary: Delete a guardrail
@@ -9961,6 +10171,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "410": { $ref: "#/components/responses/Gone" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/iam/roles/validate:
     post:
       operationId: validateRole
@@ -9987,6 +10198,7 @@ paths:
                 $ref: "#/components/schemas/IAMRoleValidateResponse"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/iam/roles/bindable:
     get:
       operationId: listBindableRoles
@@ -10065,6 +10277,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteRole
       summary: Delete a role
@@ -10168,6 +10381,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/policies/preview:
     post:
       operationId: previewAccessPolicy
@@ -10196,6 +10410,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/policies/lookup:
     post:
       operationId: lookUpAccessPolicyNames
@@ -10224,6 +10439,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/policies/plan:
     post:
       operationId: planAccessPolicies
@@ -10255,6 +10471,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/policies/apply:
     post:
       operationId: applyAccessPolicies
@@ -10282,6 +10499,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/policies/export:
     get:
       operationId: exportAccessPolicies
@@ -10360,6 +10578,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteAccessPolicy
       summary: Delete a policy
@@ -10473,6 +10692,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "410": { $ref: "#/components/responses/Gone" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/iam/policies/validate:
     post:
       operationId: validatePolicy
@@ -10498,6 +10718,7 @@ paths:
                 $ref: "#/components/schemas/IAMPolicyValidateResponse"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/iam/policies/{policyID}:
     parameters:
       - $ref: "#/components/parameters/PolicyID"
@@ -10543,6 +10764,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deletePolicy
       summary: Delete an authored policy
@@ -10683,6 +10905,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AuditEventListResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /api/organizations/{organizationID}/audit-events:
@@ -10824,6 +11047,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LabelKeyList"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -10885,6 +11109,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/organizations/{organizationID}/label-locks/{lockID}:
     parameters:
       - name: organizationID
@@ -10990,6 +11215,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OwnLabelList"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -11082,6 +11308,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/organizations/{organizationID}/oidc-providers/{providerID}:
     parameters:
       - name: organizationID
@@ -11133,6 +11360,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteOIDCProvider
       summary: Delete an OIDC provider
@@ -11345,6 +11573,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /organizations/{organizationID}/settings/scim-tokens/{tokenID}:
     parameters:
       - name: organizationID
@@ -11391,6 +11620,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteSCIMToken
       summary: Delete a SCIM token
@@ -12049,6 +12279,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/organizations/{organizationID}/ssf-streams/{streamID}:
     parameters:
       - name: organizationID
@@ -12097,6 +12328,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteSSFStream
       summary: Delete a Shared Signals stream
@@ -12138,6 +12370,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "502": { $ref: "#/components/responses/TransmitterFailed" }
   /api/organizations/{organizationID}/ssf-streams/{streamID}/verify:
     parameters:
       - name: organizationID
@@ -12159,6 +12392,8 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "502": { $ref: "#/components/responses/TransmitterFailed" }
   /api/organizations/{organizationID}/ssf-streams/{streamID}/status:
     parameters:
       - name: organizationID
@@ -12183,6 +12418,8 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "502": { $ref: "#/components/responses/TransmitterFailed" }
   /api/organizations/{organizationID}/ssf-streams/{streamID}/poll:
     parameters:
       - name: organizationID
@@ -12209,6 +12446,8 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "502": { $ref: "#/components/responses/TransmitterFailed" }
   /ssf/events/{streamID}:
     parameters:
       - $ref: "#/components/parameters/SSFStreamID"
@@ -12302,6 +12541,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /api/organizations/{organizationID}/webhooks/{webhookID}:
     parameters:
       - name: organizationID
@@ -12351,6 +12591,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       operationId: deleteWebhook
       summary: Delete a webhook subscription
@@ -13018,8 +13259,7 @@ components:
       in: query
       required: false
       description: >-
-        Restrict results to quotas attached at one level of the hierarchy. An
-        unrecognized value behaves like omitting the parameter.
+        Restrict results to quotas attached at one level of the hierarchy.
       schema:
         type: string
         enum: [organization, organizational_unit, project]
@@ -13071,7 +13311,7 @@ components:
       required: true
       description: The type of the tree node whose guardrails are being listed.
       schema:
-        $ref: "#/components/schemas/IAMNodeType"
+        $ref: "#/components/schemas/IAMResourceNodeType"
     GuardrailNodeIdQuery:
       name: nodeId
       in: query
@@ -13105,7 +13345,7 @@ components:
       required: true
       description: Which kind of owner defines the roles being listed.
       schema:
-        $ref: "#/components/schemas/IAMRoleOwnerType"
+        $ref: "#/components/schemas/IAMRuleOwnerType"
     RoleOwnerIdQuery:
       name: ownerId
       in: query
@@ -13130,7 +13370,7 @@ components:
         Which kind of owner defines the policies being listed. Authored
         policies are owned by an organization or project only.
       schema:
-        $ref: "#/components/schemas/IAMRoleOwnerType"
+        $ref: "#/components/schemas/IAMRuleOwnerType"
     PolicyOwnerIdQuery:
       name: ownerId
       in: query
@@ -13145,7 +13385,7 @@ components:
       required: true
       description: The type of the tree node a role would be bound on.
       schema:
-        $ref: "#/components/schemas/IAMNodeType"
+        $ref: "#/components/schemas/IAMResourceNodeType"
     RoleBindableNodeIdQuery:
       name: nodeId
       in: query
@@ -13565,6 +13805,24 @@ components:
             $ref: "#/components/schemas/Error"
     PayloadTooLarge:
       description: The uploaded body exceeded the size limit.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    TransmitterFailed:
+      description: The transmitter can't be reached, or gave an answer that Strato can't use.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    UnsupportedMediaType:
+      description: The request body has no `Content-Type`, or one that this operation doesn't read.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    IdempotencyKeyReused:
+      description: The `Idempotency-Key` was already used for a different request.
       content:
         application/json:
           schema:
@@ -18356,6 +18614,7 @@ components:
 
     CreateAPIKeyRequest:
       type: object
+      additionalProperties: false
       required: [name]
       properties:
         name:
@@ -18400,6 +18659,7 @@ components:
 
     UpdateAPIKeyRequest:
       type: object
+      additionalProperties: false
       description: Partial update; omitted fields are left unchanged.
       properties:
         name:
@@ -24227,6 +24487,34 @@ components:
         - user
         - platform
 
+    IAMResourceNodeType:
+      type: string
+      description: >-
+        The nodes that roles and guardrails can be attached to: every
+        `IAMNodeType` but `platform`.
+      enum:
+        - organization
+        - organizational_unit
+        - project
+        - virtual_machine
+        - sandbox
+        - image
+        - network
+        - floating_ip
+        - load_balancer
+        - bucket
+        - security_group
+        - dns_zone
+        - dns_record
+        - volume
+        - volume_snapshot
+        - sandbox_snapshot
+        - vm_snapshot
+        - site
+        - agent
+        - service_account
+        - user
+
     IAMNode:
       type: object
       description: A node in the org/resource tree — the `(type, id)` pair policy attaches to.
@@ -24571,6 +24859,11 @@ components:
         organization- and project-owned rows are user-created and bindable at
         or below their owner.
       enum: [platform, organization, project]
+    IAMRuleOwnerType:
+      type: string
+      description: >-
+        Who can own the roles and policies that are written through the API.
+      enum: [organization, project]
     IAMRole:
       type: object
       description: >-
@@ -24687,7 +24980,7 @@ components:
           type: string
           maxLength: 4096
         ownerType:
-          $ref: "#/components/schemas/IAMRoleOwnerType"
+          $ref: "#/components/schemas/IAMRuleOwnerType"
         ownerId:
           type: string
           format: uuid
@@ -24790,7 +25083,7 @@ components:
         description:
           type: string
         ownerType:
-          $ref: "#/components/schemas/IAMRoleOwnerType"
+          $ref: "#/components/schemas/IAMRuleOwnerType"
         ownerId:
           type: string
           format: uuid
@@ -25617,7 +25910,7 @@ components:
           type: string
           maxLength: 4096
         ownerType:
-          $ref: "#/components/schemas/IAMRoleOwnerType"
+          $ref: "#/components/schemas/IAMRuleOwnerType"
         ownerId:
           type: string
           format: uuid
@@ -25657,7 +25950,7 @@ components:
       required: [ownerType, ownerId, cedarText]
       properties:
         ownerType:
-          $ref: "#/components/schemas/IAMRoleOwnerType"
+          $ref: "#/components/schemas/IAMRuleOwnerType"
         ownerId:
           type: string
           format: uuid
@@ -25908,7 +26201,7 @@ components:
             rejected rather than silently coerced.
           enum: [forbid]
         nodeType:
-          $ref: "#/components/schemas/IAMNodeType"
+          $ref: "#/components/schemas/IAMResourceNodeType"
         nodeId:
           type: string
           format: uuid
@@ -26018,7 +26311,8 @@ components:
         changedBy:
           type: string
           format: uuid
-          description: The user behind the change; absent for system-driven bumps.
+          nullable: true
+          description: The user behind the change; null for system-driven bumps.
         createdAt:
           type: string
           format: date-time

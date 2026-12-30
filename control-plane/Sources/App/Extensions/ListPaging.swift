@@ -28,12 +28,12 @@ struct ListPaging: Sendable {
         min(max(limit * 4, 200), 2000)
     }
 
-    /// Decodes `limit`/`offset` from the request, clamping to sane bounds.
-    /// Non-integer values are a 400, not a silent fallback.
+    /// Decodes `limit`/`offset` from the request. An oversized `limit` is
+    /// lowered; a value that isn't an integer and a negative `offset` are a 400.
     static func decode(from req: Request) throws -> ListPaging {
         ListPaging(
             limit: try req.intQuery("limit", default: defaultLimit, in: 1...maxLimit),
-            offset: try req.intQuery("offset", default: 0, in: 0...Int.max)
+            offset: try req.offsetQuery()
         )
     }
 

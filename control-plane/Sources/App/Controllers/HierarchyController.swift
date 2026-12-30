@@ -145,7 +145,7 @@ struct HierarchyController: RouteCollection {
             throw Abort(.badRequest, reason: "Search query parameter 'q' is required")
         }
 
-        let entityType = req.query[String.self, at: "type"]  // Optional filter by entity type
+        let entityType = try req.enumQuery("type", as: HierarchySearchService.EntityType.self)
 
         // Verify user has access to organization
         try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
@@ -166,7 +166,7 @@ struct HierarchyController: RouteCollection {
             throw Abort(.badRequest, reason: "Search query parameter 'q' is required")
         }
 
-        let entityType = req.query[String.self, at: "type"]  // Optional filter by entity type
+        let entityType = try req.enumQuery("type", as: HierarchySearchService.EntityType.self)
 
         let organizationIDs = try await req.callerOrganizationIDs()
 

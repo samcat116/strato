@@ -53,8 +53,21 @@ authenticated but unauthorized caller receives `403`.
 List endpoints page by default. The `limit` (default 50, max 500) and `offset`
 (default 0) query parameters select the slice. The response is an envelope:
 `items` (the slice), `total` (the count after authorization filtering), and the
-`limit` and `offset` that were applied. Non-integer values are rejected with
-`400`.
+`limit` and `offset` that were applied. Non-integer values and a negative
+`offset` are rejected with `400`.
+
+### Mistakes in a request
+
+A filter with a value that can't be right, such as a `project_id` that isn't a
+UUID, is a `400` that names the parameter. It is never dropped, because the list
+would then hold everything. The same goes for an empty value.
+
+Creating or changing an API key refuses fields that it doesn't know. A
+misspelled `restriction` would otherwise create a key without one. Other
+endpoints ignore unknown fields.
+
+Text can't contain a NUL character (`\u0000`), anywhere. A method that a path
+doesn't have is a `405`, and its `Allow` header lists the ones it has.
 
 ### Finding resources by label
 

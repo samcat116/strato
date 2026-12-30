@@ -1,6 +1,9 @@
 import Crypto
 import Fluent
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import SwiftSSF
 import Testing
 import Vapor
@@ -491,6 +494,30 @@ final class SSFPushDeliveryTests {
             try await self.deliver(
                 app, streamID: fixture.stream.id!, token: fixture.pushToken, body: set,
                 expect: .notFound)
+        }
+    }
+
+    @Test("A transmitter that can't be reached or answers nonsense is a 502, not a 500")
+    func transmitterFailures() async throws {
+        try await withTestApp { app in
+            let fixture = try await makePushFixture(app)
+            app.guardedHTTPClient = GuardedHTTPClient(
+                app: app,
+                validator: { url in
+                    #expect(url.host() == "accounts.google.com")
+                    throw URLError(.cannotConnectToHost)
+                })
+            fixture.stream.transmitterURL = "https://accounts.google.com"
+            try await fixture.stream.save(on: app.db)
+            let base = "/api/organizations/\(fixture.organization.id!)/ssf-streams/\(fixture.stream.id!)"
+            for (method, action) in [(HTTPMethod.GET, "status"), (.POST, "verify"), (.POST, "register")] {
+                try await app.test(method, "\(base)/\(action)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.apiToken)
+                } afterResponse: { res in
+                    #expect(res.status == .badGateway, "\(action): \(res.body.string)")
+                    #expect(res.body.string.contains("transmitter"))
+                }
+            }
         }
     }
 

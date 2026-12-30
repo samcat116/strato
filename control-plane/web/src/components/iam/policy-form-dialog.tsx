@@ -23,11 +23,11 @@ import { toast } from "sonner";
 import type {
   IAMPolicy,
   IAMPolicyEffect,
-  IAMRoleOwnerType,
+  IAMRuleOwnerType,
 } from "@/types/api";
 
 interface PolicyFormDialogProps {
-  ownerType: IAMRoleOwnerType;
+  ownerType: IAMRuleOwnerType;
   ownerId: string;
   policy: IAMPolicy;
   onClose: () => void;
@@ -60,7 +60,7 @@ function PolicyForm({
   policy,
   onClose,
 }: {
-  ownerType: IAMRoleOwnerType;
+  ownerType: IAMRuleOwnerType;
   ownerId: string;
   policy: IAMPolicy;
   onClose: () => void;

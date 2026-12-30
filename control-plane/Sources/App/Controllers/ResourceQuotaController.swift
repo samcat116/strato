@@ -4,6 +4,13 @@ import Vapor
 import Fluent
 
 struct ResourceQuotaController: RouteCollection {
+    /// What the `level` filter of the list can name.
+    private enum QuotaLevel: String, CaseIterable {
+        case organization
+        case organizationalUnit = "organizational_unit"
+        case project
+    }
+
     func boot(routes: RoutesBuilder) throws {
         // Global quota routes
         let quotas = routes.grouped("api", "quotas")
@@ -62,7 +69,7 @@ struct ResourceQuotaController: RouteCollection {
     /// both on `org:read` of the owning organization and no wider bound would
     /// survive that.
     func visibleQuotas(req: Request) async throws -> [ResourceQuotaResponse] {
-        let level = req.query[String.self, at: "level"]
+        let level = try req.enumQuery("level", as: QuotaLevel.self)
 
         let organizationIDs = try await req.callerOrganizationIDs()
 
@@ -82,14 +89,14 @@ struct ResourceQuotaController: RouteCollection {
         var query = ResourceQuota.query(on: req.db)
 
         switch level {
-        case "organization":
+        case .organization:
             if organizationIDs.isEmpty {
                 return try await readableQuotas([], on: req).map { ResourceQuotaResponse(from: $0) }
             }
             query = query.filter(\.$organization.$id ~~ organizationIDs)
                 .filter(\.$organizationalUnit.$id == nil)
                 .filter(\.$project.$id == nil)
-        case "project":
+        case .project:
             if visibility.reachesNoProject {
                 return try await readableQuotas([], on: req).map { ResourceQuotaResponse(from: $0) }
             }
@@ -97,13 +104,13 @@ struct ResourceQuotaController: RouteCollection {
             if let candidates = visibility.candidateProjectIDs {
                 query = query.filter(\.$project.$id ~~ candidates)
             }
-        case "organizational_unit":
+        case .organizationalUnit:
             if ouIDs.isEmpty {
                 return try await readableQuotas([], on: req).map { ResourceQuotaResponse(from: $0) }
             }
             query = query.filter(\.$organizationalUnit.$id ~~ ouIDs)
                 .filter(\.$project.$id == nil)
-        default:
+        case nil:
             // Every level at once. Folder- and project-scoped rows used to be
             // dropped here (a standing TODO) because nothing decided them; now
             // that `readableQuotas` decides each one they belong in the

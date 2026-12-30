@@ -267,7 +267,7 @@ enum SandboxLogSource: String, Sendable {
     case exec
 }
 
-enum QueryDirection: String {
+enum QueryDirection: String, CaseIterable {
     case forward = "forward"
     case backward = "backward"
 }

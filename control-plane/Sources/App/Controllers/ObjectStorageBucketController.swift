@@ -19,7 +19,7 @@ struct ObjectStorageBucketController: RouteCollection {
         let paging = try ListPaging.decode(from: req)
         var query = try ObjectStorageBucket.query(on: req.db).filter(req.metadataFilters()).with(\.$gateway)
             .sort(\.$name).sort(\.$id)
-        if let projectID = req.query[String.self, at: "project_id"].flatMap(UUID.init(uuidString:)) {
+        if let projectID = try req.uuidQuery("project_id") {
             try await req.authorize(
                 "project:read", on: IAMNode(type: .project, id: projectID), "You don't have access to this project")
             query = query.filter(\.$project.$id == projectID)

@@ -12,10 +12,10 @@ import { useRoles } from "@/lib/hooks";
 import { ReplacedByPolicies } from "./older-rules";
 import { RolesTable } from "./roles-table";
 import { RoleFormDialog } from "./role-form-dialog";
-import type { IAMRole, IAMRoleOwnerType } from "@/types/api";
+import type { IAMRole, IAMRuleOwnerType } from "@/types/api";
 
 interface RolesSectionProps {
-  ownerType: IAMRoleOwnerType;
+  ownerType: IAMRuleOwnerType;
   ownerId: string;
   /** Whether the current user can edit and delete roles (owner admin). */
   canManage: boolean;
