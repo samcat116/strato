@@ -751,12 +751,15 @@ stops a workload for this. You see what can't move, and why, before anything
 starts:
 
 - VMs with a volume that isn't in Ceph, and Firecracker VMs
-- VMs for which no other host has room, or [is suitable](#live-migration-between-hosts).
-  Strato still tries these for ten minutes
 - VMs that you aren't allowed to move (`vm:migrate`)
 - sandboxes
 
-Stop these yourself if they need a clean shutdown. Otherwise the work on the
+It also lists VMs that can't move right now, because no other host has room or
+[is suitable](#live-migration-between-hosts), or an earlier change to them isn't
+applied yet. You can start anyway: Strato tries these for ten minutes, and then
+they stay too.
+
+Stop what stays yourself if they need a clean shutdown. Otherwise the work on the
 host interrupts them. Then do the work:
 
 1. Emptying a host doesn't move its network roles. If it is a gateway, take it

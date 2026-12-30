@@ -123,7 +123,7 @@ struct AgentDrainTests {
             #expect(!plan.cordoned)
             #expect(
                 outcomes(plan) == [
-                    "traveller": .moves, "with-tpm": .stays, "busy": .moves, "off": .off, "worker": .stays,
+                    "traveller": .moves, "with-tpm": .stays, "busy": .waits, "off": .off, "worker": .stays,
                     "asleep": .off,
                 ])
             let reasons = Dictionary(uniqueKeysWithValues: plan.workloads.map { ($0.name, $0.reason) })
@@ -150,7 +150,7 @@ struct AgentDrainTests {
 
             func plan() async throws -> [String: String?] {
                 let plan = try await drain(.GET, "drain", on: lab)
-                #expect(outcomes(plan) == ["traveller": .moves, "six": .stays])
+                #expect(outcomes(plan) == ["traveller": .moves, "six": .waits])
                 return Dictionary(uniqueKeysWithValues: plan.workloads.map { ($0.name ?? "?", $0.reason) })
             }
             // The first host is the site's network controller.
@@ -313,14 +313,35 @@ struct AgentDrainTests {
     func hostComesBack() async throws {
         try await withLiveMigrationLab { lab in
             _ = try await send(.POST, "actions/cordon", on: lab, agent: lab.target)
-            #expect(outcomes(try await drain(.GET, "drain", on: lab)) == ["traveller": .stays])
+            #expect(outcomes(try await drain(.GET, "drain", on: lab)) == ["traveller": .waits])
             let started = try await drain(.POST, "actions/drain", on: lab)
             #expect(started.status == .running)
-            #expect(outcomes(started) == ["traveller": .moves])
+            #expect(outcomes(started) == ["traveller": .waits])
             #expect(started.workloads.first?.reason?.contains("No other host") == true)
             _ = try await send(.POST, "actions/uncordon", on: lab, agent: lab.target)
             try await step(lab)
             #expect(outcomes(try await drain(.GET, "drain", on: lab)) == ["traveller": .moving])
+        }
+    }
+
+    @Test("A VM that somebody else moved away is not moved again from its new host")
+    func alreadyLeft() async throws {
+        try await withLiveMigrationLab { lab in
+            _ = try await send(.POST, "actions/drain", on: lab)
+            let source = try #require(UUID(uuidString: lab.source))
+            try await lab.arrive(#require(await activeMoves(lab).first))
+            let vm = try #require(await VM.find(lab.vmID, on: lab.app.db))
+            #expect(vm.hypervisorId == lab.target)
+            // As when it left after the drain had last looked. The first host could take it back.
+            _ = try await send(.POST, "actions/uncordon", on: lab)
+            await #expect(throws: AgentDrainService.HasLeft.self) {
+                _ = try await VMMigrationService(app: lab.app).start(
+                    vmID: lab.vmID, targetAgentID: nil, requestedByID: nil, on: lab.app.db,
+                    admit: { [vmID = lab.vmID] in
+                        try await AgentDrainService.admitMove(of: vmID, from: source, on: $0)
+                    })
+            }
+            #expect(try await activeMoves(lab).isEmpty)
         }
     }
 

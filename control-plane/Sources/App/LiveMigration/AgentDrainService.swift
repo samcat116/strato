@@ -205,7 +205,7 @@ struct AgentDrainService {
             guard !vm.isOff else { return workload(.off) }
             if isRunning {
                 switch item?.status {
-                case .waiting, .moving: return workload(.moves, item?.reason)
+                case .waiting, .moving: return workload(item?.reason == nil ? .moves : .waits, item?.reason)
                 case .stays where item?.reason != nil: return workload(.stays, item?.reason)
                 case .stays, .moved, nil:
                     return workload(
@@ -214,8 +214,11 @@ struct AgentDrainService {
                 }
             }
             switch allowed.contains(vmID) ? refusals[vmID] : .notAllowed {
-            case nil: return workload(.moves, item?.reason)
-            case .some(let refusal): return workload(refusal.cause == .passing ? .moves : .stays, refusal.detail)
+            case nil:
+                // Nothing is in its way now, but its last move may have ended badly.
+                let lastWasAMove = item?.migrationID != nil && item?.waitingSince == nil
+                return workload(.moves, lastWasAMove ? item?.reason : nil)
+            case .some(let refusal): return workload(refusal.cause == .vm ? .stays : .waits, refusal.detail)
             }
         }
         for sandbox in try await Sandbox.query(on: db).filter(\.$hypervisorId == agentID.uuidString)
@@ -305,8 +308,16 @@ struct AgentDrainService {
     /// Others started enough moves in the meantime, or somebody stopped the drain.
     private struct NoFreePlace: Error {}
 
-    /// Keeps to `parallelMoves` also when replicas start moves at the same time.
-    private static func admitMove(from agentID: UUID, on tx: any Database) async throws {
+    /// Somebody else has moved the VM away in the meantime.
+    struct HasLeft: Error {}
+
+    /// Keeps to `parallelMoves` also when replicas start moves at the same time,
+    /// and to VMs that are still on the host.
+    static func admitMove(of vmID: UUID, from agentID: UUID, on tx: any Database) async throws {
+        guard
+            try await VM.query(on: tx).filter(\.$id == vmID).filter(\.$hypervisorId == agentID.uuidString)
+                .count() == 1
+        else { throw HasLeft() }
         try await AdvisoryLock.acquireTransactionLock(.object(.agentDrain, id: agentID), on: tx)
         let isRunning =
             try await Agent.query(on: tx).filter(\.$id == agentID).filter(\.$drainStatus == .running)
@@ -334,9 +345,12 @@ struct AgentDrainService {
             item.follow(
                 try await VMMigrationService(app: app).start(
                     vmID: item.$vm.id, targetAgentID: nil, requestedByID: agent.drainRequestedByID, on: app.db,
-                    admit: { try await Self.admitMove(from: agentID, on: $0) }))
+                    admit: { [vmID = item.$vm.id] in try await Self.admitMove(of: vmID, from: agentID, on: $0) }))
         } catch let error as NoFreePlace {
             throw error
+        } catch is HasLeft {
+            item.status = .moved
+            item.reason = nil
         } catch {
             let refusal = error as? VMMoveRefusal
             // Somebody else, or another replica, was a moment faster.
@@ -379,6 +393,8 @@ struct AgentDrainService {
 enum AgentDrainOutcome: String, Codable, Sendable {
     /// It can move, and has not started to.
     case moves
+    /// It can move, but not right now. A drain keeps trying for a while.
+    case waits
     case moving
     case moved
     /// It runs and cannot move, so work on the host interrupts it.

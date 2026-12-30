@@ -202,7 +202,8 @@ Architecture maps live in `docs/architecture/` and decisions in
   What it has goes on. Undone by **uncordon**. Say "takes no new work" in the UI.
 - **Drain** — to cordon an agent and move its running VMs away, before work on
   the host that interrupts them. A drain never stops a workload: what can't move
-  **stays**, and the operator decides about it. Say "empty the host" in the UI.
+  **stays**, and the operator decides about it. What can't move only for now
+  **waits**. Say "empty the host" in the UI.
   Shutdown "drains" background tasks too; that is unrelated.
 
 ## Cross-replica coordination

@@ -11597,11 +11597,11 @@ export interface components {
              */
             projectId?: string;
             /**
-             * @description `moves`: it can move and has not started to. `moving` and `moved`: a move away from the host is under way or done. `stays`: it runs and cannot move, so work on the host interrupts it. `off`: it does not run.
+             * @description `moves`: it can move and has not started to. `waits`: it can move, but not right now, such as while no other host has room. A drain keeps trying for ten minutes. `moving` and `moved`: a move away from the host is under way or done. `stays`: it runs and cannot move, so work on the host interrupts it. `off`: it does not run.
              * @enum {string}
              */
-            outcome: "moves" | "moving" | "moved" | "stays" | "off";
-            /** @description Why it stays, or what its move waits for. */
+            outcome: "moves" | "waits" | "moving" | "moved" | "stays" | "off";
+            /** @description Why it stays, what it waits for, or how its last move ended. */
             reason?: string;
             /**
              * Format: uuid

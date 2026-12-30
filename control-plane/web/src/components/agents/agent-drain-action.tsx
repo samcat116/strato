@@ -62,8 +62,10 @@ function DrainDialog({ agent, onClose }: { agent: Agent; onClose: () => void }) 
 
   const moves = workloadsBy(plan?.workloads ?? [], "moves");
   const moving = workloadsBy(plan?.workloads ?? [], "moving");
+  const waits = workloadsBy(plan?.workloads ?? [], "waits");
   const stays = workloadsBy(plan?.workloads ?? [], "stays");
   const leaving = [...moves, ...moving];
+  const canEmpty = leaving.length + waits.length > 0;
 
   const stopNewWork = () =>
     cordon.mutate(
@@ -103,7 +105,9 @@ function DrainDialog({ agent, onClose }: { agent: Agent; onClose: () => void }) 
           {plan
             ? leaving.length > 0
               ? `${countWorkloads(leaving)} will move to other hosts without stopping.`
-              : "No running VM on this host can move."
+              : waits.length > 0
+                ? "No VM can leave this host right now."
+                : "No running VM on this host can move."
             : error
               ? errorMessage(error, "Couldn't check what runs on this host.")
               : "Checking what runs on this host…"}
@@ -111,6 +115,15 @@ function DrainDialog({ agent, onClose }: { agent: Agent; onClose: () => void }) 
       </DialogHeader>
 
       {!plan && !error && <Loader2 className="size-5 animate-spin text-muted-foreground" />}
+      {plan && waits.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-sm font-medium">
+            {countWorkloads(waits)} can&apos;t move right now. Emptying keeps
+            trying for 10 minutes:
+          </p>
+          <DrainWorkloadList workloads={waits} label="Workloads that wait" />
+        </div>
+      )}
       {plan && stays.length > 0 && (
         <div className="space-y-2">
           <p className="text-sm font-medium text-warning">
@@ -126,13 +139,13 @@ function DrainDialog({ agent, onClose }: { agent: Agent; onClose: () => void }) 
           Cancel
         </Button>
         <Button
-          variant={plan && leaving.length === 0 ? "default" : "outline"}
+          variant={plan && !canEmpty ? "default" : "outline"}
           disabled={isPending}
           onClick={stopNewWork}
         >
           Only Stop New Work
         </Button>
-        {leaving.length > 0 && (
+        {canEmpty && (
           <Button disabled={isPending} onClick={empty}>
             {drain.isPending && <Loader2 className="size-4 animate-spin" />}
             Empty Host

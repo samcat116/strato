@@ -66,6 +66,16 @@ describe("Emptying a host", () => {
     expect(mocks.cordon).toHaveBeenCalledWith({ id: "node-1", cordoned: true }, expect.anything());
   });
 
+  it("can start while no other host can take the VMs yet", () => {
+    mocks.drain = drain(undefined, vm("web", "waits", "No other host has room."));
+    const dialog = open();
+    expect(dialog.getByText("No VM can leave this host right now.")).toBeVisible();
+    const waits = within(dialog.getByRole("list", { name: "Workloads that wait" }));
+    expect(waits.getByText("No other host has room.")).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "Empty Host" }));
+    expect(mocks.start).toHaveBeenCalledWith("node-1", expect.anything());
+  });
+
   it("is not offered without permission, or for a host that is out of use", () => {
     const { rerender } = render(<AgentDrainAction agent={closed} />);
     expect(screen.queryByRole("button")).toBeNull();
@@ -77,7 +87,7 @@ describe("Emptying a host", () => {
 
 describe("A host out of use", () => {
   it("shows how far emptying has got, and can be stopped", () => {
-    mocks.drain = drain("running", vm("a", "moved"), vm("b", "moving"), vm("c", "moves", "No other host has room."));
+    mocks.drain = drain("running", vm("a", "moved"), vm("b", "moving"), vm("c", "waits", "No other host has room."));
     render(<AgentDrainNotice agent={closed} />);
     expect(screen.getByRole("status")).toHaveTextContent("1 of 3 VMs have moved, 1 moving now.");
     expect(screen.getByText("No other host has room.")).toBeVisible();
@@ -98,6 +108,16 @@ describe("A host out of use", () => {
     mocks.drain = drain(undefined, vm("a", "moves"));
     render(<AgentDrainNotice agent={closed} />);
     expect(screen.getByText("This host takes no new work")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Empty Host" }));
+    expect(mocks.start).toHaveBeenCalled();
+  });
+
+  it("can be emptied again while no other host can take a VM yet", () => {
+    mocks.drain = drain("finished", vm("a", "waits", "No other host has room."), vm("b", "moves", "Its last move failed."));
+    render(<AgentDrainNotice agent={closed} />);
+    expect(screen.queryByText("This host is empty")).toBeNull();
+    expect(screen.getByText("Not moved yet:")).toBeVisible();
+    expect(screen.getByText("Its last move failed.")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Empty Host" }));
     expect(mocks.start).toHaveBeenCalled();
   });

@@ -25,7 +25,8 @@ function progress(drain: AgentDrain | undefined): { title: string; text?: string
   const moving = workloadsBy(workloads, "moving");
   const moved = workloadsBy(workloads, "moved");
   const stays = workloadsBy(workloads, "stays");
-  const remaining = moves.length + moving.length;
+  const waits = workloadsBy(workloads, "waits");
+  const remaining = moves.length + moving.length + waits.length;
 
   switch (drain?.status) {
     case "running":
@@ -40,7 +41,7 @@ function progress(drain: AgentDrain | undefined): { title: string; text?: string
           moving.length > 0
             ? `${countWorkloads(moving)} still finishing a move that had started.`
             : remaining > 0
-              ? `${countWorkloads(moves)} can still move.`
+              ? `${countWorkloads([...moves, ...waits])} can still move.`
               : undefined,
       };
     case "finished":
@@ -83,12 +84,11 @@ export function AgentDrainNotice({ agent }: { agent: Agent }) {
 
   const { title, text } = progress(data);
   const isRunning = data?.status === "running";
-  const waiting = workloadsBy(data?.workloads ?? [], "moves").filter(
-    ({ reason }) => reason
-  );
+  const moves = workloadsBy(data?.workloads ?? [], "moves");
+  const waits = workloadsBy(data?.workloads ?? [], "waits");
+  const explained = [...waits, ...moves.filter(({ reason }) => reason)];
   const stays = workloadsBy(data?.workloads ?? [], "stays");
-  const canEmpty =
-    !isRunning && workloadsBy(data?.workloads ?? [], "moves").length > 0;
+  const canEmpty = !isRunning && moves.length + waits.length > 0;
   const isPending = cordon.isPending || start.isPending || stop.isPending;
 
   return (
@@ -167,10 +167,12 @@ export function AgentDrainNotice({ agent }: { agent: Agent }) {
           <DrainWorkloadList workloads={stays} label="Workloads that stay" />
         </div>
       )}
-      {waiting.length > 0 && (
+      {explained.length > 0 && (
         <div className="space-y-2">
-          <p className="font-medium">Waiting to move:</p>
-          <DrainWorkloadList workloads={waiting} label="Workloads that wait" />
+          <p className="font-medium">
+            {isRunning ? "Waiting to move:" : "Not moved yet:"}
+          </p>
+          <DrainWorkloadList workloads={explained} label="Workloads that wait" />
         </div>
       )}
     </section>
