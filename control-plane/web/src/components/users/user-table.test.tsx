@@ -89,6 +89,14 @@ describe("UserTable", () => {
     expect(screen.getAllByText("User")).toHaveLength(1);
   });
 
+  it("shows the time when a policy ends during a day", () => {
+    const until = new Date(2027, 1, 2, 14, 30).toISOString();
+    const policy = { id: "p", name: "p", who: [{ type: "user", id: user.id }], ended: false, until };
+    render(<UserTable users={[user]} adminPolicies={[policy as AccessPolicy]} />);
+
+    expect(screen.getByRole("link")).toHaveTextContent(/2:30/);
+  });
+
   it("still marks a system admin whose policy hasn't loaded", () => {
     render(<UserTable users={[user]} adminPolicies={[]} />);
 

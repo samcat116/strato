@@ -10,7 +10,7 @@ import { useRouter } from "next/navigation";
 import { Pencil, ShieldPlus, Trash2 } from "lucide-react";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { INSTALLATION, lastDay } from "@/components/policies/policy-model";
+import { endText, INSTALLATION, lastDay } from "@/components/policies/policy-model";
 import { EditUserDialog } from "./edit-user-dialog";
 import { useDeleteUser, userErrorMessage } from "@/lib/hooks/use-users";
 import { confirmAction } from "@/providers/confirmation-provider";
@@ -54,7 +54,8 @@ function RoleBadges({ user, policies }: { user: User; policies: AccessPolicy[] }
         >
           <Link href={`/access/policies/${policy.id}`} title={`Open the policy ${policy.name}`}>
             System Admin
-            {policy.until && ` ${policy.ended ? "ended" : "until"} ${lastDay(policy.until)}`}
+            {policy.until &&
+              (policy.ended ? ` ended ${lastDay(policy.until)}` : ` until ${endText(policy.until)}`)}
           </Link>
         </Badge>
       ))}
