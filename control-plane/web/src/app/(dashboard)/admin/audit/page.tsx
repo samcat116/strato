@@ -1,84 +1,61 @@
 "use client";
 
+import { redirect } from "next/navigation";
 import { useState } from "react";
 
 import { AuditLogCard } from "@/components/audit/audit-log-card";
-import { OrgAccessPage } from "@/components/layout/org-access-page";
 import { NativeSelect } from "@/components/ui/native-select";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { PageLoading } from "@/components/ui/page-states";
-import { useAuth, useOrganization } from "@/providers";
+import { QueryErrorNotice } from "@/components/ui/query-error-notice";
+import { useAllOrganizations } from "@/lib/hooks/use-all-organizations";
+import { useAuth } from "@/providers";
 
-/**
- * System administrators read the whole installation's trail and can narrow it
- * to the current organization. Whoever has the permission on an organization
- * reads that one's.
- */
-export default function AuditLogPage() {
+/** The trail of the whole installation, which can be narrowed to one organization. */
+export default function InstallationAuditLogPage() {
   const { user, isLoading } = useAuth();
 
   if (isLoading) return <PageLoading />;
-  return user?.isSystemAdmin ? <InstallationAudit /> : <OrganizationAudit />;
+  // Whoever can't read this log may still be able to read their organization's.
+  if (!user?.isSystemAdmin) redirect("/access/audit");
+  return <InstallationAudit />;
 }
 
 function InstallationAudit() {
-  const { currentOrg } = useOrganization();
-  const [onlyCurrentOrg, setOnlyCurrentOrg] = useState(false);
-  const organizationId = onlyCurrentOrg ? currentOrg?.id : undefined;
+  const query = useAllOrganizations();
+  const [organizationId, setOrganizationId] = useState("");
 
   return (
     <PageShell>
       <PageHeader
         title="Audit Log"
-        description={
-          organizationId
-            ? `API activity in ${currentOrg?.name}`
-            : "All activity on this Strato installation"
-        }
+        description="All activity on this Strato installation"
         actions={
-          currentOrg && (
-            <NativeSelect
-              aria-label="Audit scope"
-              className="w-56"
-              value={onlyCurrentOrg ? "organization" : "installation"}
-              onChange={(event) =>
-                setOnlyCurrentOrg(event.target.value === "organization")
-              }
-            >
-              <option value="installation">All organizations</option>
-              <option value="organization">{currentOrg.name}</option>
-            </NativeSelect>
-          )
+          <NativeSelect
+            aria-label="Organization"
+            className="w-56"
+            value={organizationId}
+            onChange={(event) => setOrganizationId(event.target.value)}
+          >
+            <option value="">All organizations</option>
+            {query.data?.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </NativeSelect>
         }
+      />
+      <QueryErrorNotice
+        resource="organizations"
+        error={query.error}
+        hasData={query.data !== undefined}
+        onRetry={() => void query.refetch()}
       />
       <AuditLogCard
-        key={organizationId ?? "all"}
-        scope={{ trail: "installation", organizationId }}
+        key={organizationId}
+        scope={{ trail: "installation", organizationId: organizationId || undefined }}
       />
     </PageShell>
-  );
-}
-
-function OrganizationAudit() {
-  return (
-    <OrgAccessPage
-      title="Audit Log"
-      permission="org:readAuditLog"
-      description="API activity in the current organization"
-    >
-      {({ orgId, canManage }) =>
-        canManage ? (
-          <AuditLogCard
-            key={orgId}
-            scope={{ trail: "organization", organizationId: orgId }}
-          />
-        ) : (
-          <p className="py-8 text-center text-muted-foreground">
-            You need the permission org:readAuditLog to view this organization&apos;s
-            audit log.
-          </p>
-        )
-      }
-    </OrgAccessPage>
   );
 }

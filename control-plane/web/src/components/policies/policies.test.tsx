@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/client";
 import { confirmAction } from "@/providers/confirmation-provider";
 import type { AccessPolicy } from "@/types/api";
+import NewPolicyPage from "@/app/(dashboard)/access/policies/new/page";
 import { PlaceAccess, PolicyEditor, PolicyList } from ".";
 import { itemKey } from "./policy-model";
 
@@ -55,8 +56,9 @@ vi.mock("@/providers/confirmation-provider", () => ({ confirmAction: vi.fn() }))
 vi.mock("@/components/layout/org-access-page", () => ({
   PageActions: ({ children }: { children: React.ReactNode }) => children,
 }));
+const namesFor = vi.hoisted(() => vi.fn());
 vi.mock("./use-policy-options", () => ({
-  useNameOptions: () => ({
+  useNameOptions: (organizationId: string) => (namesFor(organizationId), {
     principals: [{ key: "virtual_machine/vm-1", item: web, label: "web-1", group: "VMs" }],
     places: [{ key: "project/p-1", item: billing, label: "billing", group: "Projects" }],
     isLoading: false,
@@ -489,5 +491,18 @@ describe("the access of a place", () => {
       { type: "virtual_machine", id: "vm-1" },
       expect.anything()
     );
+  });
+
+  it("offers the people of the organization that is shown, not of the current one", async () => {
+    api.list.mockResolvedValue([]);
+    show(<PlaceAccess type="organization" id="other-org" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Check Access" }));
+    expect(namesFor).toHaveBeenLastCalledWith("other-org");
+    cleanup();
+
+    search.value = "where=organization/other-org";
+    show(<NewPolicyPage />);
+    expect(await screen.findByRole("button", { name: "Create Policy" })).toBeInTheDocument();
+    expect(namesFor).toHaveBeenLastCalledWith("other-org");
   });
 });

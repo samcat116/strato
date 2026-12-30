@@ -5,7 +5,6 @@ import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { errorMessage } from "@/lib/errors";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import {
   Dialog,
   DialogContent,
@@ -22,7 +21,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { usePermissions, useTransferProject } from "@/lib/hooks";
-import { organizationsApi } from "@/lib/api/organizations";
+import { useAllOrganizations } from "@/lib/hooks/use-all-organizations";
 import { useAuth, useOrganization } from "@/providers";
 import type { Project } from "@/lib/api/projects";
 import { toast } from "sonner";
@@ -43,11 +42,7 @@ export function TransferProjectDialog({
   const transferProject = useTransferProject();
   const [destinationOrgId, setDestinationOrgId] = useState("");
 
-  const allOrganizationsQuery = useQuery({
-    queryKey: ["organizations", "all"],
-    queryFn: ({ signal }) => organizationsApi.listAll(signal),
-    enabled: open && !!user?.isSystemAdmin,
-  });
+  const allOrganizationsQuery = useAllOrganizations(open && !!user?.isSystemAdmin);
   const candidateOrganizations = user?.isSystemAdmin
     ? (allOrganizationsQuery.data ?? organizations)
     : organizations;

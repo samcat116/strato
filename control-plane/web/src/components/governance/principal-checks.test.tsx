@@ -13,6 +13,7 @@ vi.mock("@/providers", () => ({
 }));
 vi.mock("@/lib/hooks", () => ({
   useUsers: () => ({ data: [] }),
+  usePeople: () => ({ data: [] }),
   useGroups: () => ({ data: [] }),
   useActionCatalog: () => ({ data: [] }),
   useHierarchy: () => ({

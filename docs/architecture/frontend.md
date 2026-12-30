@@ -25,12 +25,14 @@ Everything lives under `control-plane/web/src/`:
   creation).
 - **`(dashboard)` group** — `(dashboard)/layout.tsx` is the auth wall: it
   redirects unauthenticated users to `/login` (and users with zero orgs to
-  `/onboarding`), and mounts the `Sidebar`, `Header`, and the global
-  `MutationWatcher`. Pages cover VMs, sandboxes, images, agents, sites,
-  networks, security groups, floating IPs, load balancers, DNS zones, storage
-  (devices, volumes, snapshots, buckets), projects (with folders), quotas, access, workload identity, admin (users, audit,
-  governance), and settings (profile, organization, API keys, CLI sessions,
-  webhooks, project integrations).
+  `/onboarding`, system admins only from `/dashboard`), and mounts the
+  `Sidebar`, `Header`, and the global `MutationWatcher`. Pages cover VMs,
+  sandboxes, images, agents, sites, networks, security groups, floating IPs,
+  load balancers, DNS zones, storage (devices, volumes, snapshots, buckets),
+  projects (with folders), quotas, access, workload identity, admin (users,
+  organizations, workload registrations, governance, audit), and settings
+  (profile, organization, API keys, CLI sessions, webhooks, project
+  integrations).
 
 Two conventions worth knowing:
 
@@ -38,11 +40,12 @@ Two conventions worth knowing:
   `agents/[id]`, and `images/[projectId]/[id]`). `/detail?...` URLs are
   server-side redirects to those routes.
 - The nav is data-driven: `components/layout/nav.ts` defines a two-level
-  `navTree` with `adminOnly` gating and active-state helpers. Frontend routes
-  must not live under a control-plane prefix
-  (`lib/control-plane-route-prefixes.json`: `/api`, `/auth`, `/oauth`, `/agent`,
-  `/health`, `/organizations`, `/ssf`) — the proxy routes those to the control
-  plane.
+  `navTree` with active-state helpers. What belongs to the whole installation is
+  in its System section, whose routes are under `/admin` and which only system
+  administrators see. Frontend routes must not live under a control-plane
+  prefix (`lib/control-plane-route-prefixes.json`: `/api`, `/auth`, `/oauth`,
+  `/agent`, `/health`, `/organizations`, `/ssf`) — the proxy routes those to
+  the control plane.
 
 ## Data layer
 

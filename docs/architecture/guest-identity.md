@@ -139,8 +139,8 @@ agent sends counts in its heartbeat (`guest_identity_health`), and the control
 plane turns them into metrics. The counts come from the agent's memory: a heartbeat
 never waits for a guest or for the key service. They name no guest; the agent's log
 does. The control plane also keeps each host's latest counts
-(`agents.guest_certificate_health`) for the Issuers tab of the Workload Identity
-page.
+(`agents.guest_certificate_health`) for the SPIRE and Hosts tab of the
+Workload Registrations page.
 [Guest certificates are failing](../deployment/observability.md#guest-certificates-are-failing)
 shows how to tell the causes apart.
 

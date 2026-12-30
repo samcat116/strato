@@ -3,7 +3,6 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkloadIdentity } from "@/types/api";
-import { workloadRegistrationsApi } from "@/lib/api/platform-services";
 import { ApiError } from "@/lib/api/client";
 import { WorkloadIdentityPageContent } from "./workload-identity-page";
 
@@ -162,20 +161,6 @@ const nightlyViewer = {
 const details = () => within(screen.getByRole("complementary", { name: "Identity details" }));
 
 describe("the Workload Identity page", () => {
-  it("registers a standalone identity without creating a service account", async () => {
-    state.isSystemAdmin = true;
-    const create = vi.spyOn(workloadRegistrationsApi, "create").mockResolvedValue({
-      kind: "workload", id:"worker", spiffeId:"spiffe://example.org/worker"
-    });
-    renderPage();
-    fireEvent.click(await screen.findByRole("button", {name:"Register identity"}));
-    const dialog=within(screen.getByRole("dialog"));
-    fireEvent.change(dialog.getByLabelText("SPIFFE ID"),{target:{value:"spiffe://example.org/worker"}});
-    fireEvent.click(dialog.getByRole("button",{name:"Register identity"}));
-    await waitFor(()=>expect(create.mock.calls[0][0]).toMatchObject({organizationId:"org-1",spiffeId:"spiffe://example.org/worker"}));
-    expect(accounts.create).not.toHaveBeenCalled();
-  });
-
   it("lists what has access first and keeps idle guests to a count", async () => {
     renderPage();
     expect(await screen.findByRole("heading", { name: /Has access to Strato/ })).toBeVisible();
@@ -223,9 +208,13 @@ describe("the Workload Identity page", () => {
     expect(details().getByRole("switch", { name: "Certificate" })).toBeDisabled();
   });
 
-  it("shows organization administrators only their own issuer", async () => {
+  it.each([
+    { viewer: "an organization admin", isSystemAdmin: false },
+    { viewer: "a system admin", isSystemAdmin: true },
+  ])("shows $viewer the organization's issuer, never the installation's", async (viewer) => {
+    state.isSystemAdmin = viewer.isSystemAdmin;
     renderPage();
-    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Issuers" }));
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Issuer" }));
     expect(await screen.findByText("Northwind's certificates")).toBeInTheDocument();
     expect(screen.queryByText("Strato's own names")).not.toBeInTheDocument();
     expect(api.overview).not.toHaveBeenCalled();

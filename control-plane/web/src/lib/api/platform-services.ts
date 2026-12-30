@@ -1,6 +1,7 @@
 import { api } from "./client";
 import { listAllPages } from "./pagination";
 import type { components } from "@/types/openapi";
+import type { Page } from "@/types/api";
 
 type Schema<Name extends keyof components["schemas"]> = components["schemas"][Name];
 
@@ -150,10 +151,41 @@ export const serviceAccountsApi = {
     api.delete<void>(`/api/service-accounts/${id}/registrations/${registrationId}`),
 };
 
+/** The API says "workload" for a guest too, and tells them apart by whose they are. */
+const REGISTRATION_KINDS = {
+  workload: { kind: "workload", vmOwned: "false", sandboxOwned: "false" },
+  service_account: { kind: "service_account" },
+  vm: { vmOwned: "true" },
+  sandbox: { sandboxOwned: "true" },
+  agent: { kind: "agent" },
+} satisfies Record<string, Record<string, string>>;
+
+export type RegistrationKind = keyof typeof REGISTRATION_KINDS;
+
+export interface WorkloadRegistrationFilters {
+  kind?: RegistrationKind;
+  search?: string;
+}
+
 export const workloadRegistrationsApi = {
   create: (request: Schema<"CreateWorkloadRegistrationRequest">) =>
     api.post<WorkloadRegistration>("/api/workload-registrations", request),
   list: (signal?: AbortSignal) => listAllPages<WorkloadRegistration>("/api/workload-registrations", {}, signal),
+  page: (
+    { kind, search }: WorkloadRegistrationFilters,
+    { limit, offset }: { limit: number; offset: number },
+    signal?: AbortSignal
+  ) =>
+    api.get<Page<WorkloadRegistration>>(
+      "/api/workload-registrations",
+      {
+        ...(kind && REGISTRATION_KINDS[kind]),
+        ...(search && { search }),
+        limit: String(limit),
+        offset: String(offset),
+      },
+      signal
+    ),
   delete: (id: string) => api.delete<void>(`/api/workload-registrations/${id}`),
 };
 

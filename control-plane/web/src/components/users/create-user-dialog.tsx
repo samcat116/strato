@@ -7,7 +7,6 @@ import {
 import { formatDateTime } from "@/lib/format-time";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -28,7 +27,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useCreateUser, userErrorMessage } from "@/lib/hooks/use-users";
-import { organizationsApi } from "@/lib/api/organizations";
+import { useAllOrganizations } from "@/lib/hooks/use-all-organizations";
 import { toast } from "sonner";
 import type { AdminCreateUserRequest, AdminCreateUserResponse } from "@/types/api";
 
@@ -60,12 +59,8 @@ export function CreateUserDialog({ open, onOpenChange }: CreateUserDialogProps) 
 function CreateUserForm({ onClose }: { onClose: () => void }) {
   const createUser = useCreateUser();
   // System-admin dialog: list every org (not just the admin's memberships) so
-  // an invitee can be assigned to any org. Separate query key from the org
-  // switcher's ["organizations"] so the two caches don't collide.
-  const { data: organizations = [], isLoading: orgsLoading } = useQuery({
-    queryKey: ["organizations", "all"],
-    queryFn: ({ signal }) => organizationsApi.listAll(signal),
-  });
+  // an invitee can be assigned to any org.
+  const { data: organizations = [], isLoading: orgsLoading } = useAllOrganizations();
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState("");

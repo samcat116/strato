@@ -147,6 +147,42 @@ final class WorkloadRegistration: Model, Content, @unchecked Sendable {
         return try await project.getRootOrganizationId(on: db)
     }
 
+    /// ``currentOrganizationID(on:)`` for a page of rows at once, by row id. A
+    /// service account counts as part of its project here. Agents are absent.
+    static func currentOrganizationIDs(
+        of rows: [WorkloadRegistration], on db: any Database
+    ) async throws -> [UUID: UUID] {
+        let vmProjects = try await VM.query(on: db)
+            .filter(\.$id ~~ rows.compactMap { $0.$vm.id }).field(\.$id).field(\.$project.$id).all()
+            .map { (try $0.requireID(), $0.$project.id) }
+        let sandboxProjects = try await Sandbox.query(on: db)
+            .filter(\.$id ~~ rows.compactMap { $0.$sandbox.id }).field(\.$id).field(\.$project.$id).all()
+            .map { (try $0.requireID(), $0.$project.id) }
+        let accountProjects = try await ServiceAccount.query(on: db)
+            .filter(\.$id ~~ rows.compactMap { $0.$serviceAccount.id }).field(\.$id).field(\.$project.$id).all()
+            .map { (try $0.requireID(), $0.$project.id) }
+        let projectOfOwner = Dictionary(
+            vmProjects + sandboxProjects + accountProjects, uniquingKeysWith: { first, _ in first })
+
+        let projects = try await Project.query(on: db)
+            .filter(\.$id ~~ Set(projectOfOwner.values)).with(\.$organizationalUnit).all()
+        let organizationOfProject = Dictionary(
+            uniqueKeysWithValues: try projects.compactMap { project in
+                try (project.$organization.id ?? project.organizationalUnit?.$organization.id)
+                    .map { (try project.requireID(), $0) }
+            })
+
+        var result: [UUID: UUID] = [:]
+        for row in rows {
+            if let owner = row.$vm.id ?? row.$sandbox.id ?? row.$serviceAccount.id {
+                result[try row.requireID()] = projectOfOwner[owner].flatMap { organizationOfProject[$0] }
+            } else {
+                result[try row.requireID()] = row.$organization.id
+            }
+        }
+        return result
+    }
+
     /// The project of the VM or sandbox behind it. Nil for any other workload.
     func currentProjectID(on db: any Database) async throws -> UUID? {
         if let vmID = $vm.id {

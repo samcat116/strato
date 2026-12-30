@@ -14,15 +14,14 @@ import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { usePermissions } from "@/lib/hooks";
 import { useProjectsForOrganization } from "@/lib/hooks/use-projects";
 import { useAuth, useOrganization } from "@/providers";
-import { RegisterWorkload } from "./register-workload";
 import { ConnectWorkloadDialog } from "./connect-workload-dialog";
 import { IdentityList } from "./identity-list";
-import { Issuers } from "./issuers";
+import { OrganizationIssuer } from "./issuers";
 import { useGrantableProjects } from "./use-grantable-projects";
 
 const tabs = [
   { value: "identities", label: "Identities" },
-  { value: "issuers", label: "Issuers" },
+  { value: "issuer", label: "Issuer" },
 ] as const;
 
 export function WorkloadIdentityPageContent() {
@@ -66,24 +65,12 @@ export function WorkloadIdentityPageContent() {
             : `Who vouches for ${currentOrg.name}'s machines, and whether it works`
         }
         actions={
-          <div className="flex flex-wrap gap-2">
-            {user?.isSystemAdmin && permissions.read && (
-              <RegisterWorkload
-                key={organizationId}
-                organization={currentOrg}
-                onCreated={(id) => {
-                  setTab("identities");
-                  setPicked({ organizationId, id });
-                }}
-              />
-            )}
-            {grantable.length > 0 && (
-              <Button onClick={() => setIsConnecting(true)}>
-                <Plus />
-                Connect a Workload
-              </Button>
-            )}
-          </div>
+          grantable.length > 0 && (
+            <Button onClick={() => setIsConnecting(true)}>
+              <Plus />
+              Connect a Workload
+            </Button>
+          )
         }
       />
       <QueryErrorNotice
@@ -116,8 +103,8 @@ export function WorkloadIdentityPageContent() {
               onPick={(id) => setPicked(id ? { organizationId, id } : undefined)}
             />
           </TabsPrimitive.Content>
-          <TabsPrimitive.Content value="issuers">
-            <Issuers
+          <TabsPrimitive.Content value="issuer">
+            <OrganizationIssuer
               organizationId={organizationId}
               organizationName={currentOrg.name}
               isSystemAdmin={!!user?.isSystemAdmin}

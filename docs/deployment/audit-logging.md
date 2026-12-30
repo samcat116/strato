@@ -204,9 +204,9 @@ GET /api/audit-events?eventType=api.request&adminOnly=true&from=2026-07-01T00:00
 
 The response is `{ events, total, limit, offset }`.
 
-The Audit Log page shows system administrators the full trail, which they can
-narrow to the current organization, and organization admins their
-organization's trail. Paste a VM UUID into its VM filter, or select a VM
+**Organization > Audit Log** shows organization admins their organization's
+trail. **System > Audit Log** shows system administrators the full trail, which
+they can narrow to one organization. Paste a VM UUID into its VM filter, or select a VM
 resource cell in the table, to send both resource predicates. Execution rows
 show argv, outcome, exit code, phase, reason, correlation, and correction
 metadata; missing or malformed metadata renders as unavailable.

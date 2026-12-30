@@ -20,7 +20,7 @@ import { errorMessage } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { hierarchyApi } from "@/lib/api/hierarchy";
 import { useAuth, useOrganization } from "@/providers";
-import { flattenNav } from "./nav";
+import { flattenNav, visibleNav } from "./nav";
 
 const RESULT_LIMIT = 12;
 const SEARCH_BATCH_TIMEOUT_MS = 5_000;
@@ -134,15 +134,16 @@ export function CommandPalette() {
   const isAdmin = user?.isSystemAdmin ?? false;
 
   const entries = useMemo<PaletteEntry[]>(() => {
-    const pages = flattenNav()
-      .filter((item) => !item.adminOnly || isAdmin)
-      .map((item) => ({
+    const pages = visibleNav(isAdmin).flatMap((section) =>
+      flattenNav([section]).map((item) => ({
         key: `page:${item.href}`,
         label: item.label,
-        hint: "Page",
+        // Two sections can have a page with the same name, such as Audit Log.
+        hint: item === section ? "Page" : section.label,
         href: item.href!,
         icon: item.icon,
-      }));
+      }))
+    );
     const results = (hierarchySearch?.matches ?? []).map((result) => ({
       key: `${result.org.id}:${result.type}:${result.id}`,
       orgId: result.org.id,

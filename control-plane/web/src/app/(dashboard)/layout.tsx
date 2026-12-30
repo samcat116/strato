@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Header, Sidebar } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { MutationWatcher } from "@/components/vms";
@@ -13,9 +13,10 @@ export default function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { isAuthenticated, isLoading, sessionError, refresh } = useAuth();
+  const { user, isAuthenticated, isLoading, sessionError, refresh } = useAuth();
   const { organizations, isLoading: orgsLoading } = useOrganization();
   const router = useRouter();
+  const pathname = usePathname();
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated && !sessionError) {
@@ -26,9 +27,12 @@ export default function DashboardLayout({
 
   // First-run onboarding: an authenticated user with no organization (the
   // first system admin) is sent to create their initial org before the
-  // dashboard, which has nothing to show without one.
+  // dashboard, which has nothing to show without one. System admins can
+  // manage other people's organizations without one, on the System pages and
+  // those they lead to, so only the dashboard itself sends them there.
+  const canGoWithout = !!user?.isSystemAdmin && pathname !== "/dashboard";
   const needsOnboarding =
-    isAuthenticated && !orgsLoading && organizations.length === 0;
+    isAuthenticated && !orgsLoading && organizations.length === 0 && !canGoWithout;
 
   useEffect(() => {
     if (needsOnboarding) {

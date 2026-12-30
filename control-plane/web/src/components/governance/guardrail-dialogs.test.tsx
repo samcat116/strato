@@ -15,7 +15,7 @@ vi.mock("@/providers", () => ({
   }),
 }));
 vi.mock("@/lib/hooks", () => ({
-  useUsers: () => ({
+  usePeople: () => ({
     data: [{ id: "u-1", username: "kim", displayName: "Kim" }],
     isError: false,
   }),
