@@ -154,6 +154,10 @@ public struct AgentUpdater: Sendable {
     private let willSetUpHost: (@Sendable () async -> Bool)?
     /// Replaced by tests that check what reaches the disk before the swap.
     var durableFiles = DurableFileWriter()
+    /// Replaced by tests, which can run as root.
+    var isWritableDirectory: @Sendable (String) -> Bool = { FileManager.default.isWritableFile(atPath: $0) }
+    /// Replaced by tests.
+    var canChangeThisHost = HostSetupInstaller.canChangeThisHost
     /// Replaced by tests.
     var hostCheckRetryDelay: Duration = .seconds(5)
 
@@ -194,6 +198,82 @@ public struct AgentUpdater: Sendable {
         artifactKind: AgentUpdateArtifactKind,
         tarballMember: String?
     ) async throws -> AgentUpdateOutcome {
+        try await withStagedBinary(
+            artifactURL: artifactURL, sha256: sha256, artifactKind: artifactKind, tarballMember: tarballMember
+        ) { stagedBinary in
+            var contract = AgentUpdateContract.none
+            if hostCheck != nil || rollback != nil || willSetUpHost != nil {
+                contract = try await self.contract(of: stagedBinary)
+            }
+            // Before the check, which can be about something that this installs.
+            if let willSetUpHost, contract.setsUpHost, await willSetUpHost() {
+                try await setUpHost(with: stagedBinary)
+            }
+            if let hostCheck {
+                if contract.checksHost {
+                    let problems = try await newProblems(hostCheck, with: stagedBinary)
+                    guard problems.isEmpty else { throw AgentUpdateError.hostNotReady(problems) }
+                } else {
+                    logger.notice("The new version is too old to check this host before it takes over")
+                }
+            }
+            return contract
+        } finish: { contract, stagedBinary, binaryPath in
+            try await install(stagedBinary, sha256: sha256, at: binaryPath, contract: contract)
+        }
+    }
+
+    /// What an update would change on this host and what would stop it (#2136),
+    /// in the words of the new version. Installs and changes nothing.
+    public func preview(
+        artifactURL: String,
+        sha256: String,
+        artifactKind: AgentUpdateArtifactKind,
+        tarballMember: String?
+    ) async throws -> (hostSetup: HostSetupReport?, obstacles: [AgentUpdateObstacle]) {
+        try await withStagedBinary(
+            artifactURL: artifactURL, sha256: sha256, artifactKind: artifactKind, tarballMember: tarballMember,
+            installs: false
+        ) { stagedBinary in
+            let contract = try await self.contract(of: stagedBinary)
+            let hostSetup = contract.setsUpHost ? try await planHostSetup(with: stagedBinary) : nil
+            var obstacles: [AgentUpdateObstacle] = []
+            // An update passes over some hosts that it can't plan for, and fails on others.
+            if hostSetup?.optionalProblem != nil, canChangeThisHost,
+                let error = try await hostSetupResult(of: stagedBinary, ["--automatic", "--dry-run"]).error
+            {
+                obstacles.append(
+                    AgentUpdateObstacle(summary: "Strato can't set this host up: \(error)", stopsHostSetup: true))
+            }
+            guard let hostCheck, contract.checksHost else { return (hostSetup, obstacles) }
+            obstacles += try await newProblems(hostCheck, with: stagedBinary).map { problem in
+                AgentUpdateObstacle(
+                    summary: problem.message,
+                    changeId: hostSetup?.changes.first { $0.clears.contains(problem.id) }?.id)
+            }
+            return (hostSetup, obstacles)
+        } finish: { result, _, _ in
+            result
+        }
+    }
+
+    /// Downloads and verifies a build, has it used, and removes it again.
+    ///
+    /// - Parameters:
+    ///   - installs: Whether the build has to be able to replace the running one.
+    ///   - ask: Runs the new build. Its files stay if that has to be broken off,
+    ///     because something may still use them.
+    ///   - finish: Gets the answer, the path of the new build and that of the
+    ///     running one. Must not run the new build.
+    private func withStagedBinary<Answer, Result>(
+        artifactURL: String,
+        sha256: String,
+        artifactKind: AgentUpdateArtifactKind,
+        tarballMember: String?,
+        installs: Bool = true,
+        ask: (_ stagedBinary: String) async throws -> Answer,
+        finish: (_ answer: Answer, _ stagedBinary: String, _ binaryPath: String) async throws -> Result
+    ) async throws -> Result {
         if case .container(let marker) = installMode {
             throw AgentUpdateError.managedExternally(marker: marker)
         }
@@ -210,10 +290,12 @@ public struct AgentUpdater: Sendable {
         }
 
         let binaryPath = try resolveBinaryPath()
-        let directory = (binaryPath as NSString).deletingLastPathComponent
-        // Fail before downloading anything if the swap could never succeed.
-        guard FileManager.default.isWritableFile(atPath: directory) else {
-            throw AgentUpdateError.binaryDirectoryNotWritable(directory)
+        var directory = (binaryPath as NSString).deletingLastPathComponent
+        if !isWritableDirectory(directory) {
+            // Fail before downloading anything if the swap could never succeed.
+            guard !installs else { throw AgentUpdateError.binaryDirectoryNotWritable(directory) }
+            // An agent that doesn't run as root. It can still ask the new version.
+            directory = FileManager.default.temporaryDirectory.path
         }
 
         // All staging lives in a hidden workspace next to the binary: same
@@ -276,7 +358,7 @@ public struct AgentUpdater: Sendable {
         // not that the file is a working binary for this host — a wrong-arch
         // or truncated artifact would otherwise crash-loop under the
         // supervisor. Require the staged binary to actually execute.
-        var contract = AgentUpdateContract.none
+        let answer: Answer
         do {
             if let probe {
                 try await probe(stagedBinary)
@@ -287,25 +369,18 @@ public struct AgentUpdater: Sendable {
                         "--version exited \(result.terminationStatus): \(result.combinedOutput)")
                 }
             }
-            if hostCheck != nil || rollback != nil || willSetUpHost != nil {
-                contract = try await self.contract(of: stagedBinary)
-            }
-            // Before the check, which can be about something that this installs.
-            if let willSetUpHost, contract.setsUpHost, await willSetUpHost() {
-                try await setUpHost(with: stagedBinary)
-            }
-            if let hostCheck {
-                if contract.checksHost {
-                    try await check(hostCheck, with: stagedBinary)
-                } else {
-                    logger.notice("The new version is too old to check this host before it takes over")
-                }
-            }
+            answer = try await ask(stagedBinary)
         } catch {
             retainWorkspace = SubprocessBudget.preserveStaging(after: error)
             throw error
         }
+        return try await finish(answer, stagedBinary, binaryPath)
+    }
 
+    /// Puts the new build in the place of the running one.
+    private func install(
+        _ stagedBinary: String, sha256: String, at binaryPath: String, contract: AgentUpdateContract
+    ) async throws -> AgentUpdateOutcome {
         // The rename below can reach the disk before the bytes it names. A
         // power loss in between would leave an empty binary that no supervisor
         // can start, so flush the new build first.
@@ -428,8 +503,30 @@ public struct AgentUpdater: Sendable {
             metadata: ["changes": .array(result.done.map { .string($0.summary) })])
     }
 
+    /// What the staged agent would change on this host. Changes nothing.
+    private func planHostSetup(with binary: String) async throws -> HostSetupReport? {
+        let result = try await hostSetupResult(of: binary, ["--dry-run"])
+        // Such as a host that Strato's installer didn't set up. The rest of the
+        // preview still counts there.
+        guard let problem = result.error else { return result.host }
+        return HostSetupReport(mode: HostSetupOptions.Mode.managed.rawValue, problem: problem)
+    }
+
+    private func hostSetupResult(of binary: String, _ options: [String]) async throws -> HostSetupResult {
+        let output = try await runStaged(binary, ["host", "setup"] + options + ["--json"], budget: .hostPlan)
+        guard let result = try? JSONDecoder().decode(HostSetupResult.self, from: output.standardOutput) else {
+            throw AgentUpdateError.probeFailed(
+                "host setup exited \(output.terminationStatus): \(output.combinedOutput)")
+        }
+        return result
+    }
+
     /// Lets the staged agent compare its own list with this host (#2131).
-    private func check(_ hostCheck: AgentUpdateHostCheck, with binary: String) async throws {
+    ///
+    /// - Returns: What it misses and the running agent doesn't.
+    private func newProblems(
+        _ hostCheck: AgentUpdateHostCheck, with binary: String
+    ) async throws -> [HostRequirementReport.Problem] {
         var newProblems: [HostRequirementReport.Problem] = []
         // Twice, so that a service that is just restarting doesn't stop a rollout.
         for attempt in 1...2 {
@@ -441,11 +538,11 @@ public struct AgentUpdater: Sendable {
                 throw AgentUpdateError.probeFailed(
                     "check-host exited \(result.terminationStatus): \(result.combinedOutput)")
             }
-            if report.problems.isEmpty { return }
+            if report.problems.isEmpty { return [] }
             newProblems = report.problems(notIn: await hostCheck.currentReport())
-            if newProblems.isEmpty { return }
+            if newProblems.isEmpty { return [] }
         }
-        throw AgentUpdateError.hostNotReady(newProblems)
+        return newProblems
     }
 
     // MARK: - Helpers

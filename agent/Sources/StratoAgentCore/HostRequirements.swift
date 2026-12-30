@@ -123,7 +123,7 @@ public struct HostRequirementCheck: Sendable {
                 problems += missing.map { binary in
                     let name = (binary as NSString).lastPathComponent
                     return .init(
-                        id: "\(entry.id)/\(name)",
+                        id: Self.missingID(binary, of: entry),
                         message: "\(name) is not installed (\(entry.versionPolicy.software))")
                 }
             } else if entry.binaries.isEmpty || missing.count == entry.binaries.count || entry.installWhen == .ovn {
@@ -135,10 +135,18 @@ public struct HostRequirementCheck: Sendable {
                 let version = await version(entry.id).flatMap(SoftwareVersion.init(parsing:)),
                 let verdict = entry.versionPolicy.incompatibility(of: version)
             else { continue }
-            problems.append(.init(id: "\(entry.id)/version", message: verdict.message))
+            problems.append(.init(id: Self.versionID(of: entry), message: verdict.message))
         }
         return HostRequirementReport(problems: problems)
     }
+
+    /// What ``HostRequirementReport/Problem/id`` is for a program that isn't there.
+    static func missingID(_ binary: String, of entry: HostSoftwareCatalog.Entry) -> String {
+        "\(entry.id)/\((binary as NSString).lastPathComponent)"
+    }
+
+    /// And for one whose version doesn't fit.
+    static func versionID(of entry: HostSoftwareCatalog.Entry) -> String { "\(entry.id)/version" }
 
     private func missingBinaries(of entry: HostSoftwareCatalog.Entry) -> [String] {
         let missing = entry.binaries.filter { binary in

@@ -80,6 +80,9 @@ struct HostSetupPlannerTests {
             ])
         #expect(changes.allSatisfy { $0.needsOperator })
         #expect(changes[0].summary.hasPrefix("Install 2 packages: "))
+        // Only for what these packages bring.
+        #expect(Set(changes[0].clears) == ["swtpm/swtpm", "frr/zebra", "frr/vtysh"])
+        #expect(changes[5].clears.contains("spire-agent/spire-agent"))
         #expect(changes[1].summary == "Set dynamic_ownership = 1 in /etc/libvirt/qemu.conf and restart libvirt.")
         #expect(changes[5].summary == "Update the SPIRE agent from 1.15.2 to 1.16.1.")
     }

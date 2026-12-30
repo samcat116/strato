@@ -207,6 +207,10 @@ public struct HostSetupPlanner {
             }
         }
         let names = missing.map(\.name)
+        let brought = HostSoftwareCatalog.document.software.filter { entry in
+            entry.provisioning == .apt && enabled.contains(entry.installWhen)
+                && entry.packages.contains { names.contains($0.name) }
+        }
         return [
             HostSetupStep(
                 change: HostSetupChange(
@@ -218,7 +222,10 @@ public struct HostSetupPlanner {
                             + "seconds."
                         : "This also updates \(updated.joined(separator: ", ")). Their services can restart, which "
                             + "takes seconds.",
-                    needsOperator: true, conflict: conflict),
+                    needsOperator: true, conflict: conflict,
+                    clears: brought.flatMap { entry in
+                        entry.binaries.map { HostRequirementCheck.missingID($0, of: entry) }
+                    }),
                 group: .packages,
                 actions: batches.map { .installPackages($0.names, recommended: $0.recommended) })
         ]
@@ -250,7 +257,8 @@ public struct HostSetupPlanner {
                     id: "\(entry.id)-version", summary: "Update \(name) from \(version) to \(minimum) or newer.",
                     needsOperator: true,
                     conflict: "Strato doesn't replace the \(name) that a host has. Update it with the host's packages: "
-                        + "Ubuntu 26.04 and newer have a version that fits."),
+                        + "Ubuntu 26.04 and newer have a version that fits.",
+                    clears: [HostRequirementCheck.versionID(of: entry)]),
                 group: group, actions: [])
         }
     }
@@ -424,7 +432,10 @@ public struct HostSetupPlanner {
                     conflict: download == nil
                         ? "\(HostSetupOptions.path) asks for \(name) \(version), and Strato has no checksum to check a "
                             + "download with. Install it at \(path) yourself, or remove that line."
-                        : nil),
+                        : nil,
+                    clears: entry.binaries.map { HostRequirementCheck.missingID($0, of: entry) }
+                        + (entry.versionPolicy.incompatibility(of: wanted) == nil
+                            ? [HostRequirementCheck.versionID(of: entry)] : [])),
                 group: group, actions: download.map { [.install($0)] } ?? [],
                 restarts: options.usesSystemd ? restarts : [])
         ]

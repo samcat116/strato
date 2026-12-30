@@ -1715,7 +1715,7 @@ behind it. Handlers ask through `req.requirePlatformAction(_:)`.
 | `platform:readHierarchy`, `platform:repairHierarchy` | `/api/hierarchy/validate`, `/api/hierarchy/repair` |
 | `platform:readOrganizations` | `GET /api/organizations/all` |
 | `platform:inviteUser` | `POST /api/users` |
-| `platform:readRelease` | `GET /api/release` |
+| `platform:readRelease`, `platform:checkRelease` | `GET /api/release` and `GET /api/release/hosts`, `POST /api/release/actions/check-hosts` |
 | `platform:readWorkloadIdentities`, `platform:manageWorkloadIdentities` | `/api/workload-registrations`, `GET /api/workload-identity`, `GET /api/workload-identity/hosts` |
 | `platform:manageFloatingIPPools` | Changing a floating IP pool that has no organization |
 | `platform:manageInboundDNS` | `PUT /api/dns-zones/{id}/inbound` |

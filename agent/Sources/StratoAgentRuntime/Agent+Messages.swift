@@ -218,6 +218,7 @@ extension Agent {
                 handleAgentUpdateReview(message.optionalAgentUpdateReview)
                 handleHostSetupPermission(
                     message.optionalHostSetupPermission, desiredUpdate: message.optionalDesiredAgentUpdate)
+                handlePreviewedAgentUpdate(message.optionalPreviewedAgentUpdate)
                 await handleDesiredAgentUpdate(message.optionalDesiredAgentUpdate)
             case .consoleConnect:
                 let message = try decodeInboundMessage(

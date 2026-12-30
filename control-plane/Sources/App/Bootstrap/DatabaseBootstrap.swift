@@ -398,5 +398,7 @@ extension Application {
         migrations.add(MakeNetworkIPv4Optional())
         // #2133: hosts that take no new work, and emptying them.
         migrations.add(AddAgentDrains())
+        // #2136: what an update would do to a host.
+        migrations.add(AddAgentUpdatePreview())
     }
 }

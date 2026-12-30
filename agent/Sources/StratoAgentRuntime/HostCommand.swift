@@ -48,7 +48,9 @@ extension StratoAgent.Host {
         func run() async throws {
             var result = HostSetupResult()
             do {
-                guard HostSetupInstaller.canChangeThisHost else {
+                // An agent that doesn't run as root asks a new version this way
+                // before an update (#2136). Looking changes nothing.
+                guard HostSetupInstaller.canChangeThisHost || (dryRun && json) else {
                     throw ValidationError("Run this as root, for example with sudo.")
                 }
                 try await setUp(&result)

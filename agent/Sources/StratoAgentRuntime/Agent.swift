@@ -158,6 +158,11 @@ actor Agent {
     var hostSetupTask: Task<Void, Never>?
     /// As `autoUpdateStatus`, for changes by the version that already runs.
     var hostSetupStatus: ObservedAgentUpdateStatus?
+    /// The answer to what an update would do here (#2136), until nobody asks anymore.
+    var updatePreview: AgentUpdatePreview?
+    /// The newest question that this agent has answered or is working on.
+    var updatePreviewAttempt: Int64?
+    var updatePreviewTask: Task<Void, Never>?
     /// Both replaced by tests.
     var makeHostChanges: @Sendable (Logger) async throws -> [HostSetupChange] = { logger in
         try await HostSetupInstaller(version: BuildInfo.version) { logger.notice("Host setup: \($0)") }.run(.automatic)

@@ -234,6 +234,11 @@ final class Agent: Model, Content, @unchecked Sendable {
     @OptionalField(key: "host_setup")
     var hostSetup: HostSetupReport?
 
+    /// What an update would do to the host, if somebody asked. Written only by
+    /// `HostUpdatePreview`.
+    @OptionalField(key: "update_preview")
+    var updatePreview: HostUpdatePreview?
+
     /// How the certificates of the host's guests are doing. Nil while the agent
     /// has nothing to say about them.
     @OptionalField(key: "guest_certificate_health")
@@ -597,11 +602,15 @@ extension Agent {
         return HostSetupPermission(assignedAtMs: assignedAt)
     }
 
+    /// Whether an update of this agent makes those changes first. One that was
+    /// parked goes on without them while another host has its turn.
+    var updateSetsUpHost: Bool { autoUpdate && updateHealthBaseline?.hasHostSetupTurn != false }
+
     /// Whether this host still lacks changes that its agent makes by itself. The
     /// agent looks a few seconds after it starts, and again after it made them. An
     /// update that has no turn for them doesn't wait, and the host gets one later.
     var awaitsHostSetup: Bool {
-        autoUpdate && updateHealthBaseline?.hasHostSetupTurn != false
+        updateSetsUpHost
             && hostSetup?.automaticChanges.isEmpty == false
     }
 

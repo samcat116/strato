@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useInvalidatingMutation } from "@/lib/hooks/use-invalidating-mutation";
 import { releaseApi } from "@/lib/api/release";
 
 const HOUR = 60 * 60 * 1000;
@@ -17,4 +18,23 @@ export function useRelease(enabled: boolean) {
     refetchInterval: HOUR,
     retry: false,
   });
+}
+
+/** What an update does to each host. Follows the hosts that are looking. */
+export function useReleaseHosts() {
+  return useQuery({
+    queryKey: ["release", "hosts"],
+    queryFn: ({ signal }) => releaseApi.hosts(signal),
+    refetchInterval: (query) =>
+      query.state.data?.hosts.some((host) => host.state === "checking")
+        ? 3000
+        : false,
+  });
+}
+
+export function useCheckReleaseHosts() {
+  return useInvalidatingMutation(
+    () => releaseApi.checkHosts(),
+    () => [["release", "hosts"]],
+  );
 }

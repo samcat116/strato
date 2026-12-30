@@ -541,6 +541,11 @@ extension AgentService {
         if stateChanged || changesUplink || changesPorts || changesSetup || changesCertificates {
             try await saveActiveAgent(agent, on: db)
         }
+        if let answer = message.optionalUpdatePreview, let preview = agent.updatePreview,
+            preview.answeredAt == nil, preview.requestedAtMs == answer.requestedAtMs
+        {
+            try await preview.answer(with: answer, from: agentUUID, at: instant, on: db)
+        }
 
         // Refresh the agent's presence key so its liveness stays visible
         // cluster-wide, not just to the process holding this socket.
