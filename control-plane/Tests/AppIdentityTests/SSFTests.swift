@@ -508,6 +508,8 @@ final class SSFPushDeliveryTests {
                     throw URLError(.cannotConnectToHost)
                 })
             fixture.stream.transmitterURL = "https://accounts.google.com"
+            // Registering for push would need a public address of this server first.
+            fixture.stream.deliveryMethod = SSFDeliveryMethod.poll.rawValue
             try await fixture.stream.save(on: app.db)
             let base = "/api/organizations/\(fixture.organization.id!)/ssf-streams/\(fixture.stream.id!)"
             for (method, action) in [(HTTPMethod.GET, "status"), (.POST, "verify"), (.POST, "register")] {
