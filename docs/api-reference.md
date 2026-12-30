@@ -25,9 +25,12 @@ Both are reachable without authentication. Point any OpenAPI-aware client
 
 ### Authentication
 
-Every operation requires authentication unless the spec marks it public. Two
+Every operation requires authentication unless the spec marks it public. These
 schemes are accepted interchangeably:
 
+- **CLI login** — `strato login` signs in through a browser, and
+  [`strato api <path>`](./guide/cli.md#call-any-api-path) sends any request with
+  it. The best choice for scripts that a person runs.
 - **API key** (`Authorization: Bearer <key>`) — mint one with
   `POST /api/api-keys`. A key acts on behalf of its owner and may carry a
   **restriction**: an action list (`vm:read`, `vm:*`, `*`) and optionally one

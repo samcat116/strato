@@ -61,6 +61,8 @@ struct Login: AsyncParsableCommand {
             print("and enter the code: \(authorization.userCode)\n")
             Browser.open(authorization.verificationUriComplete)
             print("Waiting for approval in the browser...")
+            // Into a pipe or a file, the link would otherwise appear only at the end.
+            fflush(nil)
 
             let token = try await flow.pollForToken(authorization)
 

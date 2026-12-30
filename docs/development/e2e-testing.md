@@ -9,7 +9,7 @@ Two scripts do the work:
 
 | Script | Runs as | What it does |
 | --- | --- | --- |
-| `deploy/compose/e2e-up.sh` | you | Stack, admin key, node enrollment, fixtures, smoke test |
+| `deploy/compose/e2e-up.sh` | you | Stack, browser sign-in, node enrollment, fixtures, smoke test |
 | `deploy/compose/e2e-agent.sh` | **root** | The node-side `spire-agent` + `strato-agent` |
 
 The agent must run as root: the SPIRE workload entry that `e2e-up.sh`
@@ -81,10 +81,17 @@ it in the background.
 ```bash
 cd deploy/compose
 export GUEST_IMAGE=/absolute/path/to/ubuntu-cloud-image.qcow2
-./e2e-up.sh                         # build and set up, preserving volumes
+swiftly run +6.4.0 swift build --package-path ../../cli
+./e2e-up.sh --admin-email you@example.com   # build and set up, preserving volumes
 ```
 
-It prints the command to run as root, then waits for agent registration. Use
+On a new database it makes you the administrator and prints a link for
+registering your passkey. It then signs the CLI in, with a second link. Open both
+in a browser that reaches `ORIGIN`. Later runs reuse the login, which is stored
+in the `strato-e2e` context, and need no `--admin-email`. The scripts below send
+their requests through [`strato api`](../guide/cli.md#call-any-api-path).
+
+Next it prints the command to run as root and waits for agent registration. Use
 available root access, or hand the command to the operator if a password is
 required:
 
@@ -104,7 +111,6 @@ Useful variants:
 ```bash
 ./e2e-up.sh --fresh                 # DESTRUCTIVE: wipe volumes and rebuild
 ./e2e-up.sh --no-build              # reuse existing images
-./e2e-up.sh --api-key sk_...        # DB already has users; supply your own key
 ./e2e-up.sh --stage stack           # stop once the stack is healthy
 ./e2e-up.sh --down                  # stop the stack, keep volumes
 ```
@@ -114,7 +120,7 @@ and passkeys. After that reset, the script prints an agent `reset` command
 instead of `start` to clear state tied to the old SPIRE CA. Rebuilding source
 alone does not require deleting volumes.
 
-Stages run in order — `stack → key → enroll → agent → fixtures → smoke` — and
+Stages run in order — `stack → login → enroll → agent → fixtures → smoke` — and
 the whole script is idempotent, so re-running it reuses whatever already exists.
 It also repairs partial SPIRE resets: an unusable control-plane-side identity is
 regenerated automatically, while an offline host agent that trusts a replaced
@@ -172,6 +178,19 @@ Record the tested backend and any checks it cannot support.
 Use the agent log at `$RUN_DIR/strato-agent.log` and `resource_events` for
 mutation evidence. The setup smoke test alone does not establish this lifecycle.
 
+### Signing in for the live contract tests
+
+The tests below use the login of a `strato` context: the current one, or the one
+you name with `--context`. With `sudo` they use root's login, not yours, so sign
+root in once on the host:
+
+```bash
+sudo "$PWD/cli/.build/debug/strato" login --server "$ORIGIN"
+```
+
+Don't copy `credentials.json` from another account or machine. Refreshing one copy
+makes the other look stolen, and the control plane then ends the login.
+
 ### Live vCPU shrink contract
 
 `deploy/compose/vcpu-shrink-test.sh` runs on the libvirt agent host. It starts a 2-vCPU VM, checks that API convergence agrees
@@ -184,7 +203,6 @@ usable boot capacity:
 
 ```bash
 sudo deploy/compose/vcpu-shrink-test.sh \
-  --origin "$ORIGIN" --api-key "$(cat "$KEY_FILE")" \
   --project "$PROJECT_ID" --network "$NET_ID" --image "$IMAGE_ID"
 ```
 
@@ -200,7 +218,6 @@ then verifies both the live libvirt device and the API's observed generation:
 
 ```bash
 sudo deploy/compose/memory-growth-test.sh \
-  --origin "$ORIGIN" --api-key "$(cat "$KEY_FILE")" \
   --project "$PROJECT_ID" --network "$NET_ID" --image "$IMAGE_ID"
 ```
 
@@ -232,18 +249,16 @@ as fine as that polling; the agent's figure is exact:
 
 ```bash
 sudo deploy/compose/sandbox-suspend-test.py \
-  --origin "$ORIGIN" --api-key "$(cat "$KEY_FILE")" \
   --project "$PROJECT_ID" --quota "$QUOTA_ID" \
   --strato "$PWD/cli/.build/debug/strato" \
   --restart-agent-command "systemctl restart strato-agent" \
   --burst 10 --report /tmp/sandbox-suspend.json
 ```
 
-Run it as root on the agent host. It uses the CLI only for guest exec, and it
-deletes its sandboxes on exit unless you pass `--keep`. The CLI trusts only the
-system certificate store, so a control plane behind a private CA needs that CA
-installed there; `--ca-file` covers only the script's own API calls. The script
-checks that the CLI can reach the control plane before it creates anything. The default image is
+Run it as root on the agent host. It deletes its sandboxes on exit unless you
+pass `--keep`. The CLI trusts only the system certificate store, so a control
+plane behind a private CA needs that CA installed there. The script checks that
+the CLI is signed in before it creates anything. The default image is
 `docker.io/library/busybox:latest`. Pass `--network` to test a sandbox with a
 NIC, which also covers the isolated shadow TAP used during checkpoint
 validation.
@@ -271,13 +286,12 @@ each transition:
 
 ```bash
 sudo deploy/compose/volume-io-limits-test.sh \
-  --origin "$ORIGIN" --api-key "$(cat "$KEY_FILE")" \
   --project "$PROJECT_ID" --network "$NET_ID" --image "$IMAGE_ID" \
   --restart-agent-command "systemctl restart strato-agent"
 ```
 
-The image must contain the Strato guest agent and `fio`, and the API key must
-include `vm:runCommand`. The script needs KVM and permission to inspect
+The image must contain the Strato guest agent and `fio`, and the login needs
+`vm:runCommand`. The script needs KVM and permission to inspect
 `qemu:///system` and restart the agent. It deletes its VM and data volume on
 exit.
 
@@ -294,7 +308,7 @@ Cirros does not ship one.
 ### Serial console
 
 ```
-GET /api/vms/{ID}/console      (WebSocket, needs `vm:viewConsole` in the key restriction)
+GET /api/vms/{ID}/console      (WebSocket, needs `vm:viewConsole` in a restricted login)
 ```
 
 The VM id in that path must be **uppercase** — the agent's `managedVMs` map is
@@ -313,22 +327,8 @@ strato` finds nothing and will convince you the database is fresh when it is
 not.
 
 **`bootstrap` only works on an empty database.** It refuses once any user
-exists. On a dirty database, export `STRATO_API_KEY` with a key minted in the UI
-under **Access → API Keys**, or start over with `--fresh`.
-
-**Pass `--admin-email` if you want to use the UI.** Without it, `bootstrap`
-seeds a headless admin that has no passkey and cannot log in, and it spends the
-first-user-becomes-admin slot — so a passkey you register in the browser
-afterwards gets no privileges at all: no projects, and the admin-only nav items
-stay hidden (they are for system admins). With it, you get a one-time
-claim link to enrol a passkey against a real admin account:
-
-```bash
-./e2e-up.sh --fresh --admin-email you@example.com
-```
-
-To rescue a deployment that is already in that state, promote an existing
-account:
+exists. On a database with users, `e2e-up.sh` skips it and asks you to sign in.
+If you lost the claim link or can't sign in as an administrator, get a new link:
 
 ```bash
 docker compose run --rm bootstrap grant-platform-admin --email you@example.com --claim

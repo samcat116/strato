@@ -33,6 +33,10 @@ struct CLIEnvironment {
     }
 
     static func resolve(_ options: ConnectionOptions) throws -> CLIEnvironment {
+        try resolve(context: options.context, server: options.server)
+    }
+
+    static func resolve(context requestedContext: String?, server: String? = nil) throws -> CLIEnvironment {
         let directory = ConfigStore.defaultDirectory()
         let configStore = ConfigStore(directory: directory)
         let credentialStore = CredentialStore(directory: directory)
@@ -40,7 +44,7 @@ struct CLIEnvironment {
 
         let contextName: String
         var context: ContextConfig
-        if let requested = options.context {
+        if let requested = requestedContext {
             guard let found = config.contexts[requested] else {
                 throw CLIError.config(
                     "Unknown context '\(requested)'. Add it with "
@@ -51,7 +55,7 @@ struct CLIEnvironment {
         } else if let current = config.currentContext, let found = config.contexts[current] {
             contextName = current
             context = found
-        } else if let server = options.server {
+        } else if let server {
             // --server with no configured context: an ad-hoc "default" context
             // so login can bootstrap a fresh machine in one step.
             contextName = "default"
@@ -61,7 +65,7 @@ struct CLIEnvironment {
                 "No context configured. Run 'strato login --server <url>' to get started.")
         }
 
-        if let server = options.server {
+        if let server {
             context.server = server
         }
 

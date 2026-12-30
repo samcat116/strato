@@ -19,8 +19,9 @@ Proves on real KVM what the fixture suites cannot:
    must not exceed --restore-cap.
 
 Run it as root on the agent host (it reads /proc and the cgroup tree), with
-the strato CLI on PATH or passed by --strato. The CLI is used only for guest
-exec. Every sandbox it creates is deleted on exit unless --keep is given.
+the strato CLI on PATH or passed by --strato. API calls and guest exec both use
+the CLI's login, and root has its own: sign in with `sudo strato login --server
+URL` first. A private CA must be in the system trust store. Every sandbox it creates is deleted on exit unless --keep is given.
 Only the Python standard library is required.
 """
 
@@ -31,14 +32,10 @@ import json
 import math
 import os
 import pathlib
-import ssl
 import subprocess
 import sys
-import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 
 GIB = 1024**3
 MIB = 1024**2
@@ -88,10 +85,9 @@ def percentile(values: list[float], p: float) -> float:
 
 
 class API:
-    def __init__(self, origin: str, key: str, ca_file: str | None, rate: float):
-        self.origin = origin.rstrip("/")
-        self.key = key
-        self.context = ssl.create_default_context(cafile=ca_file) if ca_file else None
+    def __init__(self, strato: str, context: str | None, rate: float):
+        self.strato = strato
+        self.connection = ["--context", context] if context else []
         # The control plane rate-limits each caller (RATE_LIMIT_API_MAX per
         # window, 300/min by default). Pace every request this run makes, so a
         # burst's parallel waiters share the budget instead of tripping it.
@@ -117,25 +113,35 @@ class API:
 
     def call_once(self, method: str, path: str, body: dict | None) -> tuple[int, dict, float]:
         self.pace()
-        data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(self.origin + path, data=data, method=method)
-        request.add_header("Authorization", f"Bearer {self.key}")
-        if data is not None:
-            request.add_header("Content-Type", "application/json")
+        command = ["api", path, "--method", method, "--include"]
+        if body is not None:
+            command += ["--data", json.dumps(body)]
+        result = self.run(command, timeout=60)
+        # The answer is "HTTP <status>", the headers, an empty line and the body.
+        head, separator, raw = result.stdout.partition("\n\n")
+        if not separator or not head.startswith("HTTP "):
+            raise Failure(f"{method} {path}: {result.stderr.strip()}")
+        status, *lines = head.splitlines()
+        code = int(status.split()[1])
+        headers = {name.lower(): value.strip() for name, _, value in (line.partition(":") for line in lines)}
         try:
-            with urllib.request.urlopen(request, context=self.context, timeout=60) as response:
-                raw = response.read()
-                return response.status, json.loads(raw) if raw else {}, 0.0
-        except urllib.error.HTTPError as error:
-            raw = error.read()
-            try:
-                retry_after = float(error.headers.get("Retry-After") or 0)
-            except ValueError:
-                retry_after = 0.0
-            try:
-                return error.code, json.loads(raw) if raw else {}, retry_after
-            except json.JSONDecodeError:
-                return error.code, {"raw": raw.decode(errors="replace")}, retry_after
+            retry_after = float(headers.get("retry-after") or 0)
+        except ValueError:
+            retry_after = 0.0
+        try:
+            return code, json.loads(raw) if raw else {}, retry_after
+        except json.JSONDecodeError:
+            return code, {"raw": raw}, retry_after
+
+    def run(self, command: list[str], timeout: float,
+            arguments: list[str] | None = None) -> subprocess.CompletedProcess[str]:
+        """Runs a strato command with the login of the chosen context."""
+        full = [self.strato, *command, *self.connection, *(["--", *arguments] if arguments else [])]
+        try:
+            return subprocess.run(full, capture_output=True, text=True, timeout=timeout,
+                                  stdin=subprocess.DEVNULL)
+        except FileNotFoundError:
+            raise Failure(f"strato CLI not found at {self.strato!r}; pass --strato") from None
 
     def expect(self, label: str, method: str, path: str, status: int, body: dict | None = None) -> dict:
         code, payload = self.call(method, path, body)
@@ -203,15 +209,9 @@ class Host:
 class Run:
     def __init__(self, args: argparse.Namespace):
         self.args = args
-        self.api = API(args.origin, args.api_key, args.ca_file, args.api_rate)
+        self.api = API(args.strato, args.context, args.api_rate)
         self.created: list[str] = []
         self.lock = threading.Lock()
-        self.config_dir = tempfile.mkdtemp(prefix="str312-cli-")
-        credentials = pathlib.Path(self.config_dir) / "strato"
-        credentials.mkdir()
-        (credentials / "credentials.json").write_text(
-            json.dumps({"default": {"accessToken": args.api_key, "refreshToken": "unused"}}))
-        os.chmod(credentials / "credentials.json", 0o600)
         self.report: dict = {}
 
     # MARK: API helpers
@@ -276,33 +276,16 @@ class Run:
     # MARK: Guest helpers
 
     def exec(self, sandbox_id: str, script: str) -> str:
-        command = [self.args.strato, "sandbox", "exec", sandbox_id, "--server", self.args.origin,
-                   "--", "/bin/sh", "-c", script]
-        env = dict(os.environ, XDG_CONFIG_HOME=self.config_dir)
-        result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=120,
-                                stdin=subprocess.DEVNULL)
+        result = self.api.run(["sandbox", "exec", sandbox_id], timeout=120,
+                              arguments=["/bin/sh", "-c", script])
         if result.returncode != 0:
             raise Failure(f"exec in {sandbox_id} exited {result.returncode}: {result.stderr.strip()}")
         return result.stdout
 
-    def preflight_cli(self) -> None:
-        """Fail before creating anything if the CLI can't reach the control plane.
-
-        The CLI (HTTP and the exec WebSocket) trusts only the system store, so
-        a CA passed by --ca-file alone would otherwise surface as a failed
-        workload probe after the sandbox already exists.
-        """
-        command = [self.args.strato, "sandbox", "list", "--server", self.args.origin, "-o", "json"]
-        env = dict(os.environ, XDG_CONFIG_HOME=self.config_dir)
-        try:
-            result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=60,
-                                    stdin=subprocess.DEVNULL)
-        except FileNotFoundError:
-            raise Failure(f"strato CLI not found at {self.args.strato!r}; pass --strato") from None
-        if result.returncode != 0:
-            hint = " Install the control plane's CA in the system trust store." if self.args.ca_file else ""
-            raise Failure(f"the strato CLI cannot reach {self.args.origin}: {result.stderr.strip()}{hint}")
-        ok("strato CLI reaches the control plane")
+    def preflight(self) -> None:
+        """Fail before creating anything if the CLI is missing or not signed in."""
+        self.api.expect("list projects", "GET", "/api/projects", 200)
+        ok("strato CLI is signed in")
 
     def probe(self, sandbox_id: str) -> dict[str, str]:
         values = {}
@@ -338,7 +321,7 @@ class Run:
     def single(self) -> None:
         args = self.args
         print("STR-312 suspend/resume on real Firecracker")
-        self.preflight_cli()
+        self.preflight()
         quota_before = self.quota_reserved()
         sandbox_id = self.create(f"str312-{os.getpid()}", args.memory_mib, args.ballast_mib)
         ok(f"created and started {sandbox_id}")
@@ -527,16 +510,15 @@ class Run:
             return
         for sandbox_id in self.created:
             self.api.call("DELETE", f"/api/sandboxes/{sandbox_id}")
-        subprocess.run(["rm", "-rf", self.config_dir], check=False)
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__.split("\n\n")[0],
-        epilog="Example: sudo deploy/compose/sandbox-suspend-test.py --origin \"$ORIGIN\" "
-               "--api-key \"$(cat \"$KEY_FILE\")\" --project \"$PROJECT_ID\" --quota \"$QUOTA_ID\" --burst 10")
-    parser.add_argument("--origin", default=os.environ.get("ORIGIN"))
-    parser.add_argument("--api-key", default=os.environ.get("STRATO_API_KEY"))
+        epilog="Example: sudo deploy/compose/sandbox-suspend-test.py "
+               "--project \"$PROJECT_ID\" --quota \"$QUOTA_ID\" --burst 10")
+    parser.add_argument("--context", default=os.environ.get("STRATO_CONTEXT"),
+                        help="strato CLI context to use (default: the current one).")
     parser.add_argument("--project", required=True)
     parser.add_argument("--image", default="docker.io/library/busybox:latest",
                         help="OCI image with /bin/sh, dd, sha256sum and sleep (default: busybox).")
@@ -547,9 +529,6 @@ def parse(argv: list[str]) -> argparse.Namespace:
                         help="Most API requests per second this run sends, below the control plane's "
                              "per-caller limit (default 4; 0 = unpaced). Agent restore times are unaffected; "
                              "client latencies are measured at this polling resolution.")
-    parser.add_argument("--ca-file",
-                        help="CA bundle for this script's own API calls. The strato CLI used for guest exec "
-                             "reads only the system trust store, so a private CA must also be installed there.")
     parser.add_argument("--memory-mib", type=int, default=512)
     parser.add_argument("--ballast-mib", type=int, default=192)
     parser.add_argument("--floor-mib", type=int, default=0,
@@ -568,10 +547,6 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--report", help="Write the measurements as JSON to this path.")
     parser.add_argument("--keep", action="store_true", help="Leave the sandboxes in place.")
     args = parser.parse_args(argv)
-    if not args.origin:
-        parser.error("--origin or ORIGIN is required")
-    if not args.api_key:
-        parser.error("--api-key or STRATO_API_KEY is required")
     if args.ballast_mib >= args.memory_mib or args.burst_ballast_mib >= args.burst_memory_mib:
         parser.error("the ballast must be smaller than the sandbox's memory")
     if args.burst < 0 or args.restore_cap < 1:
