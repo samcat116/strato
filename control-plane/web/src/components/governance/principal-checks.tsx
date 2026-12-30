@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { authorizationApi } from "@/lib/api/authorization";
 import { errorMessage } from "@/lib/errors";
-import { useActionCatalog, useUsers, useGroups } from "@/lib/hooks";
+import { useActionCatalog, useGroups, usePeople } from "@/lib/hooks";
 import { useServiceAccounts } from "@/lib/hooks/use-project-integrations";
 import { useWorkloadRegistrations } from "@/lib/hooks/use-workload-registrations";
 import { useAuth, useOrganization, useProjectContext } from "@/providers";
@@ -52,7 +52,7 @@ export function PrincipalChecks() {
 function CheckForm({ orgId, projectId }: { orgId: string; projectId: string }) {
   const { user } = useAuth();
   const catalog = useActionCatalog();
-  const { data: users = [] } = useUsers();
+  const { data: users = [] } = usePeople(orgId);
   const { data: groups = [] } = useGroups(orgId);
   const { data: accounts = [] } = useServiceAccounts(projectId);
   const { data: workloads = [] } = useWorkloadRegistrations(!!user?.isSystemAdmin);

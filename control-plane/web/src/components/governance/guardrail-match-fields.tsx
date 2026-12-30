@@ -4,7 +4,7 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import type { IAMGuardrailListResponse } from "@/lib/api/platform-services";
-import { useGroups, useUsers } from "@/lib/hooks";
+import { useGroups, usePeople } from "@/lib/hooks";
 import { useOrganization, useProjectContext } from "@/providers";
 
 export type Guardrail = IAMGuardrailListResponse["guardrails"][number];
@@ -167,7 +167,7 @@ function PrincipalField({
   onChange: (value: string) => void;
 }) {
   const { currentOrg } = useOrganization();
-  const users = useUsers(kind === "user");
+  const users = usePeople(currentOrg?.id, kind === "user");
   const groups = useGroups(kind === "group" ? (currentOrg?.id ?? "") : "");
   const { data, isError } = kind === "user" ? users : groups;
   const options = (kind === "user"

@@ -47,7 +47,7 @@ vi.mock("@/lib/hooks/use-workload-registrations", () => ({
 }));
 vi.mock("@/lib/hooks", () => ({
   useActionCatalog: () => catalog,
-  useUsers: () => ({
+  usePeople: () => ({
     data: [
       { id: USER, displayName: "Ada", username: "ada", email: "ada@acme.test" },
     ],

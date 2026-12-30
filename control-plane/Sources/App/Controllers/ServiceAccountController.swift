@@ -92,13 +92,15 @@ struct ServiceAccountController: RouteCollection {
         ///   and sandbox-owned rows store none and are hydrated from the guest's
         ///   current name, so the
         ///   registry never shows a name a rename has already invalidated.
-        init(_ row: WorkloadRegistration, displayName: String? = nil) throws {
+        /// - Parameter organizationID: overrides the stored organization, which
+        ///   is where the row was written and not always where its owner is now.
+        init(_ row: WorkloadRegistration, displayName: String? = nil, organizationID: UUID? = nil) throws {
             self.id = try row.requireID()
             self.spiffeId = row.spiffeID
             self.kind = row.kind.rawValue
             self.agentName = row.agentName
             self.serviceAccountId = row.$serviceAccount.id
-            self.organizationId = row.$organization.id
+            self.organizationId = organizationID ?? row.$organization.id
             self.vmId = row.$vm.id
             self.sandboxId = row.$sandbox.id
             self.displayName = displayName ?? row.displayName

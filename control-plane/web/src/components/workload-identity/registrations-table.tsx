@@ -7,29 +7,29 @@ import { toast } from "sonner";
 import { Card, CardContent } from "@/components/ui/card";
 import { NativeSelect } from "@/components/ui/native-select";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
-import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
+import { ResourceListControls, useServerResourceList } from "@/components/ui/resource-list-controls";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { RowAction } from "@/components/ui/row-action";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { errorMessage } from "@/lib/errors";
 import { formatDate } from "@/lib/format-time";
+import { useSettled } from "@/lib/hooks/use-settled";
 import { useRevokeIdentity } from "@/lib/hooks/use-workload-identity";
-import { useWorkloadRegistrations } from "@/lib/hooks/use-workload-registrations";
+import { useWorkloadRegistrationPage } from "@/lib/hooks/use-workload-registrations";
 import { confirmAction } from "@/providers/confirmation-provider";
-import type { WorkloadRegistration } from "@/lib/api/platform-services";
+import type { RegistrationKind, WorkloadRegistration } from "@/lib/api/platform-services";
 import type { Organization } from "@/types/api";
 
-const KINDS = {
+const KINDS: Record<RegistrationKind, string> = {
   workload: "Workload",
   service_account: "Service account",
   vm: "VM",
   sandbox: "Sandbox",
   agent: "Agent",
 };
-type Kind = keyof typeof KINDS;
 
 /** The API says "workload" for a guest too. */
-function kindOf(entry: WorkloadRegistration): Kind {
+function kindOf(entry: WorkloadRegistration): RegistrationKind {
   if (entry.vmId) return "vm";
   if (entry.sandboxId) return "sandbox";
   return entry.kind;
@@ -37,9 +37,7 @@ function kindOf(entry: WorkloadRegistration): Kind {
 
 const nameOf = (entry: WorkloadRegistration) => entry.displayName ?? entry.agentName;
 
-const searchText = (entry: WorkloadRegistration) => `${nameOf(entry) ?? ""} ${entry.spiffeId}`;
-
-function consequence(kind: Kind): string {
+function consequence(kind: RegistrationKind): string {
   if (kind === "vm" || kind === "sandbox") {
     return `The ${kind === "vm" ? "VM" : "sandbox"} loses its access and its certificate for good, and can't get another identity.`;
   }
@@ -49,14 +47,21 @@ function consequence(kind: Kind): string {
 }
 
 export function RegistrationsTable({ organizations }: { organizations: Organization[] }) {
-  const query = useWorkloadRegistrations();
   const revoke = useRevokeIdentity();
-  const [kind, setKind] = useState<Kind | "">("");
-  const entries = query.data ?? [];
-  const list = useResourceList(
-    kind ? entries.filter((entry) => kindOf(entry) === kind) : entries,
-    searchText
+  const [kind, setKind] = useState<RegistrationKind | "">("");
+  const list = useServerResourceList();
+  const search = useSettled(list.query.trim());
+  const query = useWorkloadRegistrationPage(
+    { kind: kind || undefined, search },
+    list.page,
+    list.pageSize
   );
+  const entries = query.data?.items ?? [];
+  const controls = list.controls(query.data?.total ?? 0);
+  // Revoking the last one of the last page leaves that page empty.
+  if (query.data && !query.isPlaceholderData && list.page > controls.totalPages) {
+    list.setPage(controls.totalPages);
+  }
 
   const handleRevoke = async (entry: WorkloadRegistration) => {
     const confirmed = await confirmAction({
@@ -82,14 +87,14 @@ export function RegistrationsTable({ organizations }: { organizations: Organizat
           hasData={query.data !== undefined}
           onRetry={() => void query.refetch()}
         />
-        <ResourceListControls label="registrations" {...list.controls}>
+        <ResourceListControls label="registrations" {...controls}>
           <NativeSelect
             aria-label="Kind"
             className="w-44"
             value={kind}
             onChange={(event) => {
-              setKind(event.target.value as Kind | "");
-              list.controls.onPageChange(1);
+              setKind(event.target.value as RegistrationKind | "");
+              list.setPage(1);
             }}
           >
             <option value="">All kinds</option>
@@ -103,10 +108,10 @@ export function RegistrationsTable({ organizations }: { organizations: Organizat
         <ResourceTable
           columns={["Identity", "Kind", "Organization", "Registered"]}
           isLoading={query.isLoading}
-          isEmpty={list.pageItems.length === 0}
+          isEmpty={entries.length === 0}
           emptyMessage="No registrations found."
         >
-          {list.pageItems.map((entry) => {
+          {entries.map((entry) => {
             const entryKind = kindOf(entry);
             return (
               <TableRow key={entry.id}>

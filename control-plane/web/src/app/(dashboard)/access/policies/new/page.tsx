@@ -16,16 +16,20 @@ import { useAuth, useOrganization } from "@/providers";
 function NewPolicy() {
   const { currentOrg, isLoading } = useOrganization();
   const params = useSearchParams();
-  const start = useStartingNames(currentOrg?.id ?? "", {
-    where: params.get("where"),
+  const where = params.get("where");
+  // An organization's own page can show another one than the current.
+  const [type, id] = where?.split("/") ?? [];
+  const organizationId = type === "organization" && id ? id : currentOrg?.id;
+  const start = useStartingNames(organizationId ?? "", {
+    where,
     who: params.get("who"),
   });
   if (isLoading || start.isLoading) return <DetailPageLoading />;
-  if (!currentOrg) return <NoOrganizationSelected />;
+  if (!organizationId) return <NoOrganizationSelected />;
   return (
     <PolicyEditor
-      key={currentOrg.id}
-      organizationId={currentOrg.id}
+      key={organizationId}
+      organizationId={organizationId}
       place={start.place}
       who={start.who}
     />

@@ -11,7 +11,7 @@ import {
   useBindableRoles,
   useGroups,
   useHierarchy,
-  useUsers,
+  usePeople,
 } from "@/lib/hooks";
 import { useServiceAccounts } from "@/lib/hooks/use-project-integrations";
 import { useWorkloadRegistrations } from "@/lib/hooks/use-workload-registrations";
@@ -100,7 +100,7 @@ export function WhoCanResults({
   const { user } = useAuth();
   const { currentOrg } = useOrganization();
   const { currentProject } = useProjectContext();
-  const { data: users = [] } = useUsers();
+  const { data: users = [] } = usePeople(currentOrg?.id);
   const { data: groups = [] } = useGroups(currentOrg?.id ?? "");
   const { data: accounts = [] } = useServiceAccounts(currentProject?.id ?? "");
   const { data: workloads = [] } = useWorkloadRegistrations(!!user?.isSystemAdmin);

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { confirmAction } from "@/providers/confirmation-provider";
 import { WorkloadRegistrationsPageContent } from "./workload-registrations-page";
 
-const registrations = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), delete: vi.fn() }));
+const registrations = vi.hoisted(() => ({ page: vi.fn(), create: vi.fn(), delete: vi.fn() }));
 const identity = vi.hoisted(() => ({ overview: vi.fn(), hosts: vi.fn() }));
 
 vi.mock("@/lib/api/platform-services", async (original) => ({
@@ -23,11 +23,12 @@ vi.mock("@/lib/api/organizations", () => ({
 vi.mock("@/providers/confirmation-provider", () => ({ confirmAction: vi.fn() }));
 
 beforeEach(() => {
-  registrations.list.mockResolvedValue([
+  const rows = [
     { id: "r-1", kind: "workload", spiffeId: "spiffe://a/billing", organizationId: "org-2" },
     { id: "r-2", kind: "workload", spiffeId: "spiffe://a/vm/1", vmId: "vm-1", displayName: "db-1" },
     { id: "r-3", kind: "agent", spiffeId: "spiffe://a/agent/host-1", agentName: "host-1" },
-  ]);
+  ];
+  registrations.page.mockResolvedValue({ items: rows, total: 60, limit: 25, offset: 0 });
   vi.mocked(confirmAction).mockResolvedValue(true);
 });
 afterEach(() => {
@@ -59,12 +60,27 @@ describe("the Workload Registrations page", () => {
     expect(screen.getByRole("link", { name: "db-1" })).toHaveAttribute("href", "/vms/vm-1");
   });
 
-  it("shows one kind at a time, a guest apart from other workloads", async () => {
+  it("leaves the paging, the kinds and the search to the server", async () => {
     renderPage();
     await screen.findByText("db-1");
-    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "workload" } });
-    expect(screen.getByText("spiffe://a/billing")).toBeVisible();
-    expect(screen.queryByText("db-1")).not.toBeInTheDocument();
+    expect(screen.getByText("1–25 of 60")).toBeVisible();
+    const asked = () => registrations.page.mock.calls.at(-1)?.slice(0, 2);
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await waitFor(() =>
+      expect(asked()).toEqual([{ kind: undefined, search: "" }, { limit: 25, offset: 25 }])
+    );
+
+    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "vm" } });
+    fireEvent.change(screen.getByLabelText("Search registrations"), { target: { value: " db " } });
+    await waitFor(() =>
+      expect(asked()).toEqual([{ kind: "vm", search: "db" }, { limit: 25, offset: 0 }])
+    );
+  });
+
+  it("goes back to the last page when the one shown has emptied", async () => {
+    window.history.replaceState(null, "", "/?page=9");
+    renderPage();
+    await waitFor(() => expect(registrations.page.mock.calls.at(-1)?.[1].offset).toBe(50));
   });
 
   it("registers a workload in the chosen organization", async () => {

@@ -706,6 +706,75 @@ final class VMInstanceIdentityTests {
         }
     }
 
+    @Test("The registry searches guests by name, counts every match, and names the organization of today")
+    func registrySearchPagesAndNamesCurrentOrganization() async throws {
+        try await withIdentityTestApp { app, user, org, project, _ in
+            let builder = TestDataBuilder(db: app.db)
+            let admin = try await builder.createUser(
+                username: "searchadmin", email: "searchadmin@example.com",
+                displayName: "Search Admin", isSystemAdmin: true)
+            let adminToken = try await admin.generateAPIKey(on: app.db)
+
+            var vmIDs: [UUID] = []
+            for number in 1...3 {
+                let vm = try await builder.createVM(name: "Search_me-\(number)", project: project)
+                vmIDs.append(try vm.requireID())
+                try await GuestIdentity.register(
+                    vmID: vmIDs[number - 1], organizationID: try org.requireID(), createdBy: user.id, on: app.db)
+            }
+            let account = ServiceAccount(name: "search-bot", projectID: try project.requireID())
+            try await account.save(on: app.db)
+            try await WorkloadRegistration(
+                spiffeID: "spiffe://\(PlatformTrustDomain.current)/sa/search-bot", kind: .serviceAccount,
+                serviceAccountID: try account.requireID()
+            ).save(on: app.db)
+
+            struct RegistrationBody: Content {
+                let vmId: UUID?
+                let serviceAccountId: UUID?
+                let organizationId: UUID?
+            }
+            struct PagedRegistrations: Content {
+                let items: [RegistrationBody]
+                let total: Int
+            }
+            func list(_ query: String) async throws -> PagedRegistrations {
+                var decoded: PagedRegistrations?
+                try await app.test(.GET, "/api/workload-registrations?\(query)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: adminToken)
+                } afterResponse: { res in
+                    #expect(res.status == .ok)
+                    decoded = try res.content.decode(PagedRegistrations.self)
+                }
+                return try #require(decoded)
+            }
+
+            // "_" is a character to find here, not a wildcard.
+            let first = try await list("search=search_ME&limit=2")
+            let second = try await list("search=search_ME&limit=2&offset=2")
+            let past = try await list("search=search_ME&limit=2&offset=4")
+            #expect(first.total == 3 && first.items.count == 2)
+            #expect(second.total == 3 && second.items.count == 1)
+            #expect(past.total == 3 && past.items.isEmpty)
+            #expect(Set((first.items + second.items).map(\.vmId)) == Set(vmIDs))
+            #expect(try await list("search=me-2").items.map(\.vmId) == [vmIDs[1]])
+            #expect(try await list("search=me-2&vmOwned=false").items.isEmpty)
+
+            let bot = try await list("search=/sa/search-bot")
+            #expect(bot.items.map(\.serviceAccountId) == [try account.requireID()])
+            #expect(bot.items.first?.organizationId == org.id)
+
+            // The row keeps where it was written. Its owner has moved since.
+            let other = try await builder.createOrganization(name: "Next Org")
+            let folder = try await builder.createOU(name: "Next Folder", description: "", organization: other)
+            project.$organization.id = nil
+            project.$organizationalUnit.id = try folder.requireID()
+            try await project.save(on: app.db)
+            #expect(try await list("search=me-2").items.first?.organizationId == other.id)
+            #expect(try await list("search=/sa/search-bot").items.first?.organizationId == other.id)
+        }
+    }
+
     // MARK: - Squatting
 
     @Test("A squatted SPIFFE ID fails registration, and a redrawn VM id escapes it")

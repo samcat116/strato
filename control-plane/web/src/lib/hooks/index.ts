@@ -210,3 +210,4 @@ export {
   useDetachAccessPolicy,
   useUpdateAccessPolicy,
 } from "./use-access-policies";
+export { usePeople } from "./use-people";

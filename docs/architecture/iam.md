@@ -1111,7 +1111,7 @@ parsed for claims — to what it names:
 A VM's or sandbox's **instance identity** is a `workload` row written by its
 own create transaction; see [Guest identities](#guest-identities).
 
-The registry listing is paged and filterable (`kind`, `spiffeId`, `vmOwned`,
+The registry listing is paged and filterable (`search`, `kind`, `spiffeId`, `vmOwned`,
 `sandboxOwned`). A VM-owned row stores no `display_name`; its label is the VM's
 current name, read at query time.
 
