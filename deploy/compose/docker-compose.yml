@@ -383,6 +383,9 @@ services:
       # "Create one" link and refuses /api/users/register — except for the very
       # first account, which is always allowed so a fresh install can be set up.
       SELF_REGISTRATION_ENABLED: ${SELF_REGISTRATION_ENABLED:-true}
+      # Asks GitHub for new Strato releases while an administrator has the web UI
+      # open, and shows them there. False avoids these requests.
+      RELEASE_CHECK_ENABLED: ${RELEASE_CHECK_ENABLED:-true}
       # Pass through an optional UUID from .env or the shell. Leave it unset
       # when absent because the control plane rejects an empty UUID.
       DEFAULT_ORGANIZATION_ID:

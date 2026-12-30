@@ -252,6 +252,9 @@ spec:
               value: "{{ include "strato-control-plane.webauthnOrigin" . }}"
             - name: SELF_REGISTRATION_ENABLED
               value: "{{ .Values.strato.selfRegistrationEnabled }}"
+            - name: RELEASE_CHECK_ENABLED
+              # On unless it is false, also for values from before this setting.
+              value: "{{ ne (toString .Values.strato.releaseCheckEnabled) "false" }}"
             # Enable Secure session cookies + HSTS only when browsers reach us over
             # HTTPS. Derived from the resolved WebAuthn origin's scheme so it tracks
             # exactly what that origin considers HTTPS — including an explicit

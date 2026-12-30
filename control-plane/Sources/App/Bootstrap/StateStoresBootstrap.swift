@@ -91,6 +91,11 @@ extension Application {
             ? .refusing("The test environment resolves no release artifacts; install a stub resolver in the test.")
             : .releaseHost(app: self)
 
+        // Looks for a newer Strato release when an administrator has the UI open.
+        if environment != .testing {
+            releaseCheck = .gitHub(app: self)
+        }
+
         // Where image bytes live. Filesystem by default so existing deployments
         // upgrade untouched; IMAGE_STORAGE_BACKEND=s3 moves them to object storage
         // (required on Kubernetes, where the control plane has no persistent
