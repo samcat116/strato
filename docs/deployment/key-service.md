@@ -145,7 +145,8 @@ them the trust that other services placed in them.
 
 ## Upgrade
 
-Change the image version and redeploy. The key service is away for a few seconds,
+With Docker Compose, [`./update.sh`](./docker-compose.md#updating) does this and
+backs up first. Otherwise, change the image version and redeploy. The key service is away for a few seconds,
 which guests don't notice. Take a snapshot first: an older OpenBao may not read
 data that a newer one wrote.
 

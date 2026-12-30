@@ -1018,7 +1018,8 @@ jobs:
           tar -czf "strato-${VERSION}-compose.tar.gz" "${DIRECTORY}"
 
       # Asset names are the file basenames (deploy/agent/install.sh uploads
-      # as install.sh, which is what the docs point users at).
+      # as install.sh, which is what the docs point users at). Deployments from
+      # before update.sh was in the archive start their first update with it.
       - name: Upload release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1028,4 +1029,5 @@ jobs:
             "strato-${VERSION}-source.tar.gz" \
             "strato-${VERSION}-source.zip" \
             "strato-${VERSION}-compose.tar.gz" \
-            deploy/agent/install.sh
+            deploy/agent/install.sh \
+            deploy/compose/update.sh
