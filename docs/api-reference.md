@@ -25,8 +25,8 @@ Both are reachable without authentication. Point any OpenAPI-aware client
 
 ### Authentication
 
-Every operation requires authentication unless the spec marks it public. Two
-schemes are accepted interchangeably:
+Every operation requires authentication unless the spec marks it public. These
+schemes are accepted:
 
 - **API key** (`Authorization: Bearer <key>`) — mint one with
   `POST /api/api-keys`. A key acts on behalf of its owner and may carry a
@@ -35,6 +35,10 @@ schemes are accepted interchangeably:
   bindings intersected with the restriction, so a restriction can only
   subtract. Deployments with `SPIFFE_JWT_SVID_AUTH_ENABLED` also accept a
   SPIFFE JWT-SVID on this header.
+- **CLI login** (`Authorization: DPoP <token>` and a `DPoP` header) — the token of
+  a [device login](./architecture/iam.md#cli-logins-bound-to-a-key), with a
+  signature for each request. Clients that show no key at login get a bearer token
+  instead.
 - **Session cookie** (`vapor-session`, over HTTPS `__Host-vapor-session`) — set after a WebAuthn/passkey login.
 
 Per-object access is enforced by the built-in [IAM system](./architecture/iam.md),

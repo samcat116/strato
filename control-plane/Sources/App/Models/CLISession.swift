@@ -61,6 +61,12 @@ final class CLISession: Model, @unchecked Sendable {
     @OptionalField(key: "revoked_at")
     var revokedAt: Date?
 
+    @OptionalField(key: "dpop_key_thumbprint")
+    var dpopKeyThumbprint: String?
+
+    @OptionalField(key: "dpop_server")
+    var dpopServer: String?
+
     @OptionalField(key: "last_used_at")
     var lastUsedAt: Date?
 
@@ -84,7 +90,8 @@ final class CLISession: Model, @unchecked Sendable {
         accessTokenPrefix: String,
         accessTokenExpiresAt: Date,
         refreshTokenHash: String,
-        refreshTokenExpiresAt: Date
+        refreshTokenExpiresAt: Date,
+        dpopBinding: DPoPBinding? = nil
     ) {
         self.id = id
         self.$user.id = userID
@@ -97,7 +104,18 @@ final class CLISession: Model, @unchecked Sendable {
         self.accessTokenExpiresAt = accessTokenExpiresAt
         self.refreshTokenHash = refreshTokenHash
         self.refreshTokenExpiresAt = refreshTokenExpiresAt
+        self.dpopKeyThumbprint = dpopBinding?.keyThumbprint
+        self.dpopServer = dpopBinding?.server
     }
+
+    /// The key without which neither token is worth anything. `nil` for the
+    /// logins of clients that have none.
+    var dpopBinding: DPoPBinding? {
+        DPoPBinding(keyThumbprint: dpopKeyThumbprint, server: dpopServer)
+    }
+
+    /// How a client presents the access token.
+    var tokenType: String { dpopBinding == nil ? "Bearer" : "DPoP" }
 
     // MARK: - Token generation
 

@@ -393,6 +393,7 @@ therefore locks the label keys that it depends on: from then on, only people wit
 
 | Credential | Prefix | Scope |
 |---|---|---|
+| CLI login | `st_`, `rt_` | Acts as the user who approved it; [bound to a key](../architecture/iam.md#cli-logins-bound-to-a-key) of the CLI |
 | API key | `sk_` | Acts as the user who created it |
 | SCIM token | `scim_` | One organization's SCIM provisioning endpoints |
 | JWT-SVID | — | A registered workload or service account |
@@ -402,7 +403,16 @@ restriction. A restriction limits the key to a set of actions (for example
 `vm:read`, `vm:*`, or `read` for every read action) and optionally to one
 project, folder, organization, or resource. See
 [Credential restrictions](../architecture/iam.md#credential-restrictions). A key
-created with an expiring key expires no later than that key.
+created with an expiring key expires no later than that key, and one created with
+a CLI login no later than the login would if it weren't used again (at most 30
+days). Create keys that last longer in the web UI.
+
+**CLI logins.** The CLI signs every request with the login's key, and the
+signature holds the time. A proxy that keeps an upload until it is complete before
+passing it on makes the signature too old after 5 minutes. The bundled nginx
+configuration passes uploads on at once. If you use another proxy, turn request
+buffering off for `/api`, for example with
+`nginx.ingress.kubernetes.io/proxy-request-buffering: "off"` for ingress-nginx.
 
 **SCIM tokens.** Listing them needs `scim:read` and managing them
 `scim:manage`; the `admin` role carries both. An identity provider can search
