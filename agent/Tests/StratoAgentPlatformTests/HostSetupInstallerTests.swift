@@ -38,7 +38,12 @@ struct HostSetupInstallerTests {
                 "spiffe-helper-config",
             ])
 
-        #expect(try await installer(setup).plan() == HostSetupReport(mode: "managed", appliedVersion: "v0.1.8"))
+        let plan = try await installer(setup).plan()
+        #expect(plan.changes.isEmpty)
+        #expect(plan.appliedVersion == "v0.1.8")
+        #expect(plan.makesChanges == HostSetupInstaller.canChangeThisHost)
+        #expect(plan.recentChanges.map(\.id) == done.map(\.id))
+        #expect(plan.recentChanges.allSatisfy { !$0.automatic && $0.version == "v0.1.8" })
         let unit = try setup.text(HostSetupPaths.unit("strato-agent.service"))
         #expect(unit.contains("TimeoutStopSec=30\nLimitNOFILE=8192:524288\n\n[Install]\n"))
         #expect(!setup.host.exists(HostSetupPaths.unit("alloy.service")))
@@ -87,6 +92,50 @@ struct HostSetupInstallerTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: setup.root + "/usr/local/bin") == ["coredns"])
     }
 
+    @Test("Without an operator, a step that something is in the way of waits, and so do the steps that belong to it")
+    func automaticConflict() async throws {
+        let setup = try HostSetupTestHost()
+        defer { setup.remove() }
+        // Something else manages Alloy's config, and the agent's unit isn't part of that.
+        let helper = setup.root + HostSetupPaths.helperConfig
+        try FileManager.default.moveItem(atPath: helper, toPath: helper + ".managed")
+        try FileManager.default.createSymbolicLink(atPath: helper, withDestinationPath: helper + ".managed")
+        let done = try await installer(setup).run(.automatic)
+        #expect(done.map(\.id) == ["service-protection", "apparmor", "strato-agent.service"])
+        let left = try await installer(setup).plan().changes
+        #expect(left.map(\.id) == ["alloy", "alloy-service", "spiffe-helper-config"])
+        #expect(left[0].conflict.hasPrefix("It waits for another step: "))
+        #expect(left[2].conflict.contains("is a link"))
+        #expect(try await installer(setup).run(.automatic).isEmpty)
+    }
+
+    @Test("Strato waits for an operator who is setting the host up, and an operator doesn't wait")
+    func waitsForLock() async throws {
+        let setup = try HostSetupTestHost()
+        defer { setup.remove() }
+        var lock = try HostSetupLock(host: setup.host)
+        #expect(lock != nil)
+        let automatic = Task { try await installer(setup).run(.automatic) }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(HostSetupRecord.read(from: setup.host).changes.isEmpty)
+        lock = nil
+        #expect(try await automatic.value.isEmpty == false)
+    }
+
+    @Test("Without an operator, a host that the installer didn't set up stays, and unreadable choices are an error")
+    func automaticPlan() async throws {
+        let setup = try upToDateHost()
+        defer { setup.remove() }
+        #expect(try await installer(setup).automaticPlan()?.mode == "managed")
+        try setup.write("mode = mine\n", to: HostSetupOptions.path)
+        await #expect(throws: HostSetupOptions.ReadError.unknownValue(key: "mode", value: "mine")) {
+            try await installer(setup).automaticPlan()
+        }
+        try setup.write("mode = managed\n", to: HostSetupOptions.path)
+        try setup.delete(HostSetupPaths.spireConfig)
+        #expect(try await installer(setup).automaticPlan() == nil)
+    }
+
     @Test("Something in the way stops everything before the first change")
     func conflict() async throws {
         var setup = try HostSetupTestHost()
@@ -118,6 +167,20 @@ struct HostSetupInstallerTests {
         #expect(try files(setup) == before)
         #expect(!setup.host.exists("/usr/local/lib/strato/alloy"))
         #expect(try FileManager.default.contentsOfDirectory(atPath: setup.root + "/usr/local/lib/strato").isEmpty)
+    }
+
+    @Test("A release that was replaced together with its published checksum isn't installed")
+    func replacedRelease() async throws {
+        var setup = try upToDateHost()
+        defer { setup.remove() }
+        setup.versions["/usr/local/bin/coredns"] = "CoreDNS-1.11.1"
+        setup.replaceReleases()
+        await #expect(
+            throws: HostSetupInstaller.Failure.notStarted(
+                "Nothing was changed, because coredns_1.12.0_linux_amd64.tgz doesn't match its checksum, "
+                    + "so it wasn't installed")
+        ) { try await installer(setup).run(.automatic) }
+        #expect(!setup.host.exists("/usr/local/bin/coredns"))
     }
 
     @Test("A service that doesn't come back gets its earlier files, and a later run tries again")
@@ -276,7 +339,9 @@ struct HostSetupInstallerTests {
         let setup = try HostSetupTestHost()
         defer { setup.remove() }
         try setup.write("mode = external\n", to: HostSetupOptions.path)
-        #expect(try await installer(setup).plan() == HostSetupReport(mode: "external"))
+        #expect(
+            try await installer(setup).plan()
+                == HostSetupReport(mode: "external", makesChanges: HostSetupInstaller.canChangeThisHost))
         await #expect(throws: HostSetupInstaller.Failure.external) { try await installer(setup).run(.everything) }
         try setup.delete(HostSetupOptions.path)
         try setup.delete(HostSetupPaths.agentConfig)

@@ -20,7 +20,11 @@ public struct HostSetupPlanner {
     let config: AgentConfig?
 
     /// - Returns: nil on a host that the installer didn't set up.
-    public static func report() async -> HostSetupReport? { await report(on: .current, architecture: .current) }
+    public static func report() async -> HostSetupReport? {
+        guard var report = await report(on: .current, architecture: .current) else { return nil }
+        report.makesChanges = HostSetupInstaller.canChangeThisHost
+        return report
+    }
 
     static func report(
         on host: HostSetupHost, architecture: HostSoftwareCatalog.Architecture
@@ -37,7 +41,8 @@ public struct HostSetupPlanner {
         HostSetupReport(
             mode: options.mode.rawValue, appliedVersion: options.appliedVersion,
             // Another tool's host is left alone.
-            changes: options.mode == .managed ? await changes() : [])
+            changes: options.mode == .managed ? await changes() : [],
+            recentChanges: HostSetupRecord.read(from: host).changes.suffix(10).map(HostSetupPastChange.init))
     }
 
     /// - Returns: nil on a host that the installer didn't set up.
@@ -77,7 +82,39 @@ public struct HostSetupPlanner {
         if options.hasTelemetry { steps += telemetrySteps() }
         steps += unfinishedRestarts(besides: Set(steps.flatMap(\.restarts)))
         // The sort is stable, so the steps of a group keep their order.
-        return steps.map(refusingLinks).sorted { $0.group < $1.group }
+        return Self.holdingBack(
+            Self.leavingUnreviewedDownloads(steps.map(refusingLinks)).sorted { $0.group < $1.group })
+    }
+
+    /// A checksum from beside a download isn't enough for Strato to run the program
+    /// as root when nobody asked for it. The rest of its group may need the program.
+    private static func leavingUnreviewedDownloads(_ steps: [HostSetupStep]) -> [HostSetupStep] {
+        let groups = steps.filter { step in
+            step.actions.contains {
+                guard case .install(let download) = $0 else { return false }
+                return download.asset.sha256 == nil
+            }
+        }.map(\.group)
+        return steps.map { step in
+            var step = step
+            if groups.contains(step.group) { step.change.needsOperator = true }
+            return step
+        }
+    }
+
+    /// Steps of one group can need each other, so one that something is in the
+    /// way of holds the others back. An operator's run stops at any of them.
+    private static func holdingBack(_ steps: [HostSetupStep]) -> [HostSetupStep] {
+        let blocked = Dictionary(
+            steps.filter { !$0.change.needsOperator && $0.change.optionalConflict != nil }.map { ($0.group, $0) },
+            uniquingKeysWith: { first, _ in first })
+        return steps.map { step in
+            guard !step.change.needsOperator, step.change.optionalConflict == nil, let blocker = blocked[step.group]
+            else { return step }
+            var step = step
+            step.change.conflict = "It waits for another step: \(blocker.change.summary)"
+            return step
+        }
     }
 
     /// Restarts that an earlier run owed, when it was interrupted between a
@@ -170,6 +207,10 @@ public struct HostSetupPlanner {
             }
         }
         let names = missing.map(\.name)
+        let brought = HostSoftwareCatalog.document.software.filter { entry in
+            entry.provisioning == .apt && enabled.contains(entry.installWhen)
+                && entry.packages.contains { names.contains($0.name) }
+        }
         return [
             HostSetupStep(
                 change: HostSetupChange(
@@ -181,7 +222,10 @@ public struct HostSetupPlanner {
                             + "seconds."
                         : "This also updates \(updated.joined(separator: ", ")). Their services can restart, which "
                             + "takes seconds.",
-                    needsOperator: true, conflict: conflict),
+                    needsOperator: true, conflict: conflict,
+                    clears: brought.flatMap { entry in
+                        entry.binaries.map { HostRequirementCheck.missingID($0, of: entry) }
+                    }),
                 group: .packages,
                 actions: batches.map { .installPackages($0.names, recommended: $0.recommended) })
         ]
@@ -213,7 +257,8 @@ public struct HostSetupPlanner {
                     id: "\(entry.id)-version", summary: "Update \(name) from \(version) to \(minimum) or newer.",
                     needsOperator: true,
                     conflict: "Strato doesn't replace the \(name) that a host has. Update it with the host's packages: "
-                        + "Ubuntu 26.04 and newer have a version that fits."),
+                        + "Ubuntu 26.04 and newer have a version that fits.",
+                    clears: [HostRequirementCheck.versionID(of: entry)]),
                 group: group, actions: [])
         }
     }
@@ -387,7 +432,10 @@ public struct HostSetupPlanner {
                     conflict: download == nil
                         ? "\(HostSetupOptions.path) asks for \(name) \(version), and Strato has no checksum to check a "
                             + "download with. Install it at \(path) yourself, or remove that line."
-                        : nil),
+                        : nil,
+                    clears: entry.binaries.map { HostRequirementCheck.missingID($0, of: entry) }
+                        + (entry.versionPolicy.incompatibility(of: wanted) == nil
+                            ? [HostRequirementCheck.versionID(of: entry)] : [])),
                 group: group, actions: download.map { [.install($0)] } ?? [],
                 restarts: options.usesSystemd ? restarts : [])
         ]

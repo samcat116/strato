@@ -80,6 +80,9 @@ struct HostSetupPlannerTests {
             ])
         #expect(changes.allSatisfy { $0.needsOperator })
         #expect(changes[0].summary.hasPrefix("Install 2 packages: "))
+        // Only for what these packages bring.
+        #expect(Set(changes[0].clears) == ["swtpm/swtpm", "frr/zebra", "frr/vtysh"])
+        #expect(changes[5].clears.contains("spire-agent/spire-agent"))
         #expect(changes[1].summary == "Set dynamic_ownership = 1 in /etc/libvirt/qemu.conf and restart libvirt.")
         #expect(changes[5].summary == "Update the SPIRE agent from 1.15.2 to 1.16.1.")
     }
@@ -135,6 +138,22 @@ struct HostSetupPlannerTests {
         try setup.write("alloy_version = v1.16.0\n", to: HostSetupOptions.path)
         #expect(
             try await report(setup).changes.map(\.summary) == ["Update spiffe-helper from 0.10.0 to 0.11.0."])
+    }
+
+    @Test("A version whose checksum isn't in the list needs an operator")
+    func versionWithoutReviewedChecksum() async throws {
+        let setup = try HostSetupTestHost()
+        defer { setup.remove() }
+        // The service can't start without the program, so it waits too.
+        for (version, needsOperator) in [("v1.17.1", false), ("v1.18.0", true)] {
+            try setup.write("telemetry = yes\nalloy_version = \(version)\n", to: HostSetupOptions.path)
+            let changes = try await report(setup).changes
+            for id in ["alloy", "alloy-service", "spiffe-helper-config"] {
+                let change = try #require(changes.first { $0.id == id })
+                #expect(change.needsOperator == needsOperator)
+                #expect(change.optionalConflict == nil)
+            }
+        }
     }
 
     @Test("CoreDNS from a path in the agent's config is the operator's")

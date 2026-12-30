@@ -121,7 +121,8 @@ extension Strato_Agent_V1_AgentHeartbeatMessage: WebSocketMessage {
         guestIdentityHealth: GuestIdentityHealth? = nil,
         networkPorts: [HostNetworkPort]? = nil,
         networkDatabaseSiteId: UUID? = nil,
-        hostSetup: HostSetupReport? = nil
+        hostSetup: HostSetupReport? = nil,
+        updatePreview: AgentUpdatePreview? = nil
     ) {
         self.init()
         self._jsonRequestId = requestId
@@ -137,6 +138,7 @@ extension Strato_Agent_V1_AgentHeartbeatMessage: WebSocketMessage {
         if let networkPorts { self.networkPorts.values = networkPorts }
         self.optionalNetworkDatabaseSiteID = networkDatabaseSiteId?.uuidString
         if let hostSetup { self.hostSetup = hostSetup }
+        if let updatePreview { self.updatePreview = updatePreview }
     }
 
 }

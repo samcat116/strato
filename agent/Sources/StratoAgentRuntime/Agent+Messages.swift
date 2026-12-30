@@ -35,6 +35,7 @@ extension Agent {
     private func routeInboundMessage(_ frame: ControlPlaneInboundFrame) async {
         let envelope = frame.envelope
         let heardAt = ContinuousClock.now
+        noteHostSetupPermission(in: envelope)
         await messageQueue.enqueue(keys: envelope.serializationKeys) { [weak self] in
             guard let self else { return }
             await self.handleMessage(
@@ -49,6 +50,7 @@ extension Agent {
     /// resource run in arrival order; frames for unrelated resources run concurrently.
     func routeInboundMessage(_ envelope: MessageEnvelope, inventorySessionID: String? = nil) async {
         let heardAt = ContinuousClock.now
+        noteHostSetupPermission(in: envelope)
         await messageQueue.enqueue(keys: envelope.serializationKeys) { [weak self] in
             guard let self else { return }
             await self.handleMessage(envelope, heardAt: heardAt, inventorySessionID: inventorySessionID)
@@ -214,6 +216,9 @@ extension Agent {
                 // precondition gate — the update only runs on a sync that
                 // arrives with the lanes already drained.
                 handleAgentUpdateReview(message.optionalAgentUpdateReview)
+                handleHostSetupPermission(
+                    message.optionalHostSetupPermission, desiredUpdate: message.optionalDesiredAgentUpdate)
+                handlePreviewedAgentUpdate(message.optionalPreviewedAgentUpdate)
                 await handleDesiredAgentUpdate(message.optionalDesiredAgentUpdate)
             case .consoleConnect:
                 let message = try decodeInboundMessage(

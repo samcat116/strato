@@ -24,6 +24,7 @@ struct HostSetupTestHost {
         var failing: [String] = []
         var broken: Set<String> = []
         var newPackages: Set<String> = []
+        var replacesReleases = false
     }
 
     static let repository = (1...4).reduce(URL(fileURLWithPath: #filePath)) { path, _ in
@@ -86,8 +87,23 @@ struct HostSetupTestHost {
     var host: HostSetupHost {
         HostSetupHost(
             root: root, output: { [self] in await output($0, $1) }, run: { [self] in try await run($0, $1) },
-            download: { [self] in try await download($0, to: $1) })
+            download: { [self] in try await download($0, to: $1) }, sha256: { [self] in try sha256($0) })
     }
+
+    /// The checksum of the real release for the made up one, unless somebody
+    /// replaced that.
+    private func sha256(_ path: String) throws -> String {
+        let name = (path as NSString).lastPathComponent
+        let assets = [HostSoftwareCatalog.coredns, HostSoftwareCatalog.alloy, HostSoftwareCatalog.spireAgent]
+            .flatMap { $0.release?.assets ?? [] }
+        guard !state.withLockedValue({ $0.replacesReleases }),
+            let digest = assets.first(where: { $0.name == name })?.checksum.sha256
+        else { return try FileHashing.sha256Hex(ofFileAt: path) }
+        return digest
+    }
+
+    /// Somebody replaced the releases, and the checksums beside them too.
+    func replaceReleases() { state.withLockedValue { $0.replacesReleases = true } }
 
     /// What the stand-in programs did, apart from unpacking.
     var commands: [String] { state.withLockedValue { $0.commands } }

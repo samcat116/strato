@@ -587,7 +587,9 @@ struct DesiredStateAssembler {
             objectStorage: await objectStorage(for: agent, on: db),
             privateObjectStorage: try await PrivateObjectStorage.desired(
                 for: networksByID.values, siteID: siteID, siteResolverCapable: siteResolverCapable, on: db),
-            agentUpdateReview: agent.updateReview)
+            agentUpdateReview: agent.updateReview,
+            hostSetupPermission: agent.hostSetupPermission,
+            previewedAgentUpdate: try await previewedAgentUpdateForSync(agent: agent, on: db))
         message.migrations.values = liveMigrations
         let traces = await requestTraces(for: message, to: agent, on: db)
         if !traces.isEmpty { message.requestTraces.values = traces }

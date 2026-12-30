@@ -556,7 +556,8 @@ enum Telemetry {
 
     /// An assigned update failed terminally, halting the rollout. `reason`
     /// distinguishes `agent_reported` (the agent pushed the real error) from
-    /// `health_budget` (the agent went silent past its budget).
+    /// `health_budget` (the agent went silent past its budget) and `host_setup`
+    /// (the agent is there, but its host's setup didn't finish).
     static func agentAutoUpdateFailed(reason: String) {
         Counter(label: "strato_agent_auto_update_failures_total", dimensions: [("reason", reason)]).increment()
     }

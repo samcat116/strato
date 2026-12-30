@@ -22,6 +22,10 @@ public struct SubprocessBudget: Sendable, Equatable {
     public static let updateProbe = Self(timeout: .seconds(30), maxOutputBytes: 64 << 10)
     /// Reads several versions, each with a limit of its own.
     public static let hostCheck = Self(timeout: .seconds(60), maxOutputBytes: 256 << 10)
+    /// Reads what is installed, and lets apt work out what it would do.
+    public static let hostPlan = Self(timeout: .seconds(180), maxOutputBytes: 1 << 20)
+    /// Downloads several programs and restarts services.
+    public static let hostSetup = Self(timeout: .seconds(1800), maxOutputBytes: 1 << 20)
 
     /// Five minutes setup plus one second per MiB (a conservative 1 MiB/s),
     /// capped at one day. Unknown-size remote copies get a one-hour runway.

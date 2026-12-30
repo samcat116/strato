@@ -1,6 +1,12 @@
 import Foundation
 import StratoShared
 
+#if canImport(Glibc)
+import Glibc
+#else
+import Darwin
+#endif
+
 /// Makes a host what the installer of this release would make of it (#1965).
 ///
 /// Only what differs changes, so it can run again after a failure and does
@@ -55,7 +61,8 @@ public struct HostSetupInstaller: Sendable {
     public enum Scope: Sendable {
         case everything
         /// Only what no VM and nobody else notices, which Strato may do without
-        /// an operator.
+        /// an operator. Leaves out what something is in the way of, too: nobody is
+        /// there to clear it.
         case automatic
     }
 
@@ -65,6 +72,10 @@ public struct HostSetupInstaller: Sendable {
     private let version: String
     private let log: @Sendable (String) -> Void
     private let pollInterval: Duration
+
+    /// Whether this process may change the host. An agent can also run as
+    /// somebody else than root, on a host that its operator set up.
+    public static var canChangeThisHost: Bool { geteuid() == 0 }
 
     /// - Parameter log: Gets one line for everything that happens.
     public init(version: String, log: @escaping @Sendable (String) -> Void) {
@@ -89,7 +100,27 @@ public struct HostSetupInstaller: Sendable {
         guard let planner = try await HostSetupPlanner.planner(for: host, architecture: architecture) else {
             throw Failure.notSetUp
         }
-        return await planner.report()
+        var report = await planner.report()
+        // The control plane previews an update with this plan, and has to know who
+        // will make the changes.
+        report.makesChanges = Self.canChangeThisHost
+        return report
+    }
+
+    /// The plan for a run that nobody watches.
+    ///
+    /// - Returns: nil on a host that the installer didn't set up, or not
+    ///   completely. Its agent works all the same, so that is no reason to keep it
+    ///   from being updated. The Agents page shows it.
+    /// - Throws: When the written down choices can't be read. Nobody knows then
+    ///   whether Strato may change this host.
+    public func automaticPlan() async throws -> HostSetupReport? {
+        do {
+            return try await plan()
+        } catch let error where error as? Failure == .notSetUp || error is HostSetupIncomplete {
+            log("Leaving this host as it is: \(error)")
+            return nil
+        }
     }
 
     /// Gets apt's current lists, without which it can't find newer packages.
@@ -111,7 +142,7 @@ public struct HostSetupInstaller: Sendable {
 
     private func steps(_ scope: Scope) async throws -> [HostSetupStep] {
         let steps = await (try await planner()).steps().filter {
-            scope == .everything || !$0.change.needsOperator
+            scope == .everything || (!$0.change.needsOperator && $0.change.optionalConflict == nil)
         }
         let conflicts = steps.map(\.change).filter { $0.optionalConflict != nil }
         guard conflicts.isEmpty else { throw Failure.conflicts(conflicts) }
@@ -125,7 +156,7 @@ public struct HostSetupInstaller: Sendable {
     public func run(_ scope: Scope) async throws -> [HostSetupChange] {
         // Before the lock, so that a host that isn't Strato's gets no new files.
         _ = try await planner()
-        guard let lock = try HostSetupLock(host: host) else { throw Failure.alreadyRunning }
+        let lock = try await lock(scope)
         defer { withExtendedLifetime(lock) {} }
 
         var done: [HostSetupChange] = []
@@ -156,6 +187,16 @@ public struct HostSetupInstaller: Sendable {
         }
         // With steps left for an operator, this isn't the setup of this release yet.
         if await (try await planner()).steps().isEmpty { try recordVersion(try await planner().options) }
+    }
+
+    /// An operator hears at once that somebody else is at it. Strato waits, because
+    /// an operator can be reading the plan or installing packages.
+    private func lock(_ scope: Scope) async throws -> HostSetupLock {
+        for _ in 0..<(scope == .automatic ? 600 : 1) {
+            if let lock = try HostSetupLock(host: host) { return lock }
+            try await Task.sleep(for: pollInterval)
+        }
+        throw Failure.alreadyRunning
     }
 
     private func recordVersion(_ options: HostSetupOptions) throws {

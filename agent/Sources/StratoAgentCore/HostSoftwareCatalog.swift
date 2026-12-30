@@ -318,7 +318,7 @@ public enum HostSoftwareCatalog {
         {
             architecture in
             let asset = "coredns_\(selected)_linux_\(architecture.go).tgz"
-            return (asset, .file("\(asset).sha256"))
+            return (asset, checksum(of: "v\(selected)/\(asset)", else: .file("\(asset).sha256")))
         }
         return Entry(
             "coredns", software: "CoreDNS", installWhen: .ovn, provisioning: .pinnedRelease, ownership: .strato,
@@ -329,16 +329,43 @@ public enum HostSoftwareCatalog {
         )
     }()
 
+    /// What was in the releases when they were chosen (downloaded and hashed
+    /// 2026-12-30). A checksum from beside a download says nothing once somebody
+    /// has replaced both, so Strato installs only these by itself. A new version
+    /// needs new ones.
+    private static let reviewedDigests = [
+        "v1.12.0/coredns_1.12.0_linux_amd64.tgz":
+            "c835bd5e9ba9a98df9631e5a3f0effc60f03ccb9c687c91ae2c85ebf7ab1fc34",
+        "v1.12.0/coredns_1.12.0_linux_arm64.tgz":
+            "4946f3110fee46e53acfaef51ebc1a5a844b50411974fd652fa6935128f56271",
+        "v1.16.1/spire-1.16.1-linux-amd64-musl.tar.gz":
+            "ee687fa253b43deab0c559390478a3973003ddbf95332eb2a32865ad83263bbd",
+        "v1.16.1/spire-1.16.1-linux-arm64-musl.tar.gz":
+            "b0510ece8986e0100b36939733d09a5af0e18cabd13348f7dfa3d39b1970b92b",
+        "v1.17.1/alloy-linux-amd64.zip":
+            "b92bfa2815a0a2c51477b4965d1ace3bf2ffc7b841e1361bd4cda6069e8c65bd",
+        "v1.17.1/alloy-linux-arm64.zip":
+            "730d41d959c2e759d088c8b3d2dab6e8fa37b39ab04dd6a6a9ddbcc3eddb5836",
+    ]
+
+    private static func checksum(of asset: String, else published: Checksum) -> Checksum {
+        reviewedDigests[asset].map(Checksum.pinned) ?? published
+    }
+
     private static func spireRelease(_ version: String) -> Release {
         Release(repository: "https://github.com/spiffe/spire", version: version, tag: "v\(version)") {
             let asset = "spire-\(version)-linux-\($0.go)-musl"
-            return ("\(asset).tar.gz", .manifest("\(asset)_sha256sum.txt"))
+            return (
+                "\(asset).tar.gz",
+                checksum(of: "v\(version)/\(asset).tar.gz", else: .manifest("\(asset)_sha256sum.txt"))
+            )
         }
     }
 
     private static func alloyRelease(_ version: String) -> Release {
         Release(repository: "https://github.com/grafana/alloy", version: version, tag: version) {
-            ("alloy-linux-\($0.go).zip", .manifest("SHA256SUMS"))
+            let asset = "alloy-linux-\($0.go).zip"
+            return (asset, checksum(of: "\(version)/\(asset)", else: .manifest("SHA256SUMS")))
         }
     }
 

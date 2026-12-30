@@ -47,7 +47,14 @@ struct AgentHostSetupTests {
                     HostSetupChange(
                         id: "packages", summary: "Install the package: swtpm.", interrupts: "Services can restart.",
                         needsOperator: true),
-                ])
+                ],
+                recentChanges: [
+                    HostSetupPastChange(
+                        id: "alloy", summary: "Install Alloy.", at: Date(timeIntervalSince1970: 1_798_600_000),
+                        version: "v0.1.6",
+                        automatic: true)
+                ],
+                makesChanges: true)
             try await beat(behind)
             #expect(try await reported() == behind)
 

@@ -397,6 +397,61 @@ paths:
                 $ref: "#/components/schemas/ReleaseStatus"
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/release/hosts:
+    get:
+      operationId: listReleaseHosts
+      summary: What an update does to each host
+      description: >-
+        Lists every agent with what its host said about an update to the newest
+        release. If the control plane already runs that, it is about the version
+        that agents are updated to. System administrators only.
+
+
+        A host is asked with `POST /api/release/actions/check-hosts`, and only then
+        says something.
+      tags: [Release]
+      responses:
+        "200":
+          description: The version and the hosts, by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseHosts"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/release/actions/check-hosts:
+    post:
+      operationId: checkReleaseHosts
+      summary: Ask the hosts what an update would change
+      description: >-
+        Has every connected agent that runs another version download the version in
+        `GET /api/release/hosts`, ask it what it would change on its host, and
+        remove it again. Nothing on the host changes. An agent that is already
+        looking into that version goes on. The answers appear in
+        `GET /api/release/hosts`; an agent has ten minutes. System administrators
+        only.
+      tags: [Release]
+      responses:
+        "202":
+          description: The hosts, of which those that were asked are `checking`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseHosts"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: There is no version to update to.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: The version has no agent that the hosts could download.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/docs:
     get:
       operationId: apiDocsViewer
@@ -21590,7 +21645,7 @@ components:
         up today. A host can be behind and work well, so placement does not use
         it. Absent until the agent has looked, and on hosts that Strato's
         installer did not set up.
-      required: [mode, changes]
+      required: [mode, changes, recentChanges]
       properties:
         mode:
           type: string
@@ -21612,6 +21667,37 @@ components:
         problem:
           type: string
           description: Why the agent cannot compare the host, if it cannot.
+        recentChanges:
+          type: array
+          description: What was changed on the host last, the newest one last.
+          items:
+            $ref: "#/components/schemas/HostSetupPastChange"
+        makesChanges:
+          type: boolean
+          description: >-
+            Whether the agent makes the changes that do not need an operator by
+            itself, when automatic updates are on and it is the host's turn.
+
+    HostSetupPastChange:
+      type: object
+      description: One step that was done on a host.
+      required: [id, summary, at, version, automatic]
+      properties:
+        id:
+          type: string
+          description: The name of the step, as in `HostSetupChange`.
+        summary:
+          type: string
+          description: What the step did, in one sentence.
+        at:
+          type: string
+          format: date-time
+        version:
+          type: string
+          description: The agent version that asked for it.
+        automatic:
+          type: boolean
+          description: Whether Strato did it, and not an operator.
 
     HostSetupChange:
       type: object
@@ -21636,6 +21722,13 @@ components:
           description: >-
             Why the step cannot be done until someone changes something on the
             host, if there is such a reason.
+        clears:
+          type: array
+          items:
+            type: string
+          description: >-
+            What `strato-agent check-host` no longer misses after this step, such
+            as `coredns/coredns`.
 
     HostNetworkPort:
       type: object
@@ -23720,6 +23813,93 @@ components:
           type: string
           format: date-time
           nullable: true
+
+    ReleaseHosts:
+      type: object
+      description: What an update to a version does to each host.
+      required: [hosts]
+      properties:
+        version:
+          type: string
+          nullable: true
+          description: >-
+            The newest release, or the version that agents are updated to. Absent
+            when there is neither, as on a local build.
+        hosts:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseHost"
+
+    ReleaseHost:
+      type: object
+      description: What an update does to one host.
+      required:
+        [id, name, version, state, autoUpdate, runningVMs, sandboxes, obstacles]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The agent.
+        name:
+          type: string
+        version:
+          type: string
+          description: The version that the agent runs.
+        state:
+          type: string
+          enum: [current, unchecked, offline, unsupported, checking, checked, failed]
+          description: >-
+            `current` runs the version already. `unsupported` has an agent that is
+            too old to find out. `failed` could not find out, and `failure` says
+            why.
+        autoUpdate:
+          type: boolean
+          description: >-
+            Whether Strato updates this agent by itself, and then also makes the
+            changes in `hostSetup` that do not need an operator.
+        operatingSystem:
+          type: string
+          nullable: true
+        runningVMs:
+          type: integer
+          description: VMs that run or are paused.
+        sandboxes:
+          type: integer
+          description: Sandboxes that aren't stopped, suspended or finished.
+        checkedAt:
+          type: string
+          format: date-time
+          nullable: true
+        hostSetup:
+          $ref: "#/components/schemas/HostSetupReport"
+        obstacles:
+          type: array
+          description: >-
+            What would stop the update and leave the current version in place.
+            Without what Strato clears itself before the update looks for it.
+          items:
+            $ref: "#/components/schemas/AgentUpdateObstacle"
+        failure:
+          type: string
+          nullable: true
+
+    AgentUpdateObstacle:
+      type: object
+      description: Something that a version needs from a host and does not find there.
+      required: [summary]
+      properties:
+        summary:
+          type: string
+        changeId:
+          type: string
+          nullable: true
+          description: >-
+            The change in `hostSetup` that brings it.
+        stopsHostSetup:
+          type: boolean
+          nullable: true
+          description: >-
+            Whether the update stops because Strato cannot set the host up.
 
     WorkloadIdentityOverview:
       type: object

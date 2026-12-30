@@ -111,6 +111,45 @@ message AgentHeartbeatMessage {
   // has looked, and on hosts that Strato's installer didn't set up.
   // Optional:
   HostSetupReport host_setup = 13;
+  // The answer to `DesiredStateMessage.previewed_agent_update`. Absent while
+  // there is none.
+  // Optional:
+  AgentUpdatePreview update_preview = 14;
+}
+
+// What an update would do to this host, found out without updating anything.
+message AgentUpdatePreview {
+  // The version that was asked about.
+  // Required:
+  optional string target_version = 1;
+  // `DesiredAgentUpdate.assigned_at_ms` of the question.
+  // Required:
+  optional int64 requested_at_ms = 2;
+  // What that version would change on this host. Absent when it can't tell.
+  // Optional:
+  HostSetupReport host_setup = 3;
+  // What would stop the update and leave the current version in place. Empty
+  // when nothing is known to be in the way.
+  repeated AgentUpdateObstacle obstacles = 4;
+  // Why there is no answer, such as a failed download.
+  // Optional:
+  optional string failure = 5;
+}
+
+// Something that a version needs from a host and doesn't find there.
+message AgentUpdateObstacle {
+  // One sentence.
+  // Required:
+  optional string summary = 1;
+  // The `HostSetupChange.id` of the step in `AgentUpdatePreview.host_setup` that
+  // brings it. If Strato makes that step itself, it does so before the update
+  // looks for this.
+  // Optional:
+  optional string change_id = 2;
+  // Set when only an update that sets the host up first runs into this, because
+  // that is what fails.
+  // Optional:
+  optional bool stops_host_setup = 3;
 }
 
 // A host can be behind and work well: it lacks what installing it today would
@@ -129,6 +168,43 @@ message HostSetupReport {
   // Why the agent can't tell, such as a file it can't understand.
   // Optional:
   optional string problem = 4;
+  // What was changed on the host last, the newest one last. Only the last few.
+  repeated HostSetupPastChange recent_changes = 5;
+  // Whether this agent makes the steps without `needs_operator` when it gets a
+  // `HostSetupPermission`. Absent from agents that can't.
+  // Optional:
+  optional bool makes_changes = 6;
+}
+
+// One step that was done.
+message HostSetupPastChange {
+  // As in `HostSetupChange`.
+  // Required:
+  optional string id = 1;
+  // Required:
+  optional string summary = 2;
+  // Required:
+  google.protobuf.Timestamp at = 3;
+  // The agent version whose list asked for it.
+  // Required:
+  optional string version = 4;
+  // Whether Strato started it, and not an operator.
+  // Required:
+  optional bool automatic = 5;
+}
+
+// Lets an agent make the changes to its host that nobody notices
+// (`HostSetupChange` without `needs_operator`).
+//
+// Only one host of the deployment has it at a time: the one whose update the
+// rollout is waiting for. During an update the new version makes the changes
+// before it takes over. An agent that already runs the version makes what is
+// left.
+message HostSetupPermission {
+  // `DesiredAgentUpdate.assigned_at_ms` of the assignment that this belongs to.
+  // An agent tries once for each.
+  // Required:
+  optional int64 assigned_at_ms = 1;
 }
 
 // One step of setting a host up.
@@ -148,6 +224,9 @@ message HostSetupChange {
   // Why the step can't be done before someone clears what is in its way.
   // Optional:
   optional string conflict = 5;
+  // The ids of the problems that `strato-agent check-host` no longer has after
+  // this step, such as `coredns/coredns` for a missing program.
+  repeated string clears = 6;
 }
 
 // Certificates of the guests on one host (STR-175). Numbers only: which guest
@@ -1679,6 +1758,16 @@ message DesiredStateMessage {
   // sent; absence means a control plane that doesn't judge agent versions.
   // Optional:
   AgentUpdateReview agent_update_review = 25;
+  // Absence means that the agent leaves its host as it is.
+  // Optional:
+  HostSetupPermission host_setup_permission = 26;
+  // An update that somebody wants to know the effects of. The agent downloads
+  // it, asks it what it would change on this host, and removes it again. It
+  // answers in `AgentHeartbeatMessage.update_preview`, once for each
+  // `assigned_at_ms`. Sent only under the `host/update-preview-v1` protocol
+  // capability, and until there is an answer.
+  // Optional:
+  DesiredAgentUpdate previewed_agent_update = 27;
 }
 
 message DesiredStateMessageRequestTracesSection {

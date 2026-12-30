@@ -71,6 +71,7 @@ ID, not an ordered version.
 | `storage/volume-restore-v1` | applies a volume's `restore` | the control plane refuses the restore |
 | `storage/volume-snapshot-export-v1` | exports volume snapshots to the control plane's object store and creates volumes from such copies | — |
 | `storage/ceph-cluster-v4` | takes part in the Ceph cluster that Strato runs at its site: follows `ceph_cluster`, reports the same field, and may report the `ceph_cluster` dependency with its `ceph_cluster_host` capability | its host can't be one of the cluster's |
+| `host/update-preview-v1` | looks into the version in `previewed_agent_update` without installing it, and reports `update_preview` on heartbeats | is never asked; the Updates page says its agent is too old |
 | `storage/ceph-observer-v1` | looks at a cluster that an operator connected, as `ceph_observer` asks | is never sent the field |
 | `storage/ceph-object-gateway-v1` | as a cluster's storage controller, runs the S3 gateway in `ceph_cluster`'s `object_gateway` | ignores the field; the control plane sets up no gateway while the storage controller is such an agent, and doesn't make one the storage controller of a cluster that has or had a gateway |
 | `storage/object-storage-v5` | manages its site's S3 gateway, as `object_storage` asks, and reports the same field | is never chosen to manage one |

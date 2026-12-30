@@ -234,6 +234,11 @@ final class Agent: Model, Content, @unchecked Sendable {
     @OptionalField(key: "host_setup")
     var hostSetup: HostSetupReport?
 
+    /// What an update would do to the host, if somebody asked. Written only by
+    /// `HostUpdatePreview`.
+    @OptionalField(key: "update_preview")
+    var updatePreview: HostUpdatePreview?
+
     /// How the certificates of the host's guests are doing. Nil while the agent
     /// has nothing to say about them.
     @OptionalField(key: "guest_certificate_health")
@@ -585,6 +590,36 @@ extension Agent {
         guard let reason = updateFailureReason else { return AgentUpdateReview(verdict: .pending) }
         guard updateHealthBaseline?.failureCause == .unhealthy else { return AgentUpdateReview(verdict: .keep) }
         return AgentUpdateReview(verdict: .goBack, reason: reason)
+    }
+
+    /// Lets this agent make the changes to its host that nobody notices (#2134),
+    /// while the rollout waits for it and for no other host. Only where automatic
+    /// updates are on: a manual update of another agent changes only the agent.
+    var hostSetupPermission: HostSetupPermission? {
+        guard autoUpdate, updateFailureReason == nil,
+            updateHealthBaseline?.hasHostSetupTurn ?? (updateAttemptedAt != nil), let assignedAt = updateAssignedAtMs
+        else { return nil }
+        return HostSetupPermission(assignedAtMs: assignedAt)
+    }
+
+    /// Whether an update of this agent makes those changes first. One that was
+    /// parked goes on without them while another host has its turn.
+    var updateSetsUpHost: Bool { autoUpdate && updateHealthBaseline?.hasHostSetupTurn != false }
+
+    /// Whether this host still lacks changes that its agent makes by itself. The
+    /// agent looks a few seconds after it starts, and again after it made them. An
+    /// update that has no turn for them doesn't wait, and the host gets one later.
+    var awaitsHostSetup: Bool {
+        updateSetsUpHost
+            && hostSetup?.automaticChanges.isEmpty == false
+    }
+
+    /// Gives an agent that already runs `version` its turn to set its host up, as
+    /// after an update by an agent that couldn't do it. Callers save.
+    func assignHostSetup(at now: ClusterInstant) {
+        assignUpdate(version: version, source: .rollout, at: now)
+        // It runs the target already, so nothing else would start the checks.
+        updateTargetRegisteredAt = now.date
     }
 
     /// The new version is here, after nobody could tell what became of it. That
@@ -1142,6 +1177,13 @@ struct AgentUpdateHealthBaseline: Codable, Sendable {
     let inventoryHealthy: Bool
     /// When somebody asked for another try of the same assignment.
     var requestedAgainAt: Date?
+    /// Whether the agent was changing its host when last seen. Setup has its own
+    /// budget, and the health budget starts over after it.
+    var isSettingUpHost: Bool?
+    /// Set once the assignment was parked. The rollout goes on without a parked
+    /// agent, so it may change its host only while no other agent does. Nil until
+    /// then, because the rollout waits for this one.
+    var hasHostSetupTurn: Bool?
     /// Set with the reason of the failure. A name that this version doesn't know
     /// must not keep the row from loading.
     private var failureCauseName: String?
@@ -1205,7 +1247,7 @@ extension Agent {
 extension Agent {
     func hasFreshUpdateHealth(at instant: ClusterInstant) -> Bool {
         guard let assignedAt = updateHealthBaseline?.assignedAt,
-            let registeredAt = updateTargetRegisteredAt, registeredAt > assignedAt,
+            let registeredAt = updateTargetRegisteredAt, registeredAt >= assignedAt,
             let inventoryAt = updateInventoryReceivedAt, inventoryAt >= registeredAt,
             inventoryAt >= (updateAttemptedAt ?? assignedAt),
             let dependenciesAt = dependencyObservationsReceivedAt, dependenciesAt >= registeredAt,

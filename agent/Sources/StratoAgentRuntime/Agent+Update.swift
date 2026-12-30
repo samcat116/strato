@@ -45,13 +45,135 @@ extension Agent {
     /// The updater of an ordinary update: checks the host for the new version,
     /// and can undo the update if systemd runs this agent.
     func makeAgentUpdater(for update: DesiredAgentUpdate) async -> AgentUpdater {
-        AgentUpdater(
+        var willSetUpHost: (@Sendable () async -> Bool)?
+        if hostSetupPermission != nil, HostSetupInstaller.canChangeThisHost {
+            willSetUpHost = { [weak self] in await self?.beginHostSetup(for: update) ?? false }
+        }
+        return AgentUpdater(
             logger: logger, download: makeUpdateArtifactDownload(), hostCheck: .forThisProcess(),
             rollback: await .forThisProcess(
                 targetVersion: update.targetVersion, previousVersion: BuildInfo.version,
                 assignedAtMs: update.optionalAssignedAtMs,
                 controlPlane: AgentControlPlaneAccess(
                     httpBase: controlPlaneHTTPBase, agentName: initialAgentID, spiffe: configuration.spiffeConfig),
-                vmStoragePath: configuration.vmStoragePath))
+                vmStoragePath: configuration.vmStoragePath),
+            willSetUpHost: willSetUpHost)
+    }
+
+    /// Takes the permission from a sync as it arrives, and nowhere else. Syncs wait
+    /// behind the one that updates this agent, and an operator can turn automatic
+    /// updates off meanwhile.
+    func noteHostSetupPermission(in envelope: MessageEnvelope) {
+        guard envelope.type == .desiredState, let message = try? envelope.decode(as: DesiredStateMessage.self)
+        else { return }
+        hostSetupPermission = message.optionalHostSetupPermission
+    }
+
+    /// - Returns: Whether the update may still change this host.
+    func beginHostSetup(for update: DesiredAgentUpdate) async -> Bool {
+        guard let hostSetupPermission, hostSetupPermission.assignedAtMs == update.assignedAtMs else {
+            logger.notice("This host stays as it is, because automatic changes were turned off during the update")
+            return false
+        }
+        autoUpdateStatus = Self.settingUpHost(for: update.targetVersion, assignedAtMs: update.optionalAssignedAtMs)
+        await sendObservedStateReport()
+        return true
+    }
+
+    private static func settingUpHost(for version: String, assignedAtMs: Int64?) -> ObservedAgentUpdateStatus {
+        ObservedAgentUpdateStatus(
+            targetVersion: version, disposition: ObservedAgentUpdateStatus.dispositionSettingUpHost,
+            reason: "\(version) is making changes on this host first", assignedAtMs: assignedAtMs)
+    }
+
+    /// Makes what is left of the changes to this host that nobody notices, once
+    /// the control plane lets it (#2134). The version before this one makes them
+    /// during the update, if it knows how and may.
+    func handleHostSetupPermission(_ permission: HostSetupPermission?, desiredUpdate: DesiredAgentUpdate?) {
+        hostSetupTurn = desiredUpdate == nil ? permission : nil
+        // Whoever withdrew it has seen why it failed.
+        if hostSetupTurn == nil, hostSetupTask == nil { hostSetupStatus = nil }
+        startHostSetupTurn()
+    }
+
+    /// Does nothing until this agent has looked at its host.
+    func startHostSetupTurn() {
+        guard let permission = hostSetupTurn, hostSetupPermission?.assignedAtMs == permission.assignedAtMs,
+            hostSetupTask == nil,
+            !updateRestartPending, !shutdownRequested,
+            hostSetupAttempt.map({ $0 < permission.assignedAtMs }) ?? true,
+            let hostSetup, !hostSetup.automaticChanges.isEmpty
+        else { return }
+        hostSetupAttempt = permission.assignedAtMs
+        hostSetupStatus = Self.settingUpHost(for: BuildInfo.version, assignedAtMs: permission.assignedAtMs)
+        // On its own, because downloads can take minutes and VMs go on meanwhile.
+        hostSetupTask = Task { await self.setUpHost(assignedAtMs: permission.assignedAtMs) }
+    }
+
+    private func setUpHost(assignedAtMs: Int64) async {
+        await sendObservedStateReport()
+        var failure: String?
+        do {
+            _ = try await makeHostChanges(logger)
+        } catch {
+            failure = "\(error)"
+        }
+        hostSetup = await inspectHostSetup()
+        // Its turn would never end otherwise.
+        if failure == nil, let left = hostSetup?.automaticChanges, !left.isEmpty {
+            failure = "it still lacks this afterwards: " + left.map(\.summary).joined(separator: " ")
+        }
+        hostSetupStatus = failure.map {
+            ObservedAgentUpdateStatus(
+                targetVersion: BuildInfo.version, disposition: ObservedAgentUpdateStatus.dispositionFailed,
+                reason: "couldn't set this host up: \($0)", assignedAtMs: assignedAtMs)
+        }
+        if let failure { logger.error("Setting this host up failed", metadata: ["error": .string(failure)]) }
+        hostSetupTask = nil
+        await sendHeartbeat()
+        await sendObservedStateReport()
+    }
+}
+
+/// Finds out what an update would do to this host, before anybody starts it (#2136).
+extension Agent {
+    /// - Parameter updater: Replaced by tests.
+    func handlePreviewedAgentUpdate(_ update: DesiredAgentUpdate?, updater: AgentUpdater? = nil) {
+        guard let update else {
+            // The control plane has the answer, or stopped waiting for it.
+            if updatePreviewTask == nil { updatePreview = nil }
+            return
+        }
+        guard updatePreviewTask == nil, !updateRestartPending, !shutdownRequested,
+            updatePreviewAttempt.map({ $0 < update.assignedAtMs }) ?? true
+        else { return }
+        updatePreviewAttempt = update.assignedAtMs
+        updatePreview = nil
+        let updater =
+            updater
+            ?? AgentUpdater(logger: logger, download: makeUpdateArtifactDownload(), hostCheck: .forThisProcess())
+        // On its own, because the download can take minutes and VMs go on meanwhile.
+        updatePreviewTask = Task { await self.previewUpdate(update, with: updater) }
+    }
+
+    private func previewUpdate(_ update: DesiredAgentUpdate, with updater: AgentUpdater) async {
+        // A host in the middle of a change says little about what is left to do.
+        await hostSetupTask?.value
+        var preview = AgentUpdatePreview(targetVersion: update.targetVersion, requestedAtMs: update.assignedAtMs)
+        do {
+            let result = try await updater.preview(
+                artifactURL: update.artifactURL, sha256: update.sha256, artifactKind: update.artifactKind,
+                tarballMember: update.optionalTarballMember)
+            preview.obstacles = result.obstacles
+            if let hostSetup = result.hostSetup { preview.hostSetup = hostSetup }
+        } catch {
+            preview.failure = "\(error)"
+            logger.warning(
+                "Could not find out what an agent update would change on this host",
+                metadata: ["targetVersion": .string(update.targetVersion), "error": .string("\(error)")])
+        }
+        updatePreview = preview
+        updatePreviewTask = nil
+        await sendHeartbeat()
     }
 }

@@ -132,6 +132,18 @@ The web UI tells system administrators when a newer Strato release is out, above
 the version number at the bottom of the sidebar, with a link to its release
 notes. It only informs: nothing is updated by itself.
 
+The notice leads to **System > Updates**. Before you start an update, click
+**Check Hosts** there to see for each host:
+
+- what the update changes, and which of it you have to do yourself
+- what is interrupted and for how long
+- what would stop the update, such as software that is too old
+
+For this, each host's agent downloads the new version's agent, asks it, and
+removes it again. Nothing on the host changes. A host can be checked once its
+agent has this feature, so not while it is offline or runs an older version. The
+same page shows hosts that are behind after the control plane was updated.
+
 - **What is sent:** the control plane asks `api.github.com` for the latest
   release, at most every six hours and only while a system administrator has the
   web UI open. If a build of the main branch runs, it also sends that build's

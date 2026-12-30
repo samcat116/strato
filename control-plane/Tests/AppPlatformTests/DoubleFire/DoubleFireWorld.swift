@@ -128,6 +128,7 @@ final class DoubleFireWorldBuilder {
     private static let capabilities = [
         AgentProtocolCompatibility.cephCluster, AgentProtocolCompatibility.volumeRestore,
         AgentProtocolCompatibility.volumeSnapshotExport, AgentProtocolCompatibility.sandboxStreams,
+        AgentProtocolCompatibility.updatePreview,
         AgentProtocolCompatibility.sandboxFiles, AgentProtocolCompatibility.vmGuestIdentity,
         AgentProtocolCompatibility.uplinkAddresses, AgentProtocolCompatibility.uplinkSwitchMove,
         AgentProtocolCompatibility.siteUplink,

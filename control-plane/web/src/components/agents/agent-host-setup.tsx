@@ -1,4 +1,5 @@
-import type { Agent, HostSetupChange } from "@/types/api";
+import { formatDateTime } from "@/lib/format-time";
+import type { Agent, HostSetupChange, HostSetupPastChange } from "@/types/api";
 import { CopyButton } from "@/components/ui/copy-button";
 import { DetailRow, DetailRows, PageSection } from "./detail-rows";
 
@@ -24,12 +25,30 @@ function Change({ change }: { change: HostSetupChange }) {
   );
 }
 
-/** What setting the host up again would change. */
+function PastChange({ change }: { change: HostSetupPastChange }) {
+  return (
+    <li>
+      {change.summary}
+      <p className="text-xs/5 text-muted-foreground">
+        {formatDateTime(change.at)} with {change.version},{" "}
+        {change.automatic ? "by Strato" : "by an operator"}
+      </p>
+    </li>
+  );
+}
+
+/** What setting the host up again would change, and what was changed last. */
 export function AgentHostSetup({ agent }: { agent: Agent }) {
   const setup = agent.hostSetup;
   if (!setup) return null;
 
   const count = setup.changes.length;
+  const isBehind = setup.mode === "managed" && count > 0;
+  // Strato makes what nobody notices itself, where automatic updates are on.
+  const needsOperator =
+    !agent.autoUpdate ||
+    !setup.makesChanges ||
+    setup.changes.some((change) => change.needsOperator || change.conflict);
   const state = setup.problem
     ? "Unknown"
     : setup.mode !== "managed"
@@ -65,11 +84,28 @@ export function AgentHostSetup({ agent }: { agent: Agent }) {
           )}
         </DetailRow>
         <DetailRow label="On the host, run">
-          {setup.mode === "managed" && count > 0 && (
+          {isBehind && needsOperator && (
             <span className="flex items-center gap-1">
               <code className="font-mono text-xs">{command}</code>
               <CopyButton value={command} label="Copy command" />
             </span>
+          )}
+        </DetailRow>
+        <DetailRow label="Next">
+          {isBehind &&
+            !needsOperator &&
+            "Strato makes these changes by itself, one host at a time."}
+        </DetailRow>
+        <DetailRow label="Last changes">
+          {setup.recentChanges.length > 0 && (
+            <ul className="space-y-2">
+              {setup.recentChanges
+                .slice(-5)
+                .reverse()
+                .map((change) => (
+                  <PastChange key={`${change.id} ${change.at}`} change={change} />
+                ))}
+            </ul>
           )}
         </DetailRow>
       </DetailRows>
