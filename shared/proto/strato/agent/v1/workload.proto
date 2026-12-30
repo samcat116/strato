@@ -994,22 +994,27 @@ message DesiredNetworkState {
   // (issue #765).
   // Required:
   optional string name = 2;
-  // The network's subnet in CIDR form, e.g. `192.168.1.0/24`. Used as the
+  // The network's IPv4 subnet in CIDR form, e.g. `192.168.1.0/24`. Used as the
   // SNAT `logical_ip` and to size the router port's address.
+  //
+  // Empty when the network has no IPv4. The field stays present because
+  // older agents reject a whole sync that lacks it; they treat the network as
+  // switch-only instead, so the control plane sends such networks only to
+  // sites where every agent offers `network/ipv6-only-v1`.
   // Required:
   optional string subnet = 3;
-  // The L3 gateway address the router presents on this network (the router
+  // The IPv4 gateway address the router presents on this network (the router
   // port's IP). Already reserved by control-plane IPAM as a non-allocatable
-  // host address. Absence disables L3 for the network (switch only).
+  // host address. Absence of both this and `gateway6` disables L3 for the
+  // network (switch only).
   // Optional:
   optional string gateway = 4;
   // The network's IPv6 subnet in CIDR form (a /64, e.g.
-  // `fd12:3456:789a::/64`), when the network is dual-stack. Absence on
-  // v4-only networks.
+  // `fd12:3456:789a::/64`). Absence on v4-only networks.
   // Optional:
   optional string subnet6 = 5;
-  // The IPv6 gateway (router-port address) inside `subnet6`, when
-  // dual-stack. The agent adds it to the router port and announces it via
+  // The IPv6 gateway (router-port address) inside `subnet6`, when the
+  // network has one. The agent adds it to the router port and announces it via
   // Router Advertisements (dhcpv6_stateful mode) — DHCPv6 itself cannot
   // convey a default route.
   // Optional:
@@ -1140,6 +1145,12 @@ message DesiredNetworkState {
   // the switch it is on.
   // Optional:
   optional uint32 uplink_move_attempt = 22;
+  // The MAC address of this network's router port. Guests' IPv6 default route
+  // leads to the link-local address made from it, so it must not change when an
+  // IPv4 subnet is added to a network. Present on networks created without
+  // IPv4. When absent, the agent derives the MAC from `gateway`.
+  // Optional:
+  optional string router_mac = 23;
 }
 
 // The restore the control plane wants a workload to have performed, carried on
@@ -1765,9 +1776,10 @@ message SiteUplinkAnnouncedNetwork {
   // site uses the same one, and no other project at the site has it.
   // Required:
   optional uint32 route_table = 3;
+  // The IPv4 subnet. Empty when the network has only IPv6.
   // Required:
   optional string subnet = 4;
-  // The project router's address on the uplink.
+  // The project router's IPv4 address on the uplink.
   // Required:
   optional string next_hop = 5;
   // Set together with `next_hop6`, when the network and the site have IPv6.

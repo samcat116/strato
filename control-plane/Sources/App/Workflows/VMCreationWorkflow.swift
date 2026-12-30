@@ -683,14 +683,16 @@ enum VMCreationWorkflow {
                             ).save(on: db)
                         }
 
-                        try await VMInterfaceAddress(
-                            interfaceID: interfaceID,
-                            logicalNetworkID: resolved.networkID,
-                            family: .ipv4,
-                            address: allocation.ipAddress,
-                            prefixLength: allocation.prefixLength,
-                            gateway: allocation.gateway
-                        ).save(on: db)
+                        if let allocation {
+                            try await VMInterfaceAddress(
+                                interfaceID: interfaceID,
+                                logicalNetworkID: resolved.networkID,
+                                family: .ipv4,
+                                address: allocation.ipAddress,
+                                prefixLength: allocation.prefixLength,
+                                gateway: allocation.gateway
+                            ).save(on: db)
+                        }
                         if let allocation6 {
                             try await VMInterfaceAddress(
                                 interfaceID: interfaceID,

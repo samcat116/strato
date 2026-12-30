@@ -72,6 +72,15 @@ enum NetworkAnnouncementService {
                 reason: "Some of the site's hosts run an agent that is too old to announce networks. A site "
                     + "administrator has to update them first")
         }
+        if network.subnet == nil {
+            guard let site = try await Site.find(siteID, on: db), site.uplinkGateway6 != nil, site.uplinkCIDR6 != nil
+            else {
+                throw Abort(
+                    .conflict,
+                    reason: "Network '\(network.name)' has only IPv6, and the site has no IPv6 uplink with a range of "
+                        + "addresses to announce it from")
+            }
+        }
         try await assignRouteTable(projectID: network.$project.id, siteID: siteID, on: db)
         return (network, true)
     }
@@ -81,7 +90,7 @@ enum NetworkAnnouncementService {
             throw Abort(
                 .conflict, reason: "Network '\(network.name)' has no external access, so its router has no uplink")
         }
-        guard network.gateway != nil else {
+        guard network.gateway != nil || network.gateway6 != nil else {
             throw Abort(.conflict, reason: "Network '\(network.name)' has no gateway, so nothing routes to it")
         }
         for subnet in Subnet.all(of: network) where !subnet.isPrivate {
@@ -216,6 +225,7 @@ enum NetworkAnnouncementService {
             else { return nil }
             // IPv6 needs both: the subnet, and a next hop for it.
             let subnet6 = assignment.address6 == nil ? nil : network.subnet6
+            guard network.subnet != nil || subnet6 != nil else { return nil }
             return SiteUplinkAnnouncedNetwork(
                 networkId: try network.requireID(), type: kind.wireType, routeTable: table, subnet: network.subnet,
                 nextHop: assignment.address, subnet6: subnet6, nextHop6: subnet6 == nil ? nil : assignment.address6)

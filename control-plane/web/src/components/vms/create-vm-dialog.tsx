@@ -23,6 +23,7 @@ import { Input, noAutofill } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
+import { networkLabel } from "@/lib/network-label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { VMHardwareFields } from "@/components/vms/create-vm-hardware-fields";
 import {
@@ -597,7 +598,7 @@ export function CreateVMDialog({
                       .filter((network) => network.id)
                       .map((network) => (
                         <option key={network.id} value={network.id!}>
-                          {network.name} ({network.subnet})
+                          {networkLabel(network)}
                         </option>
                       ))}
                   </NativeSelect>

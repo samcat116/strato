@@ -16256,20 +16256,34 @@ components:
 
     CreateNetworkRequest:
       type: object
-      required: [name, projectId, subnet, siteId]
+      required: [name, projectId, siteId]
       properties:
         name:
           type: string
         subnet:
           type: string
+          description: >-
+            IPv4 subnet in CIDR notation, from /8 to /30. When omitted, the
+            network has only IPv6, which is refused with `409` at a site with an
+            agent that is too old for it. One can be added later.
         gateway:
           type: string
+          description: >-
+            IPv4 gateway. Needs `subnet`, and defaults to its first host address.
         subnet6:
           type: string
+          description: >-
+            IPv6 subnet in CIDR notation, a /64. When omitted, a unique local
+            (ULA) one is generated.
         gateway6:
           type: string
+          description: >-
+            IPv6 gateway. Needs `subnet6`, and defaults to its first host address.
         ipv6Enabled:
           type: boolean
+          description: >-
+            Defaults true. False makes a network with only IPv4, which needs
+            `subnet` and no `subnet6`.
         projectId:
           type: string
           format: uuid
@@ -16335,14 +16349,29 @@ components:
           type: string
         subnet:
           type: string
+          description: >-
+            IPv4 subnet in CIDR notation, from /8 to /30. It can be added at any
+            time to a network that has none: existing interfaces keep only their
+            IPv6 address, and later ones get both. Changing it is refused with
+            `409` while an interface or load balancer uses the network.
         gateway:
           type: string
+          description: IPv4 gateway, a host address in the network's `subnet`.
         subnet6:
           type: string
+          description: >-
+            IPv6 subnet in CIDR notation, a /64. It can be added at any time to a
+            network that has none. Changing it is refused with `409` while an
+            interface has an IPv6 address.
         gateway6:
           type: string
+          description: IPv6 gateway, a host address in the network's `subnet6`.
         ipv6Enabled:
           type: boolean
+          description: >-
+            True adds IPv6 with a generated subnet if the network has none. False
+            removes it, which is refused with `409` while an interface has an
+            IPv6 address or the network has no IPv4 subnet.
         dhcpEnabled:
           type: boolean
         dnsServers:
@@ -16417,7 +16446,6 @@ components:
       type: object
       required:
         - name
-        - subnet
         - projectId
         - attachedInterfaceCount
         - dhcpEnabled
@@ -16437,10 +16465,12 @@ components:
           description: Unique within the owning project, not globally.
         subnet:
           type: string
+          description: The IPv4 subnet. Absent when the network has only IPv6.
         gateway:
           type: string
         subnet6:
           type: string
+          description: The IPv6 subnet. Absent when the network has only IPv4.
         gateway6:
           type: string
         projectId:
@@ -16504,7 +16534,7 @@ components:
           type: string
           description: >-
             Why guests don't get private object storage although it is on, with
-            the remedy: the resolver is off or withheld, the site has no S3
+            the remedy: the network has no IPv4 subnet, the resolver is off or withheld, the site has no S3
             gateway, the gateway has no DNS name, or a host's agent is too old.
             Absent when nothing is wrong.
         siteId:
@@ -16539,7 +16569,9 @@ components:
             Set when the router shares its uplink address with other projects,
             because the site has no range or the agent of its network controller
             is too old to use one. Outbound replies can then get lost,
-            and only one of the projects can be reached from outside.
+            and only one of the projects can be reached from outside. Also set
+            when the network has only IPv6 and its site has no IPv6 uplink, so
+            that guests can't reach the outside.
         announcement:
           $ref: "#/components/schemas/NetworkAnnouncementType"
         conditions:
@@ -22720,6 +22752,12 @@ components:
             heartbeat lapses, before the API begins refusing work.
           allOf:
             - $ref: '#/components/schemas/AgentStatus'
+        hasIPv6Uplink:
+          type: boolean
+          description: >-
+            Whether networks at the site can reach the outside over IPv6. Absent
+            while the site has no uplink settings, because its hosts' own
+            configuration decides then.
         networkControllerIssue:
           type: string
           nullable: true

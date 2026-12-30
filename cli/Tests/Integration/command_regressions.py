@@ -111,6 +111,13 @@ def check(binary, home, server):
     run(net_create + ["--subnet6", "fd00::/64", "--gateway6", "fd00::1", "--no-external-access"], (200, network))
     body = server.requests[0][2]
     assert body["subnet6"] == "fd00::/64" and body["gateway6"] == "fd00::1" and body["externalAccess"] is False
+    six = {key: value for key, value in network.items() if key != "subnet"} | dict(subnet6="fd12::/64")
+    plain = net_create[:-2]
+    run(plain + ["--no-ipv6"], error="--subnet")
+    run(plain + ["--gateway", "10.0.0.1"], error="--subnet")
+    run(plain, (200, six))
+    assert "subnet" not in server.requests[0][2] and "ipv6Enabled" not in server.requests[0][2]
+    assert "subnet" not in run(["network", "get", first], (200, six))
     update = ["network", "update", first]
     run(update + ["--clear-dns-servers", "--dns-server", "192.0.2.1"], error="--clear-dns-servers")
     run(update + ["--clear-dns-servers", "--no-dhcp", "--lease-time", "600"], (200, network))

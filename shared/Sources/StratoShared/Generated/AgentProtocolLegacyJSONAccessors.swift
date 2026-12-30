@@ -1426,6 +1426,16 @@ extension Strato_Agent_V1_DesiredNetworkState {
             }
         }
     }
+    var _jsonRouterMac: String? {
+        get { hasRouterMac ? (routerMac) : nil }
+        set {
+            if let value = newValue {
+                self.routerMac = value
+            } else {
+                clearRouterMac()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredRestore {

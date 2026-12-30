@@ -289,6 +289,7 @@ struct DesiredStateAssembler {
                     gateway: network.gateway,
                     subnet6: network.subnet6,
                     gateway6: network.gateway6,
+                    routerMAC: network.routerMAC,
                     routerKey: network.routerKey,
                     externalAccess: network.externalAccess,
                     dhcpEnabled: network.dhcpEnabled,

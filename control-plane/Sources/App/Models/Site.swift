@@ -241,6 +241,14 @@ final class Site: Model, Content, @unchecked Sendable {
     var gatewayAddress: IPv4Address? { uplinkGateway.flatMap(IPv4CIDR.init)?.base }
     var gatewayAddress6: IPv6Address? { uplinkGateway6.flatMap(IPv6CIDR.init)?.base }
 
+    /// Whether routers at the site can reach the outside over IPv6. Nil while the
+    /// site has no uplink settings, because its hosts' own configuration decides
+    /// then.
+    var hasIPv6Uplink: Bool? {
+        guard uplinkType != nil else { return nil }
+        return uplinkGateway6 != nil && (uplinkCIDR == nil || uplinkCIDR6 != nil)
+    }
+
     func rootOrganizationID(on db: Database) async throws -> UUID? {
         try await organizationScope?.rootOrganizationID(on: db)
     }
@@ -302,6 +310,9 @@ struct SiteResponse: Content {
     /// site-pinned networks and floating-IP attaches in this site are being
     /// refused (issue #833).
     let networkControllerIssue: String?
+    /// Whether networks can reach the outside over IPv6. Nil when only the hosts'
+    /// own configuration says so.
+    let hasIPv6Uplink: Bool?
     let organizationId: UUID?
     let organizationalUnitId: UUID?
     let createdAt: Date?
@@ -318,6 +329,7 @@ struct SiteResponse: Content {
         let health = SiteNetworkAuthority.controllerHealth(controller: controller, at: instant)
         self.networkControllerStatus = health.status
         self.networkControllerIssue = health.issue
+        self.hasIPv6Uplink = site.hasIPv6Uplink
         self.resourceClasses = try site.resourceClasses()
         self.burstableAdmissionAvailable = !burstableBackends.isEmpty
         self.burstableBackends = burstableBackends

@@ -92,7 +92,12 @@ struct LoadBalancerController: RouteCollection {
                 guard let currentNetwork = try await LogicalNetwork.find(networkID, on: db) else {
                     throw Abort(.notFound, reason: "Network no longer exists")
                 }
-                let allocation = try await IPAMService.allocateIP(for: currentNetwork, on: db)
+                guard let allocation = try await IPAMService.allocateIP(for: currentNetwork, on: db) else {
+                    throw Abort(
+                        .conflict,
+                        reason: "Load balancers need IPv4, which network '\(currentNetwork.name)' does not have. "
+                            + "Add an IPv4 subnet to it first")
+                }
                 let row = LoadBalancer(
                     name: name,
                     projectID: projectID,

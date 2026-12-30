@@ -72,6 +72,21 @@ struct PrivateObjectStorageTests {
         AgentProtocolCompatibility.objectStorage, AgentProtocolCompatibility.privateObjectStorage,
     ]
 
+    @Test("A network without IPv4 is told that private object storage needs it, and hosts don't set it up")
+    func ipv6OnlyNetwork() async throws {
+        try await withObjectStorageSpace { space in
+            try await setHost(space, Self.capabilities + [AgentProtocolCompatibility.ipv6OnlyNetworks])
+            let (project, site) = (try space.fixture.project.requireID(), try space.fixture.site.requireID())
+            let network = try decoded(
+                try await space.send(
+                    .POST, "/api/networks",
+                    #"{"name":"six","projectId":"\#(project)","siteId":"\#(site)","privateObjectStorage":true}"#))
+            #expect(network.privateObjectStorageWarning?.contains("IPv4") == true)
+            try await attach([try #require(network.id)], in: space)
+            #expect(try await desired(space) == nil)
+        }
+    }
+
     @Test("A host learns of the gateway for its guests' networks that asked for it")
     func desiredState() async throws {
         try await withObjectStorageSpace { space in

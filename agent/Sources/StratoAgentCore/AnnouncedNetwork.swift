@@ -26,17 +26,21 @@ public struct AnnouncedNetwork: Equatable, Sendable {
     /// know, or a table that belongs to something else.
     public init?(_ network: SiteUplinkAnnouncedNetwork) {
         guard let id = UUID(uuidString: network.networkID), network.announcementType == .routes,
-            let subnet = IPv4CIDR(network.subnet), let nextHop = IPv4Address(network.nextHop),
             let table = Int(exactly: network.routeTable), Self.isUsable(table: table)
         else { return nil }
         networkID = id
         routeTable = table
-        var routes = [Route(subnet: "\(subnet.networkAddress)/\(subnet.prefix)", nextHop: nextHop.description)]
+        var routes: [Route] = []
+        if !network.subnet.isEmpty {
+            guard let subnet = IPv4CIDR(network.subnet), let nextHop = IPv4Address(network.nextHop) else { return nil }
+            routes.append(Route(subnet: "\(subnet.networkAddress)/\(subnet.prefix)", nextHop: nextHop.description))
+        }
         if let subnet6 = network.optionalSubnet6.flatMap(IPv6CIDR.init),
             let nextHop6 = network.optionalNextHop6.flatMap(IPv6Address.init)
         {
             routes.append(Route(subnet: subnet6.description, nextHop: nextHop6.description))
         }
+        guard !routes.isEmpty else { return nil }
         self.routes = routes
     }
 

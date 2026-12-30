@@ -113,6 +113,31 @@ struct SiteUplinkAddressTests {
         }
     }
 
+    @Test("A network without IPv4 is warned about at a site that has no IPv6 uplink")
+    func ipv6OnlyWithoutUplink() async throws {
+        try await withFixture { fixture in
+            let created = try await fixture.send(
+                .POST, "/api/networks",
+                body: CreateNetworkRequest(
+                    name: "six", projectId: fixture.projects[0].requireID(), siteId: fixture.site.requireID())
+            ).content.decode(NetworkResponse.self)
+            // Until the site has settings, only its hosts know.
+            #expect(created.uplinkWarning == nil)
+            func warning() async throws -> String? {
+                try await fixture.send(.GET, "/api/networks/\(#require(created.id))", body: String?.none)
+                    .content.decode(NetworkResponse.self).uplinkWarning
+            }
+            let site = try #require(try await Site.find(fixture.site.requireID(), on: fixture.app.db))
+            site.uplinkType = .lan
+            site.uplinkGateway = "192.0.2.1/24"
+            try await site.save(on: fixture.app.db)
+            #expect(try await warning() == SiteUplinkAddressService.noIPv6Warning)
+            site.uplinkGateway6 = "2001:db8::1/64"
+            try await site.save(on: fixture.app.db)
+            #expect(try await warning() == nil)
+        }
+    }
+
     @Test("Each project with external access gets one address, kept until its last such network goes")
     func followsNetworks() async throws {
         try await withFixture { fixture in

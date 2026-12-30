@@ -18,7 +18,10 @@ enum PrivateObjectStorage {
     ) async throws -> DesiredPrivateObjectStorage? {
         guard siteResolverCapable else { return nil }
         let wanted = try networks.filter {
-            $0.privateObjectStorage && $0.resolverEnabled && $0.resolverIndex != nil && $0.$site.id == siteID
+            // The way there is the resolver's IPv4 address. Its answer would hide
+            // the gateway's own IPv6 address from guests without IPv4.
+            $0.privateObjectStorage && $0.subnet != nil && $0.resolverEnabled && $0.resolverIndex != nil
+                && $0.$site.id == siteID
         }.map { try $0.requireID() }
         guard !wanted.isEmpty,
             let gateway = try await ObjectStorageGateway.query(on: db).filter(\.$site.$id == siteID).first(),
@@ -49,6 +52,9 @@ enum PrivateObjectStorage {
         func warning(for network: LogicalNetwork) -> String? {
             guard network.privateObjectStorage else { return nil }
             let siteID = network.$site.id
+            guard network.subnet != nil else {
+                return "Private object storage needs IPv4, which this network does not have. Add an IPv4 subnet."
+            }
             guard network.resolverEnabled else {
                 return "Private object storage needs the network's resolver, which is off. Turn it on."
             }

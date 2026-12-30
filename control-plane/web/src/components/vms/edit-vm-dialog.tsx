@@ -265,7 +265,7 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
         <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
           <WithInfo
             label="Instance metadata"
-            info="Lets software in the VM read its metadata and identity at 169.254.169.254."
+            info="Lets software in the VM read its metadata and identity at fd00:ec2::254, or 169.254.169.254 over IPv4."
           >
             <Label htmlFor="edit-vm-metadata">Instance metadata</Label>
           </WithInfo>

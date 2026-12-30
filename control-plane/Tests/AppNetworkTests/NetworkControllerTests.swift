@@ -239,7 +239,133 @@ final class NetworkControllerTests {
         }
     }
 
-    @Test("POST /api/networks defaults new networks to dual-stack with a generated ULA /64")
+    // MARK: - IPv6 without IPv4
+
+    private struct ErrorBody: Content { let reason: String }
+
+    private func send(
+        _ method: HTTPMethod, _ path: String, token: String, body: some Content, in app: Application
+    ) async throws -> TestingHTTPResponse {
+        var response: TestingHTTPResponse?
+        try await app.test(method, "/api/networks" + path) { req in
+            req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            try req.content.encode(body)
+        } afterResponse: {
+            response = $0
+        }
+        return try #require(response)
+    }
+
+    @Test("A new network has a generated ULA /64 and no IPv4 unless a subnet is given")
+    func createIPv6Only() async throws {
+        try await withNetworkTestApp { app, _, project, token in
+            let created = try await send(
+                .POST, "", token: token, body: CreateNetworkRequest(name: "six", projectId: project.id!), in: app)
+            #expect(created.status == .ok, "\(created.body.string)")
+            let network = try created.content.decode(NetworkResponse.self)
+            #expect(network.subnet == nil && network.gateway == nil)
+            #expect(!created.body.string.contains(#""subnet":"#))
+            #expect(network.subnet6?.hasPrefix("fd") == true && network.gateway6?.hasSuffix("::1") == true)
+
+            let own = try await send(
+                .POST, "", token: token,
+                body: CreateNetworkRequest(name: "own", subnet6: "2001:db8:5:7::/64", projectId: project.id!), in: app)
+            #expect(try own.content.decode(NetworkResponse.self).subnet6 == "2001:db8:5:7::/64")
+
+            let id = try #require(network.id)
+            let stored = try #require(try await LogicalNetwork.find(id, on: app.db))
+            #expect(stored.routerMAC == NetworkRouterMAC.make(networkId: id))
+        }
+    }
+
+    @Test("A network needs a subnet of some family, and an IPv4 gateway needs an IPv4 subnet")
+    func createWithoutAnySubnet() async throws {
+        try await withNetworkTestApp { app, _, project, token in
+            let requests = [
+                CreateNetworkRequest(name: "none", ipv6Enabled: false, projectId: project.id!),
+                CreateNetworkRequest(name: "gateway", gateway: "10.0.0.1", projectId: project.id!),
+            ]
+            for request in requests {
+                let response = try await send(.POST, "", token: token, body: request, in: app)
+                #expect(response.status == .badRequest, "\(response.body.string)")
+                #expect(try response.content.decode(ErrorBody.self).reason.contains("IPv4 subnet"))
+            }
+            // The database holds the same line.
+            await #expect(throws: (any Error).self) {
+                try await LogicalNetwork(
+                    name: "none", subnet: nil, gateway: nil, projectID: project.id!, siteID: Self.fixtureSiteID
+                ).save(on: app.db)
+            }
+        }
+    }
+
+    @Test("IPv4 can be added to a network in use, whose router keeps its MAC, but IPv6 can't be its last loss")
+    func addIPv4ToNetworkInUse() async throws {
+        try await withNetworkTestApp { app, _, project, token in
+            let network = try await send(
+                .POST, "", token: token, body: CreateNetworkRequest(name: "six", projectId: project.id!), in: app
+            ).content.decode(NetworkResponse.self)
+            let id = try #require(network.id)
+            let refused = try await send(
+                .PUT, "/\(id)", token: token, body: UpdateNetworkRequest(ipv6Enabled: false), in: app)
+            #expect(refused.status == .conflict, "\(refused.body.string)")
+
+            let vm = try await TestDataBuilder(db: app.db).createVM(name: "six-vm", project: project)
+            try await VMNetworkInterface(
+                vmID: vm.id!, logicalNetworkID: id, macAddress: MACAllocator.generateCandidate().description
+            ).save(on: app.db)
+            let before = try #require(try await LogicalNetwork.find(id, on: app.db))
+            let response = try await send(
+                .PUT, "/\(id)", token: token, body: UpdateNetworkRequest(subnet: "10.44.0.0/24"), in: app)
+            #expect(response.status == .ok, "\(response.body.string)")
+            let grown = try response.content.decode(NetworkResponse.self)
+            #expect(grown.subnet == "10.44.0.0/24" && grown.gateway == "10.44.0.1")
+            #expect(grown.subnet6 == network.subnet6)
+            let after = try #require(try await LogicalNetwork.find(id, on: app.db))
+            #expect(after.routerMAC == before.routerMAC && after.routerMAC != nil)
+            #expect(after.generation == before.generation + 1)
+
+            // Once there, it is guarded like any other IPv4 subnet.
+            let moved = try await send(
+                .PUT, "/\(id)", token: token, body: UpdateNetworkRequest(subnet: "10.45.0.0/24"), in: app)
+            #expect(moved.status == .conflict)
+            // And it still can't overlap a sibling.
+            let sibling = try await send(
+                .POST, "", token: token, body: CreateNetworkRequest(name: "other", projectId: project.id!), in: app
+            ).content.decode(NetworkResponse.self)
+            let overlap = try await send(
+                .PUT, "/\(#require(sibling.id))", token: token, body: UpdateNetworkRequest(subnet: "10.44.0.0/16"),
+                in: app)
+            #expect(overlap.status == .conflict)
+        }
+    }
+
+    @Test("A site with an agent that can't route IPv6 alone takes only networks with IPv4")
+    func olderAgentRefusesIPv6Only() async throws {
+        try await withNetworkTestApp { app, _, project, token in
+            let builder = TestDataBuilder(db: app.db)
+            let current = [AgentProtocolCompatibility.ipv6OnlyNetworks]
+            _ = try await builder.registerAgent(
+                on: app, named: "new-host", protocolCapabilities: current, siteID: Self.fixtureSiteID)
+            _ = try await builder.registerAgent(on: app, named: "old-host", siteID: Self.fixtureSiteID)
+            func create(_ name: String, _ subnet: String? = nil) async throws -> TestingHTTPResponse {
+                try await send(
+                    .POST, "", token: token,
+                    body: CreateNetworkRequest(name: name, subnet: subnet, projectId: project.id!), in: app)
+            }
+            let refused = try await create("six")
+            #expect(refused.status == .conflict)
+            let reason = try refused.content.decode(ErrorBody.self).reason
+            #expect(reason.contains("old-host") && !reason.contains("new-host"))
+            #expect(try await create("four", "10.60.0.0/24").status == .ok)
+
+            _ = try await builder.registerAgent(
+                on: app, named: "old-host", protocolCapabilities: current, siteID: Self.fixtureSiteID)
+            #expect(try await create("six").status == .ok)
+        }
+    }
+
+    @Test("A network with an IPv4 subnet also gets a generated ULA /64")
     func createDefaultsToGeneratedULA() async throws {
         try await withNetworkTestApp { app, _, project, token in
             try await app.test(.POST, "/api/networks") { req in
@@ -250,6 +376,7 @@ final class NetworkControllerTests {
             } afterResponse: { res in
                 #expect(res.status == .ok)
                 let network = try res.content.decode(NetworkResponse.self)
+                #expect(network.subnet == "10.21.0.0/24")
                 let subnet6 = try #require(network.subnet6)
                 // RFC 4193 ULA: fd-prefixed, canonical, and always a /64.
                 #expect(subnet6.hasPrefix("fd"))
@@ -355,6 +482,17 @@ final class NetworkControllerTests {
                 #expect(res.status == .ok)
             }
         }
+    }
+
+    @Test("A network can't take the ranges reserved for NAT64")
+    func rejectsNAT64Ranges() throws {
+        for subnet6 in ["64:ff9b::/64", "64:ff9b:1::/64", "64:ff9b:1:ffff::/64"] {
+            #expect(throws: Abort.self) {
+                try NetworkController.validateAddressing6(subnet6: subnet6, gateway6: nil)
+            }
+        }
+        let next = try NetworkController.validateAddressing6(subnet6: "64:ff9b:2::/64", gateway6: nil)
+        #expect(next.gateway6 == "64:ff9b:2::1")
     }
 
     @Test("PUT /api/networks rejects an IPv6 subnet overlapping the reserved service space (400)")
@@ -1375,7 +1513,7 @@ final class NetworkControllerTests {
 private extension CreateNetworkRequest {
     init(
         name: String,
-        subnet: String,
+        subnet: String? = nil,
         gateway: String? = nil,
         subnet6: String? = nil,
         gateway6: String? = nil,

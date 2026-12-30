@@ -101,7 +101,7 @@ final class VMNetworkSelectionTests {
             try await network.save(on: app.db)
             let groupCount = try await SecurityGroup.query(on: app.db).count()
             let nextIP = try await app.db.transaction { db in
-                try await IPAMService.allocateIP(for: network, on: db).ipAddress
+                try await IPAMService.allocateIP(for: network, on: db)?.ipAddress
             }
             try await app.test(.POST, "/api/vms") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
@@ -139,7 +139,7 @@ final class VMNetworkSelectionTests {
             #expect(interfaces.allSatisfy { $0.addresses.isEmpty && $0.securityGroupMemberships.isEmpty })
             #expect(try await SecurityGroup.query(on: app.db).count() == groupCount)
             let nextIPAfter = try await app.db.transaction { db in
-                try await IPAMService.allocateIP(for: network, on: db).ipAddress
+                try await IPAMService.allocateIP(for: network, on: db)?.ipAddress
             }
             #expect(nextIPAfter == nextIP)
             try await app.test(.GET, "/api/vms/\(try vm.requireID())") { req in
@@ -934,6 +934,30 @@ final class VMNetworkSelectionTests {
             #expect(ipv6?.address == "fd00:66::100")
             #expect(ipv6?.prefixLength == 64)
             #expect(ipv6?.gateway == "fd00:66::1")
+        }
+    }
+
+    @Test("POST /api/vms on a network without IPv4 allocates an IPv6 address only")
+    func createOnIPv6OnlyNetwork() async throws {
+        try await withApp { app, _, _, project, image, token in
+            let network = LogicalNetwork(
+                name: "six", subnet: nil, gateway: nil, subnet6: "fd00:66::/64", gateway6: "fd00:66::1",
+                projectID: project.id!, siteID: try await placementSiteID(for: project, on: app.db))
+            try await network.save(on: app.db)
+            try await app.test(.POST, "/api/vms") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try req.content.encode(
+                    CreateVMBody(
+                        name: "six-vm", imageId: image.id, projectId: project.id,
+                        environment: "development", cpu: 1, memory: gb(1), disk: gb(10),
+                        networkId: network.id, networkName: nil))
+            } afterResponse: { res in
+                #expect(res.status == .accepted, "\(res.body.string)")
+            }
+            let created = try #require(try await nic(forVMNamed: "six-vm", on: app.db))
+            #expect(created.ipv4Address == nil)
+            #expect(created.ipv6Address?.address == "fd00:66::100")
+            #expect(created.ipv6Address?.gateway == "fd00:66::1")
         }
     }
 

@@ -256,7 +256,7 @@ struct SandboxController: RouteCollection {
         )
         let logicalNetworkID = try logicalNetwork.requireID()
         let allocation = try await IPAMService.allocateIP(for: logicalNetwork, on: db)
-        // Dual-stack network: the NIC gets one address per family.
+        // The NIC gets an address of each family that the network has.
         let allocation6 = try await IPAMService.allocateIPv6(for: logicalNetwork, on: db)
 
         let interfaceID = UUID()
@@ -281,15 +281,17 @@ struct SandboxController: RouteCollection {
                 .save(on: db)
         }
 
-        let address = SandboxInterfaceAddress(
-            interfaceID: interfaceID,
-            logicalNetworkID: logicalNetworkID,
-            family: .ipv4,
-            address: allocation.ipAddress,
-            prefixLength: allocation.prefixLength,
-            gateway: allocation.gateway
-        )
-        try await address.save(on: db)
+        if let allocation {
+            let address = SandboxInterfaceAddress(
+                interfaceID: interfaceID,
+                logicalNetworkID: logicalNetworkID,
+                family: .ipv4,
+                address: allocation.ipAddress,
+                prefixLength: allocation.prefixLength,
+                gateway: allocation.gateway
+            )
+            try await address.save(on: db)
+        }
         if let allocation6 {
             let address6 = SandboxInterfaceAddress(
                 interfaceID: interfaceID,

@@ -48,7 +48,8 @@ extension NetworkServiceLinux {
         // inside its tenure's fence (STR-378), like the network pass does.
         if topologyAuthority {
             _ = try await withTopologyFence(topologyEpoch) {
-                try await findOrCreateLogicalSwitch(name: switchName, subnet: config.subnet ?? "10.0.0.0/24")
+                try await findOrCreateLogicalSwitch(
+                    name: switchName, subnet: config.subnet ?? config.subnet6 ?? "")
             }
         } else if try await ovnManager?.getLogicalSwitch(named: switchName) == nil {
             // Waiting, not failing: the reconciler must not report this as an

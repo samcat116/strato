@@ -1524,6 +1524,13 @@ extension Strato_Agent_V1_DesiredNetworkState {
             if let newValue { uplinkMoveAttempt = newValue } else { clearUplinkMoveAttempt() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRouterMac: String? {
+        get { hasRouterMac ? routerMac : nil }
+        set {
+            if let newValue { routerMac = newValue } else { clearRouterMac() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredRestore {

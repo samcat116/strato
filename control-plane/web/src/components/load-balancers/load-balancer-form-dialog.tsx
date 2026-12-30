@@ -129,7 +129,7 @@ export function LoadBalancerFormDialog({
           id="lb-network"
           label="Network"
           hint={loadBalancer ? "Can't be changed after creation." : undefined}
-          info="The virtual IP is allocated from this network."
+          info="The virtual IP is allocated from this network, which needs an IPv4 subnet."
         >
           <NativeSelect
             id="lb-network"
@@ -140,8 +140,9 @@ export function LoadBalancerFormDialog({
           >
             <option value="">Select a network</option>
             {networks.map((network) => (
-              <option key={network.id} value={network.id}>
+              <option key={network.id} value={network.id} disabled={!network.subnet}>
                 {network.name}
+                {network.subnet ? "" : " (no IPv4 subnet)"}
               </option>
             ))}
           </NativeSelect>

@@ -94,7 +94,7 @@ export function VMGuestOptionsFields({
           info={
             isAppleVirtualization
               ? "The guest still gets its setup data from the seed ISO."
-              : "Lets the guest read its settings and identity from 169.254.169.254. When off, that is blocked whatever the security groups allow. You can change this later."
+              : "Lets the guest read its settings and identity from fd00:ec2::254, or 169.254.169.254 over IPv4. When off, that is blocked whatever the security groups allow. You can change this later."
           }
         />
 
@@ -208,7 +208,7 @@ function bootstrapSourceInfo({
     return "ARM64 VMs use the seed ISO by default, because they can't find the metadata service at boot yet.";
   }
   if (metadataSource === "imds") {
-    return "Where cloud-init reads the hostname, SSH keys, and user data. A small ISO gets the guest online; the rest comes from 169.254.169.254.";
+    return "Where cloud-init reads the hostname, SSH keys, and user data. A small ISO gets the guest online; the rest comes from the metadata service.";
   }
   return "Writes everything to an ISO that can't change later. Use it when the guest can't reach the metadata service.";
 }

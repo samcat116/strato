@@ -268,15 +268,16 @@ struct VMController: RouteCollection {
                     ).save(on: db)
                 }
 
-                let allocation = try await IPAMService.allocateIP(for: network, on: db)
-                try await VMInterfaceAddress(
-                    interfaceID: interfaceID,
-                    logicalNetworkID: networkID,
-                    family: .ipv4,
-                    address: allocation.ipAddress,
-                    prefixLength: allocation.prefixLength,
-                    gateway: allocation.gateway
-                ).save(on: db)
+                if let allocation = try await IPAMService.allocateIP(for: network, on: db) {
+                    try await VMInterfaceAddress(
+                        interfaceID: interfaceID,
+                        logicalNetworkID: networkID,
+                        family: .ipv4,
+                        address: allocation.ipAddress,
+                        prefixLength: allocation.prefixLength,
+                        gateway: allocation.gateway
+                    ).save(on: db)
+                }
                 if let allocation6 = try await IPAMService.allocateIPv6(
                     for: network, mtu: request.mtu, on: db)
                 {
