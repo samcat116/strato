@@ -391,6 +391,11 @@ strato:
   # who could invite anyone — so this is safe to disable from the start.
   selfRegistrationEnabled: true
 
+  # Ask GitHub for new Strato releases while an administrator has the web UI
+  # open, and show them there. Without internet access it does no harm; set it to
+  # false to avoid the requests.
+  releaseCheckEnabled: true
+
   # Where browsers see what listens on ports inside sandboxes, for example
   # https://*.previews.example.com. Off when empty. Use a domain that Strato
   # itself is not under. With gateway.enabled the chart routes the wildcard;

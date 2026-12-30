@@ -99,6 +99,7 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         "/api/policies",
         "/api/hierarchy",
         "/api/audit-events",
+        "/api/release",
         "/api/label-changes",
         "/api/workload-identity",
         // Workload principals (issue #491): service-account CRUD authorizes

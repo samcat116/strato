@@ -201,6 +201,8 @@ servers:
 tags:
   - name: Health
     description: Liveness and readiness probes.
+  - name: Release
+    description: The running version of Strato and newer releases of it.
   - name: Documentation
     description: The served OpenAPI document and its viewer.
   - name: Virtual Machines
@@ -361,6 +363,29 @@ paths:
             application/yaml:
               schema:
                 type: string
+  /api/release:
+    get:
+      operationId: getRelease
+      summary: Running version and newest release
+      description: >-
+        Says which version of Strato runs here and whether a newer release has
+        been published. System administrators only.
+
+
+        The control plane asks GitHub at most every six hours, and only when this
+        is called. If GitHub can't be reached, the answer is still a `200`, with
+        what an earlier check found or without `latestRelease`. The operator can
+        turn the check off with `RELEASE_CHECK_ENABLED=false`.
+      tags: [Release]
+      responses:
+        "200":
+          description: The running version and the newest release that is known.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseStatus"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/docs:
     get:
       operationId: apiDocsViewer
@@ -23325,6 +23350,49 @@ components:
         needingAttention:
           type: integer
           description: At least this many guests have one of the above.
+
+    ReleaseStatus:
+      type: object
+      description: The running version of Strato and the newest release.
+      required: [currentVersion, checkEnabled, updateAvailable]
+      properties:
+        currentVersion:
+          type: string
+          description: >-
+            The version of the control plane: a release such as `v1.2.3`, a build
+            of the main branch such as `main-0123456789ab`, or `dev`.
+        checkEnabled:
+          type: boolean
+          description: >-
+            False when the operator turned the check off, and for a local build,
+            which can't be compared with a release.
+        checkedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When GitHub last answered.
+        latestRelease:
+          $ref: "#/components/schemas/StratoRelease"
+        updateAvailable:
+          type: boolean
+          description: Whether `latestRelease` is newer than the running version.
+
+    StratoRelease:
+      type: object
+      description: A published release of Strato.
+      required: [version, url]
+      properties:
+        version:
+          type: string
+          description: The release tag, such as `v1.2.3`.
+        url:
+          type: string
+          format: uri
+          description: The page with the release notes.
+        publishedAt:
+          type: string
+          format: date-time
+          nullable: true
 
     WorkloadIdentityOverview:
       type: object
