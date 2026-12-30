@@ -17,6 +17,12 @@ const behind: HostSetupReport = {
       interrupts: "At a BGP site this host drops its sessions.",
       needsOperator: true,
     },
+    {
+      id: "libvirt-version",
+      summary: "Update libvirt from 10.0.0 to at least 11.2.0.",
+      needsOperator: true,
+      conflict: "Strato doesn't replace the libvirt that a host has.",
+    },
   ],
 };
 
@@ -25,10 +31,12 @@ describe("AgentHostSetup", () => {
 
   it("lists what would change on a host that is behind, and what that interrupts", () => {
     render(<AgentHostSetup agent={agent(behind)} />);
-    expect(screen.getByText("Behind by 2 changes")).toBeVisible();
+    expect(screen.getByText("Behind by 3 changes")).toBeVisible();
     expect(screen.getByText("Not recorded")).toBeVisible();
     expect(screen.getByText("Update CoreDNS from 1.11.1 to 1.12.0.")).toBeVisible();
     expect(screen.getByText("At a BGP site this host drops its sessions.")).toBeVisible();
+    expect(screen.getByText("Strato doesn't replace the libvirt that a host has.")).toBeVisible();
+    expect(screen.getByText("sudo strato-agent host setup")).toBeVisible();
     expect(isHostSetupBehind(agent(behind))).toBe(true);
   });
 
@@ -38,6 +46,7 @@ describe("AgentHostSetup", () => {
     expect(screen.getByText("Up to date")).toBeVisible();
     expect(screen.getByText("v0.1.7")).toBeVisible();
     expect(screen.queryByText("Would change")).toBeNull();
+    expect(screen.queryByText("sudo strato-agent host setup")).toBeNull();
     expect(isHostSetupBehind(agent(setup))).toBe(false);
   });
 

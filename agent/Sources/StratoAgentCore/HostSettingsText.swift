@@ -59,3 +59,69 @@ struct HostSettingsText: Equatable, Sendable {
         }
     }
 }
+
+// Changes to such a file. They keep everything else in it, with its comments.
+extension HostSettingsText {
+    /// `text` with `settings` added to their sections, as a unit file or another
+    /// file like it has them.
+    ///
+    /// - Parameters:
+    ///   - separator: What goes between a key and its value.
+    ///   - outdated: Values from earlier releases, by key. They are replaced.
+    static func adding(
+        _ settings: [Setting], to text: String, separator: String = "=", outdated: [String: Set<String>] = [:]
+    ) -> String {
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        for setting in settings {
+            let line = "\(setting.key)\(separator)\(setting.value)"
+            if let old = outdated[setting.key],
+                let index = lines.lastIndex(where: { assignment($0).map { $0.key == setting.key } ?? false }),
+                let value = assignment(lines[index])?.value, old.contains(value)
+            {
+                lines[index] = line
+                continue
+            }
+            var start = 0
+            if !setting.section.isEmpty {
+                guard let header = lines.lastIndex(where: { $0.trimmed == "[\(setting.section)]" }) else {
+                    while lines.last?.trimmed == "" { lines.removeLast() }
+                    lines += ["", "[\(setting.section)]", line, ""]
+                    continue
+                }
+                start = header + 1
+            }
+            let end = lines[start...].firstIndex { $0.trimmed.hasPrefix("[") && $0.trimmed.hasSuffix("]") }
+            // After the section's last line, and not after the empty ones that follow it.
+            let last = lines[start..<(end ?? lines.count)].lastIndex { $0.trimmed != "" }
+            lines.insert(line, at: last.map { $0 + 1 } ?? start)
+        }
+        if lines.last != "" { lines.append("") }
+        return lines.joined(separator: "\n")
+    }
+
+    /// `text` with exactly one line for `key`, where its first one was, or at the
+    /// end. For files in which the last line for a key counts.
+    static func setting(_ key: String, to value: String, in text: String) -> String {
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let line = "\(key) = \(value)"
+        guard let first = lines.firstIndex(where: { assignment($0)?.key == key }) else {
+            if lines.last == "" { lines.removeLast() }
+            return (lines + [line, ""]).joined(separator: "\n")
+        }
+        lines[first] = line
+        let rest = lines[(first + 1)...].filter { assignment($0)?.key != key }
+        return (lines[...first] + rest).joined(separator: "\n")
+    }
+
+    private static func assignment(_ line: String) -> (key: String, value: String)? {
+        let line = line.trimmed
+        guard !["#", ";", "//"].contains(where: line.hasPrefix), let equals = line.firstIndex(of: "=") else {
+            return nil
+        }
+        return (String(line[..<equals]).trimmed, String(line[line.index(after: equals)...]).trimmed)
+    }
+}
+
+extension String {
+    fileprivate var trimmed: String { trimmingCharacters(in: .whitespaces) }
+}

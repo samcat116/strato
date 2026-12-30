@@ -1,4 +1,5 @@
 import Foundation
+import NIOConcurrencyHelpers
 import StratoAgentTestSupport
 
 @testable import StratoAgentCore
@@ -12,6 +13,18 @@ struct HostSetupTestHost {
     var versions: [String: String]
     var enabledSockets: Set<String> = ["virtqemud.socket"]
     var defaultNetwork = false
+    var runningDomains = ""
+    var libvirtVersion = "11.6.0"
+    /// What `apt-get --simulate` prints, or nil when it fails.
+    var aptPlan: String? = "Inst swtpm (0.10 Ubuntu:26.04 [amd64])\n"
+    private let state = NIOLockedValueBox(State())
+
+    private struct State {
+        var commands: [String] = []
+        var failing: [String] = []
+        var broken: Set<String> = []
+        var newPackages: Set<String> = []
+    }
 
     static let repository = (1...4).reduce(URL(fileURLWithPath: #filePath)) { path, _ in
         path.deletingLastPathComponent()
@@ -71,25 +84,114 @@ struct HostSetupTestHost {
     }
 
     var host: HostSetupHost {
-        HostSetupHost(root: root) { [packages, versions, enabledSockets, defaultNetwork] executable, arguments in
-            switch executable {
-            case "/usr/bin/dpkg-query":
-                // As Ubuntu 26.04 has it.
-                return packages.map {
-                    $0 == "libglib2.0-0"
-                        ? "installed\tlibglib2.0-0t64\tlibgio-2.0-0 (= 2.86), libglib2.0-0 (= 2.86)"
-                        : "installed\t\($0)\t"
-                }.joined(separator: "\n") + "\nconfig-files\tremoved-package\t\n"
-            case "/usr/bin/systemctl":
-                let isEnabled = enabledSockets.contains(arguments[1])
-                return arguments[1] == "virtqemud.socket"
-                    ? "LoadState=loaded\nUnitFileState=\(isEnabled ? "enabled" : "disabled")\n"
-                    : "LoadState=not-found\nUnitFileState=\n"
-            case "/usr/bin/virsh":
-                return "Name:           default\nActive:         no\nAutostart:      \(defaultNetwork ? "yes" : "no")\n"
-            default:
-                return versions[executable]
+        HostSetupHost(
+            root: root, output: { [self] in await output($0, $1) }, run: { [self] in try await run($0, $1) },
+            download: { [self] in try await download($0, to: $1) })
+    }
+
+    /// What the stand-in programs did, apart from unpacking.
+    var commands: [String] { state.withLockedValue { $0.commands } }
+    func forgetCommands() { state.withLockedValue { $0.commands = [] } }
+
+    /// The commands that fail, each one by its end.
+    func fail(_ commands: String...) { state.withLockedValue { $0.failing = commands } }
+
+    /// The services that don't work, whatever is done with them.
+    func breakServices(_ units: String...) { state.withLockedValue { $0.broken = Set(units) } }
+
+    private func output(_ executable: String, _ arguments: [String]) async -> String? {
+        switch executable {
+        case "/usr/bin/dpkg-query":
+            // As Ubuntu 26.04 has it.
+            return packages.union(state.withLockedValue { $0.newPackages }).map {
+                $0 == "libglib2.0-0"
+                    ? "installed\tlibglib2.0-0t64\tlibgio-2.0-0 (= 2.86), libglib2.0-0 (= 2.86)"
+                    : "installed\t\($0)\t"
+            }.joined(separator: "\n") + "\nconfig-files\tremoved-package\t\n"
+        case "/usr/bin/apt-get":
+            return aptPlan
+        case "/usr/bin/systemctl":
+            if arguments.last == "--property=ActiveState" {
+                return
+                    "ActiveState=\(state.withLockedValue { $0.broken.contains(arguments[1]) } ? "activating" : "active")\n"
             }
+            let isEnabled = enabledSockets.contains(arguments[1])
+            return arguments[1] == "virtqemud.socket"
+                ? "LoadState=loaded\nUnitFileState=\(isEnabled ? "enabled" : "disabled")\n"
+                : "LoadState=not-found\nUnitFileState=\n"
+        case "/usr/bin/virsh":
+            if arguments.contains("version") {
+                return "Compiled against library: libvirt 99.0.0\nRunning against daemon: \(libvirtVersion)\n"
+            }
+            return arguments.contains("list")
+                ? runningDomains
+                : "Name:           default\nActive:         yes\nAutostart:      \(defaultNetwork ? "yes" : "no")\n"
+        default:
+            if arguments.first == "healthcheck" {
+                return state.withLockedValue { $0.broken.contains("spire-agent.service") } ? nil : "Agent is healthy.\n"
+            }
+            // A program that was installed or unpacked, or else one that was there.
+            for path in [root + executable, executable] where FileManager.default.isExecutableFile(atPath: path) {
+                guard path.hasPrefix(root) else { continue }
+                return try? await ProcessRunner.run(executableURL: URL(fileURLWithPath: path), arguments: arguments)
+                    .combinedOutput
+            }
+            return versions[executable]
         }
+    }
+
+    private func run(_ executable: String, _ arguments: [String]) async throws {
+        if executable == "/usr/bin/tar" {
+            let result = try await ProcessRunner.run(
+                executableURL: URL(fileURLWithPath: executable), arguments: arguments)
+            guard result.terminationStatus == 0 else {
+                throw HostCommandFailure(command: "tar", output: result.combinedOutput)
+            }
+            return
+        }
+        if executable == "/usr/bin/unzip" {
+            // unzip -o -q <archive> <member> -d <directory>
+            try FileManager.default.copyItem(atPath: arguments[2], toPath: "\(arguments[5])/\(arguments[3])")
+            return
+        }
+        let command = ([(executable as NSString).lastPathComponent] + arguments).joined(separator: " ")
+        let fails = state.withLockedValue { state in
+            state.commands.append(command)
+            return state.failing.contains(where: command.hasSuffix)
+        }
+        if fails { throw HostCommandFailure(command: command, output: "it doesn't work") }
+        if executable == "/usr/bin/apt-get", let install = arguments.firstIndex(of: "install") {
+            state.withLockedValue { $0.newPackages.formUnion(arguments[install...]) }
+        }
+    }
+
+    /// Makes a release up: a script that says the version, in the archive that
+    /// the real release has, and its checksum.
+    private func download(_ url: URL, to path: String) async throws {
+        let (name, releases) = (url.lastPathComponent, (root as NSString).deletingLastPathComponent + "/releases")
+        let files = FileManager.default
+        guard !name.contains("sha256"), name != "SHA256SUMS" else {
+            let archives = try files.contentsOfDirectory(atPath: releases)
+            let sums = try archives.map { "\(try FileHashing.sha256Hex(ofFileAt: "\(releases)/\($0)"))  \($0)" }
+            return try sums.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+        }
+        let version = url.deletingLastPathComponent().lastPathComponent
+        let member =
+            name.hasPrefix("spire") ? "spire-\(version.dropFirst())/bin/spire-agent" : String(name.prefix { $0 != "_" })
+        let build = try makeTempDir(prefix: "release")
+        defer { try? files.removeItem(atPath: build) }
+        let program = "\(build)/\(member)"
+        try files.createDirectory(
+            atPath: (program as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try "#!/bin/sh\necho \(version)\n".write(toFile: program, atomically: true, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program)
+        try? files.createDirectory(atPath: releases, withIntermediateDirectories: true)
+        try? files.removeItem(atPath: "\(releases)/\(name)")
+        if name.hasSuffix(".zip") {
+            try files.copyItem(atPath: program, toPath: "\(releases)/\(name)")
+        } else {
+            try await run("/usr/bin/tar", ["-czf", "\(releases)/\(name)", "-C", build, member])
+        }
+        try files.copyItem(atPath: "\(releases)/\(name)", toPath: path)
     }
 }

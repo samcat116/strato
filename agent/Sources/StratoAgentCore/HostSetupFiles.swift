@@ -141,6 +141,74 @@ enum HostSetupFiles {
 
         """
 
+    /// - Parameters:
+    ///   - ingest: Where the control plane takes metrics and logs.
+    static func alloyConfig(ingest: String, agentName: String) -> String {
+        let certificates = "\(HostSetupPaths.state)/alloy/certs"
+        return """
+            // Written by install.sh; edit freely — re-runs keep your changes.
+            //
+            // Host telemetry for the Strato control plane. Authentication is SPIFFE mTLS:
+            // the cert files below are this node's SVID, kept fresh by spiffe-helper and
+            // re-read by Alloy on every TLS handshake, so SVID rotation needs no reload.
+
+            prometheus.exporter.unix "host" { }
+
+            prometheus.scrape "host" {
+              targets         = prometheus.exporter.unix.host.targets
+              forward_to      = [prometheus.remote_write.strato.receiver]
+              scrape_interval = "15s"
+            }
+
+            \(alloyAgentReceiver.trimmingCharacters(in: .newlines))
+
+            prometheus.remote_write "strato" {
+              endpoint {
+                url = "\(ingest)/ingest/metrics"
+
+                tls_config {
+                  cert_file = "\(certificates)/svid.pem"
+                  key_file  = "\(certificates)/svid_key.pem"
+                  ca_file   = "\(certificates)/bundle.pem"
+                }
+              }
+
+              external_labels = {
+                agent = "\(agentName)",
+              }
+            }
+
+            loki.source.journal "strato_agent" {
+              matches    = "_SYSTEMD_UNIT=strato-agent.service"
+              labels     = { job = "node-journal", unit = "strato-agent" }
+              forward_to = [loki.write.strato.receiver]
+            }
+
+            loki.source.journal "spire_agent" {
+              matches    = "_SYSTEMD_UNIT=spire-agent.service"
+              labels     = { job = "node-journal", unit = "spire-agent" }
+              forward_to = [loki.write.strato.receiver]
+            }
+
+            loki.write "strato" {
+              endpoint {
+                url = "\(ingest)/ingest/logs"
+
+                tls_config {
+                  cert_file = "\(certificates)/svid.pem"
+                  key_file  = "\(certificates)/svid_key.pem"
+                  ca_file   = "\(certificates)/bundle.pem"
+                }
+              }
+
+              external_labels = {
+                agent = "\(agentName)",
+              }
+            }
+
+            """
+    }
+
     /// Has the agent send its metrics to Alloy.
     static let agentTelemetryDropIn = """
         # Written by install.sh: sends the agent's own metrics to Alloy on this host.

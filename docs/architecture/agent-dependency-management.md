@@ -179,6 +179,22 @@ The heartbeat carries the result (`host_setup`) and the control plane keeps it i
 nothing. A host that the installer didn't set up reports nothing, and one with
 `mode = external` reports only that.
 
+`strato-agent host setup` (`HostSetupInstaller`) does the steps of the same plan:
+
+- It installs missing packages first and compares again, because a package can
+  bring files that other steps look at.
+- It downloads and checks every program before it changes anything. A version
+  without a known checksum is refused.
+- A step that something is in the way of has a `conflict`. A run that includes
+  such a step stops before its first change.
+- Steps that share a service are one group. If a group fails, or its service
+  doesn't come back, its files and programs go back and the run stops. Groups that
+  are done stay.
+- `/var/lib/strato/host-setup.json` names the services that still have to restart
+  after an interrupted run, and the last changes.
+- `needsOperator` separates what VMs can notice from what they can't.
+  `--automatic` does only the second kind.
+
 `install.sh` works without an agent, so the files and the way to work out an older
 host's choices exist twice. `HostSetupFilesTests` compares the files, and
 `HostSetupOptionsTests` and `install-sh-test.sh` read the same example host.

@@ -25,57 +25,106 @@ public struct HostSetupPlanner {
     static func report(
         on host: HostSetupHost, architecture: HostSoftwareCatalog.Architecture
     ) async -> HostSetupReport? {
-        let options: HostSetupOptions
         do {
-            guard let known = try await HostSetupOptions.read(from: host) else { return nil }
-            options = known
+            guard let planner = try await planner(for: host, architecture: architecture) else { return nil }
+            return await planner.report()
         } catch {
             return HostSetupReport(mode: HostSetupOptions.Mode.managed.rawValue, problem: "\(error)")
         }
-        guard options.mode == .managed else {
-            return HostSetupReport(mode: options.mode.rawValue, appliedVersion: options.appliedVersion)
+    }
+
+    func report() async -> HostSetupReport {
+        HostSetupReport(
+            mode: options.mode.rawValue, appliedVersion: options.appliedVersion,
+            // Another tool's host is left alone.
+            changes: options.mode == .managed ? await changes() : [])
+    }
+
+    /// - Returns: nil on a host that the installer didn't set up.
+    /// - Throws: when this host's choices can't be read, or the installer never
+    ///   finished here.
+    static func planner(
+        for host: HostSetupHost, architecture: HostSoftwareCatalog.Architecture
+    ) async throws -> HostSetupPlanner? {
+        guard let options = try await HostSetupOptions.read(from: host) else { return nil }
+        if options.mode == .managed {
+            for path in [HostSetupPaths.agentConfig, HostSetupPaths.spireConfig] where !host.exists(path) {
+                throw HostSetupIncomplete(missing: path)
+            }
         }
         let quiet = Logger(label: "strato-agent.host-setup") { _ in SwiftLogNoOpLogHandler() }
-        let planner = HostSetupPlanner(
+        return HostSetupPlanner(
             host: host, options: options, architecture: architecture,
             config: try? await AgentConfig.load(from: host.root + HostSetupPaths.agentConfig, logger: quiet))
-        return HostSetupReport(
-            mode: options.mode.rawValue, appliedVersion: options.appliedVersion, changes: await planner.changes())
     }
 
     /// What the agent runs with. The installer never changes it in a config that
     /// exists, so the config wins over what is written down.
     private var usesOVN: Bool { (config?.networkMode ?? options.networkMode) == .ovn }
 
-    /// In the order in which the installer does them.
-    func changes() async -> [HostSetupChange] {
-        var changes = protectionChanges()
-        changes += await packageChanges()
-        changes += await libvirtChanges()
-        changes += frrChanges()
-        changes += await programChanges()
-        changes += agentUnitChanges(libvirtSocket: await libvirtSockets()?.first { $0.enabled }?.name)
-        if options.usesSystemd { changes += unitChange(.spireAgent) }
-        if options.hasTelemetry { changes += telemetryChanges() }
-        return changes
+    func changes() async -> [HostSetupChange] { await steps().map(\.change) }
+
+    /// Everything that makes the host differ, in the order in which it is done.
+    func steps() async -> [HostSetupStep] {
+        var steps = protectionSteps()
+        steps += await packageSteps()
+        steps += await sharedServiceSteps()
+        steps += await libvirtSteps()
+        steps += frrSteps()
+        steps += await programSteps()
+        steps += agentUnitSteps(libvirtSocket: await libvirtSockets()?.first { $0.enabled }?.name)
+        if options.usesSystemd { steps += spireUnitSteps() }
+        if options.hasTelemetry { steps += telemetrySteps() }
+        steps += unfinishedRestarts(besides: Set(steps.flatMap(\.restarts)))
+        // The sort is stable, so the steps of a group keep their order.
+        return steps.map(refusingLinks).sorted { $0.group < $1.group }
+    }
+
+    /// Restarts that an earlier run owed, when it was interrupted between a
+    /// change and its restart. Nothing on disk shows that a service still runs
+    /// with the old files.
+    private func unfinishedRestarts(besides planned: Set<String>) -> [HostSetupStep] {
+        HostSetupRecord.read(from: host).unfinishedRestarts.filter { !planned.contains($0) }.map { unit in
+            HostSetupStep(
+                change: HostSetupChange(
+                    id: "restart-\(unit)", summary: "Restart \(unit), which an interrupted setup left out.",
+                    interrupts: HostSetupService.interrupts(unit), needsOperator: HostSetupService.needsOperator(unit)),
+                group: HostSetupService.group(of: unit), actions: [], restarts: [unit])
+        }
+    }
+
+    /// Something that manages this host with links wouldn't expect a file there.
+    private func refusingLinks(_ step: HostSetupStep) -> HostSetupStep {
+        let paths = step.actions.compactMap { action -> String? in
+            switch action {
+            case .write(_, let path, _): path
+            case .install(let download): download.path
+            default: nil
+            }
+        }
+        guard step.change.optionalConflict == nil, let link = paths.first(where: host.isLink) else { return step }
+        var step = step
+        step.change.conflict = "\(link) is a link, so something else manages it. Make this change there."
+        return step
     }
 
     // MARK: - Packages and updates
 
     /// Keeps Ubuntu from restarting the agent and the VMs' network by itself.
-    private func protectionChanges() -> [HostSetupChange] {
+    private func protectionSteps() -> [HostSetupStep] {
         guard host.exists("/usr/bin/apt-get") else { return [] }
-        var behind = !Self.sameLines(host.text(HostSetupPaths.needrestart), HostSetupFiles.needrestart)
+        var files = [(HostSetupPaths.needrestart, HostSetupFiles.needrestart)]
         if options.installsPackages, usesOVN {
-            behind =
-                behind
-                || !Self.sameLines(host.text(HostSetupPaths.unattendedUpgrades), HostSetupFiles.unattendedUpgrades)
+            files.append((HostSetupPaths.unattendedUpgrades, HostSetupFiles.unattendedUpgrades))
         }
-        guard behind else { return [] }
+        files.removeAll { Self.sameLines(host.text($0.0), $0.1) }
+        guard !files.isEmpty else { return [] }
         return [
-            HostSetupChange(
-                id: "service-protection",
-                summary: "Keep automatic Ubuntu updates from restarting the agent and the VMs' network.")
+            HostSetupStep(
+                change: HostSetupChange(
+                    id: "service-protection",
+                    summary: "Keep automatic Ubuntu updates from restarting the agent and the VMs' network."),
+                group: .protection, actions: files.map { .write($0.1, to: $0.0) })
         ]
     }
 
@@ -88,28 +137,88 @@ public struct HostSetupPlanner {
         return text.map(lines) == lines(wanted)
     }
 
-    private func packageChanges() async -> [HostSetupChange] {
+    private func packageSteps() async -> [HostSetupStep] {
         guard options.installsPackages, let installed = await host.installedPackages() else { return [] }
         var enabled: Set<HostSoftwareCatalog.InstallWhen> = [.base]
         if usesOVN { enabled.insert(.ovn) }
         if options.isCephClusterHost { enabled.insert(.cephCluster) }
         if options.hasTelemetry { enabled.insert(.telemetry) }
-        let missing = HostSoftwareCatalog.packages(when: enabled, on: architecture).map(\.name)
-            .filter { !installed.contains($0) }
+        let missing = HostSoftwareCatalog.packages(when: enabled, on: architecture)
+            .filter { !installed.contains($0.name) }
         guard !missing.isEmpty else { return [] }
+
+        // On their own, because what they recommend must not come along.
+        let batches = [false, true].map { alone in
+            (names: missing.filter { $0.noInstallRecommends == alone }.map(\.name), recommended: !alone)
+        }.filter { !$0.names.isEmpty }
+        var updated: [String] = []
+        var conflict: String?
+        for batch in batches {
+            switch await host.simulateInstalling(batch.names, recommended: batch.recommended) {
+            case .refused:
+                conflict =
+                    "apt can't install \(batch.names.count == 1 ? "it" : "them"). To see why, run: "
+                    + "sudo apt-get install --simulate \(batch.names.joined(separator: " "))"
+            case .possible(_, let removed) where !removed.isEmpty:
+                conflict =
+                    "apt would remove \(removed.joined(separator: ", ")) for this. If this host can do without, "
+                    + "install the packages yourself."
+            case .possible(let others, _): updated += others
+            }
+        }
+        let names = missing.map(\.name)
         return [
-            HostSetupChange(
-                id: "packages",
-                summary: "Install \(missing.count == 1 ? "the package" : "\(missing.count) packages"): "
-                    + "\(missing.joined(separator: ", ")).",
-                interrupts: "Installing packages can also update ones they depend on, which can restart services.",
-                needsOperator: true)
+            HostSetupStep(
+                change: HostSetupChange(
+                    id: "packages",
+                    summary: "Install \(names.count == 1 ? "the package" : "\(names.count) packages"): "
+                        + "\(names.joined(separator: ", ")).",
+                    interrupts: updated.isEmpty
+                        ? "VMs keep running. Services that use a library of these packages can restart, which takes "
+                            + "seconds."
+                        : "This also updates \(updated.joined(separator: ", ")). Their services can restart, which "
+                            + "takes seconds.",
+                    needsOperator: true, conflict: conflict),
+                group: .packages,
+                actions: batches.map { .installPackages($0.names, recommended: $0.recommended) })
         ]
     }
 
     // MARK: - Shared services
 
-    private struct Socket { let name: String, enabled: Bool }
+    /// Services that were here before, in a version that Strato can't use. They
+    /// aren't Strato's to replace.
+    private func sharedServiceSteps() async -> [HostSetupStep] {
+        var installed: [(HostSoftwareCatalog.Entry, HostSetupStep.Group, SoftwareVersion?)] = []
+        let daemon = await host.output("/usr/bin/virsh", ["-c", "qemu:///system", "version", "--daemon"])
+        let libvirt = daemon?.firstMatch(of: /Running against daemon: (\d+(?:\.\d+)+)/)
+        installed.append(
+            (HostSoftwareCatalog.libvirt, .libvirt, libvirt.flatMap { .init(parsing: String($0.output.1)) }))
+        if usesOVN {
+            installed.append(
+                (HostSoftwareCatalog.ovnHost, .packages, await host.version(of: "/usr/bin/ovn-controller")))
+            // Other sites have no use for FRR.
+            if host.text("/etc/frr/frr.conf").map(FRRConfigFile.isManaged) == true {
+                installed.append((HostSoftwareCatalog.frr, .frr, await host.version(of: "/usr/lib/frr/zebra")))
+            }
+        }
+        return installed.compactMap { entry, group, version in
+            guard let version, let minimum = entry.versionPolicy.minimum, version < minimum else { return nil }
+            let name = entry.versionPolicy.software
+            return HostSetupStep(
+                change: HostSetupChange(
+                    id: "\(entry.id)-version", summary: "Update \(name) from \(version) to \(minimum) or newer.",
+                    needsOperator: true,
+                    conflict: "Strato doesn't replace the \(name) that a host has. Update it with the host's packages: "
+                        + "Ubuntu 26.04 and newer have a version that fits."),
+                group: group, actions: [])
+        }
+    }
+
+    private struct Socket {
+        let name: String, enabled: Bool
+        var service: String { name.replacingOccurrences(of: ".socket", with: ".service") }
+    }
 
     /// libvirt's sockets that this host has. The first enabled one is the one
     /// that qemu:///system answers on. Nil when systemd can't be asked.
@@ -118,7 +227,7 @@ public struct HostSetupPlanner {
         for name in ["virtqemud.socket", "libvirtd.socket"] {
             guard
                 let state = await host.output(
-                    "/usr/bin/systemctl", ["show", name, "--property=LoadState,UnitFileState"])
+                    SystemdHostAdapter.defaultExecutable, ["show", name, "--property=LoadState,UnitFileState"])
             else { return nil }
             let settings = HostSettingsText(state)
             guard settings.value(of: "LoadState") == "loaded" else { continue }
@@ -128,93 +237,135 @@ public struct HostSetupPlanner {
         return sockets
     }
 
-    private func libvirtChanges() async -> [HostSetupChange] {
-        var changes: [HostSetupChange] = []
+    private func libvirtSteps() async -> [HostSetupStep] {
+        var steps: [HostSetupStep] = []
+        let sockets = options.usesSystemd ? await libvirtSockets() ?? [] : []
+        let used = sockets.first(where: \.enabled) ?? sockets.first
         if options.configuresLibvirt, let text = host.text(HostSetupPaths.qemuConfig) {
             let current = HostSettingsText(text)
             let wrong = HostSoftwareCatalog.libvirt.settings.filter { current.value(of: $0.key) != $0.value }
             if !wrong.isEmpty {
-                changes.append(
-                    HostSetupChange(
-                        id: "libvirt-config",
-                        summary: "Set \(wrong.map { "\($0.key) = \($0.value)" }.joined(separator: ", ")) in "
-                            + "\(HostSetupPaths.qemuConfig) and restart libvirt.",
-                        interrupts: "VMs keep running. A migration, snapshot or backup that is under way fails.",
-                        needsOperator: true))
+                let config = wrong.reduce(text) { text, setting in
+                    // Numbers are bare in this file, and text has quotes.
+                    let value = Int(setting.value) == nil ? "\"\(setting.value)\"" : setting.value
+                    return HostSettingsText.setting(setting.key, to: value, in: text)
+                }
+                steps.append(
+                    HostSetupStep(
+                        change: HostSetupChange(
+                            id: "libvirt-config",
+                            summary: "Set \(wrong.map { "\($0.key) = \($0.value)" }.joined(separator: ", ")) in "
+                                + "\(HostSetupPaths.qemuConfig) and restart libvirt.",
+                            interrupts: HostSetupService.interrupts(HostSetupService.libvirt[0]), needsOperator: true),
+                        group: .libvirt, actions: [.write(config, to: HostSetupPaths.qemuConfig, permissions: 0o600)],
+                        restarts: used.map { [$0.service] } ?? []))
             }
         }
+        let rules = host.text(HostSetupPaths.localAppArmorAbstraction) ?? ""
         if options.configuresLibvirt, host.exists(HostSetupPaths.appArmorAbstraction),
-            !(host.text(HostSetupPaths.localAppArmorAbstraction) ?? "")
-                .split(whereSeparator: \.isNewline).contains(where: { $0 == HostSetupFiles.appArmorRule })
+            !rules.split(whereSeparator: \.isNewline).contains(where: { $0 == HostSetupFiles.appArmorRule })
         {
-            changes.append(
-                HostSetupChange(
-                    id: "apparmor", summary: "Allow QEMU to read the config of Ceph volumes, in AppArmor's rules."))
+            let separator = rules.isEmpty || rules.hasSuffix("\n") ? "" : "\n"
+            steps.append(
+                HostSetupStep(
+                    change: HostSetupChange(
+                        id: "apparmor", summary: "Allow QEMU to read the config of Ceph volumes, in AppArmor's rules."),
+                    group: .libvirt,
+                    actions: [
+                        .write(
+                            rules + separator + HostSetupFiles.appArmorRule + "\n",
+                            to: HostSetupPaths.localAppArmorAbstraction)
+                    ]))
         }
-        guard options.usesSystemd else { return changes }
-        if let sockets = await libvirtSockets(), let first = sockets.first, !sockets.contains(where: \.enabled) {
-            changes.append(
-                HostSetupChange(
-                    id: "libvirt-socket", summary: "Start \(first.name) at every boot.", needsOperator: true))
+        if let first = sockets.first, !sockets.contains(where: \.enabled) {
+            steps.append(
+                HostSetupStep(
+                    change: HostSetupChange(
+                        id: "libvirt-socket", summary: "Start \(first.name) now and at every boot.",
+                        needsOperator: true),
+                    group: .libvirt,
+                    actions: [.run(SystemdHostAdapter.defaultExecutable, ["enable", "--now", first.name])]))
         }
-        // Strato doesn't use it, and it runs a DNS server on this host.
-        if let network = await host.output("/usr/bin/virsh", ["-c", "qemu:///system", "net-info", "default"]),
-            network.firstMatch(of: /(?m)^Autostart:\s+yes/) != nil
-        {
-            changes.append(
-                HostSetupChange(
-                    id: "libvirt-default-network",
-                    summary: "Turn off libvirt's own network \"default\", which Strato doesn't use.",
-                    interrupts: "VMs from outside Strato that use it lose their network.", needsOperator: true))
-        }
-        return changes
+        guard options.usesSystemd else { return steps }
+        return steps + (await defaultNetworkSteps())
     }
 
-    private func frrChanges() -> [HostSetupChange] {
+    /// Strato doesn't use libvirt's own network, and it runs a DNS server on this host.
+    private func defaultNetworkSteps() async -> [HostSetupStep] {
+        let virsh = "/usr/bin/virsh"
+        let system = ["-c", "qemu:///system"]
+        guard let network = await host.output(virsh, system + ["net-info", "default"]),
+            network.firstMatch(of: /(?m)^Autostart:\s+yes/) != nil
+        else { return [] }
+        var actions = [HostSetupAction.run(virsh, system + ["net-autostart", "--disable", "default"])]
+        // A VM from outside Strato may use it.
+        let running = await host.output(virsh, system + ["list", "--state-running", "--name"])
+        let isIdle = running?.trimmingCharacters(in: .whitespacesAndNewlines) == ""
+        if isIdle, network.firstMatch(of: /(?m)^Active:\s+yes/) != nil {
+            actions.append(.run(virsh, system + ["net-destroy", "default"]))
+        }
+        return [
+            HostSetupStep(
+                change: HostSetupChange(
+                    id: "libvirt-default-network",
+                    summary: "Stop starting libvirt's own network \"default\" at boot. Strato doesn't use it.",
+                    interrupts: "VMs from outside Strato that use it have no network after this host's next reboot.",
+                    needsOperator: true),
+                group: .libvirt, actions: actions)
+        ]
+    }
+
+    private func frrSteps() -> [HostSetupStep] {
         guard usesOVN, options.usesSystemd, config?.manageFRR != false,
-            let daemons = host.text("/etc/frr/daemons"),
+            let daemons = host.text(HostSetupPaths.frrDaemons),
             host.text("/etc/frr/frr.conf").map({ FRRConfigFile.isManaged($0) || FRRConfigFile.isUntouched($0) })
                 ?? true
         else { return [] }
-        guard FRRDaemons.enabling(FRRSetup.enabledDaemons, in: daemons) != daemons else { return [] }
+        let wanted = FRRDaemons.enabling(FRRSetup.enabledDaemons, in: daemons)
+        guard wanted != daemons else { return [] }
         return [
-            HostSetupChange(
-                id: "frr-daemons",
-                summary: "Turn on FRR's \(FRRSetup.enabledDaemons.joined(separator: ", ")) and restart FRR.",
-                interrupts: "At a BGP site this host drops its sessions, and VMs lose their connection for a moment.",
-                needsOperator: true)
+            HostSetupStep(
+                change: HostSetupChange(
+                    id: "frr-daemons",
+                    summary: "Turn on FRR's \(FRRSetup.enabledDaemons.joined(separator: ", ")) and restart FRR.",
+                    interrupts: HostSetupService.interrupts(HostSetupService.frr), needsOperator: true),
+                group: .frr, actions: [.write(wanted, to: HostSetupPaths.frrDaemons)],
+                restarts: [HostSetupService.frr])
         ]
     }
 
     // MARK: - Strato's own programs
 
-    private func programChanges() async -> [HostSetupChange] {
-        var changes = await programChange(
-            HostSoftwareCatalog.spireAgent, path: "\(options.binDirectory)/spire-agent",
-            interrupts: "The SPIRE agent restarts, which takes a few seconds. VMs and the Strato agent keep running. "
-                + "The SPIRE server has to be updated first.",
-            needsOperator: true)
+    private func programSteps() async -> [HostSetupStep] {
+        var steps = await programStep(
+            HostSoftwareCatalog.spireAgent, group: .spire, path: "\(options.binDirectory)/spire-agent",
+            interrupts: HostSetupService.interrupts(HostSetupService.spire).map {
+                $0 + " The SPIRE server has to be updated first."
+            },
+            needsOperator: true, restarts: [HostSetupService.spire])
         let coredns = "\(options.binDirectory)/coredns"
         // A path in the agent's config is the operator's own CoreDNS.
         if usesOVN, config?.resolver?.corednsBinaryPath ?? coredns == coredns {
-            changes += await programChange(HostSoftwareCatalog.coredns, path: coredns, arguments: ["-version"])
+            steps += await programStep(
+                HostSoftwareCatalog.coredns, group: .agent, path: coredns, arguments: ["-version"])
         }
         if options.hasTelemetry {
-            let interrupts = "This host's metrics and logs arrive a few seconds late."
-            changes += await programChange(
-                HostSoftwareCatalog.alloy, path: HostSetupPaths.alloy, interrupts: interrupts)
-            changes += await programChange(
-                HostSoftwareCatalog.spiffeHelper, path: "\(options.binDirectory)/spiffe-helper",
-                arguments: ["-version"], interrupts: interrupts)
+            steps += await programStep(
+                HostSoftwareCatalog.alloy, group: .telemetry, path: HostSetupPaths.alloy,
+                restarts: [AlloyDependencyModule.service])
+            steps += await programStep(
+                HostSoftwareCatalog.spiffeHelper, group: .telemetry, path: "\(options.binDirectory)/spiffe-helper",
+                arguments: ["-version"], restarts: [AlloyDependencyModule.helperService])
         }
-        return changes
+        return steps
     }
 
     /// A newer version than the list's stays: someone put it there.
-    private func programChange(
-        _ entry: HostSoftwareCatalog.Entry, path: String, arguments: [String] = ["--version"],
-        interrupts: String? = nil, needsOperator: Bool = false
-    ) async -> [HostSetupChange] {
+    private func programStep(
+        _ entry: HostSoftwareCatalog.Entry, group: HostSetupStep.Group, path: String,
+        arguments: [String] = ["--version"], interrupts: String? = nil, needsOperator: Bool = false,
+        restarts: [String] = []
+    ) async -> [HostSetupStep] {
         guard let version = options.chosenVersion(of: entry) ?? entry.release?.version,
             let wanted = SoftwareVersion(parsing: version)
         else { return [] }
@@ -222,105 +373,225 @@ public struct HostSetupPlanner {
         let installed = await host.version(of: path, arguments: arguments)
         if let installed, installed >= wanted { return [] }
         let summary = installed.map { "Update \(name) from \($0) to \(wanted)." } ?? "Install \(name) \(wanted)."
+        let download = HostSoftwareDownload(
+            entry, version: version, architecture: architecture, versionArguments: arguments, path: path)
         return [
-            HostSetupChange(
-                id: entry.id, summary: summary.replacingOccurrences(of: " The ", with: " the "),
-                interrupts: interrupts, needsOperator: needsOperator)
+            HostSetupStep(
+                change: HostSetupChange(
+                    id: entry.id, summary: summary.replacingOccurrences(of: " The ", with: " the "),
+                    interrupts: interrupts ?? restarts.first.flatMap(HostSetupService.interrupts),
+                    needsOperator: needsOperator,
+                    conflict: download == nil
+                        ? "\(HostSetupOptions.path) asks for \(name) \(version), and Strato has no checksum to check a "
+                            + "download with. Install it at \(path) yourself, or remove that line."
+                        : nil),
+                group: group, actions: download.map { [.install($0)] } ?? [],
+                restarts: options.usesSystemd ? restarts : [])
         ]
     }
 
     // MARK: - Services
 
-    /// A service whose unit file the installer writes.
-    private struct Unit {
-        let name: String
-        let template: @Sendable (HostSetupOptions) -> String
-
-        static let spireAgent = Unit(name: "spire-agent.service") {
-            HostSetupFiles.spireUnit(binDirectory: $0.binDirectory)
-        }
-        static let spiffeHelper = Unit(name: AlloyDependencyModule.helperService) {
-            HostSetupFiles.helperUnit(binDirectory: $0.binDirectory)
-        }
-        static let alloy = Unit(name: AlloyDependencyModule.service) { _ in HostSetupFiles.alloyUnit }
-    }
-
-    private func agentUnitChanges(libvirtSocket: String?) -> [HostSetupChange] {
+    private func agentUnitSteps(libvirtSocket: String?) -> [HostSetupStep] {
         let path = HostSetupPaths.unit(HostSetupPaths.agentUnit)
         // Without it, something else runs the agent.
         guard options.usesSystemd, host.isRegularFile(path), let text = host.text(path),
             let run = HostSettingsText(text).value(of: "ExecStart")
         else { return [] }
-        return fileChange(
-            id: HostSetupPaths.agentUnit, path: path,
+        return unitSteps(
+            HostSetupPaths.agentUnit, group: .agent,
             wanted: HostSetupFiles.agentUnit(
                 run: run, repository: options[.repository] ?? HostSetupOptions.defaultRepository,
                 libvirtSocket: libvirtSocket,
-                usesOVN: usesOVN),
-            lists: HostSetupFiles.unitLists)
+                usesOVN: usesOVN), restarts: false)
     }
 
-    private func unitChange(_ unit: Unit) -> [HostSetupChange] {
-        fileChange(
-            id: unit.name, path: HostSetupPaths.unit(unit.name), wanted: unit.template(options),
-            lists: HostSetupFiles.unitLists)
+    private func spireUnitSteps() -> [HostSetupStep] {
+        unitSteps(
+            HostSetupService.spire, group: .spire,
+            wanted: HostSetupFiles.spireUnit(binDirectory: options.binDirectory))
     }
 
-    /// What a file with settings lacks. Settings that someone changed or added
-    /// stay as they are.
-    private func fileChange(
-        id: String, path: String, wanted: String, lists: Set<String> = [], outdated: [String: Set<String>] = [:]
-    ) -> [HostSetupChange] {
+    /// What a unit lacks. Settings that someone changed or added stay.
+    ///
+    /// - Parameter restarts: Whether the service restarts to use new settings.
+    private func unitSteps(
+        _ unit: String, group: HostSetupStep.Group, wanted: String, restarts: Bool = true
+    ) -> [HostSetupStep] {
+        let path = HostSetupPaths.unit(unit)
         guard let text = host.text(path) else {
-            return [HostSetupChange(id: id, summary: "Create \(path).")]
+            return [
+                HostSetupStep(
+                    change: HostSetupChange(id: unit, summary: "Create \(path) and start the service."), group: group,
+                    actions: [.write(wanted, to: path)], restarts: restarts ? [unit] : [])
+            ]
         }
-        let missing = HostSettingsText(text).missing(
-            from: HostSettingsText(wanted), lists: lists, outdated: outdated)
+        let missing = HostSettingsText(text).missing(from: HostSettingsText(wanted), lists: HostSetupFiles.unitLists)
         guard !missing.isEmpty else { return [] }
-        let settings = missing.map { "\($0.key)=\($0.value)" }.joined(separator: ", ")
-        return [HostSetupChange(id: id, summary: "Add \(settings) to \(path).")]
+        // The other sections only say when a service starts.
+        let restart = restarts && missing.contains { $0.section == "Service" }
+        return [
+            HostSetupStep(
+                change: HostSetupChange(
+                    id: unit, summary: Self.adding(missing, to: path),
+                    interrupts: restart ? HostSetupService.interrupts(unit) : nil,
+                    needsOperator: restart && HostSetupService.needsOperator(unit)),
+                group: group, actions: [.write(HostSettingsText.adding(missing, to: text), to: path)],
+                restarts: restart ? [unit] : [])
+        ]
+    }
+
+    private static func adding(_ settings: [HostSettingsText.Setting], to path: String) -> String {
+        "Add \(settings.map { "\($0.key)=\($0.value)" }.joined(separator: ", ")) to \(path)."
     }
 
     // MARK: - Telemetry
 
-    private func telemetryChanges() -> [HostSetupChange] {
-        var changes: [HostSetupChange] = []
-        let usesOldAlloy =
-            host.text(HostSetupPaths.unit(AlloyDependencyModule.oldService))
-            .map(AlloyDependencyModule.isOurs(unitFile:)) ?? false
-        changes += fileChange(
-            id: "spiffe-helper-config", path: HostSetupPaths.helperConfig, wanted: HostSetupFiles.helperConfig,
-            // Where older releases kept Alloy's files.
-            outdated: ["cert_dir": ["\"/var/lib/alloy/certs\""]])
-        changes += unitChange(.spiffeHelper)
-        if usesOldAlloy {
-            changes.append(
-                HostSetupChange(
-                    id: "alloy-service",
-                    summary: "Move Strato's Alloy from \(AlloyDependencyModule.oldService) to "
-                        + "\(AlloyDependencyModule.service), so that this host can run another Alloy.",
-                    interrupts: "This host's metrics and logs arrive a few seconds late."))
+    private func telemetrySteps() -> [HostSetupStep] {
+        var steps: [HostSetupStep] = []
+        var alloyConfig = host.text(HostSetupPaths.alloyConfig)
+        // First, because it moves the directory that the others write to.
+        if host.text(HostSetupPaths.unit(AlloyDependencyModule.oldService)).map(AlloyDependencyModule.isOurs(unitFile:))
+            == true
+        {
+            let (step, movedConfig) = oldAlloyStep(hasConfig: alloyConfig != nil)
+            steps.append(step)
+            alloyConfig = alloyConfig ?? movedConfig
         } else {
-            changes += unitChange(.alloy)
+            steps += unitSteps(AlloyDependencyModule.service, group: .telemetry, wanted: HostSetupFiles.alloyUnit)
         }
+        steps += helperConfigSteps()
+        steps += unitSteps(
+            AlloyDependencyModule.helperService, group: .telemetry,
+            wanted: HostSetupFiles.helperUnit(binDirectory: options.binDirectory))
+        guard let alloyConfig else { return steps + [newAlloyConfigStep()] }
 
-        let alloyConfig =
-            host.text(HostSetupPaths.alloyConfig) ?? (usesOldAlloy ? host.text(HostSetupPaths.oldAlloyConfig) : nil)
-        guard let alloyConfig else {
-            return changes + [
-                HostSetupChange(id: "alloy-config", summary: "Create \(HostSetupPaths.alloyConfig).")
-            ]
+        let addsReceiver = Self.takesAgentReceiver(alloyConfig)
+        let hasReceiver = addsReceiver || alloyConfig.contains(#"otelcol.receiver.otlp "strato_agent""#)
+        let tellsAgent = hasReceiver && !saysWhereAgentMetricsGo()
+        guard addsReceiver || tellsAgent else { return steps }
+        var actions: [HostSetupAction] = []
+        if addsReceiver {
+            actions.append(.write(alloyConfig, to: "\(HostSetupPaths.alloyConfig).before-agent-metrics"))
+            actions.append(
+                .write(alloyConfig + "\n" + HostSetupFiles.alloyAgentReceiver, to: HostSetupPaths.alloyConfig))
         }
-        if Self.takesAgentReceiver(alloyConfig) {
-            changes.append(
-                HostSetupChange(
-                    id: "agent-metrics", summary: "Collect the agent's own metrics through Alloy.",
-                    interrupts: "This host's metrics and logs arrive a few seconds late."))
-        } else if alloyConfig.contains(#"otelcol.receiver.otlp "strato_agent""#), !saysWhereAgentMetricsGo() {
-            changes.append(
-                HostSetupChange(id: "agent-metrics", summary: "Have the agent send its own metrics to Alloy."))
+        if tellsAgent { actions.append(agentDropIn) }
+        steps.append(
+            HostSetupStep(
+                change: HostSetupChange(
+                    id: "agent-metrics",
+                    summary: addsReceiver
+                        ? "Collect the agent's own metrics through Alloy."
+                        : "Have the agent send its own metrics to Alloy.",
+                    interrupts: addsReceiver ? HostSetupService.interrupts(AlloyDependencyModule.service) : nil),
+                group: .telemetry, actions: actions, restarts: addsReceiver ? [AlloyDependencyModule.service] : []))
+        return steps
+    }
+
+    private var agentDropIn: HostSetupAction {
+        .write(HostSetupFiles.agentTelemetryDropIn, to: "\(HostSetupPaths.agentDropIns)/50-telemetry.conf")
+    }
+
+    /// Earlier installers ran Strato's Alloy under the names that Grafana's
+    /// package uses.
+    ///
+    /// - Returns: Also the config that it moves, if that is Strato's.
+    private func oldAlloyStep(hasConfig: Bool) -> (HostSetupStep, movedConfig: String?) {
+        let old = AlloyDependencyModule.oldService
+        var actions: [HostSetupAction] = [
+            .run(
+                SystemdHostAdapter.defaultExecutable, ["disable", "--now", old], undo: ["enable", "--now", old]),
+            .delete(HostSetupPaths.unit(old)),
+        ]
+        var moved: String?
+        if let config = host.text(HostSetupPaths.oldAlloyConfig),
+            config.contains("// Written by install.sh") || config.contains("/ingest/metrics")
+        {
+            // With its data comes what it has read of the journal so far.
+            actions.append(.move(HostSetupPaths.oldAlloyData, to: HostSetupPaths.alloyData))
+            if !hasConfig {
+                let text = config.replacingOccurrences(
+                    of: "\(HostSetupPaths.oldAlloyData)/", with: "\(HostSetupPaths.alloyData)/")
+                actions.append(.write(text, to: HostSetupPaths.alloyConfig))
+                actions.append(
+                    .move(HostSetupPaths.oldAlloyConfig, to: "\(HostSetupPaths.oldAlloyConfig).moved-to-strato"))
+                moved = text
+            }
         }
-        return changes
+        actions.append(.write(HostSetupFiles.alloyUnit, to: HostSetupPaths.unit(AlloyDependencyModule.service)))
+        let step = HostSetupStep(
+            change: HostSetupChange(
+                id: "alloy-service",
+                summary: "Move Strato's Alloy from \(old) to \(AlloyDependencyModule.service), so that this host can "
+                    + "run another Alloy.",
+                interrupts: HostSetupService.interrupts(AlloyDependencyModule.service)),
+            group: .telemetry, actions: actions, restarts: [AlloyDependencyModule.service])
+        return (step, moved)
+    }
+
+    private func helperConfigSteps() -> [HostSetupStep] {
+        let path = HostSetupPaths.helperConfig
+        let wanted = HostSetupFiles.helperConfig
+        // Root-only: spiffe-helper writes the node's private key here.
+        let certificates = HostSetupAction.createDirectory("\(HostSetupPaths.alloyData)/certs", permissions: 0o700)
+        let summary: String
+        let text: String
+        if let current = host.text(path) {
+            // Where older releases kept Alloy's files.
+            let outdated = ["cert_dir": Set(["\"\(HostSetupPaths.oldAlloyData)/certs\""])]
+            let missing = HostSettingsText(current).missing(from: HostSettingsText(wanted), outdated: outdated)
+            guard !missing.isEmpty else { return [] }
+            summary = Self.adding(missing, to: path)
+            text = HostSettingsText.adding(missing, to: current, separator: " = ", outdated: outdated)
+        } else {
+            summary = "Create \(path)."
+            text = wanted
+        }
+        return [
+            HostSetupStep(
+                change: HostSetupChange(
+                    id: "spiffe-helper-config", summary: summary,
+                    interrupts: HostSetupService.interrupts(AlloyDependencyModule.helperService)),
+                group: .telemetry, actions: [certificates, .write(text, to: path, permissions: 0o600)],
+                restarts: [AlloyDependencyModule.helperService])
+        ]
+    }
+
+    private func newAlloyConfigStep() -> HostSetupStep {
+        var change = HostSetupChange(
+            id: "alloy-config", summary: "Create \(HostSetupPaths.alloyConfig).",
+            interrupts: HostSetupService.interrupts(AlloyDependencyModule.service))
+        var actions: [HostSetupAction] = []
+        if let ingest = ingestURL, let name = agentName {
+            actions.append(
+                .write(
+                    HostSetupFiles.alloyConfig(ingest: ingest, agentName: name), to: HostSetupPaths.alloyConfig))
+            if !saysWhereAgentMetricsGo() { actions.append(agentDropIn) }
+        } else {
+            change.conflict =
+                "This host doesn't say which agent it runs or which control plane it belongs to. Run Strato's "
+                + "installer again."
+        }
+        return HostSetupStep(
+            change: change, group: .telemetry, actions: actions, restarts: [AlloyDependencyModule.service])
+    }
+
+    /// Where the control plane takes metrics: next to where the agent connects.
+    private var ingestURL: String? {
+        if let chosen = options[.ingestURL] { return chosen }
+        guard let url = config?.controlPlaneURL.prefix(while: { $0 != "?" }) else { return nil }
+        let origin = url.hasSuffix("/agent/ws") ? url.dropLast("/agent/ws".count) : url
+        // wss becomes https, and ws http.
+        return origin.hasPrefix("ws") ? "http" + origin.dropFirst("ws".count) : String(origin)
+    }
+
+    private var agentName: String? {
+        let run = host.text(HostSetupPaths.unit(HostSetupPaths.agentUnit)).map(HostSettingsText.init)?
+            .value(of: "ExecStart")
+        if let name = run?.firstMatch(of: /--agent-id[ =](\S+)/)?.output.1 { return String(name) }
+        let saved = host.text(HostSetupPaths.agentName)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return saved?.isEmpty == false ? saved : nil
     }
 
     /// Whether the agent's receiver can be added to this `config.alloy`. Only to
@@ -346,6 +617,14 @@ public struct HostSetupPlanner {
             host.text("\(HostSetupPaths.agentDropIns)/\($0)")?.contains("TELEMETRY_OTLP_ENDPOINT=") == true
         }
     }
+}
+
+/// The installer writes these files on every host, and only the installer can:
+/// they depend on the host's enrollment.
+struct HostSetupIncomplete: Error, Equatable, CustomStringConvertible {
+    let missing: String
+
+    var description: String { "\(missing) is missing. Run Strato's installer again to set this host up" }
 }
 
 extension HostSoftwareCatalog {

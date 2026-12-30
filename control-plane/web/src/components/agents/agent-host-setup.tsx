@@ -1,5 +1,9 @@
 import type { Agent, HostSetupChange } from "@/types/api";
+import { CopyButton } from "@/components/ui/copy-button";
 import { DetailRow, DetailRows, PageSection } from "./detail-rows";
+
+/** What an operator runs on the host. It shows the changes and asks first. */
+const command = "sudo strato-agent host setup";
 
 /** Whether setting the host up again would change something. */
 export function isHostSetupBehind(agent: Agent): boolean {
@@ -12,6 +16,9 @@ function Change({ change }: { change: HostSetupChange }) {
       {change.summary}
       {change.interrupts && (
         <p className="text-xs/5 text-muted-foreground">{change.interrupts}</p>
+      )}
+      {change.conflict && (
+        <p className="text-xs/5 text-warning">{change.conflict}</p>
       )}
     </li>
   );
@@ -55,6 +62,14 @@ export function AgentHostSetup({ agent }: { agent: Agent }) {
                 <Change key={change.id} change={change} />
               ))}
             </ul>
+          )}
+        </DetailRow>
+        <DetailRow label="On the host, run">
+          {setup.mode === "managed" && count > 0 && (
+            <span className="flex items-center gap-1">
+              <code className="font-mono text-xs">{command}</code>
+              <CopyButton value={command} label="Copy command" />
+            </span>
           )}
         </DetailRow>
       </DetailRows>

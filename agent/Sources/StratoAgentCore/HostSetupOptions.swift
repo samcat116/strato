@@ -18,7 +18,7 @@ public struct HostSetupOptions: Equatable, Sendable {
 
     static let defaultRepository = "samcat116/strato"
 
-    enum Key: String {
+    enum Key: String, CaseIterable {
         case mode
         case networkMode = "network_mode"
         case binDirectory = "bin_dir"
@@ -164,6 +164,15 @@ extension HostSetupOptions {
         return options
     }
 
+    /// The file with these choices, for a host where nothing wrote them down yet.
+    var text: String {
+        """
+        # How this host was set up. Strato's installer and strato-agent keep these
+        # choices when they set the host up again. You can change them here.
+
+        """ + Key.allCases.compactMap { key in self[key].map { "\(key.rawValue) = \($0)\n" } }.joined()
+    }
+
     /// What is written down for this host, or else what can be worked out.
     ///
     /// - Returns: nil on a host that the installer didn't set up.
@@ -190,6 +199,11 @@ enum HostSetupPaths {
     static let appArmorAbstraction = "/etc/apparmor.d/abstractions/libvirt-qemu"
     static let localAppArmorAbstraction = "/etc/apparmor.d/local/abstractions/libvirt-qemu"
     static let agentDropIns = "/etc/systemd/system/strato-agent.service.d"
+    static let agentName = "/var/lib/strato/agent-name"
+    static let alloyData = "/var/lib/strato/alloy"
+    static let oldAlloyData = "/var/lib/alloy"
+    static let frrDaemons = "/etc/frr/daemons"
+    static let spireSocket = "/var/run/spire/sockets/workload.sock"
 
     static func unit(_ name: String) -> String { "/etc/systemd/system/\(name)" }
 }
