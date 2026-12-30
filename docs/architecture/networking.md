@@ -234,7 +234,8 @@ re-designated.
   the network without a router, so creating one is a `409` that names the hosts to
   update. At a site that has such a network, a host with an older agent can't be
   moved in or become the network controller, and gets no workloads on that
-  network. Existing networks are not affected.
+  network. That stays so when the network gets IPv4, because an older agent
+  would change the router's MAC. Existing networks are not affected.
 
 A network without IPv6 is still possible in the API and the CLI
 (`ipv6Enabled: false` with a `subnet`).

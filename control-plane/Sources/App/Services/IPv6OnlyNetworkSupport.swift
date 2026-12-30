@@ -4,8 +4,10 @@ import SQLKit
 import StratoShared
 import Vapor
 
-/// Networks without IPv4 need an agent that knows them. An older one gives them
-/// no router, so their guests would have no route, DNS or metadata.
+/// Networks created without IPv4 need an agent that knows them. An older one
+/// gives them no router, so their guests would have no route, DNS or metadata.
+/// Once such a network has IPv4, an older one would change the router's MAC
+/// address, and with it the default route that guests learned.
 ///
 /// An agent that has never registered counts as able.
 enum IPv6OnlyNetworkSupport {
@@ -39,16 +41,20 @@ enum IPv6OnlyNetworkSupport {
     }
 
     static func siteHasIPv6OnlyNetwork(_ siteID: UUID, on db: any Database) async throws -> Bool {
-        try await LogicalNetwork.query(on: db)
-            .filter(\.$site.$id == siteID).filter(\.$subnet == nil).count() > 0
+        try await networks(on: db).filter(\.$site.$id == siteID).count() > 0
+    }
+
+    private static func networks(on db: any Database) -> QueryBuilder<LogicalNetwork> {
+        LogicalNetwork.query(on: db).group(.or) {
+            $0.filter(\.$subnet == nil).filter(\.$routerMAC != nil)
+        }
     }
 
     /// The hosts that can't take a workload on these networks. Throws when the
     /// site's network controller is one of them, because no host would do then.
     static func unusableHosts(forNetworkIDs ids: [UUID], on db: any Database) async throws -> [Host] {
         guard !ids.isEmpty,
-            let network = try await LogicalNetwork.query(on: db)
-                .filter(\.$id ~~ Set(ids)).filter(\.$subnet == nil).with(\.$site).first()
+            let network = try await networks(on: db).filter(\.$id ~~ Set(ids)).with(\.$site).first()
         else { return [] }
         let outdated = try await outdatedHosts(at: network.$site.id, on: db)
         if let controller = outdated.first(where: { $0.id == network.site.$networkControllerAgent.id }) {
@@ -58,6 +64,6 @@ enum IPv6OnlyNetworkSupport {
     }
 
     static func reason(_ names: [String], consequence: String) -> String {
-        "\(names.joined(separator: ", ")) runs an agent that is too old for networks without IPv4. \(consequence)"
+        "\(names.joined(separator: ", ")) runs an agent that is too old for networks created without IPv4. \(consequence)"
     }
 }

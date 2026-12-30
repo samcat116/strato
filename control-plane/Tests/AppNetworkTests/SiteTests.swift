@@ -1013,6 +1013,7 @@ final class SiteTests {
             let network = LogicalNetwork(
                 name: "six", subnet: nil, gateway: nil, subnet6: "fd00:66::/64", gateway6: "fd00:66::1",
                 projectID: try project.requireID(), siteID: siteID)
+            network.routerMAC = "02:06:00:00:00:01"
             try await network.save(on: app.db)
             let current = [AgentProtocolCompatibility.ipv6OnlyNetworks]
             func controller() async throws -> String? {
@@ -1041,13 +1042,20 @@ final class SiteTests {
             ).save(on: app.db)
             await #expect {
                 try await app.workloadPlacement.createVM(vm: vm, db: app.db)
-            } throws: { "\($0)".contains("too old for networks without IPv4") }
+            } throws: { "\($0)".contains("too old for networks created without IPv4") }
 
             let new = try await builder.registerAgent(
                 on: app, named: "new-host", protocolCapabilities: current, siteID: siteID)
             #expect(try await controller() == new)
             try await app.workloadPlacement.createVM(vm: vm, db: app.db)
             #expect(try await VM.find(vm.id, on: app.db)?.hypervisorId == new)
+
+            // Neither changes when the network gets IPv4: an outdated agent
+            // would give its router another MAC address.
+            network.subnet = "10.66.0.0/24"
+            network.gateway = "10.66.0.1"
+            try await network.save(on: app.db)
+            #expect(try await designate(old).status == .conflict)
 
             // An outdated agent can't move here from another site.
             let elsewhere = try await self.makeSite(app: app, name: "dc-four").requireID()
