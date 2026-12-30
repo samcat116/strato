@@ -570,6 +570,9 @@ Hypervisor processes share the agent's cgroup. With systemd's default
 `Restart=on-failure` of the agent would kill every VM on the host. VMs outlive
 the agent, which adopts them again when it starts.
 
+The same goes for the host's DNS resolver: VMs can look up names while the agent
+restarts. If the agent stays away, their DNS stops after 30 minutes.
+
 If a unit lacks the directive, re-run the install script, or add `KillMode` and
 `TimeoutStopSec` by hand and run `systemctl daemon-reload` **before** the next
 restart.

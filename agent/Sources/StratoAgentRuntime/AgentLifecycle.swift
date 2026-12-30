@@ -117,8 +117,16 @@ struct AgentService: Service, CustomStringConvertible {
         try await withThrowingTaskGroup(of: Void.self) { group in
             // Returns only once a stop() has finished, and throws when the
             // agent fails. A failure ends it as it always has, without a
-            // teardown.
-            group.addTask { try await agent.start() }
+            // teardown, except that it doesn't leave DNS on its own forever.
+            group.addTask {
+                do {
+                    try await agent.start()
+                } catch {
+                    // systemd starts the agent again, but it may fail each time.
+                    await agent.handOverResolver()
+                    throw error
+                }
+            }
             group.addTask {
                 // Thrown on cancellation, which is how this ends after a failure.
                 do { try await gracefulShutdown() } catch { return }

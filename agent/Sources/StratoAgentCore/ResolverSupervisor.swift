@@ -22,9 +22,13 @@ public protocol ResolverHandle: Sendable {
 /// A resolver a previous incarnation of this agent left running.
 public struct AdoptableResolver: Sendable, Equatable {
     public let pid: Int32
+    /// Whether it runs another program than this agent would start, as after an
+    /// update of CoreDNS.
+    public let isOutdated: Bool
 
-    public init(pid: Int32) {
+    public init(pid: Int32, isOutdated: Bool = false) {
         self.pid = pid
+        self.isOutdated = isOutdated
     }
 }
 
@@ -54,6 +58,11 @@ public protocol ResolverHosting: Sendable {
     func isAlive(pid: Int32, root: String) -> Bool
     /// Signal a process this agent did not fork, and so holds no handle for.
     func terminate(pid: Int32, root: String) async
+    /// Leave the resolver to the next agent, and have it stopped if none takes
+    /// over in time (`ResolverHandover`). Throws if that can't be promised.
+    func handOver(pid: Int32, root: String) throws
+    /// Take over what an earlier agent handed over, before the first sync.
+    func claim(root: String) throws
 }
 
 /// Schedules one resolver restart and returns a cancellation action.
@@ -125,6 +134,7 @@ public actor ResolverSupervisor {
     private var state = ResolverState()
     private var adopted = false
     private var shutDown = false
+    private var claimed = false
     private var scheduledRestart: (deadline: Date, cancel: ResolverRestartScheduler.Cancellation)?
     /// An exit callback for this child is expected because the supervisor is
     /// deliberately terminating it, not because CoreDNS failed.
@@ -213,9 +223,12 @@ public actor ResolverSupervisor {
     public func reconcile(_ request: ResolverRenderRequest?, addressesAppeared: Bool = false) async {
         guard !shutDown else { return }
         guard let request else { return }
-        if !adopted {
-            adoptFromDisk()
-            adopted = true
+        if adoptFromDisk() {
+            // The gap is as long as CoreDNS takes to start. Nothing else would
+            // ever put a new version of it to use.
+            logger.info("Replacing the host resolver, because its program has changed")
+            await stop()
+            guard !shutDown else { return }
         }
 
         // The host callback normally records an exit immediately. Keep this
@@ -248,19 +261,46 @@ public actor ResolverSupervisor {
         _ = await applyActions(for: desired)
     }
 
-    /// End supervision, including a recorded resolver left by an abrupt exit.
-    /// No deliberate handoff: update success only means the replacement binary
-    /// was installed, not that a successor can start or reconcile. Leaving
-    /// DNS alive at a controlled stop could leave stale answers indefinitely.
-    public func shutdown() async {
+    /// End supervision and leave the resolver to the next agent, so that VMs can
+    /// look up names while the agent restarts (#1963).
+    ///
+    /// Whether another agent will come is unknown here, even after an update. So
+    /// the resolver only stays if it is certain to be stopped when none does. A
+    /// host that is emptied has stopped it already, at the sync that said so.
+    public func handOver() async {
         guard !shutDown else { return }
         shutDown = true
         cancelScheduledRestart()
-        if !adopted {
-            adoptFromDisk()
-            adopted = true
+        _ = adoptFromDisk()
+        guard let pid = dependencyProcessID() else { return await stop() }
+        do {
+            try host.handOver(pid: pid, root: root)
+            logger.info(
+                "Leaving the host resolver to the next agent",
+                metadata: [
+                    "pid": .stringConvertible(pid), "limitSeconds": .stringConvertible(Int(ResolverHandover.limit)),
+                ])
+        } catch {
+            logger.warning(
+                "Can't leave the host resolver to the next agent; stopping it",
+                metadata: ["error": .string(error.localizedDescription)])
+            await stop()
         }
-        await stop()
+    }
+
+    /// Keeps the resolver of the previous agent although there was no sync yet.
+    /// An agent that is up but can't reach the control plane, or Open vSwitch,
+    /// doesn't take DNS away from its VMs either.
+    public func claim() {
+        guard !shutDown, !claimed else { return }
+        do {
+            try host.claim(root: root)
+            claimed = true
+        } catch {
+            logger.warning(
+                "Could not take over the host resolver before the first sync",
+                metadata: ["error": .string(error.localizedDescription)])
+        }
     }
 
     /// Whether this host is serving. For tests and the agent's diagnostics.
@@ -538,8 +578,13 @@ public actor ResolverSupervisor {
     /// did not fork, so it holds no handle for an adopted child and cannot
     /// observe its exit; what it records instead is "something is serving",
     /// which the next reconcile re-checks.
-    private func adoptFromDisk() {
-        guard let candidate = host.adoptable(root: root) else { return }
+    ///
+    /// Returns whether it runs an outdated program. Does nothing after the first
+    /// time.
+    private func adoptFromDisk() -> Bool {
+        guard !adopted else { return false }
+        adopted = true
+        guard let candidate = host.adoptable(root: root) else { return false }
         // No digest recorded: the adopted process's configuration is whatever
         // the previous agent wrote, and the first reconcile should rewrite it
         // rather than assume it still matches desired state. The rewrite costs
@@ -548,6 +593,7 @@ public actor ResolverSupervisor {
         state = ResolverState(handle: nil, adoptedPID: candidate.pid, configurationDigest: nil)
         logger.info(
             "Adopted a running host resolver", metadata: ["pid": .stringConvertible(candidate.pid)])
+        return candidate.isOutdated
     }
 
     // MARK: - Helpers

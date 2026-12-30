@@ -1499,33 +1499,39 @@ than replacing it, verified by the recorded PID, process owner, executable,
 exact command arguments and working directory, because killing it would cost
 every network on the host its resolver for a process start for nothing.
 
-Every controlled `Agent.stop()` shuts down CoreDNS first, including after
-a successful self-update. Installing a replacement binary does not prove the
-replacement will start or receive desired state. Since the installed systemd
-unit uses `KillMode=process`, deliberately leaving CoreDNS running in that
-case could let stale names be served indefinitely. Late work and retries are
-fenced by the closed supervisor. A replacement starts the resolver again when
-it receives nonempty desired state; an explicit empty host-local resolver set
-also stops it if OVN/OVS is disconnected. A replacement that reaches resolver
-setup may reap a recorded orphan on shutdown before its first sync.
+An agent that stops leaves CoreDNS running, so VMs can look up names while the
+agent restarts or updates itself; the installed systemd unit's
+`KillMode=process` lets it survive. Nobody would tell CoreDNS about changed
+names if no agent came back, so it stays for 30 minutes at most
+(`ResolverHandover`):
 
-This accepts the DNS interruption during a controlled restart rather than
-claiming a seamless handoff. Abrupt process exit or watchdog termination
-before cleanup can still leave CoreDNS serving last-known data. PID identity
-checks reduce, but do not eliminate, the process-reuse race. Recover the agent
-or isolate the affected host if stale DNS must not be served; verify that a
-drained host no longer answers before removal. General service restart
-continuity and bounded independent supervision require a separate lifecycle
-contract (#1963); this change does not promise offline revocation.
+- The agent that stops writes `handover.json` beside the Corefile, with a
+  deadline, and starts `strato-agent resolver-expiry`. That small process stops
+  CoreDNS at the deadline. If it can't be started, the agent stops CoreDNS
+  itself.
+- An agent takes over by writing the Corefile, which every agent does at its
+  first sync, also a previous version after a failed update. One that is up but
+  can't reach the control plane, or Open vSwitch, touches the Corefile instead,
+  so an outage there takes no names away.
+- A deadline that no agent has answered isn't moved. An agent that fails at
+  every start, or that the control plane rejects, can't keep old names alive.
+- A host with no networks left stops CoreDNS at the sync that says so, also
+  while OVN or Open vSwitch is away. Emptied hosts have nothing to hand over.
 
-The opt-in Linux `ResolverUpdateLifecycleTests` exercises a real CoreDNS process
-and TXT queries during both ordinary and update-marked `Agent.stop()`, absence
-of a replacement and its later recovery, orphan adoption and shutdown before
-first sync, and disconnected-network drain. Run only in a disposable Linux
-container or isolated network namespace with CoreDNS and `dig` installed; it
-binds loopback port 53. Set `STRATO_TEST_COREDNS_BINARY` to the absolute CoreDNS
-path and run `swift test --package-path agent --filter ResolverUpdateLifecycleTests`.
-This fixture does not execute an agent-binary swap, a VM dataplane or systemd.
+If the program behind the running CoreDNS was replaced, or another one is
+configured, the next agent restarts it at its first sync. Names are away for as
+long as CoreDNS takes to start, well below a second.
+
+An agent that is killed can't hand anything over. CoreDNS then goes on until the
+next agent's first sync, without a deadline. PID identity checks reduce, but
+don't eliminate, the process-reuse race.
+
+The opt-in Linux `ResolverUpdateLifecycleTests` run a real CoreDNS and look up
+names all through a stop and the next agent's first sync, past the deadline, and
+through a replaced program. Run them only in a disposable Linux container or
+isolated network namespace with `dig` installed, because they bind loopback port
+53. Set `STRATO_TEST_COREDNS_BINARY` and `STRATO_TEST_AGENT_BINARY` to absolute
+paths and run `swift test --package-path agent --filter ResolverUpdateLifecycleTests`.
 
 The host reports whether it can run one at all as
 `AgentRegisterMessage.resolverCapable`, and the control plane folds that across

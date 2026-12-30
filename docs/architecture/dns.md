@@ -362,6 +362,10 @@ minute, and reports a crash loop after three consecutive failures. A record edit
 needs no restart: the `file` plugin watches its zone files and the Corefile
 carries `reload`.
 
+CoreDNS goes on answering while the agent restarts or updates itself. If no agent
+comes back, it stops after 30 minutes, so that it doesn't answer with old names.
+See [the agent's side](./agent.md#per-network-resolver).
+
 ### Reachability
 
 - **Security groups.** The site-wide drop group carries non-overridable egress

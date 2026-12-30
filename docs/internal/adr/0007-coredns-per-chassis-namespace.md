@@ -145,8 +145,9 @@ not.
 ## Consequences
 
 - **A network's resolver stops when its last local NIC leaves the host**, the
-  same trigger the namespace itself has. A draining agent stops every resolver
-  at shutdown so it does not keep answering for networks it no longer converges.
+  same trigger the namespace itself has, so an emptied host answers nothing. An
+  agent that shuts down leaves its resolvers to the next agent, for at most 30
+  minutes, so they don't keep answering for networks nobody converges (#1963).
 - **Enabling the resolver is a site-wide decision**, not a per-host one. The
   DHCP option pointing guests at the address is one row per network authored by
   the topology authority, while the process answering is per chassis, so the

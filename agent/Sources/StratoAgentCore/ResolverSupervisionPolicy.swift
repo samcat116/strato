@@ -20,6 +20,9 @@ public struct ResolverDirectoryLayout: Equatable, Sendable {
     /// zones with the same name and different contents.
     public var directory: String { root }
     public var zonesDirectory: String { "\(root)/zones" }
+    public var corefilePath: String { "\(root)/Corefile" }
+    /// See `ResolverHandover`.
+    public var handoverFilePath: String { "\(root)/handover.json" }
     /// Where the supervisor records the pid it started, so a restarted agent
     /// adopts a running CoreDNS instead of starting a second one beside it.
     public var pidFilePath: String { "\(root)/coredns.pid" }
