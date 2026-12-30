@@ -776,7 +776,7 @@ check "keeps the first one's choices" "0 user 1 1 bundle.pem" "$(with_host "$NEW
 check "and a version only if it was chosen" "2.0.0 v1.0.0 v0.1.7" "$(with_host "$NEW_HOST" second_run | tail -1)"
 echo "from_a_newer_release = 1" >> "$NEW_HOST/etc/strato/host-setup.conf"
 cp "$NEW_HOST/etc/strato/host-setup.conf" "$WORK_DIR/first-choices"
-save_again() { load_earlier_choices; CHOSE_TELEMETRY="$INSTALL_TELEMETRY"; save_choices; }
+save_again() { load_earlier_choices; CHOSE_TELEMETRY="$INSTALL_TELEMETRY" save_choices; }
 with_host "$NEW_HOST" save_again
 check "saving them again changes nothing" "" "$(diff "$WORK_DIR/first-choices" "$NEW_HOST/etc/strato/host-setup.conf")"
 check "and leaves nothing else behind" host-setup.conf "$(ls "$NEW_HOST/etc/strato")"
