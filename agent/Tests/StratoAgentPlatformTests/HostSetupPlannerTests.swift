@@ -137,6 +137,22 @@ struct HostSetupPlannerTests {
             try await report(setup).changes.map(\.summary) == ["Update spiffe-helper from 0.10.0 to 0.11.0."])
     }
 
+    @Test("A version whose checksum isn't in the list needs an operator")
+    func versionWithoutReviewedChecksum() async throws {
+        let setup = try HostSetupTestHost()
+        defer { setup.remove() }
+        // The service can't start without the program, so it waits too.
+        for (version, needsOperator) in [("v1.17.1", false), ("v1.18.0", true)] {
+            try setup.write("telemetry = yes\nalloy_version = \(version)\n", to: HostSetupOptions.path)
+            let changes = try await report(setup).changes
+            for id in ["alloy", "alloy-service", "spiffe-helper-config"] {
+                let change = try #require(changes.first { $0.id == id })
+                #expect(change.needsOperator == needsOperator)
+                #expect(change.optionalConflict == nil)
+            }
+        }
+    }
+
     @Test("CoreDNS from a path in the agent's config is the operator's")
     func ownCoreDNS() async throws {
         var setup = try upToDateHost()

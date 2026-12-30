@@ -11,6 +11,9 @@ struct HostSetupHost: Sendable {
     /// Runs a program that changes something. Throws what it printed when it failed.
     var run: @Sendable (_ executable: String, _ arguments: [String]) async throws -> Void = { _, _ in }
     var download: @Sendable (_ url: URL, _ path: String) async throws -> Void = { _, _ in }
+    /// The checksum of a download. Replaced only in tests, whose releases aren't
+    /// the real ones.
+    var sha256: @Sendable (_ path: String) throws -> String = { try FileHashing.sha256Hex(ofFileAt: $0) }
 
     static let current = HostSetupHost(
         output: { executable, arguments in

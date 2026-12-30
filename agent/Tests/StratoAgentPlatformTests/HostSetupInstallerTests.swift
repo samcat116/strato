@@ -154,6 +154,20 @@ struct HostSetupInstallerTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: setup.root + "/usr/local/lib/strato").isEmpty)
     }
 
+    @Test("A release that was replaced together with its published checksum isn't installed")
+    func replacedRelease() async throws {
+        var setup = try upToDateHost()
+        defer { setup.remove() }
+        setup.versions["/usr/local/bin/coredns"] = "CoreDNS-1.11.1"
+        setup.replaceReleases()
+        await #expect(
+            throws: HostSetupInstaller.Failure.notStarted(
+                "Nothing was changed, because coredns_1.12.0_linux_amd64.tgz doesn't match its checksum, "
+                    + "so it wasn't installed")
+        ) { try await installer(setup).run(.automatic) }
+        #expect(!setup.host.exists("/usr/local/bin/coredns"))
+    }
+
     @Test("A service that doesn't come back gets its earlier files, and a later run tries again")
     func rollBack() async throws {
         let setup = try HostSetupTestHost()

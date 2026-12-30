@@ -82,7 +82,24 @@ public struct HostSetupPlanner {
         if options.hasTelemetry { steps += telemetrySteps() }
         steps += unfinishedRestarts(besides: Set(steps.flatMap(\.restarts)))
         // The sort is stable, so the steps of a group keep their order.
-        return Self.holdingBack(steps.map(refusingLinks).sorted { $0.group < $1.group })
+        return Self.holdingBack(
+            Self.leavingUnreviewedDownloads(steps.map(refusingLinks)).sorted { $0.group < $1.group })
+    }
+
+    /// A checksum from beside a download isn't enough for Strato to run the program
+    /// as root when nobody asked for it. The rest of its group may need the program.
+    private static func leavingUnreviewedDownloads(_ steps: [HostSetupStep]) -> [HostSetupStep] {
+        let groups = steps.filter { step in
+            step.actions.contains {
+                guard case .install(let download) = $0 else { return false }
+                return download.asset.sha256 == nil
+            }
+        }.map(\.group)
+        return steps.map { step in
+            var step = step
+            if groups.contains(step.group) { step.change.needsOperator = true }
+            return step
+        }
     }
 
     /// Steps of one group can need each other, so one that something is in the
