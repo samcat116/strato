@@ -290,9 +290,7 @@ extension AgentMaintenanceLoop {
                 agent.updateAttemptedAt = now
                 try await agent.save(on: db)
             }
-            if awaitsHostSetup {
-                // Nothing to verify yet.
-            } else if agent.hasFreshUpdateHealth(at: instant) {
+            if !awaitsHostSetup, agent.hasFreshUpdateHealth(at: instant) {
                 if let startedAt = agent.updateVerificationStartedAt,
                     now.timeIntervalSince(startedAt) >= autoUpdateVerificationSeconds,
                     let inventoryAt = agent.updateInventoryReceivedAt,
