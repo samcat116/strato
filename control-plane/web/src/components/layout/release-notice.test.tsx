@@ -1,10 +1,11 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { releaseApi, type ReleaseStatus } from "@/lib/api/release";
 import { ReleaseNotice } from "./release-notice";
 
 let isSystemAdmin = true;
+let client: QueryClient;
 
 vi.mock("@/providers", () => ({ useAuth: () => ({ user: { isSystemAdmin } }) }));
 
@@ -20,8 +21,9 @@ const newer: ReleaseStatus = {
 
 function show(answer: () => Promise<ReleaseStatus>) {
   const status = vi.spyOn(releaseApi, "status").mockImplementation(answer);
+  client = new QueryClient();
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <ReleaseNotice />
     </QueryClientProvider>
   );
@@ -52,8 +54,12 @@ it.each([
   ],
   ["the request fails", () => Promise.reject(new Error("offline"))],
 ])("shows nothing when %s", async (_, answer) => {
-  const status = show(answer);
-  await waitFor(() => expect(status.mock.settledResults[0]?.type).not.toBe("incomplete"));
+  show(answer);
+  await waitFor(() =>
+    expect(client.getQueryState(["release"])?.status).toMatch(/success|error/)
+  );
+  // The query tells its component in a later task.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
   expect(screen.queryByRole("link")).toBeNull();
 });
 
