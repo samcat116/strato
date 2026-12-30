@@ -117,7 +117,7 @@ Manual only, so it costs nothing until someone starts it. Inputs:
 
 The full scope runs two jobs on the ARC scale set. `Test Swift Packages` covers
 shared, agent, CLI, API client and SwiftFirecracker. `Test Control Plane` runs
-against a throwaway Postgres 15 container with cvc5 installed. They claim
+against a throwaway Postgres 15 container. They claim
 separate scratch-slot pools (`packages-tests`, `control-plane-tests`) because
 they build disjoint component sets.
 

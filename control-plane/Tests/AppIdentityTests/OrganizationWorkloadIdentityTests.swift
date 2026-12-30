@@ -151,7 +151,7 @@ struct OrganizationWorkloadIdentityTests {
             #expect(vm.resourceId == metrics.vm.id)
             #expect(vm.projectName == "data")
             #expect(vm.roles.map(\.nodeName) == ["data", "web"])
-            #expect(vm.roles.map(\.roleId) == [IAMRole.operator.seededID, IAMRole.viewer.seededID])
+            #expect(vm.roles.map(\.roleName) == ["operator", "viewer"])
             #expect(vm.certificateSpiffeId == nil)
 
             let all = try await f.identities("?includeIdle=true&limit=1&offset=5")
@@ -241,112 +241,41 @@ struct OrganizationWorkloadIdentityTests {
             #expect(item.roles.first?.nodeName == nil)
 
             // Its registration still names the old organization, but the new one
-            // is who gives it roles now.
-            let path = "/api/projects/\(try f.web.requireID())/workload-grants/\(vm.principal)"
-            let otherToken = try await otherAdmin.generateAPIKey(on: f.app.db)
-            try await f.app.test(.PUT, path) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: otherToken)
-                try req.content.encode(["role": "viewer"])
-            } afterResponse: { res in
-                #expect(res.status == .ok, "\(res.body.string)")
-            }
-            let oldPath = "/api/projects/\(try f.data.requireID())/workload-grants/\(vm.principal)"
-            try await f.app.test(.PUT, oldPath) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: f.admin)
-                try req.content.encode(["role": "editor"])
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
+            // is who gives it access now, and for the old one it is an outsider.
+            let given = try await f.app.send(
+                .POST, "/api/policies",
+                json: [
+                    "name": "moved", "effect": "allow", "permissions": ["viewer"],
+                    "who": [["type": "workload", "id": "\(vm.principal)"]],
+                    "where": [["type": "project", "id": "\(f.web.requireID())"]],
+                ], token: otherAdmin.generateAPIKey(on: f.app.db))
+            #expect(given.status == .created, "\(given.body.string)")
+            for (organization, external) in [(other, false), (f.organization, true)] {
+                #expect(
+                    try await CrossOrgBindingGate.isExternal(
+                        principalType: .workload, principalID: vm.principal,
+                        organizationID: organization.requireID(), on: f.app.db) == external)
             }
         }
     }
 
-    @Test("A policy that names an identity counts as access, and one that names nobody is pointed out")
-    func policies() async throws {
-        try await withFixture { f in
-            let named = try await f.registeredVM("named", in: f.web)
-            _ = try await f.registeredVM("plain", in: f.web)
-            let organization = "Organization::\"\(try f.organizationID.uuidString.lowercased())\""
-            func policy(_ name: String, principal: String, effect: IAMPolicyEffect = .permit, enabled: Bool = true)
-                async throws
-            {
-                try await IAMPolicy(
-                    name: name, ownerType: .organization, ownerID: f.organizationID,
-                    cedarText: "\(effect.rawValue)(\(principal), action, resource in \(organization));",
-                    effect: effect, enabled: enabled
-                ).save(on: f.app.db)
-            }
-            try await policy(
-                "named-vm", principal: "principal == Workload::\"\(named.principal.uuidString.lowercased())\"")
-            try await policy("anyone", principal: "principal")
-            try await policy("machines", principal: "principal is Workload")
-            try await policy("people", principal: "principal is User")
-            try await policy("team", principal: "principal in Group::\"\(UUID().uuidString.lowercased())\"")
-            try await policy("off", principal: "principal", enabled: false)
-            try await policy("ceiling", principal: "principal", effect: .forbid)
-
-            let page = try await f.identities()
-            #expect(page.items.map(\.name) == ["named"])
-            #expect(page.items.first?.group == .access)
-            #expect(page.items.first?.policies.map(\.name) == ["named-vm"])
-            #expect(page.counts.idle == 1)
-            #expect(page.openPolicies == ["anyone", "machines"])
-
-            // Another organization's policy counts, but isn't named, and one that
-            // lets everyone in there isn't mentioned.
-            let other = try await f.builder.createOrganization(name: "Contoso")
-            let otherID = try other.requireID()
-            for (name, principal) in [
-                ("theirs", "principal == Workload::\"\(named.principal.uuidString.lowercased())\""),
-                ("their-door", "principal"),
-            ] {
-                try await IAMPolicy(
-                    name: name, ownerType: .organization, ownerID: otherID,
-                    cedarText:
-                        "permit(\(principal), action, resource in Organization::\"\(otherID.uuidString.lowercased())\");",
-                    effect: .permit, enabled: true
-                ).save(on: f.app.db)
-            }
-            let again = try await f.identities()
-            #expect(again.items.first?.policies.map(\.name) == ["named-vm", nil])
-            #expect(again.items.first?.policies.last?.id == nil)
-            #expect(again.openPolicies == ["anyone", "machines"])
-        }
-    }
-
-    @Test("A guardrail that hides who has access to a project hides it here too")
+    @Test("A block that hides who has access to a project hides it here too")
     func hiddenProject() async throws {
         try await withFixture { f in
             let dataID = try f.data.requireID()
             let vm = try await f.registeredVM("runner", in: f.web)
             try await f.grant(.viewer, to: vm.principal, .workload, on: f.web)
             try await f.grant(.editor, to: vm.principal, .workload, on: f.data)
-            for (name, principal) in [
-                ("runner-only", "principal == Workload::\"\(vm.principal.uuidString.lowercased())\""),
-                ("anyone", "principal"),
-            ] {
-                try await IAMPolicy(
-                    name: name, ownerType: .project, ownerID: dataID,
-                    cedarText:
-                        "permit(\(principal), action, resource in Project::\"\(dataID.uuidString.lowercased())\");",
-                    effect: .permit, enabled: true
-                ).save(on: f.app.db)
-            }
             let before = try #require(try await f.identities().items.first)
             #expect(before.roles.map(\.nodeName) == ["data", "web"])
-            #expect(before.policies.map(\.name) == ["runner-only"])
 
-            _ = try await GuardrailStore.create(
-                name: "data-access-is-private", description: nil, effect: nil,
-                node: IAMNode(type: .project, id: dataID), actions: ["iam:readPolicy"],
-                principalMatch: .any, resourceMatch: .any, createdBy: nil, on: f.app.db)
+            try await saveBlock(["iam:readPolicy"], at: IAMNode(type: .project, id: dataID), on: f.app.db)
             let version = try await PolicySetVersionService.current(on: f.app.db)
             await f.app.cedarPolicySet.rebuild(version: version, on: f.app.db)
             let page = try await f.identities()
             let after = try #require(page.items.first)
             #expect(after.roles.map(\.nodeName) == ["web", nil])
             #expect(after.roles.map(\.nodeId) == [try f.web.requireID(), nil])
-            #expect(after.policies.map(\.name) == [nil])
-            #expect(page.openPolicies.isEmpty)
             #expect(try await f.identities("?projectId=\(dataID)").items.isEmpty)
         }
     }
@@ -390,17 +319,9 @@ struct OrganizationWorkloadIdentityTests {
             }
             let auditor = try await f.builder.createUser(username: "wi-auditor", email: "wi-auditor@example.com")
             try await f.builder.addUserToOrganization(user: auditor, organization: f.organization, role: "member")
-            let roleID = UUID()
-            try await IAMRoleDefinition(
-                id: roleID, name: "auditor", ownerType: .organization, ownerID: f.organizationID,
-                cedarText: RoleDescriptor.canonicalPermitText(id: roleID, actions: ["iam:readPolicy"]),
-                actions: ["iam:readPolicy"], managed: false
-            ).save(on: f.app.db)
-            try await PolicySetVersionService.bump(reason: "test auditor role", on: f.app.db)
-            await f.app.announcePolicySetChange()
-            try await RoleBindingService.grant(
-                principalType: .user, principalID: auditor.requireID(), roleID: roleID,
-                nodeType: .organization, nodeID: f.organizationID, createdBy: nil, on: f.app.db)
+            try await saveAllow(
+                ["iam:readPolicy"], to: .user(auditor.requireID()),
+                at: IAMNode(type: .organization, id: f.organizationID), on: f.app.db)
             try await f.grant(.viewer, to: auditor.requireID(), .user, on: f.web)
 
             let token = try await auditor.generateAPIKey(on: f.app.db)

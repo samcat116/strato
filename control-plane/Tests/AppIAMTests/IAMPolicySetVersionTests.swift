@@ -26,13 +26,11 @@ final class IAMPolicySetVersionTests {
     @Test("Versions are monotonic and carry why they were cut")
     func versionsAreMonotonic() async throws {
         try await withApp { app in
-            // `configure` runs the role-registry sync, which bumps once on a
-            // fresh database. Measure from wherever that left off rather than
-            // asserting a fixed starting point.
+            // Measured from wherever the start of the server left off.
             let start = try await PolicySetVersionService.current(on: app.db)
 
-            let first = try await PolicySetVersionService.bump(reason: "guardrail created: a", on: app.db)
-            let second = try await PolicySetVersionService.bump(reason: "guardrail created: b", on: app.db)
+            let first = try await PolicySetVersionService.bump(reason: "policy changed: a", on: app.db)
+            let second = try await PolicySetVersionService.bump(reason: "policy changed: b", on: app.db)
 
             #expect(first == start + 1)
             #expect(second == start + 2)
@@ -43,7 +41,7 @@ final class IAMPolicySetVersionTests {
             let row = try await PolicySetVersion.query(on: app.db)
                 .filter(\.$version == second)
                 .first()
-            #expect(row?.reason == "guardrail created: b")
+            #expect(row?.reason == "policy changed: b")
         }
     }
 
@@ -69,8 +67,7 @@ final class IAMPolicySetVersionTests {
     @Test("A colliding policy write retries the whole transaction instead of failing the request")
     func collisionRetriesTheWholeTransaction() async throws {
         try await withApp { app in
-            let taken = try await PolicySetVersionService.current(on: app.db)
-            #expect(taken > 0)
+            let taken = try await PolicySetVersionService.bump(reason: "taken", on: app.db)
             let attempts = AttemptCounter()
 
             // The first attempt claims a version that already exists, which is
@@ -103,57 +100,15 @@ final class IAMPolicySetVersionTests {
         try await withApp { app in
             let attempts = AttemptCounter()
 
-            await #expect(throws: GuardrailError.locksOutPolicyAdministration) {
+            await #expect(throws: Refused.refused) {
                 try await PolicySetVersionService.withPolicySetChange(on: app.db) { _ in
                     _ = await attempts.next()
-                    throw GuardrailError.locksOutPolicyAdministration
+                    throw Refused.refused
                 }
             }
 
             let attemptCount = await attempts.total()
             #expect(attemptCount == 1)
-        }
-    }
-
-    @Test("The registry sync bumps once on a change and stays quiet when there is nothing to do")
-    func registrySyncBumpsOnlyOnChange() async throws {
-        try await withApp { app in
-            // The first sync ran inside `configure`. A second one has nothing
-            // left to reconcile, so it must not cut a version — otherwise every
-            // replica restart would invalidate every replica's compiled set.
-            let before = try await PolicySetVersionService.current(on: app.db)
-            #expect(before > 0)
-
-            try await RoleRegistrySync.sync(on: app.db, logger: app.logger)
-
-            let after = try await PolicySetVersionService.current(on: app.db)
-            #expect(after == before)
-        }
-    }
-
-    @Test("A dropped action is a policy-set change the sync records")
-    func registrySyncBumpsWhenRegistryDrifts() async throws {
-        try await withApp { app in
-            let before = try await PolicySetVersionService.current(on: app.db)
-
-            // Simulate the store drifting from the code-side registry, which is
-            // what a deploy carrying a registry change looks like to the sync.
-            guard let viewer = try await IAMRoleDefinition.find(IAMRole.viewer.seededID, on: app.db) else {
-                Issue.record("seeded viewer row missing")
-                return
-            }
-            viewer.actions = viewer.actions.filter { $0 != "vm:read" }
-            viewer.cedarText = ""
-            try await viewer.save(on: app.db)
-
-            try await RoleRegistrySync.sync(on: app.db, logger: app.logger)
-
-            let after = try await PolicySetVersionService.current(on: app.db)
-            #expect(after == before + 1)
-
-            let restored = try await IAMRoleDefinition.find(IAMRole.viewer.seededID, on: app.db)
-            #expect(restored?.actions.contains("vm:read") == true)
-            #expect(restored?.cedarText.isEmpty == false)
         }
     }
 
@@ -167,7 +122,7 @@ final class IAMPolicySetVersionTests {
             let expected = try await PolicySetVersionService.current(on: app.db)
             #expect(afterFirst == expected)
 
-            let bumped = try await PolicySetVersionService.bump(reason: "guardrail created: c", on: app.db)
+            let bumped = try await PolicySetVersionService.bump(reason: "policy changed: c", on: app.db)
             await cache.refresh(on: app.db)
             #expect(await cache.currentVersion == bumped)
         }
@@ -192,6 +147,8 @@ final class IAMPolicySetVersionTests {
             #expect(recorded == [expected, expected])
         }
     }
+
+    private enum Refused: Error { case refused }
 
     /// Counts how many times a retried closure ran.
     private actor AttemptCounter {

@@ -191,7 +191,7 @@ type StratoCi {
   """Opt-in Swift package tests. Use a package path such as shared, agent or cli."""
   pub swiftTest(ws: Workspace!, package: String!): Container! {
     if (package == "control-plane") {
-      raise "Use the manual Full Test Suite workflow for control-plane tests with PostgreSQL and cvc5."
+      raise "Use the manual Full Test Suite workflow for control-plane tests with PostgreSQL."
     }
     swiftEnv(ws, package, "swift-6.4-test-", [package + "/**", "shared/**", "vendor/SwiftFirecracker/**", "clients/swift/**", "control-plane/Sources/App/openapi.yaml"])
       .withExec(["sh", "-ec", "apt-get update && apt-get install -y --no-install-recommends python3"])

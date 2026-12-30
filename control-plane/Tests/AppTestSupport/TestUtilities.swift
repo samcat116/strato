@@ -376,36 +376,7 @@ extension Application {
     }
 }
 
-/// A symbolic analyzer that proves nothing and objects to nothing.
-///
-/// Installed by `withTestApp` so the suites that merely *write bindings* do
-/// not each need an SMT solver on the machine. Tests that are about the
-/// write-time ceiling check replace it with the real `SymCCGuardrailAnalyzer`;
-/// production never sees it, since the only construction site is here.
-package struct PermissiveGuardrailAnalyzer: GuardrailAnalyzer {
-    package init() {}
-
-    package func disjoint(
-        schemaText: String,
-        _ a: [CedarPolicySource],
-        _ b: [CedarPolicySource],
-        in environment: CedarRequestEnvironment
-    ) async throws -> GuardrailAnalysis {
-        GuardrailAnalysis(holds: true, counterexample: nil)
-    }
-
-    package func implies(
-        schemaText: String,
-        _ a: [CedarPolicySource],
-        _ b: [CedarPolicySource],
-        in environment: CedarRequestEnvironment
-    ) async throws -> GuardrailAnalysis {
-        GuardrailAnalysis(holds: true, counterexample: nil)
-    }
-}
-
 package func withTestApp(
-    analyzer: (any GuardrailAnalyzer)? = PermissiveGuardrailAnalyzer(),
     maxConnectionsPerEventLoop: Int = 2,
     configureApp: (Application) async throws -> Void = { try await configure($0) },
     _ test: (Application) async throws -> Void
@@ -415,9 +386,6 @@ package func withTestApp(
     do {
         TestFixtureDiagnostics.shared.configuring(app)
         try await configureApp(app)
-        if let analyzer {
-            app.guardrailAnalyzer = analyzer
-        }
         TestFixtureDiagnostics.shared.running(app)
         try await test(app)
     } catch {
@@ -489,11 +457,10 @@ package func withProjectApp(
     systemAdmin: Bool = false,
     environments: [String] = ["development", "staging", "production"],
     defaultEnvironment: String = "development",
-    analyzer: (any GuardrailAnalyzer)? = PermissiveGuardrailAnalyzer(),
     configureApp: (Application) async throws -> Void = { try await configure($0) },
     _ test: (Application, TestDataBuilder, ProjectFixture) async throws -> Void
 ) async throws {
-    try await withTestApp(analyzer: analyzer, configureApp: configureApp) { app in
+    try await withTestApp(configureApp: configureApp) { app in
         let builder = TestDataBuilder(db: app.db)
         let fixture = try await builder.createAuthenticatedProject(
             prefix: prefix,
@@ -825,18 +792,9 @@ package struct TestDataBuilder {
         organization: Organization,
         role: String = "member"
     ) async throws {
-        let roleID: UUID?
-        switch role {
-        case "member": roleID = nil
-        case "viewer": roleID = IAMRole.viewer.seededID
-        case "operator": roleID = IAMRole.operator.seededID
-        case "editor": roleID = IAMRole.editor.seededID
-        case "admin": roleID = IAMRole.admin.seededID
-        default:
-            guard let customRoleID = UUID(uuidString: role) else {
-                throw TestSetupError.message("Unknown organization role fixture '\(role)'")
-            }
-            roleID = customRoleID
+        let given = IAMRole(rawValue: role)
+        guard given != nil || role == "member" else {
+            throw TestSetupError.message("Unknown organization role fixture '\(role)'")
         }
         let userOrg = UserOrganization(
             userID: user.id!,
@@ -846,11 +804,11 @@ package struct TestDataBuilder {
 
         // Organization membership remains relational, while any role grant is
         // represented only by its authoritative binding.
-        if let roleID {
+        if let given {
             try await RoleBindingService.grant(
                 principalType: .user,
                 principalID: user.id!,
-                roleID: roleID,
+                role: given,
                 nodeType: .organization,
                 nodeID: organization.id!,
                 createdBy: nil,
@@ -1227,87 +1185,8 @@ package actor MockImageFetchService: ImageFetchServiceProtocol {
     }
 }
 
-// MARK: - Conditioned role bindings
-
-/// Run `body` with the STR-108 write boundary lifted, then put it back.
-///
-/// Conditions are not implemented, so the evaluator skips a conditioned binding
-/// and it grants nothing. That skip is the defence in depth behind the
-/// constraint, and the only way to exercise it is to reproduce the one way such
-/// a row can still appear: a write against a database whose constraint predates
-/// or outlives this deployment. Dropping the constraint is safe because every
-/// test runs against its own clone of the migrated template, which teardown
-/// destroys.
-///
-/// The restore is what makes it scoped rather than remembered: leaving the
-/// boundary down for the rest of the test would let a later assertion that a
-/// conditioned write is refused pass vacuously. It comes back `NOT VALID`,
-/// since any row `body` wrote would fail the re-scan a validating `ADD
-/// CONSTRAINT` performs — which is exactly the state being simulated: new
-/// writes refused, one legacy row already present.
-///
-/// (`Application.makeForBareDatabaseTesting()` is the house pattern for
-/// migration before/after tests that hand-build a legacy schema. This does not
-/// use it: the only difference from the current schema is one constraint, and
-/// dropping it in place also exercises the migration's idempotent
-/// drop-then-add.)
-package func withConditionedRoleBindingsAllowed<T>(
-    on db: any Database,
-    _ body: () async throws -> T
-) async throws -> T {
-    let sql = try sqlDatabaseForTest(db)
-    let constraint = RoleBinding.conditionConstraintName
-    try await sql.raw(
-        "ALTER TABLE \"role_bindings\" DROP CONSTRAINT IF EXISTS \(unsafeRaw: constraint)"
-    ).run()
-
-    func restore() async throws {
-        try await sql.raw(
-            """
-            ALTER TABLE "role_bindings" ADD CONSTRAINT \(unsafeRaw: constraint)
-            CHECK ("condition" IS NULL OR "policy_id" IS NOT NULL) NOT VALID
-            """
-        ).run()
-    }
-
-    do {
-        let result = try await body()
-        try await restore()
-        return result
-    } catch {
-        try? await restore()
-        throw error
-    }
-}
-
-/// Write a `role_bindings` row carrying a `condition` — which the schema
-/// otherwise refuses (STR-108) — leaving the
-/// boundary in place for everything after it. See
-/// `withConditionedRoleBindingsAllowed`.
-package func insertConditionedRoleBinding(
-    principalType: IAMPrincipalType,
-    principalID: UUID,
-    role: IAMRole,
-    nodeType: IAMNodeType,
-    nodeID: UUID,
-    condition: String,
-    on db: any Database
-) async throws {
-    try await withConditionedRoleBindingsAllowed(on: db) {
-        let binding = RoleBinding(
-            principalType: principalType,
-            principalID: principalID,
-            role: role,
-            nodeType: nodeType,
-            nodeID: nodeID
-        )
-        binding.condition = condition
-        try await binding.save(on: db)
-    }
-}
-
 /// Write a `role_bindings` row that belongs to no policy, as a server from before
-/// policies does (#2002). It reaches the evaluator through `context.grants`.
+/// policies does (#2002).
 package func insertUnlinkedRoleBinding(
     principalType: IAMPrincipalType, principalID: UUID, roleID: UUID, nodeType: IAMNodeType, nodeID: UUID,
     createdBy: UUID? = nil, expiresAt: Date? = nil, on db: any Database
@@ -1325,39 +1204,6 @@ package func insertUnlinkedRoleBinding(
     try await insertUnlinkedRoleBinding(
         principalType: principalType, principalID: principalID, roleID: role.seededID, nodeType: nodeType,
         nodeID: nodeID, createdBy: createdBy, expiresAt: expiresAt, on: db)
-}
-
-/// The state of the STR-108 write boundary on `role_bindings`.
-package enum ConditionedRoleBindingConstraintState: Equatable, Sendable {
-    /// No constraint: a conditioned row can be written.
-    case absent
-    /// Present but unvalidated — new writes are refused, existing rows were
-    /// never scanned. What `withConditionedRoleBindingsAllowed` restores.
-    case notValidated
-    /// Present and validated, which Postgres only permits when no conditioned
-    /// row survives.
-    case validated
-}
-
-package func conditionedRoleBindingConstraint(
-    on db: any Database
-) async throws -> ConditionedRoleBindingConstraintState {
-    let sql = try sqlDatabaseForTest(db)
-    let rows = try await sql.raw(
-        """
-        SELECT convalidated FROM pg_constraint
-        WHERE conrelid = 'role_bindings'::regclass
-          AND conname = \(bind: RoleBinding.conditionConstraintName)
-        """
-    ).all()
-    guard let row = rows.first else { return .absent }
-    return try row.decode(column: "convalidated", as: Bool.self) ? .validated : .notValidated
-}
-
-/// Whether the schema refuses a conditioned write — either constraint state
-/// does, validated or not.
-package func conditionedRoleBindingsAreRefused(on db: any Database) async throws -> Bool {
-    try await conditionedRoleBindingConstraint(on: db) != .absent
 }
 
 /// Give a saved test volume its authoritative physical placement. Passing no
@@ -1431,7 +1277,7 @@ package func attachBootVolume(
 
 private func sqlDatabaseForTest(_ db: any Database) throws -> any SQLDatabase {
     guard let sql = db as? any SQLDatabase else {
-        throw TestSetupError.message("conditioned binding fixtures need a SQL database")
+        throw TestSetupError.message("this fixture needs a SQL database")
     }
     return sql
 }
@@ -1469,8 +1315,16 @@ package func grantsOnSingleResources(on db: any Database) async throws -> [Strin
 }
 
 extension UserOrganization {
-    /// The role that the member list shows for this person.
+    /// The one role that a policy gives this person on the organization by name.
     package func shownRole(on db: any Database) async throws -> UUID? {
-        try await OrganizationRoles.of($user.id, in: [$organization.id], on: db)[$organization.id]
+        let roles = try await RoleBinding.query(on: db)
+            .filter(\.$principalType == IAMPrincipalType.user.rawValue)
+            .filter(\.$principalID == $user.id)
+            .filter(\.$nodeType == IAMNodeType.organization.rawValue)
+            .filter(\.$nodeID == $organization.id)
+            .filter(\.$roleID != RoleBinding.noRoleID)
+            .active().all().map(\.roleID)
+        try #require(Set(roles).count <= 1, "More than one role: \(roles)")
+        return roles.first
     }
 }

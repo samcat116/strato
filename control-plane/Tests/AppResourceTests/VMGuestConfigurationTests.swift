@@ -201,17 +201,9 @@ struct VMGuestConfigurationTests {
     @Test("A deliberate VM grant cannot read another VM and a read-only credential cannot configure")
     func scopedGrantAndReadOnly() async throws {
         try await withFixture { app, user, vm, token in
-            let roleID = UUID()
-            let role = IAMRoleDefinition(
-                id: roleID, name: "guest-config", ownerType: .project, ownerID: vm.$project.id,
-                cedarText: RoleDescriptor.canonicalPermitText(id: roleID, actions: ["vm:configureGuest"]),
-                actions: ["vm:configureGuest"], managed: false)
-            try await role.save(on: app.db)
-            try await PolicySetVersionService.bump(reason: "test guest configuration role", on: app.db)
-            await app.announcePolicySetChange()
-            try await RoleBindingService.grant(
-                principalType: .user, principalID: try user.requireID(), roleID: roleID,
-                nodeType: .virtualMachine, nodeID: try vm.requireID(), createdBy: nil, on: app.db)
+            try await saveAllow(
+                ["vm:configureGuest"], to: .user(user.requireID()),
+                at: IAMNode(type: .virtualMachine, id: vm.requireID()), on: app.db)
             let project = try await vm.$project.get(on: app.db)
             let other = try await TestDataBuilder(db: app.db).createVM(name: "other-vm", project: project)
             for (id, status) in [(try vm.requireID(), HTTPStatus.ok), (try other.requireID(), .forbidden)] {

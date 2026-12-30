@@ -89,7 +89,7 @@ for the shared suite. The agent suite reads `agent/config.toml.example` from
 the agent package.
 
 Use the **Full Test Suite (manual)** GitHub workflow for the complete
-Swift suite, including control-plane tests with disposable PostgreSQL and cvc5.
+Swift suite, including control-plane tests with disposable PostgreSQL.
 The Dagger browser check does not exercise real passkeys, an actual control
 plane, or guest VMs. Containers running on macOS are Linux checks; macOS package
 resolution and native Apple Virtualization validation remain separate.

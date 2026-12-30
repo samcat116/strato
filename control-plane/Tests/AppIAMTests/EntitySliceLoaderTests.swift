@@ -7,13 +7,6 @@ import VaporTesting
 import AppTestSupport
 @testable import App
 
-/// Grants are keyed by role-definition id since the unified role store
-/// (issue #604); these seeded-role conveniences keep the assertions readable.
-extension CedarRoleGrants {
-    fileprivate func users(for role: IAMRole) -> Set<UUID> { users(for: role.seededID) }
-    fileprivate func groups(for role: IAMRole) -> Set<UUID> { groups(for: role.seededID) }
-}
-
 /// IAM phase 3 (issue #480): the entity-slice loader — the security-critical
 /// component of the Cedar integration, so this is where the test investment
 /// goes. Beyond the per-edge cases, `sliceCrossCheck*` compares the real
@@ -98,7 +91,7 @@ final class EntitySliceLoaderTests {
             let slice = try await EntitySliceLoader.load(userID: user.id!, node: orphan, on: app.db)
 
             #expect(entity(slice, orphan.cedarUID)?.parents == [])
-            #expect(slice.grants == CedarRoleGrants())
+            #expect(slice.allows.isEmpty)
         }
     }
 
@@ -184,7 +177,7 @@ final class EntitySliceLoaderTests {
             try await builder.addUserToOrganization(user: user, organization: tree.org)
             let group = try await builder.createGroup(name: "cache-team", description: "d", organization: tree.org)
             try await UserGroup(userID: user.id!, groupID: group.id!).save(on: app.db)
-            try await insertUnlinkedRoleBinding(
+            try await RoleBindingService.grant(
                 principalType: .group, principalID: group.id!, role: .viewer,
                 nodeType: .project, nodeID: tree.project.id!, createdBy: nil, on: app.db)
 
@@ -219,7 +212,7 @@ final class EntitySliceLoaderTests {
             try await builder.addUserToOrganization(user: user, organization: tree.org)
             let group = try await builder.createGroup(name: "reuse-team", description: "d", organization: tree.org)
             try await UserGroup(userID: user.id!, groupID: group.id!).save(on: app.db)
-            try await insertUnlinkedRoleBinding(
+            try await RoleBindingService.grant(
                 principalType: .group, principalID: group.id!, role: .viewer,
                 nodeType: .project, nodeID: tree.project.id!, createdBy: nil, on: app.db)
 
@@ -254,7 +247,7 @@ final class EntitySliceLoaderTests {
             // independent uncached load, grants included.
             let uncached = try await EntitySliceLoader.load(userID: user.id!, node: tree.projectNode, on: app.db)
             #expect(cached == uncached)
-            #expect(cached.grants.groups(for: .viewer) == [group.id!])
+            #expect(named(cached, .viewer) == [IAMPrincipal(type: .group, id: group.id!)])
         }
     }
 
@@ -298,31 +291,37 @@ final class EntitySliceLoaderTests {
             let ghost = entity(ghostSlice, ghostSlice.principal)
             #expect(ghost?.attrs["systemAdmin"] == .bool(false))
             #expect(ghost?.attrs["memberOfOrgs"] == .set([]))
-            #expect(ghostSlice.grants == CedarRoleGrants())
+            #expect(ghostSlice.allows.isEmpty)
         }
     }
 
-    // MARK: - Grants flattening
+    // MARK: - Policies
 
-    @Test("Bindings anywhere along the chain flatten into the role grants")
+    /// Who the policies that give this whole role name, of the caller and its groups.
+    private func named(_ slice: CedarEntitySlice, _ role: IAMRole) -> Set<IAMPrincipal> {
+        slice.allows.filter { $0.policy.permissions == [PolicyPermission(role.rawValue)] }
+            .reduce(into: []) { $0.formUnion($1.subjects) }
+    }
+
+    @Test("Bindings anywhere along the chain all count")
     func bindingsAlongChain() async throws {
         try await withApp { app in
             let builder = TestDataBuilder(db: app.db)
             let tree = try await buildTree(builder, prefix: "Grants")
             let user = try await builder.createUser(username: "grant-user", email: "grant@example.com")
 
-            try await insertUnlinkedRoleBinding(
+            try await RoleBindingService.grant(
                 principalType: .user, principalID: user.id!, role: .viewer,
                 nodeType: .virtualMachine, nodeID: tree.vm.id!, createdBy: nil, on: app.db)
-            try await insertUnlinkedRoleBinding(
+            try await RoleBindingService.grant(
                 principalType: .user, principalID: user.id!, role: .editor,
                 nodeType: .organizationalUnit, nodeID: tree.ou.id!, createdBy: nil, on: app.db)
 
             let slice = try await EntitySliceLoader.load(userID: user.id!, node: tree.vmNode, on: app.db)
 
-            #expect(slice.grants.users(for: .viewer) == [user.id!])
-            #expect(slice.grants.users(for: .editor) == [user.id!])
-            #expect(slice.grants.users(for: .admin).isEmpty)
+            #expect(named(slice, .viewer) == [.user(user.id!)])
+            #expect(named(slice, .editor) == [.user(user.id!)])
+            #expect(named(slice, .admin).isEmpty)
         }
     }
 
@@ -334,16 +333,16 @@ final class EntitySliceLoaderTests {
             let other = try await buildTree(builder, prefix: "LeakOther")
             let user = try await builder.createUser(username: "leak-user", email: "leak@example.com")
 
-            try await insertUnlinkedRoleBinding(
+            try await RoleBindingService.grant(
                 principalType: .user, principalID: user.id!, role: .admin,
                 nodeType: .organization, nodeID: other.org.id!, createdBy: nil, on: app.db)
 
             let slice = try await EntitySliceLoader.load(userID: user.id!, node: tree.vmNode, on: app.db)
-            #expect(slice.grants == CedarRoleGrants())
+            #expect(slice.allows.isEmpty)
         }
     }
 
-    @Test("Group bindings flatten as group grants, reachable through the principal's parent edge")
+    @Test("A group's policies name the group, reachable through the principal's parent edge")
     func groupBindings() async throws {
         try await withApp { app in
             let builder = TestDataBuilder(db: app.db)
@@ -352,14 +351,13 @@ final class EntitySliceLoaderTests {
             let group = try await builder.createGroup(name: "ops", description: "d", organization: tree.org)
             try await UserGroup(userID: user.id!, groupID: group.id!).save(on: app.db)
 
-            try await insertUnlinkedRoleBinding(
+            try await RoleBindingService.grant(
                 principalType: .group, principalID: group.id!, role: .operator,
                 nodeType: .project, nodeID: tree.project.id!, createdBy: nil, on: app.db)
 
             let slice = try await EntitySliceLoader.load(userID: user.id!, node: tree.vmNode, on: app.db)
 
-            #expect(slice.grants.groups(for: .operator) == [group.id!])
-            #expect(slice.grants.users(for: .operator).isEmpty)
+            #expect(named(slice, .operator) == [IAMPrincipal(type: .group, id: group.id!)])
             #expect(entity(slice, slice.principal)?.parents == [CedarEntityUID(type: .group, id: group.id!)])
         }
     }
@@ -372,39 +370,33 @@ final class EntitySliceLoaderTests {
             let user = try await builder.createUser(username: "nonmember", email: "nonmember@example.com")
             let group = try await builder.createGroup(name: "others", description: "d", organization: tree.org)
 
-            try await insertUnlinkedRoleBinding(
+            try await RoleBindingService.grant(
                 principalType: .group, principalID: group.id!, role: .admin,
                 nodeType: .organization, nodeID: tree.org.id!, createdBy: nil, on: app.db)
 
             let slice = try await EntitySliceLoader.load(userID: user.id!, node: tree.vmNode, on: app.db)
-            #expect(slice.grants == CedarRoleGrants())
+            #expect(slice.allows.isEmpty)
         }
     }
 
-    @Test("Expired bindings are excluded; conditioned bindings are skipped and counted, never flattened")
-    func expiredAndConditionedBindings() async throws {
+    @Test("A policy that has ended is left out, and one with a condition keeps it")
+    func endedAndConditionalPolicies() async throws {
         try await withApp { app in
             let builder = TestDataBuilder(db: app.db)
             let tree = try await buildTree(builder, prefix: "Expiry")
             let user = try await builder.createUser(username: "exp-user", email: "exp@example.com")
+            let principal = IAMPrincipal.user(try user.requireID())
 
-            try await insertUnlinkedRoleBinding(
-                principalType: .user, principalID: user.id!, role: .admin,
-                nodeType: .project, nodeID: tree.project.id!, createdBy: nil,
-                expiresAt: Date(timeIntervalSinceNow: -60), on: app.db)
-            // Flattening a conditioned binding as unconditional would turn a
-            // restricted grant into an open one — it must be skipped. The
-            // schema now refuses such a row (STR-108); this reproduces one
-            // written outside that boundary, which the skip still has to cover.
-            try await insertConditionedRoleBinding(
-                principalType: .user, principalID: user.id!, role: .editor,
-                nodeType: .project, nodeID: tree.project.id!,
-                condition: #"{"mfa": true}"#, on: app.db)
+            try await savePolicy(
+                "ended", .allow, ["admin"], who: [principal], at: [tree.projectNode],
+                endsAt: Date(timeIntervalSinceNow: -60), on: app.db)
+            try await savePolicy(
+                "narrow", .allow, ["editor"], who: [principal], at: [tree.projectNode], when: "false", on: app.db)
 
             let slice = try await EntitySliceLoader.load(userID: user.id!, node: tree.vmNode, on: app.db)
 
-            #expect(slice.grants == CedarRoleGrants())
-            #expect(slice.skippedConditionedBindings == 1)
+            #expect(slice.allows.map(\.policy.condition) == ["false"])
+            #expect(named(slice, .editor) == [principal])
         }
     }
 
@@ -417,7 +409,7 @@ final class EntitySliceLoaderTests {
             let outsider = try await builder.createUser(username: "outsider", email: "outsider@example.com")
             try await builder.addUserToOrganization(user: outsider, organization: otherOrg)
 
-            try await insertUnlinkedRoleBinding(
+            try await RoleBindingService.grant(
                 principalType: .user, principalID: outsider.id!, role: .editor,
                 nodeType: .project, nodeID: tree.project.id!, createdBy: nil, on: app.db)
 
@@ -425,8 +417,8 @@ final class EntitySliceLoaderTests {
 
             // The grant is real — cross-org access is allowed via explicit
             // bindings — and the membership attribute is what lets an
-            // external-to-organization guardrail catch it.
-            #expect(slice.grants.users(for: .editor) == [outsider.id!])
+            // condition about organizations catch it.
+            #expect(named(slice, .editor) == [.user(outsider.id!)])
             let principal = entity(slice, slice.principal)
             let expectedOrgs = CedarValue.set([.entity(CedarEntityUID(type: .organization, id: otherOrg.id!))])
             #expect(principal?.attrs["memberOfOrgs"] == expectedOrgs)
@@ -445,7 +437,7 @@ final class EntitySliceLoaderTests {
             for name in ["g1", "g2", "g3"] {
                 let group = try await builder.createGroup(name: name, description: "d", organization: tree.org)
                 try await UserGroup(userID: user.id!, groupID: group.id!).save(on: app.db)
-                try await insertUnlinkedRoleBinding(
+                try await RoleBindingService.grant(
                     principalType: .group, principalID: group.id!, role: .viewer,
                     nodeType: .project, nodeID: tree.project.id!, createdBy: nil, on: app.db)
             }
@@ -479,77 +471,6 @@ final class EntitySliceLoaderTests {
         }
     }
 
-    @Test("The base context carries every grants bucket, empty ones included")
-    func baseContextShape() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let tree = try await buildTree(builder, prefix: "Ctx")
-            let user = try await builder.createUser(username: "ctx-user", email: "ctx@example.com")
-            try await insertUnlinkedRoleBinding(
-                principalType: .user, principalID: user.id!, role: .admin,
-                nodeType: .organization, nodeID: tree.org.id!, createdBy: nil, on: app.db)
-
-            let slice = try await EntitySliceLoader.load(userID: user.id!, node: tree.vmNode, on: app.db)
-
-            let roleIDs = Set(IAMRole.allCases.map(\.seededID))
-            guard case .record(let context) = slice.baseContextValue(roleIDs: roleIDs),
-                case .record(let grants)? = context["grants"]
-            else {
-                Issue.record("base context is not a record with grants")
-                return
-            }
-            // The schema declares every field required, so every bucket must
-            // be present even when empty.
-            for role in IAMRole.allCases {
-                #expect(grants[RoleDescriptor.grantsUsersField(role.seededID)] != nil)
-                #expect(grants[RoleDescriptor.grantsGroupsField(role.seededID)] != nil)
-            }
-            let adminUsers = grants[RoleDescriptor.grantsUsersField(IAMRole.admin.seededID)]
-            #expect(adminUsers == .set([.entity(CedarEntityUID(type: .user, id: user.id!))]))
-        }
-    }
-
-    @Test("Grants for roles outside the compiled set are dropped from the context, not emitted")
-    func staleSchemaGrantsDropped() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let tree = try await buildTree(builder, prefix: "Stale")
-            let user = try await builder.createUser(username: "stale-user", email: "stale@example.com")
-
-            // A binding for a role the compiled set does not know — a role
-            // created after this replica's last rebuild, or deleted since.
-            let unknownRoleID = UUID()
-            try await insertUnlinkedRoleBinding(
-                principalType: .user, principalID: user.id!, roleID: unknownRoleID,
-                nodeType: .organization, nodeID: tree.org.id!, createdBy: nil, on: app.db)
-            try await insertUnlinkedRoleBinding(
-                principalType: .user, principalID: user.id!, role: .viewer,
-                nodeType: .organization, nodeID: tree.org.id!, createdBy: nil, on: app.db)
-
-            let slice = try await EntitySliceLoader.load(userID: user.id!, node: tree.vmNode, on: app.db)
-            // The loader collected both grants…
-            #expect(slice.grants.roleIDs == [unknownRoleID, IAMRole.viewer.seededID])
-
-            // …but the context is shaped to the compiled schema: the unknown
-            // role's fields are absent (they would fail strict validation),
-            // the seeded ones all present.
-            let roleIDs = Set(IAMRole.allCases.map(\.seededID))
-            guard case .record(let context) = slice.baseContextValue(roleIDs: roleIDs),
-                case .record(let grants)? = context["grants"]
-            else {
-                Issue.record("base context is not a record with grants")
-                return
-            }
-            // Four fields per role: users, groups, service accounts, and
-            // workloads (issue #491).
-            #expect(grants.count == IAMRole.allCases.count * 4)
-            #expect(grants[RoleDescriptor.grantsUsersField(unknownRoleID)] == nil)
-            #expect(
-                grants[RoleDescriptor.grantsUsersField(IAMRole.viewer.seededID)]
-                    == .set([.entity(CedarEntityUID(type: .user, id: user.id!))]))
-        }
-    }
-
     // MARK: - Cross-check against the real evaluator
 
     /// What the engine would decide from this slice for an unconditioned check
@@ -573,14 +494,12 @@ final class EntitySliceLoaderTests {
                 return true
             }
         }
-        // @id("role-*"): principal in context.grants[...]
+        // @id("policies-allow"): the policies that name the caller or a group of it
         let principalGroups = Set(entity(slice, slice.principal)?.parents.map(\.id) ?? [])
-        for role in IAMRoleRegistry.roles(granting: action) {
-            if slice.grants.users(for: role).contains(user.id!) { return true }
-            let groupIDs = slice.grants.groups(for: role).map {
-                CedarEntityUID(type: .group, id: $0).id
+        for match in slice.allows where match.policy.permissions.contains(where: { $0.covers(action) }) {
+            for subject in match.subjects {
+                if subject == .user(user.id!) || principalGroups.contains(subject.cedarUID.id) { return true }
             }
-            if !principalGroups.isDisjoint(with: groupIDs) { return true }
         }
         return false
     }
@@ -603,13 +522,13 @@ final class EntitySliceLoaderTests {
                 username: "cross-root", email: "cr@example.com", isSystemAdmin: true)
             let nobody = try await builder.createUser(username: "cross-nobody", email: "cn@example.com")
 
-            try await insertUnlinkedRoleBinding(
+            try await RoleBindingService.grant(
                 principalType: .group, principalID: group.id!, role: .operator,
                 nodeType: .organizationalUnit, nodeID: tree.ou.id!, createdBy: nil, on: app.db)
-            try await insertUnlinkedRoleBinding(
+            try await RoleBindingService.grant(
                 principalType: .user, principalID: outsider.id!, role: .viewer,
                 nodeType: .project, nodeID: tree.project.id!, createdBy: nil, on: app.db)
-            try await insertUnlinkedRoleBinding(
+            try await RoleBindingService.grant(
                 principalType: .user, principalID: member.id!, role: .editor,
                 nodeType: .virtualMachine, nodeID: tree.vm.id!, createdBy: nil, on: app.db)
 

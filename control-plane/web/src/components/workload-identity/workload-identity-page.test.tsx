@@ -11,7 +11,6 @@ const state = vi.hoisted(() => ({
   allowed: true,
   grantable: ["project-1"],
   unreadable: [] as string[],
-  openPolicies: [] as string[],
   identities: [] as unknown[],
 }));
 const api = vi.hoisted(() => ({
@@ -73,7 +72,6 @@ const identity = (name: string, over: Partial<WorkloadIdentity>) =>
     projectId: "project-1",
     projectName: "web",
     roles: [],
-    policies: [],
     spiffeIds: [{ registrationId: name, spiffeId: `spiffe://strato.example/vm/${name}` }],
     certificateNameOutdated: false,
     guestIdentityEnabled: true,
@@ -94,7 +92,6 @@ beforeEach(() => {
     allowed: true,
     grantable: ["project-1"],
     unreadable: [],
-    openPolicies: [],
     identities: [
       identity("runner", { roles: [viewer] }),
       identity("db-1", { group: "certificate", certificateSpiffeId: "spiffe://org/vm/db-1" }),
@@ -113,7 +110,6 @@ beforeEach(() => {
         limit: 100,
         offset: 0,
         counts: { access: 1, certificate: 1, unused: 0, idle: 1 },
-        openPolicies: state.openPolicies,
       };
     }
   );
@@ -370,13 +366,5 @@ describe("the Workload Identity page", () => {
     expect(details().getByRole("link", { name: "Create Policy" })).toHaveAttribute(
       "href", "/access/policies/new?who=virtual_machine/vm-1"
     );
-  });
-
-  it("names access that comes from custom policies", async () => {
-    state.openPolicies = ["anyone-reads"];
-    state.identities = [identity("runner", { policies: [{ id: "p", name: "deploy-vms" }] })];
-    renderPage();
-    expect(await screen.findByRole("link", { name: "anyone-reads" })).toBeInTheDocument();
-    expect(details().getByText("Custom policy deploy-vms")).toBeInTheDocument();
   });
 });

@@ -69,75 +69,29 @@ final class WhoCanEvaluatorAgreementTests {
         return decision.allowed
     }
 
-    @Test("An authored permit reaches can() — a grant no binding row carries")
-    func authoredPermitAgreement() async throws {
-        try await withApp { app in
-            let tree = try await buildTree(app, prefix: "PermitAgree")
-            let builder = TestDataBuilder(db: app.db)
-            let user = try await builder.createUser(
-                username: "permit-agree", email: "permit-agree@example.com")
-
-            let id = UUID()
-            let text = """
-                permit (
-                    principal == User::"\(user.id!.uuidString.lowercased())",
-                    action == Action::"vm:delete",
-                    resource in Project::"\(tree.project.id!.uuidString.lowercased())"
-                );
-                """
-            let prepared = try await PolicyStore.prepare(
-                id: id, cedarText: text, ownerType: .project, ownerID: tree.project.id!,
-                engine: app.cedarEngine, on: app.db)
-            _ = try await PolicyStore.create(
-                id: id, name: "permit-delete", description: nil, ownerType: .project,
-                ownerID: tree.project.id!, prepared: prepared, createdBy: nil, enabled: true,
-                on: app.db)
-            try await rebuild(app)
-
-            let can = try await WhoCanService.can(
-                principalType: .user, principalID: user.id!, action: "vm:delete",
-                node: tree.vmNode, app: app, on: app.db)
-            #expect(can)
-            let enforced = try await authorizerAllows(
-                app, principal: .user(user.id!), action: "vm:delete", node: tree.vmNode)
-            #expect(enforced)
-
-            // The reverse lookup still cannot *enumerate* the permit's
-            // principals — the caveat is how it stays honest about that.
-            let result = try await WhoCanService.whoCan(
-                action: "vm:delete", node: tree.vmNode, app: app, on: app.db)
-            #expect(result.authoredPolicyCaveat)
-            #expect(!result.principals.contains { $0.principal.id == user.id })
-        }
-    }
-
-    @Test("A conditioned binding is no unconditional grant: can() denies, like enforcement")
-    func conditionedBindingAgreement() async throws {
+    @Test("A policy with a condition counts in can() where the condition holds, and who-can says that it has one")
+    func conditionAgreement() async throws {
         try await withApp { app in
             let tree = try await buildTree(app, prefix: "CondAgree")
-            let builder = TestDataBuilder(db: app.db)
-            let user = try await builder.createUser(
+            let user = try await TestDataBuilder(db: app.db).createUser(
                 username: "cond-agree", email: "cond-agree@example.com")
-            try await insertConditionedRoleBinding(
-                principalType: .user, principalID: user.id!, role: .editor,
-                nodeType: .project, nodeID: tree.project.id!, condition: "mfa", on: app.db)
+            let principal = IAMPrincipal.user(try user.requireID())
+            for (action, environment) in [("vm:delete", "development"), ("vm:start", "production")] {
+                try await savePolicy(
+                    "\(environment)-only", .allow, [action], who: [principal],
+                    at: [IAMNode(type: .project, id: tree.project.id!)],
+                    when: "resource has environment && resource.environment == \"\(environment)\"", on: app.db)
+            }
+            try await rebuild(app)
 
-            let can = try await WhoCanService.can(
-                principalType: .user, principalID: user.id!, action: "vm:start",
-                node: tree.vmNode, app: app, on: app.db)
-            let enforced = try await authorizerAllows(
-                app, principal: .user(user.id!), action: "vm:start", node: tree.vmNode)
-            #expect(!enforced, "the slice skips conditioned bindings (under-grant)")
-            #expect(can == enforced)
-
-            // The reverse lookup still *enumerates* the binding — it is a real
-            // row an admin may want to revoke — and does not mark it ceilinged
-            // (nothing forbids it; the grant just is not unconditional).
-            let result = try await WhoCanService.whoCan(
-                action: "vm:start", node: tree.vmNode, app: app, on: app.db)
-            let entry = result.principals.first { $0.principal.id == user.id }
-            #expect(entry != nil)
-            #expect(entry?.ceilinged == false)
+            for (action, expected) in [("vm:delete", true), ("vm:start", false)] {
+                let can = try await WhoCanService.can(
+                    principalType: .user, principalID: principal.id, action: action,
+                    node: tree.vmNode, app: app, on: app.db)
+                #expect(can == expected, "\(action)")
+                let enforced = try await authorizerAllows(app, principal: principal, action: action, node: tree.vmNode)
+                #expect(enforced == expected, "\(action)")
+            }
         }
     }
 
@@ -223,7 +177,7 @@ final class WhoCanEvaluatorAgreementTests {
         }
     }
 
-    @Test("A group principal answers from its bindings, minus matcher guardrails")
+    @Test("A group principal answers from its bindings, minus what a block takes")
     func groupPrincipalPath() async throws {
         try await withApp { app in
             let tree = try await buildTree(app, prefix: "GroupPath")
@@ -243,10 +197,8 @@ final class WhoCanEvaluatorAgreementTests {
                 node: tree.vmNode, app: app, on: app.db)
             #expect(!canSetPolicy, "editor does not grant iam:setPolicy")
 
-            _ = try await GuardrailStore.create(
-                name: "group-no-start", description: nil, effect: nil, node: tree.orgNode,
-                actions: ["vm:start"], principalMatch: .group(group.id!), resourceMatch: .any,
-                createdBy: nil, on: app.db)
+            try await saveBlock(
+                ["vm:start"], at: tree.orgNode, who: [IAMPrincipal(type: .group, id: group.id!)], on: app.db)
             try await rebuild(app)
 
             let ceilinged = try await WhoCanService.can(

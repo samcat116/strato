@@ -46,7 +46,6 @@ extension OAuthDeviceFlowTests {
         let app = try await Application.makeForTesting(maxConnectionsPerEventLoop: 4)
         do {
             try await configure(app)
-            app.guardrailAnalyzer = PermissiveGuardrailAnalyzer()
             try await test(app)
         } catch {
             try? await app.shutdownForTesting()
@@ -124,14 +123,15 @@ extension OAuthDeviceFlowTests {
     private func approve(
         _ app: Application,
         userCode: String,
-        apiKey: String,
+        as user: User,
         restriction: CredentialRestrictionPayload?
     ) async throws -> HTTPStatus {
         var status: HTTPStatus = .internalServerError
+        let cookies = try await user.browserCookies(on: app)
         try await app.test(
             .POST, "/api/oauth/device/\(userCode)/approve",
             beforeRequest: { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: apiKey)
+                req.headers.cookie = cookies
                 try req.content.encode(
                     OAuthController.ApproveDeviceRequest(restriction: restriction), as: .json)
             }
@@ -200,10 +200,10 @@ extension OAuthDeviceFlowTests {
     /// Runs the whole device flow and returns the issued pair and its session.
     private func signedInSession(
         _ app: Application,
-        apiKey: String
+        as user: User
     ) async throws -> (token: TokenResponse, sessionID: UUID) {
         let start = try await startDeviceFlow(app)
-        #expect(try await approve(app, userCode: start.userCode, apiKey: apiKey, restriction: nil) == .ok)
+        #expect(try await approve(app, userCode: start.userCode, as: user, restriction: nil) == .ok)
         try await resetPollTimer(deviceCode: start.deviceCode, on: app.db)
         let (_, issuedToken, _) = try await pollToken(app, deviceCode: start.deviceCode)
         let token = try #require(issuedToken)
@@ -224,7 +224,6 @@ extension OAuthDeviceFlowTests {
     func testDelayedApprovalAfterRedemption() async throws {
         try await withRaceApp { app in
             let late = try await createTestUser(on: app.db, username: "lateapprover")
-            let lateKey = try await late.generateAPIKey(on: app.db)
             let first = try await createTestUser(on: app.db, username: "firstapprover")
             let firstID = try first.requireID()
             let start = try await startDeviceFlow(app)
@@ -256,7 +255,7 @@ extension OAuthDeviceFlowTests {
                 },
                 contenders: [
                     { @Sendable in
-                        try await self.approve(app, userCode: start.userCode, apiKey: lateKey, restriction: nil)
+                        try await self.approve(app, userCode: start.userCode, as: late, restriction: nil)
                     }
                 ])
 
@@ -278,9 +277,7 @@ extension OAuthDeviceFlowTests {
     func testCompetingApprovals() async throws {
         try await withRaceApp { app in
             let reader = try await createTestUser(on: app.db, username: "readerapprover")
-            let readerKey = try await reader.generateAPIKey(on: app.db)
             let admin = try await createTestUser(on: app.db, username: "fullapprover")
-            let adminKey = try await admin.generateAPIKey(on: app.db)
             let start = try await startDeviceFlow(app)
             let authorizationID = try await authorization(start.deviceCode, on: app.db).requireID()
 
@@ -292,11 +289,11 @@ extension OAuthDeviceFlowTests {
                 contenders: [
                     { @Sendable in
                         try await self.approve(
-                            app, userCode: start.userCode, apiKey: readerKey,
+                            app, userCode: start.userCode, as: reader,
                             restriction: CredentialRestrictionPayload(.readOnly))
                     },
                     { @Sendable in
-                        try await self.approve(app, userCode: start.userCode, apiKey: adminKey, restriction: nil)
+                        try await self.approve(app, userCode: start.userCode, as: admin, restriction: nil)
                     },
                 ])
 
@@ -342,7 +339,7 @@ extension OAuthDeviceFlowTests {
                 expectedWaiters: 2,
                 contenders: [
                     { @Sendable in
-                        try await self.approve(app, userCode: start.userCode, apiKey: apiKey, restriction: nil)
+                        try await self.approve(app, userCode: start.userCode, as: user, restriction: nil)
                     },
                     { @Sendable in try await self.deny(app, userCode: start.userCode, apiKey: apiKey) },
                 ])
@@ -371,7 +368,6 @@ extension OAuthDeviceFlowTests {
     func testApprovalPausedAcrossExpiry() async throws {
         try await withRaceApp { app in
             let user = try await createTestUser(on: app.db)
-            let apiKey = try await user.generateAPIKey(on: app.db)
             let start = try await startDeviceFlow(app)
             let authorizationID = try await authorization(start.deviceCode, on: app.db).requireID()
 
@@ -393,7 +389,7 @@ extension OAuthDeviceFlowTests {
                 },
                 contenders: [
                     { @Sendable in
-                        try await self.approve(app, userCode: start.userCode, apiKey: apiKey, restriction: nil)
+                        try await self.approve(app, userCode: start.userCode, as: user, restriction: nil)
                     }
                 ])
 
@@ -414,8 +410,7 @@ extension OAuthDeviceFlowTests {
     func testSimultaneousRefreshes() async throws {
         try await withRaceApp { app in
             let user = try await createTestUser(on: app.db)
-            let apiKey = try await user.generateAPIKey(on: app.db)
-            let (issued, sessionID) = try await signedInSession(app, apiKey: apiKey)
+            let (issued, sessionID) = try await signedInSession(app, as: user)
 
             let results = try await race(
                 app,
@@ -452,8 +447,7 @@ extension OAuthDeviceFlowTests {
     func testRefreshRacingReplay() async throws {
         try await withRaceApp { app in
             let user = try await createTestUser(on: app.db)
-            let apiKey = try await user.generateAPIKey(on: app.db)
-            let (original, sessionID) = try await signedInSession(app, apiKey: apiKey)
+            let (original, sessionID) = try await signedInSession(app, as: user)
             let (_, rotatedToken, _) = try await refreshToken(app, refreshToken: original.refreshToken)
             let rotated = try #require(rotatedToken)
 
@@ -493,8 +487,7 @@ extension OAuthDeviceFlowTests {
     func testRefreshRacingTokenRevocation() async throws {
         try await withRaceApp { app in
             let user = try await createTestUser(on: app.db)
-            let apiKey = try await user.generateAPIKey(on: app.db)
-            let (issued, sessionID) = try await signedInSession(app, apiKey: apiKey)
+            let (issued, sessionID) = try await signedInSession(app, as: user)
 
             // `logout` revokes with the refresh token it holds, which a
             // concurrent refresh may rotate out from under it.
@@ -523,7 +516,7 @@ extension OAuthDeviceFlowTests {
         try await withRaceApp { app in
             let user = try await createTestUser(on: app.db)
             let apiKey = try await user.generateAPIKey(on: app.db)
-            let (issued, sessionID) = try await signedInSession(app, apiKey: apiKey)
+            let (issued, sessionID) = try await signedInSession(app, as: user)
 
             let results = try await race(
                 app,

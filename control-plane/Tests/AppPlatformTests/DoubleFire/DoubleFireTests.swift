@@ -81,7 +81,8 @@ struct DoubleFireTests {
             var reply: DoubleFire.Reply?
             var cookies: HTTPCookies?
             if let session = request.session {
-                cookies = try await signIn(UUID(uuidString: world.fill(session))!, on: app)
+                let user = try #require(try await User.find(UUID(uuidString: world.fill(session)), on: app.db))
+                cookies = try await user.browserCookies(on: app)
             }
             // Only a request from a socket can show a proxy's client certificate.
             let tester = try app.testing(method: request.agent == nil ? .inMemory : .running(port: 0))
@@ -105,20 +106,6 @@ struct DoubleFireTests {
             }
             return try #require(reply)
         }
-    }
-
-    /// A browser session of the user on this replica.
-    private static func signIn(_ userID: UUID, on app: Application) async throws -> HTTPCookies {
-        let user = try #require(try await User.find(userID, on: app.db))
-        var data = SessionData()
-        data["_UserSession"] = userID.uuidString
-        data[UserSecurityMiddleware.sessionEpochKey] = String(user.sessionEpoch)
-        let session = try await app.sessions.driver.createSession(
-            data, for: Request(application: app, on: app.eventLoopGroup.any())
-        ).get()
-        var cookies = HTTPCookies()
-        cookies["vapor-session"] = HTTPCookies.Value(string: session.string)
-        return cookies
     }
 }
 

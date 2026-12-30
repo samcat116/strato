@@ -265,7 +265,6 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
     case ssfCallbackBaseURL = "SSF_CALLBACK_BASE_URL"
     case stratoSecretEncryptionKey = "STRATO_SECRET_ENCRYPTION_KEY"
     case stratoSecretEncryptionKeysPrevious = "STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS"
-    case iamSymCCSolverPath = "IAM_SYMCC_SOLVER_PATH"
     case dnsExportToken = "DNS_EXPORT_TOKEN"
     case keyServiceAddress = "KEY_SERVICE_ADDRESS"
     case keyServiceSecret = "KEY_SERVICE_SECRET"
@@ -304,8 +303,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
             .spiffeJWTAudience, .spiffeJWTIssuer, .spireMetricsPrometheusURL, .guestIdentityAudiences,
             .ssfTransmitterAllowedHosts, .ssfTransmitterAllowedSuffixes, .ssfCallbackBaseURL,
             .stratoSecretEncryptionKey, .stratoSecretEncryptionKeysPrevious,
-            .iamSymCCSolverPath, .dnsExportToken,
-            .keyServiceAddress, .keyServiceSecret, .keyServiceCACertPath, .sandboxPreviewOrigin:
+            .dnsExportToken, .keyServiceAddress, .keyServiceSecret, .keyServiceCACertPath, .sandboxPreviewOrigin:
             nil
         }
     }

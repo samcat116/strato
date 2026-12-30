@@ -23,7 +23,6 @@ struct OrganizationController: RouteCollection {
             org.post("invitations", ":invitationID", "accept", use: acceptInvitation)
             org.delete("invitations", ":invitationID", use: cancelInvitation)
             org.delete("members", ":userID", use: removeMember)
-            org.grouped(DeprecatedEndpointMiddleware()).patch("members", ":userID", use: updateMemberRole)
         }
     }
 
@@ -40,14 +39,14 @@ struct OrganizationController: RouteCollection {
             .filter(req.metadataFilters())
             .sort(\.$name)
             .all()
-        return organizations.map { OrganizationResponse(from: $0, userRole: nil) }
+        return organizations.map { OrganizationResponse(from: $0) }
     }
 
     func index(req: Request) async throws -> [OrganizationResponse] {
         let filters = try req.metadataFilters()
         // Membership bounds the list; `org:read` decides each row, exactly as
         // `show` does. Membership grants that action, so a member loses a row
-        // only to a guardrail or a restricted credential.
+        // only to a block or a restricted credential.
         let readable = try await req.canFilter(
             "org:read", on: try await req.callerOrganizationIDs().map { IAMNode(type: .organization, id: $0) }
         ).map(\.id)
@@ -56,14 +55,7 @@ struct OrganizationController: RouteCollection {
             ? []
             : try await Organization.query(on: req.db).filter(\.$id ~~ readable)
                 .filter(filters).sort(\.$name).all()
-        let roles = try await OrganizationRoles.of(req.actingUserID, in: readable, on: req.db)
-
-        return organizations.map { organization in
-            OrganizationResponse(
-                from: organization,
-                userRole: organization.id.flatMap { roles[$0] }
-            )
-        }
+        return organizations.map(OrganizationResponse.init(from:))
     }
 
     func show(req: Request) async throws -> OrganizationResponse {
@@ -77,8 +69,7 @@ struct OrganizationController: RouteCollection {
         // OrganizationAccessService).
         try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
 
-        let roles = try await OrganizationRoles.of(req.actingUserID, in: [organizationID], on: req.db)
-        return OrganizationResponse(from: organization, userRole: roles[organizationID])
+        return OrganizationResponse(from: organization)
     }
 
     func create(req: Request) async throws -> OrganizationResponse {
@@ -193,7 +184,7 @@ struct OrganizationController: RouteCollection {
             user.currentOrganizationId = organization.id
         }
 
-        return OrganizationResponse(from: organization, userRole: IAMRole.admin.seededID)
+        return OrganizationResponse(from: organization)
     }
 
     func update(req: Request) async throws -> OrganizationResponse {
@@ -232,7 +223,7 @@ struct OrganizationController: RouteCollection {
 
         try await organization.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
 
-        return OrganizationResponse(from: organization, userRole: IAMRole.admin.seededID)
+        return OrganizationResponse(from: organization)
     }
 
     /// Refuse a delete that would cascade over live workloads, naming the
@@ -312,7 +303,7 @@ struct OrganizationController: RouteCollection {
         }
 
         // Ask the evaluator about the delete itself, not `org:update`: a
-        // credential or guardrail that withholds `org:delete` alone has to be
+        // credential or block that withholds `org:delete` alone has to be
         // consulted before any side effect below (STR-370).
         try await OrganizationAccessService.requireOrganizationAction(
             "org:delete", organizationID: organizationID, on: req)
@@ -338,6 +329,7 @@ struct OrganizationController: RouteCollection {
                 .all(\.$id)
         }
         let cascadedProjectIDs = orgProjectIDs + ouProjectIDs
+        let accounts = try await req.authorizeDeletion(ofProjects: cascadedProjectIDs)
 
         // Refuse an org whose projects still hold workloads, before touching
         // anything. The FK below is what makes this *correct* under a race;
@@ -358,19 +350,14 @@ struct OrganizationController: RouteCollection {
             user.currentOrganizationId = nil
             try await user.save(on: req.db)
         }
-        // Roles owned by the org (or by a project cascading away with it) go
-        // too — a role outliving its owner is bindable nowhere and listed
-        // nowhere, while still contributing a grants-field pair to the Cedar
-        // schema. That makes this a policy-set change, so it runs inside
-        // `withPolicySetChange` and bumps the version when roles actually went.
-        let (removed, retiredSigner) = try await PolicySetVersionService.withPolicySetChange(on: req.db) {
-            db -> (Int, GuestSigner?) in
+        let retiredSigner = try await req.db.transaction { db -> GuestSigner? in
             let retiredSigner: GuestSigner?
             let projectIDs = try await Self.lockProjects(ofOrganization: organizationID, on: db)
             // Bindings first: the sweep reads the rows the delete cascades
             // away — the org node, its folders, its projects, and everything
             // each project carries (STR-137) — so it cannot run after them.
-            try await ResourceBindingCleanup.revokeBindings(forDeletedOrganization: organizationID, on: db)
+            try await ResourceBindingCleanup.revokeBindings(
+                forDeletedOrganization: organizationID, authorized: accounts, on: db)
             // A rule may name a security group as its remote, the way every
             // project's default group names itself, and that reference refuses
             // the cascade.
@@ -394,32 +381,13 @@ struct OrganizationController: RouteCollection {
                         + "VMs, sandboxes, or external Ceph storage access. Delete the sites, delete or move "
                         + "the workloads and revoke Ceph project access first.")
             }
-            var removedRoles = try await RoleStore.deleteOwned(
-                by: .organization, ownerID: organizationID, on: db)
-            var removedPolicies = try await PolicyStore.deleteOwned(
-                by: .organization, ownerID: organizationID, on: db)
-            for projectID in projectIDs {
-                removedRoles += try await RoleStore.deleteOwned(by: .project, ownerID: projectID, on: db)
-                removedPolicies += try await PolicyStore.deleteOwned(by: .project, ownerID: projectID, on: db)
-            }
-            let removed = removedRoles + removedPolicies
-            if removed > 0 {
-                try await PolicySetVersionService.bump(
-                    reason:
-                        "organization deleted: \(removedRoles) owned role(s), \(removedPolicies) owned policy(ies) removed",
-                    on: db)
-            }
-            return (removed, retiredSigner)
+            return retiredSigner
         }
         if let retiredSigner {
             await GuestIdentityAudit.signerChanged(
                 .retired, organizationID: organizationID, trustDomain: retiredSigner.trustDomain,
                 bundleSequence: retiredSigner.bundleSequence, req: req)
         }
-        if removed > 0 {
-            await req.application.announcePolicySetChange()
-        }
-
         return .noContent
     }
 
@@ -470,8 +438,6 @@ struct OrganizationController: RouteCollection {
             .with(\.$user)
             .all()
 
-        let roles = try await OrganizationRoles.ofMembers(of: organizationID, on: req.db)
-        let displayNames = try await RoleDisplayNames.forRoleIDs(Array(roles.values), on: req.db)
         let readsGroups = try await PolicyUsage.asking {
             try await req.can("group:read", on: IAMNode(type: .organization, id: organizationID))
         }
@@ -482,21 +448,18 @@ struct OrganizationController: RouteCollection {
             : nil
 
         return members.map { userOrg in
-            let role = roles[userOrg.$user.id]
-            return OrganizationMemberResponse(
+            OrganizationMemberResponse(
                 id: userOrg.user.id,
                 username: userOrg.user.username,
                 displayName: userOrg.user.displayName,
                 email: userOrg.user.email,
-                role: role,
-                roleDisplayName: role.map(displayNames.displayName(forRoleID:)),
                 joinedAt: userOrg.createdAt,
                 labels: labels.map { $0[.user(userOrg.$user.id)] ?? [] }
             )
         }
     }
 
-    func addMember(req: Request) async throws -> Response {
+    func addMember(req: Request) async throws -> HTTPStatus {
         // A person only: the invitation says who sent it.
         let currentUser = try req.requireActingUser("Inviting a member")
 
@@ -515,16 +478,10 @@ struct OrganizationController: RouteCollection {
             /// What the invitee may do in the organization from the start. A
             /// policy gives it to them when they accept.
             let access: IAMRole?
-            /// The older way to say it, by the ID of a role.
-            let role: UUID?
         }
 
         let addRequest = try req.content.decode(AddMemberRequest.self)
-        guard addRequest.access == nil || addRequest.role == nil else {
-            throw Abort(.badRequest, reason: "Send either 'access' or 'role', not both")
-        }
-        let wanted = addRequest.access?.seededID ?? addRequest.role
-        if wanted != nil {
+        if addRequest.access != nil {
             try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
         }
 
@@ -538,15 +495,8 @@ struct OrganizationController: RouteCollection {
 
         let actorID = try currentUser.requireID()
         let node = IAMNode(type: .organization, id: organizationID)
-        let resolved: MemberRoleResolver.Resolved?
-        if let roleID = wanted {
-            resolved = try await MemberRoleResolver.resolve(roleID, scopeNode: node, on: req.db)
-        } else {
-            resolved = nil
-        }
-
         try await RoleBindingService.withMembershipNodeLocked(
-            node, granting: resolved?.id, to: (.user, targetID), on: req.db
+            node, to: (.user, targetID), on: req.db
         ) { db in
             try await Self.requireNonMember(targetID, organizationID: organizationID, on: db)
             if let pending = try await OrganizationInvitation.query(on: db)
@@ -560,31 +510,12 @@ struct OrganizationController: RouteCollection {
                 try await pending.delete(on: db)
             }
             try await OrganizationInvitation(
-                userID: targetID, organizationID: organizationID, invitedBy: actorID, roleID: resolved?.id
+                userID: targetID, organizationID: organizationID, invitedBy: actorID,
+                role: addRequest.access
             ).save(on: db)
         }
 
-        // Show the inviter the current ceiling analysis for the proposed grant.
-        let proposed = resolved.map { resolved in
-            ProposedBinding(
-                principalType: .user,
-                principalID: targetID,
-                roleActions: resolved.actions,
-                roleLabel: resolved.displayName,
-                node: node
-            )
-        }
-
-        let response = try await report(for: proposed, req: req).encodeResponse(status: .created, for: req)
-        if addRequest.role != nil { DeprecatedEndpointMiddleware.mark(response) }
-        return response
-    }
-
-    /// The ceiling report for a binding this write created, or the empty one
-    /// when it created no binding (bare membership).
-    private func report(for proposed: ProposedBinding?, req: Request) async -> GrantWriteResponse {
-        guard let proposed else { return .noBinding }
-        return await GuardrailWriteReport.report(for: proposed, req: req)
+        return .created
     }
 
     func removeMember(req: Request) async throws -> HTTPStatus {
@@ -629,77 +560,6 @@ struct OrganizationController: RouteCollection {
         }
 
         return .noContent
-    }
-
-    func updateMemberRole(req: Request) async throws -> Response {
-        let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
-
-        let userID = try req.requireUUIDParameter("userID", reason: "Invalid user ID")
-
-        try await OrganizationAccessService.requireOrganizationAction(
-            "org:manageMembers", organizationID: organizationID, on: req)
-        try await Self.requireRoleAdministration(organizationID: organizationID, on: req)
-
-        struct UpdateRoleRequest: Content {
-            let role: UUID?
-        }
-
-        let updateRequest = try req.content.decode(UpdateRoleRequest.self)
-
-        guard
-            try await UserOrganization.query(on: req.db)
-                .filter(\.$user.$id == userID)
-                .filter(\.$organization.$id == organizationID)
-                .first() != nil
-        else {
-            throw Abort(.notFound, reason: "User is not a member of this organization")
-        }
-
-        let node = IAMNode(type: .organization, id: organizationID)
-        let resolved: MemberRoleResolver.Resolved?
-        if let roleID = updateRequest.role {
-            resolved = try await MemberRoleResolver.resolve(roleID, scopeNode: node, on: req.db)
-        } else {
-            resolved = nil
-        }
-
-        // Only the direction that *adds* a binding has anything to report;
-        // dropping to bare membership takes access away, which no ceiling
-        // bears on.
-        let proposed = resolved.map { resolved in
-            ProposedBinding(
-                principalType: .user,
-                principalID: userID,
-                roleActions: resolved.actions,
-                roleLabel: resolved.displayName,
-                node: node
-            )
-        }
-
-        let actorID = req.actingUserID
-        try await RoleBindingService.withMembershipNodeLocked(node, to: (.user, userID), on: req.db) { db in
-            guard
-                try await UserOrganization.query(on: db)
-                    .filter(\.$user.$id == userID)
-                    .filter(\.$organization.$id == organizationID)
-                    .first() != nil
-            else {
-                throw Abort(.notFound, reason: "User is not a member of this organization")
-            }
-            // Prevent changing role if this would remove the last admin. The
-            // organization-row lock makes the count and write one invariant
-            // across concurrent demotions and removals.
-            if resolved?.id != IAMRole.admin.seededID,
-                try await OrganizationAdmins.isLast(userID, of: organizationID, on: db)
-            {
-                throw Abort(.badRequest, reason: "Cannot change role of the last admin")
-            }
-            try await RoleBindingService.setExclusiveGrant(
-                principalType: .user, principalID: userID, roleID: resolved?.id,
-                node: node, createdBy: actorID, on: db)
-        }
-
-        return try await report(for: proposed, req: req).encodeResponse(status: .ok, for: req)
     }
 
     /// Granting, changing and removing a role is `iam:setPolicy`, as on every

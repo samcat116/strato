@@ -185,18 +185,6 @@ jobs:
               postgres:15
           ' > "$RUNNER_TEMP/postgres-start.log" 2>&1 &
 
-      # The write-time guardrail check and conditioned-policy implication tests
-      # (#484) skip themselves without a solver, which would leave them
-      # silently covering nothing.
-      # Into the workspace rather than /usr/local/bin: the ARC runner pod's
-      # user has no reliable sudo, and the tests take the path from the
-      # environment anyway.
-      - name: Install cvc5
-        run: |
-          mkdir -p "$RUNNER_TEMP/bin"
-          ./scripts/ci/install-cvc5.sh "$RUNNER_TEMP/bin"
-          echo "IAM_SYMCC_SOLVER_PATH=$RUNNER_TEMP/bin/cvc5" >> "$GITHUB_ENV"
-
       - name: Build Control Plane
         working-directory: control-plane
         run: bash "$GITHUB_WORKSPACE/.github/scripts/swift-build.sh" "$BUILD_SCRATCH_ROOT/control-plane" --build-tests -j 4 --cache-path "$SWIFTPM_CACHE_PATH" --force-resolved-versions

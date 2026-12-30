@@ -96,15 +96,6 @@ struct AccessPolicyTests {
             let member = try await builder.createUser(username: "bob", email: "bob@example.com")
             try await UserGroup(userID: member.requireID(), groupID: tree.group.requireID()).save(on: db)
 
-            let customRole = UUID()
-            let prepared = try RoleStore.prepare(
-                id: customRole, actions: ["vm:read", "vm:restart"], cedarText: nil,
-                existingRoles: RoleDescriptor.seededDefaults(), engine: tree.app.cedarEngine)
-            _ = try await RoleStore.create(
-                id: customRole, name: "restarter", description: nil, ownerType: .organization,
-                ownerID: tree.organizationID, prepared: prepared, createdBy: nil, on: db)
-            try await tree.rebuild()
-
             // Rows as a server from before policies writes them.
             func row(_ principal: IAMPrincipal, _ role: UUID, _ node: IAMNode, _ expiresAt: Date? = nil) async throws {
                 try await RoleBinding(
@@ -113,12 +104,10 @@ struct AccessPolicyTests {
                 ).save(on: db)
             }
             try await row(tree.personID, IAMRole.editor.seededID, tree.projectNode)
-            try await row(tree.personID, customRole, tree.vmNode)
+            try await row(tree.personID, IAMRole.operator.seededID, tree.vmNode)
             try await row(tree.groupID, IAMRole.viewer.seededID, tree.folderNode, Date().addingTimeInterval(3600))
             try await row(tree.groupID, IAMRole.admin.seededID, tree.folderNode, Date().addingTimeInterval(-3600))
             try await row(tree.accountID, IAMRole.operator.seededID, tree.organizationNode)
-            // A deleted role gives nothing before and after.
-            try await row(tree.accountID, UUID(), tree.vmNode)
 
             let principals = [tree.personID, .user(try member.requireID()), tree.accountID]
             let nodes = [tree.organizationNode, tree.folderNode, tree.projectNode, tree.vmNode]
@@ -142,14 +131,14 @@ struct AccessPolicyTests {
             let before = try await access()
             #expect(before.values.contains(true) && before.values.contains(false))
             let linked = try await PolicyLinker.linkBindings(on: db, logger: tree.app.logger)
-            #expect(linked >= 6)
+            #expect(linked >= 5)
             #expect(try await RoleBinding.query(on: db).filter(\.$policyID == nil).count() == 0)
             #expect(try await access() == before)
             #expect(try await PolicyLinker.linkBindings(on: db, logger: tree.app.logger) == 0)
 
             let names = Set(try await AccessPolicy.query(on: db).all().map(\.name))
             #expect(names.contains("night-shift-viewer-shop"))
-            #expect(names.contains("alice-restarter-web"))
+            #expect(names.contains("alice-operator-web"))
             let ends = try await AccessPolicy.query(on: db).filter(\.$name == "night-shift-viewer-shop").first()
             #expect(ends?.endsAt != nil)
         }
@@ -220,12 +209,12 @@ struct AccessPolicyTests {
             for permissions in [["vm:read"], ["viewer", "vm:restart"], ["vm:editor"]] {
                 let rows = try await rows(permissions)
                 #expect(rows.count == 2)
-                #expect(rows.allSatisfy { $0.roleID == RoleBinding.noRoleID && $0.condition != nil })
+                #expect(rows.allSatisfy { $0.roleID == RoleBinding.noRoleID })
             }
             let conditional = try await rows(["editor"], condition: "true")
-            #expect(conditional.allSatisfy { $0.roleID == RoleBinding.noRoleID && $0.condition != nil })
+            #expect(conditional.allSatisfy { $0.roleID == RoleBinding.noRoleID })
             let whole = try await rows(["editor"])
-            #expect(whole.allSatisfy { $0.roleID == IAMRole.editor.seededID && $0.condition == nil })
+            #expect(whole.allSatisfy { $0.roleID == IAMRole.editor.seededID })
         }
     }
 
@@ -269,7 +258,7 @@ struct AccessPolicyTests {
 
             // A decision names the policies behind it.
             let denied = try await tree.decide(memberID, "vm:read", tree.vmNode)
-            #expect(denied.denyingCeilingIDs == [PolicyDescriptor.policyID(try group.requireID())])
+            #expect(denied.denyingBlockIDs == [AccessPolicy.decisionID(try group.requireID())])
             #expect(denied.verdict.tier == "policy")
         }
     }
@@ -291,7 +280,7 @@ struct AccessPolicyTests {
             #expect(try await !tree.allows(tree.accountID, "vm:read", tree.vmNode))
             #expect(try await !tree.allows(tree.personID, "vm:restart", tree.vmNode))
             let decision = try await tree.decide(tree.personID, "vm:read", tree.vmNode)
-            #expect(decision.verdict.determiningPolicyIDs == [PolicyDescriptor.policyID(try allow.requireID())])
+            #expect(decision.verdict.determiningPolicyIDs == [AccessPolicy.decisionID(try allow.requireID())])
 
             try await tree.add(.allow, ["viewer"], who: [tree.accountID], places: [tree.projectNode])
             try await tree.add(
@@ -412,43 +401,6 @@ struct AccessPolicyTests {
 
     // MARK: - The endpoints that know roles
 
-    @Test("An endpoint for roles refuses to change a policy that says more")
-    func roleEndpoints() async throws {
-        try await withTree { tree in
-            let app = tree.app
-            let policy = try await tree.add(
-                .allow, ["viewer"], who: [tree.personID, tree.accountID], places: [tree.projectNode],
-                name: "readers")
-            let member = "/api/projects/\(tree.projectNode.id)/members/\(tree.personID.id)"
-            try await app.test(.DELETE, member) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: tree.home.token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-                #expect(res.body.string.contains("readers"))
-            }
-            try await app.test(.PATCH, member) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: tree.home.token)
-                try req.content.encode(["role": IAMRole.editor.seededID.uuidString])
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-            }
-            #expect(try await RoleBinding.query(on: app.db).filter(\.$policyID == policy.requireID()).count() == 2)
-        }
-    }
-
-    @Test("The members list shows a policy that is no single role")
-    func membersList() async throws {
-        try await withTree { tree in
-            try await tree.add(.allow, ["vm:read"], who: [tree.personID], places: [tree.projectNode])
-            try await tree.app.test(.GET, "/api/projects/\(tree.projectNode.id)/members") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: tree.home.token)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                #expect(res.body.string.contains(RoleDisplayNames.policyPlaceholder))
-            }
-        }
-    }
-
     @Test("The last lasting admin counts policies that include admin, and nobody who can't sign in")
     func lastAdmin() async throws {
         try await withTree { tree in
@@ -498,14 +450,14 @@ struct AccessPolicyTests {
             let person = try #require(result.principals.first { $0.principal.id == tree.personID.id })
             #expect(person.policyID == allow.id && person.policyName == "restarts" && person.role == nil)
             let blockID = try block.requireID()
-            #expect(person.ceilinged && person.ceilingPolicyIDs == [PolicyDescriptor.policyID(blockID)])
+            #expect(person.ceilinged && person.ceilingPolicyIDs == [AccessPolicy.decisionID(blockID)])
             let viaGroup = try #require(result.principals.first { $0.principal.id == bob.id })
             #expect(viaGroup.via?.id == tree.group.id && viaGroup.policyName == "restarts" && !viaGroup.ceilinged)
             let machine = try #require(result.principals.first { $0.principal.id == tree.accountID.id })
             #expect(machine.conditional && machine.policyID == conditional.id)
             #expect(
                 result.ceilings == [
-                    WhoCanCeiling(kind: .policy, id: blockID, name: "not-alice", node: tree.folderNode)
+                    WhoCanCeiling(id: blockID, name: "not-alice", node: tree.folderNode)
                 ])
             let delete = try await WhoCanService.whoCan(
                 action: "vm:delete", node: tree.vmNode, app: tree.app, on: db)

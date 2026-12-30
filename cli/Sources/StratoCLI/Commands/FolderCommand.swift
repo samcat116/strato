@@ -5,11 +5,10 @@ import StratoCLICore
 
 struct FolderCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "folder", abstract: "Manage folders and membership in an organization.",
+        commandName: "folder", abstract: "Manage folders in an organization.",
         subcommands: [
             List.self, Create.self, Get.self, Update.self, Delete.self, Tree.self, Move.self, Children.self,
-            ChildCreate.self, Members.self, MemberGrant.self, MemberUpdate.self, MemberRevoke.self, GroupGrant.self,
-            GroupRevoke.self, Projects.self, ProjectCreate.self, LabelsCommand<FolderMetadataTarget>.self,
+            ChildCreate.self, Projects.self, ProjectCreate.self, LabelsCommand<FolderMetadataTarget>.self,
         ])
 
     struct List: APIResultCommand {
@@ -141,95 +140,6 @@ struct FolderCommand: AsyncParsableCommand {
             return try await client.createChildFolder(
                 path: .init(organizationID: org, ouID: folder), body: .json(document)
             ).ok.body.json
-        }
-    }
-
-    struct Members: APIResultCommand {
-        static let configuration = CommandConfiguration(
-            commandName: "members", abstract: "List a folder's user and group role grants (deprecated, use policy).")
-        @OptionGroup var global: GlobalOptions
-        @Argument(help: "Org id.") var org: String
-        @Argument(help: "Folder id.") var folder: String
-        func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.listFolderMembers(path: .init(organizationID: org, ouID: folder)).ok.body.json
-        }
-    }
-
-    struct MemberGrant: APIResultCommand {
-        static let configuration = CommandConfiguration(
-            commandName: "member-grant", abstract: "Grant a user a role on a folder (deprecated, use policy).")
-        @OptionGroup var global: GlobalOptions
-        @Argument(help: "Org id.") var org: String
-        @Argument(help: "Folder id.") var folder: String
-        @Option(
-            name: .long,
-            help:
-                "GrantFolderMemberRequest JSON file. Required fields include role. Optional fields include userEmail, userID."
-        )
-        var file: String
-        func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.grantFolderMember(
-                path: .init(organizationID: org, ouID: folder), body: .json(requestDocument(file))
-            ).created.body.json
-        }
-    }
-
-    struct MemberUpdate: APIResultCommand {
-        static let configuration = CommandConfiguration(
-            commandName: "member-update", abstract: "Change a user's role on a folder (deprecated, use policy).")
-        @OptionGroup var global: GlobalOptions
-        @Argument(help: "Org id.") var org: String
-        @Argument(help: "Folder id.") var folder: String
-        @Argument(help: "User id.") var user: String
-        @Option(name: .long, help: "UpdateFolderMemberRoleRequest JSON file. Required fields include role.")
-        var file: String
-        func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.updateFolderMemberRole(
-                path: .init(organizationID: org, ouID: folder, userID: user), body: .json(requestDocument(file))
-            ).ok.body.json
-        }
-    }
-
-    struct MemberRevoke: APIResultCommand {
-        static let configuration = CommandConfiguration(
-            commandName: "member-revoke", abstract: "Revoke a user's role on a folder (deprecated, use policy).")
-        @OptionGroup var global: GlobalOptions
-        @Argument(help: "Org id.") var org: String
-        @Argument(help: "Folder id.") var folder: String
-        @Argument(help: "User id.") var user: String
-        func request(_ client: any APIProtocol) async throws -> some Encodable {
-            _ = try await client.revokeFolderMember(path: .init(organizationID: org, ouID: folder, userID: user))
-                .noContent
-            return ["status": "completed", "organizationID": org, "ouID": folder, "userID": user]
-        }
-    }
-
-    struct GroupGrant: APIResultCommand {
-        static let configuration = CommandConfiguration(
-            commandName: "group-grant", abstract: "Grant a group a role on a folder (deprecated, use policy).")
-        @OptionGroup var global: GlobalOptions
-        @Argument(help: "Org id.") var org: String
-        @Argument(help: "Folder id.") var folder: String
-        @Option(name: .long, help: "GrantFolderGroupRequest JSON file. Required fields include groupID, role.")
-        var file: String
-        func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.grantFolderGroup(
-                path: .init(organizationID: org, ouID: folder), body: .json(requestDocument(file))
-            ).created.body.json
-        }
-    }
-
-    struct GroupRevoke: APIResultCommand {
-        static let configuration = CommandConfiguration(
-            commandName: "group-revoke", abstract: "Revoke a group's role on a folder (deprecated, use policy).")
-        @OptionGroup var global: GlobalOptions
-        @Argument(help: "Org id.") var org: String
-        @Argument(help: "Folder id.") var folder: String
-        @Argument(help: "Group id.") var groupID: String
-        func request(_ client: any APIProtocol) async throws -> some Encodable {
-            _ = try await client.revokeFolderGroup(path: .init(organizationID: org, ouID: folder, groupID: groupID))
-                .noContent
-            return ["status": "completed", "organizationID": org, "ouID": folder, "groupID": groupID]
         }
     }
 

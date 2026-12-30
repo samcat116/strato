@@ -93,10 +93,6 @@ final class VMInstanceIdentityTests {
         let instanceIdentityStatus: InstanceIdentityStatus?
     }
 
-    private struct RoleBody: Content {
-        let role: String
-    }
-
     private func createVM(
         _ app: Application, project: Project, user: User, token: String, name: String,
         suffix: String
@@ -463,7 +459,7 @@ final class VMInstanceIdentityTests {
             } afterResponse: { res in
                 #expect(res.status == .ok)
                 let listed = try res.content.decode(
-                    [ProjectMemberController.ProjectVMPrincipalResponse].self)
+                    [ProjectVMPrincipalController.ProjectVMPrincipalResponse].self)
                 let principal = try #require(listed.first)
                 #expect(listed.count == 1)
                 #expect(principal.id == expected.id)
@@ -473,109 +469,6 @@ final class VMInstanceIdentityTests {
                     principal.instanceIdentityPrincipalId
                         == expected.instanceIdentityPrincipalId)
                 #expect(principal.instanceIdentityStatus == .enabled)
-            }
-        }
-    }
-
-    @Test("A VM's project role is assignable and listed with its identity")
-    func projectRoleIsAssignableAndListed() async throws {
-        try await withIdentityTestApp { app, user, org, project, token in
-            let created = try await self.createVM(
-                app, project: project, user: user, token: token, name: "role-bearing-vm",
-                suffix: "role")
-            let vmID = try #require(created.id)
-            let principalID = try #require(created.instanceIdentityPrincipalId)
-            let projectID = try project.requireID()
-            let roleID = IAMRole.viewer.seededID
-
-            try await app.test(
-                .PUT, "/api/projects/\(projectID)/workload-grants/\(principalID)"
-            ) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(RoleBody(role: roleID.uuidString))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-            }
-
-            try await app.test(.GET, "/api/projects/\(projectID)/members") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let members = try res.content.decode(
-                    ProjectMemberController.ProjectMembersResponse.self)
-                let grant = try #require(
-                    members.workloads.first { $0.registrationId == principalID })
-                #expect(grant.vmId == vmID)
-                #expect(grant.displayName == created.name)
-                #expect(grant.spiffeId == created.spiffeId)
-                #expect(grant.role == roleID)
-                #expect(grant.roleDisplayName == IAMRole.viewer.rawValue)
-            }
-        }
-    }
-
-    @Test("A VM reader can fetch only that VM identity's project grant")
-    func vmReaderCanFetchTheVMProjectGrant() async throws {
-        try await withIdentityTestApp { app, user, _, project, token in
-            let created = try await self.createVM(
-                app, project: project, user: user, token: token, name: "directly-readable-vm",
-                suffix: "direct-reader")
-            let vmID = try #require(created.id)
-            let principalID = try #require(created.instanceIdentityPrincipalId)
-            let projectID = try project.requireID()
-
-            let reader = try await TestDataBuilder(db: app.db).createUser(
-                username: "directvmreader",
-                email: "directvmreader@example.com",
-                displayName: "Direct VM Reader",
-                isSystemAdmin: false)
-            let readerID = try reader.requireID()
-            let readerToken = try await reader.generateAPIKey(on: app.db)
-            try await RoleBindingService.grant(
-                principalType: .user,
-                principalID: readerID,
-                role: .viewer,
-                nodeType: .virtualMachine,
-                nodeID: vmID,
-                createdBy: user.id,
-                on: app.db)
-
-            // A direct VM grant is deliberately not project membership.
-            try await app.test(.GET, "/api/projects/\(projectID)/members") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: readerToken)
-            } afterResponse: { res in
-                #expect(res.status == .forbidden)
-            }
-
-            try await app.test(.GET, "/api/vms/\(vmID)/project-grant") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: readerToken)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let response = try res.content.decode(VMController.VMProjectGrantResponse.self)
-                #expect(response.grant == nil)
-            }
-
-            try await RoleBindingService.grant(
-                principalType: .workload,
-                principalID: principalID,
-                role: .viewer,
-                nodeType: .project,
-                nodeID: projectID,
-                createdBy: user.id,
-                on: app.db)
-
-            try await app.test(.GET, "/api/vms/\(vmID)/project-grant") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: readerToken)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let response = try res.content.decode(VMController.VMProjectGrantResponse.self)
-                let grant = try #require(response.grant)
-                #expect(grant.registrationId == principalID)
-                #expect(grant.vmId == vmID)
-                #expect(grant.displayName == created.name)
-                #expect(grant.spiffeId == created.spiffeId)
-                #expect(grant.role == IAMRole.viewer.seededID)
-                #expect(grant.roleDisplayName == IAMRole.viewer.rawValue)
             }
         }
     }

@@ -51,9 +51,7 @@ struct CredentialRestrictionTests {
         }
     }
 
-    /// The trap `CredentialRestriction` exists to avoid: `GuardrailActions`
-    /// reads an empty pattern list as "every action", because an empty *ceiling*
-    /// is the broadest one. An empty *restriction* must be the narrowest.
+    /// A restriction that names nothing must not turn into one that allows everything.
     @Test("An empty action list permits nothing, and cannot be created through the API")
     func emptyPermitsNothing() {
         for action in IAMRoleRegistry.allActions {

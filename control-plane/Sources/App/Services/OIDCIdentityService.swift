@@ -136,9 +136,8 @@ struct OIDCIdentityService {
         }
         let displayName = try UserController.validateDisplayName(userInfo.name ?? username)
         let email = claimedEmail ?? "oidc-\(identity)@identity.invalid"
-        // The claim-driven canonical role id, or bare membership.
-        let resolvedRole = await resolveDesiredOrgRole(
-            provider: provider, organizationID: organizationID, groupValues: groupValues)
+        // The claim-driven role, or bare membership.
+        let role = desiredOrganizationRole(provider: provider, groupValues: groupValues)
 
         // Refuse identifier collisions before attempting the unique insert.
         do {
@@ -191,19 +190,11 @@ struct OIDCIdentityService {
             // same transaction as the membership row — without it the new user
             // authenticates but fails every permission check. Bare membership
             // maps to no binding.
-            //
-            // Deliberately not gated by the write-time ceiling check (#484),
-            // unlike the administrative grant APIs: this runs during sign-in,
-            // and failing closed here would make an SMT solver a hard
-            // dependency of authentication. Guardrails still apply to every
-            // request this user makes, so a ceiling is enforced either way —
-            // what is given up is only the explanation at write time, for a
-            // grant no human is watching anyway.
-            if let resolvedRole {
+            if let role {
                 try await RoleBindingService.grant(
                     principalType: .user,
                     principalID: userID,
-                    roleID: resolvedRole.id,
+                    role: role,
                     nodeType: .organization,
                     nodeID: organizationID,
                     createdBy: nil,
@@ -344,8 +335,8 @@ struct OIDCIdentityService {
 
     /// Reconcile the user's org role with the token's claims. Opt-in: does
     /// nothing unless the provider configures admin claim values or role
-    /// mappings. A matching claim value gives the mapped role (admin, or a scoped
-    /// custom role, issue #611), otherwise the provider's default role applies.
+    /// mappings. A matching claim value gives the mapped role, otherwise the
+    /// provider's default role applies.
     /// Only the policy that sign-in made changes (`SignInPolicies`).
     /// Demoting the organization's last admin is skipped so a misconfigured
     /// IdP cannot lock everyone out.
@@ -366,11 +357,10 @@ struct OIDCIdentityService {
             return
         }
 
-        let resolved = await resolveDesiredOrgRole(
-            provider: provider, organizationID: organizationID, groupValues: groupValues)
+        let role = desiredOrganizationRole(provider: provider, groupValues: groupValues)
         let node = IAMNode(type: .organization, id: organizationID)
         try await RoleBindingService.withMembershipNodeLocked(
-            node, granting: resolved?.id, to: (.user, userID), on: db
+            node, to: (.user, userID), on: db
         ) { transaction in
             guard
                 try await UserOrganization.query(on: transaction)
@@ -382,7 +372,7 @@ struct OIDCIdentityService {
             }
 
             let changed = try await SignInPolicies.set(
-                roleID: resolved?.id, for: userID, organizationID: organizationID,
+                role: role, for: userID, organizationID: organizationID,
                 provider: try provider.requireID(), on: transaction)
             if !changed {
                 logger.warning(
@@ -395,59 +385,19 @@ struct OIDCIdentityService {
         }
     }
 
-    /// The canonical org role id the claims call for. In precedence order:
-    ///  1. any configured admin claim value present → the seeded admin id;
-    ///  2. the first role mapping whose claim value is present → its role id;
+    /// The role the claims call for. In precedence order:
+    ///  1. any configured admin claim value present → admin;
+    ///  2. the first role mapping whose claim value is present → its role;
     ///  3. the provider's configured default role.
-    ///
-    func desiredOrganizationRole(provider: OIDCProvider, groupValues: [String]) -> UUID? {
+    func desiredOrganizationRole(provider: OIDCProvider, groupValues: [String]) -> IAMRole? {
         let adminValues = Set(provider.adminClaimValuesArray)
         if !adminValues.isEmpty && groupValues.contains(where: adminValues.contains) {
-            return IAMRole.admin.seededID
+            return .admin
         }
         let claimValues = Set(groupValues)
         for mapping in provider.roleMappingsArray where claimValues.contains(mapping.claimValue) {
-            return mapping.roleID
+            return mapping.role
         }
-        return provider.defaultRoleID
-    }
-
-    /// Resolve the claim-driven role id, scoped to the organization.
-    ///
-    /// Resolution is lenient: a provider whose mapping names a role that was
-    /// since deleted or moved out of scope must not block the login. On failure
-    /// it falls back to the provider's default role, then to bare membership —
-    /// mirroring how group-membership sync skips a vanished group rather than
-    /// failing. Provider config is validated at write time, so this is the rare
-    /// after-the-fact path.
-    func resolveDesiredOrgRole(
-        provider: OIDCProvider, organizationID: UUID, groupValues: [String]
-    ) async -> MemberRoleResolver.Resolved? {
-        let requestedRoleID = desiredOrganizationRole(provider: provider, groupValues: groupValues)
-        guard let requestedRoleID else { return nil }
-        do {
-            return try await MemberRoleResolver.resolve(
-                requestedRoleID,
-                scopeNode: IAMNode(type: .organization, id: organizationID),
-                on: db)
-        } catch {
-            logger.warning(
-                "OIDC role mapping did not resolve; falling back to the provider default role",
-                metadata: [
-                    "organization_id": .string(organizationID.uuidString),
-                    "requested_role_id": .string(requestedRoleID.uuidString),
-                    "error": .string(String(describing: error)),
-                ])
-            if requestedRoleID != provider.defaultRoleID,
-                let fallbackID = provider.defaultRoleID,
-                let fallback = try? await MemberRoleResolver.resolve(
-                    fallbackID,
-                    scopeNode: IAMNode(type: .organization, id: organizationID),
-                    on: db)
-            {
-                return fallback
-            }
-            return nil
-        }
+        return provider.defaultRole
     }
 }

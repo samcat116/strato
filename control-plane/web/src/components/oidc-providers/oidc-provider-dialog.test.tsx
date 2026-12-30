@@ -14,15 +14,6 @@ vi.mock("@/lib/hooks/use-oidc-providers", () => ({
   useUpdateOIDCProvider: () => ({ mutateAsync: update, isPending: false }),
   oidcProviderErrorMessage: (error: Error) => error.message,
 }));
-vi.mock("@/lib/hooks/use-iam", () => ({
-  useBindableRoles: () => ({
-    data: [
-      { id: "r-viewer", name: "viewer" },
-      { id: "r-editor", name: "editor" },
-    ],
-    isError: false,
-  }),
-}));
 vi.mock("@/lib/hooks/use-groups", () => ({
   useGroups: () => ({ data: [{ id: "g-1", name: "Platform" }], isError: false }),
 }));
@@ -47,8 +38,8 @@ const mapped = {
   ...provider,
   groupsClaim: "groups",
   adminClaimValues: ["admins"],
-  defaultRoleID: "r-viewer",
-  roleMappings: [{ claimValue: "devs", roleID: "r-editor" }],
+  defaultRole: "viewer",
+  roleMappings: [{ claimValue: "devs", role: "editor" }],
   groupMappings: [{ claimValue: "platform", groupID: "g-1" }],
 } as OIDCProvider;
 
@@ -120,12 +111,12 @@ describe("OIDCProviderDialog", () => {
   it("sends only the mapping that changed", async () => {
     const data = await saveAccess(() => {
       fireEvent.change(screen.getByLabelText("Role mapping 1 role"), {
-        target: { value: "r-viewer" },
+        target: { value: "viewer" },
       });
     });
     expect(data).toEqual({
       discoveryURL,
-      roleMappings: [{ claimValue: "devs", roleID: "r-viewer" }],
+      roleMappings: [{ claimValue: "devs", role: "viewer" }],
     });
   });
 
@@ -151,7 +142,7 @@ describe("OIDCProviderDialog", () => {
       discoveryURL,
       groupsClaim: "",
       adminClaimValues: [],
-      defaultRoleID: null,
+      defaultRole: null,
       roleMappings: [],
       groupMappings: [],
     });
@@ -191,22 +182,22 @@ describe("OIDCProviderDialog", () => {
     openAccess({
       ...mapped,
       adminClaimValues: ["Admins "],
-      roleMappings: [{ claimValue: "Engineering ", roleID: "r-editor" }],
+      roleMappings: [{ claimValue: "Engineering ", role: "editor" }],
     });
     fireEvent.click(screen.getByRole("button", { name: "Add Role Mapping" }));
     fireEvent.change(screen.getByLabelText("Role mapping 2 claim value"), {
       target: { value: "support" },
     });
     fireEvent.change(screen.getByLabelText("Role mapping 2 role"), {
-      target: { value: "r-viewer" },
+      target: { value: "viewer" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
     await waitFor(() => expect(update).toHaveBeenCalled());
     expect(update.mock.calls[0][0].data).toEqual({
       discoveryURL,
       roleMappings: [
-        { claimValue: "Engineering ", roleID: "r-editor" },
-        { claimValue: "support", roleID: "r-viewer" },
+        { claimValue: "Engineering ", role: "editor" },
+        { claimValue: "support", role: "viewer" },
       ],
     });
   });
@@ -223,7 +214,7 @@ describe("OIDCProviderDialog", () => {
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Access" }));
     fill("Groups Claim", "groups");
     fill("Administrator Claim Values", "admins\nCN=Ops, DC=example\n");
-    fill("Default Role", "r-viewer");
+    fill("Default Role", "viewer");
     fireEvent.click(screen.getByRole("button", { name: "Add Group Mapping" }));
     fill("Group mapping 1 claim value", "platform");
     fill("Group mapping 1 group", "g-1");
@@ -232,7 +223,7 @@ describe("OIDCProviderDialog", () => {
     expect(create.mock.calls[0][0]).toMatchObject({
       groupsClaim: "groups",
       adminClaimValues: ["admins", "CN=Ops, DC=example"],
-      defaultRoleID: "r-viewer",
+      defaultRole: "viewer",
       roleMappings: [],
       groupMappings: [{ claimValue: "platform", groupID: "g-1" }],
     });

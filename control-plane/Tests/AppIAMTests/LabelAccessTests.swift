@@ -74,21 +74,16 @@ struct LabelAccessTests {
                 CreateLabelLockRequest(key: key, folderId: inFolder ? try folder.requireID() : nil))
         }
 
-        /// Attaches a forbid, which must be contained in its node.
+        /// Saves a block for everyone.
         func forbid(
             _ action: String, in node: IAMNode, when condition: String, lockLabelKeys: [String]? = nil,
             as token: String? = nil
         ) async throws -> TestingHTTPResponse {
-            let text = """
-                forbid(principal, action == Action::"\(action)", resource in \(node.cedarUID.cedarLiteral))
-                when { \(condition) };
-                """
-            return try await send(
-                .POST, "/api/iam/guardrails", as: token ?? admin,
-                GuardrailController.CreateGuardrailRequest(
-                    name: "rule-\(UUID().uuidString.prefix(8).lowercased())", description: nil, effect: nil,
-                    nodeType: node.type.rawValue, nodeId: node.id.uuidString, actions: nil, principalMatch: nil,
-                    resourceMatch: nil, cedarText: text, enabled: nil, lockLabelKeys: lockLabelKeys))
+            try await send(
+                .POST, "/api/policies", as: token ?? admin,
+                Policy(
+                    name: "rule-\(UUID().uuidString.prefix(8).lowercased())", effect: .block, permissions: [action],
+                    everyone: true, where: [node], when: condition, lockLabelKeys: lockLabelKeys))
         }
     }
 
@@ -110,9 +105,6 @@ struct LabelAccessTests {
 
     private func withFixture(_ test: (Fixture) async throws -> Void) async throws {
         try await withTestApp { app in
-            app.acceptsOlderRules = true
-            // Which grants a guardrail narrows isn't the subject here.
-            app.guardrailAnalyzer = PermissiveGuardrailAnalyzer()
             let builder = TestDataBuilder(db: app.db)
             let organization = try await builder.createOrganization(name: "Access Org")
             let folder = try await builder.createOU(name: "Platform", description: "d", organization: organization)
@@ -547,20 +539,14 @@ struct LabelAccessTests {
         let builder = TestDataBuilder(db: fixture.app.db)
         let organizationID = try fixture.organization.requireID()
         let user = try await builder.createUser(username: "access-mover", email: "mover@example.com")
-        let roleID = UUID()
         let actions = [
             "org:read", "org:update", "folder:read", "folder:update", "folder:create", "folder:delete",
             "project:read", "project:update", "project:create", "project:transfer", "project:delete",
         ]
-        try await IAMRoleDefinition(
-            id: roleID, name: "mover", ownerType: .organization, ownerID: organizationID,
-            cedarText: RoleDescriptor.canonicalPermitText(id: roleID, actions: actions), actions: actions,
-            managed: false
-        ).save(on: fixture.app.db)
-        try await PolicySetVersionService.bump(reason: "test mover", on: fixture.app.db)
-        await fixture.app.announcePolicySetChange()
-        try await builder.addUserToOrganization(
-            user: user, organization: fixture.organization, role: roleID.uuidString)
+        try await builder.addUserToOrganization(user: user, organization: fixture.organization)
+        try await saveAllow(
+            actions, to: .user(user.requireID()), at: IAMNode(type: .organization, id: organizationID),
+            on: fixture.app.db)
         return try await user.generateAPIKey(on: fixture.app.db)
     }
 
@@ -619,37 +605,7 @@ struct LabelAccessTests {
         }
     }
 
-    // MARK: - Guardrails
-
-    @Test("A guardrail locks the label keys it reads, unless its author decides otherwise")
-    func guardrailLocksItsKeys() async throws {
-        try await withFixture { fixture in
-            func locked(_ response: TestingHTTPResponse) throws -> [String] {
-                #expect(response.status == .created, "\(response.body.string)")
-                return try response.content.decode(GuardrailController.GuardrailWriteResponse.self).lockedLabelKeys
-            }
-            let organization = try fixture.organizationNode
-            #expect(try await locked(fixture.forbid("vm:delete", in: organization, when: Self.isScratch)) == ["class"])
-            // Locked above already.
-            #expect(try await locked(fixture.forbid("vm:start", in: fixture.folderNode, when: Self.isScratch)) == [])
-            let tier = #"resource.hasTag("tier")"#
-            #expect(
-                try await locked(fixture.forbid("vm:stop", in: organization, when: tier, lockLabelKeys: [])) == [])
-            #expect(
-                try await locked(
-                    fixture.forbid("vm:restart", in: organization, when: tier, lockLabelKeys: ["tier", "team"]))
-                    == ["team", "tier"])
-            // A key can't be locked at a project, so there nothing is, and asking for it is an error.
-            let zone = #"resource.hasTag("zone")"#
-            #expect(try await locked(fixture.forbid("vm:stop", in: fixture.projectNode, when: zone)) == [])
-            #expect(
-                try await fixture.forbid("vm:stop", in: fixture.projectNode, when: zone, lockLabelKeys: ["zone"])
-                    .status == .badRequest)
-
-            let keys = try await LabelKeyLock.query(on: fixture.app.db).sort(\.$key).all().map(\.key)
-            #expect(keys == ["class", "team", "tier"])
-        }
-    }
+    // MARK: - Policies
 
     private struct Policy: Content {
         var name: String?
@@ -801,40 +757,13 @@ struct LabelAccessTests {
     func keysInAText() throws {
         let text = #"""
             // resource.hasTag("comment")
-            forbid(principal, action == Action::"vm:create", resource in Folder::"f")
-            when { resource.hasTag("class") && resource.getTag("class").contains("prod") }
-            unless {
-                principal.hasTag("team") && context has newLabels
-                && context.newLabels.hasTag("owner") && "hasTag" != "tier"
-            };
+            resource.hasTag("class") && resource.getTag("class").contains("prod")
+            && !(principal.hasTag("team") && context has newLabels
+                && context.newLabels.hasTag("owner") && "hasTag" != "tier")
             """#
-        #expect(try CedarAuthoredPolicyInspector.labelKeys(cedarText: text) == ["class", "owner"])
-        #expect(try CedarAuthoredPolicyInspector.labelKeys(condition: Self.isScratch) == ["class"])
-        #expect(try CedarAuthoredPolicyInspector.labelKeys(condition: "true").isEmpty)
-    }
-
-    @Test("Changing a guardrail locks only the keys that it newly reads")
-    func editedGuardrailLocksNewKeys() async throws {
-        try await withFixture { fixture in
-            let node = try fixture.organizationNode
-            let written = try await fixture.forbid("vm:delete", in: node, when: Self.isScratch, lockLabelKeys: [])
-            let guardrail = try written.content.decode(GuardrailController.GuardrailWriteResponse.self).guardrail
-            #expect(guardrail.labelKeys == ["class"])
-
-            func update(_ condition: String) async throws -> [String] {
-                let text = """
-                    forbid(principal, action == Action::"vm:delete", resource in \(node.cedarUID.cedarLiteral))
-                    when { \(condition) };
-                    """
-                let response = try await fixture.send(
-                    .PATCH, "/api/iam/guardrails/\(guardrail.id)", as: fixture.admin, ["cedarText": text])
-                #expect(response.status == .ok, "\(response.body.string)")
-                return try response.content.decode(GuardrailController.GuardrailWriteResponse.self).lockedLabelKeys
-            }
-            // Its author chose not to lock `class`, and that stays so.
-            #expect(try await update("\(Self.isScratch) && resource.hasTag(\"tier\")") == ["tier"])
-            #expect(try await update(Self.isScratch) == [])
-        }
+        #expect(try CedarConditionInspector.labelKeys(in: text) == ["class", "owner"])
+        #expect(try CedarConditionInspector.labelKeys(in: Self.isScratch) == ["class"])
+        #expect(try CedarConditionInspector.labelKeys(in: "true").isEmpty)
     }
 
     // MARK: - Help for whoever sets labels

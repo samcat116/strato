@@ -60,7 +60,7 @@ struct SystemAdminPolicyTests {
             try await send(.GET, "/api/audit-events", as: person).status == .ok
         }
 
-        /// What a server from before this change reads.
+        /// What a server from before policies reads.
         func flag(_ person: Person) async throws -> Bool {
             struct Row: Decodable { let is_system_admin: Bool }
             let sql = try #require(app.db as? any SQLDatabase)
@@ -70,7 +70,7 @@ struct SystemAdminPolicyTests {
             ).is_system_admin
         }
 
-        /// As a server from before this change writes it.
+        /// As a server from before policies writes it.
         func setFlag(_ person: Person, _ value: Bool) async throws {
             let sql = try #require(app.db as? any SQLDatabase)
             try await sql.raw("UPDATE users SET is_system_admin = \(bind: value) WHERE id = \(bind: person.id)").run()
@@ -340,34 +340,7 @@ struct SystemAdminPolicyTests {
 
     private var soon: String { ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600)) }
 
-    // MARK: - Servers from before this change
-
-    @Test("The old flag and the policies say the same on every server")
-    func flagFollows() async throws {
-        try await withFixture { fixture in
-            let bob = fixture.bob
-            #expect(try await fixture.flag(fixture.root))
-
-            // Policy to flag. One with an end date doesn't count for an older server.
-            let policy = try await fixture.add("bob-runs-it", who: bob)
-            #expect(try await fixture.flag(bob))
-            let soon = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600))
-            _ = try await fixture.send(
-                .PATCH, "/api/policies/\(policy.id)", ["revision": policy.revision, "until": soon])
-            #expect(try await !fixture.flag(bob))
-            #expect(try await fixture.isAdmin(bob))
-            _ = try await fixture.send(.DELETE, "/api/policies/\(policy.id)")
-
-            // Flag to policy, and back.
-            try await fixture.setFlag(bob, true)
-            #expect(try await fixture.isAdmin(bob))
-            try await fixture.setFlag(bob, true)
-            #expect(try await SystemAdmins.bindings(on: fixture.app.db).filter(\.$principalID == bob.id).count() == 1)
-            try await fixture.setFlag(bob, false)
-            #expect(try await !fixture.isAdmin(bob))
-            #expect(try await SystemAdmins.bindings(on: fixture.app.db).count() == 1)
-        }
-    }
+    // MARK: - Updating
 
     @Test("Updating turns each flag into a policy, and going back keeps the flags")
     func upgrade() async throws {
@@ -375,6 +348,9 @@ struct SystemAdminPolicyTests {
             let db = fixture.app.db
             _ = try await fixture.add("bob-runs-it", who: fixture.bob)
             let migration = MoveSystemAdminsToPolicies()
+            try await DropOlderRules().revert(on: db)
+            try await DropColumnsOfOlderAccess().revert(on: db)
+            #expect(try await fixture.flag(fixture.bob))
             try await migration.revert(on: db)
             #expect(try await fixture.flag(fixture.root))
             #expect(try await fixture.flag(fixture.bob))
@@ -387,16 +363,13 @@ struct SystemAdminPolicyTests {
                 try await fixture.setFlag(Person(user: user, token: ""), true)
             }
             try await migration.prepare(on: db)
+            try await DropColumnsOfOlderAccess().prepare(on: db)
+            try await DropOlderRules().prepare(on: db)
             let names = try await AccessPolicy.query(on: db).filter(\.$organizationID == nil).all().map(\.name)
             #expect(names.count == 5)
             #expect(names.contains("root-system-admin"))
             #expect(names.contains("system-admin"))
             #expect(names.count { $0.hasPrefix("bob-system-admin") } == 3, "\(names)")
-            // By this ID an older server looks up who has access to the installation.
-            // It fails on a policy without an organization.
-            let old = try await RoleBinding.query(on: db)
-                .filter(\.$nodeID == IAMRoleDefinition.platformOwnerID).count()
-            #expect(old == 0)
             #expect(try await fixture.isAdmin(fixture.root))
             #expect(try await fixture.isAdmin(fixture.bob))
             #expect(try await !fixture.isAdmin(fixture.olga))

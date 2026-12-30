@@ -1481,23 +1481,9 @@ final class SandboxTests {
             try await builder.addUserToOrganization(user: creator, organization: organization)
             creator.currentOrganizationId = organizationID
             try await creator.save(on: app.db)
-            // Through the API, which also compiles the role into the policy set.
-            app.acceptsOlderRules = true
-            var createdRole: RoleController.RoleDTO?
-            try await app.test(.POST, "/api/iam/roles") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: ownerToken)
-                try req.content.encode(
-                    RoleController.CreateRoleRequest(
-                        name: "sandbox-creator", description: nil, ownerType: .project, ownerId: project.id!,
-                        actions: ["project:read", "sandbox:create"], cedarText: nil, id: nil))
-            } afterResponse: { res in
-                #expect(res.status == .created)
-                createdRole = try res.content.decode(RoleController.RoleDTO.self)
-            }
-            let roleID = try #require(createdRole).id
-            try await RoleBindingService.grant(
-                principalType: .user, principalID: creator.requireID(), roleID: roleID,
-                nodeType: .project, nodeID: project.requireID(), createdBy: nil, on: app.db)
+            try await saveAllow(
+                ["project:read", "sandbox:create"], to: .user(creator.requireID()),
+                at: IAMNode(type: .project, id: project.requireID()), on: app.db)
             let token = try await creator.generateAPIKey(on: app.db)
 
             struct Body: Content {

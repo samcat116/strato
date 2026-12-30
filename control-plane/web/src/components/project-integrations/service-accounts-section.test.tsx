@@ -2,7 +2,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ServiceAccountsSection } from "./service-accounts-section";
 
-const { push, updateAccount, register, permissions, toastError } = vi.hoisted(() => ({
+const { viewer, account, push, updateAccount, register, permissions, toastError } = vi.hoisted(() => ({
+  viewer: { isSystemAdmin: false },
+  account: { isSystemAdmin: false },
   push: vi.fn(),
   updateAccount: vi.fn(),
   register: vi.fn(),
@@ -10,6 +12,7 @@ const { push, updateAccount, register, permissions, toastError } = vi.hoisted(()
   toastError: vi.fn(),
 }));
 
+vi.mock("@/providers", () => ({ useAuth: () => ({ user: viewer }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/lib/hooks/use-permissions", () => ({ usePermissions: () => ({ permissions: {} }) }));
 vi.mock("@/lib/hooks/use-label-keys", () => ({
@@ -21,7 +24,7 @@ vi.mock("@/lib/hooks", () => ({ usePermissions: () => ({ permissions }) }));
 vi.mock("@/lib/hooks/use-project-integrations", () => ({
   useServiceAccounts: () => ({
     data: [
-      { id: "sa-1", name: "deploy-bot", description: "Deploys", projectId: "p-1", projectRoles: [] },
+      { id: "sa-1", name: "deploy-bot", description: "Deploys", projectId: "p-1", ...account },
     ],
   }),
   useUpdateServiceAccount: () => ({ mutateAsync: updateAccount }),
@@ -45,6 +48,8 @@ function openIdentities() {
 }
 
 beforeEach(() => {
+  viewer.isSystemAdmin = false;
+  account.isSystemAdmin = false;
   permissions["delete:sa-1"] = true;
   permissions["update:sa-1"] = true;
 });
@@ -72,6 +77,30 @@ describe("ServiceAccountsSection", () => {
       screen.getByRole("button", { name: "Labels and annotations of deploy-bot" }),
       screen.getByRole("button", { name: "Policies for deploy-bot" }),
     ]);
+  });
+
+  it("leaves an account that is system admin to system admins", () => {
+    const actions = ["Edit deploy-bot", "Delete deploy-bot", "SPIFFE IDs of deploy-bot"];
+    account.isSystemAdmin = true;
+    const section = <ServiceAccountsSection projectId="p-1" canCreate canManageIdentities />;
+    const { unmount } = render(section);
+    expect(screen.getByText("System Admin")).toBeInTheDocument();
+    for (const name of actions) expect(screen.queryByRole("button", { name })).toBeNull();
+    unmount();
+
+    viewer.isSystemAdmin = true;
+    render(section);
+    for (const name of actions) expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Make deploy-bot system admin" })).toBeNull();
+  });
+
+  it("lets a system admin make an account one", () => {
+    viewer.isSystemAdmin = true;
+    render(<ServiceAccountsSection projectId="p-1" canCreate canManageIdentities />);
+    fireEvent.click(screen.getByRole("button", { name: "Make deploy-bot system admin" }));
+    expect(push).toHaveBeenCalledWith(
+      "/access/policies/new?where=platform/00000000-0000-0000-0000-0000000000ff&who=service_account/sa-1"
+    );
   });
 
   it("edits the description and can clear it", async () => {

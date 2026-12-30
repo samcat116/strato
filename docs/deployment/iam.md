@@ -58,8 +58,8 @@ authorization model:
 | `groupsClaim` | The ID-token claim holding group or role values (for example `groups`). Unset disables claim mapping. |
 | `groupMappings` | `{claimValue, groupID}` pairs. Mapped groups are IdP-managed: every login adds or removes the user to match the token. Groups in no mapping are never touched. A mapped group holds people only: machines can't be added to it, and a group with machines can't be mapped. |
 | `adminClaimValues` | Claim values that make someone an administrator of the organization. Every login gives or takes this. The last admin is never demoted, so a misconfigured IdP cannot lock the org out. |
-| `roleMappings` | `{claimValue, roleID}` pairs that grant other org roles, including custom ones, from IdP claims. |
-| `defaultRoleID` | Role for just-in-time provisioned users when no claim matches. Unset means bare organization membership. |
+| `roleMappings` | `{claimValue, role}` pairs that grant the built-in role `viewer`, `operator`, `editor` or `admin` in the organization from IdP claims. |
+| `defaultRole` | Built-in role for just-in-time provisioned users when no claim matches. Unset means bare organization membership. |
 
 Login makes a policy for the role, and the Policies page shows it as made by
 sign-in. Later logins change only that policy. Access that somebody gave by hand
@@ -154,9 +154,16 @@ admin. Each has a policy, which can end on a day you choose, for example when
 someone only helps with an upgrade. The **System Admin** badge next to a person
 opens that policy, where you can change or delete it.
 
-One system admin must stay without an end date and with an account that can sign
-in. Strato refuses to remove the last one. If nobody can sign in as system admin
-any more, use
+A service account can be system admin too, for scripts that run the installation. On
+the Project Integrations page, **Make system admin** shows first what signs in as it, because
+each of these identities becomes system admin with it. From then on, only system
+admins can change or delete the account, change how it signs in, or delete its
+project or organization. Give it an end date if the job is a short one. A stolen token
+controls the whole installation until it expires.
+
+One person must stay system admin without an end date and with an account that can
+sign in. A service account doesn't count. Strato refuses to remove the last person.
+If nobody can sign in as system admin any more, use
 [`grant-platform-admin`](./docker-compose.md) on the server.
 
 From the API, it is a policy like any other:
@@ -171,6 +178,12 @@ From the API, it is a policy like any other:
   "until": "2027-02-01T00:00:00Z"
 }
 ```
+
+For a service account, `who` has the type `service_account`. Send the same body to
+`POST /api/policies/preview` first. Its `signIns` are the identities that sign in as
+the account. Once you have checked them, add their IDs to the policy as
+`confirmedSignIns`. Strato refuses the policy when something else signs in as the
+account by then.
 
 ## Access left over from creating a resource
 
@@ -199,6 +212,60 @@ It prints the same list, removes the roles, and writes one
 `iam.creator_grants_removed` audit event per person. This cannot be undone.
 Creators of projects and organizations stay admins.
 
+## Before updating: stop the older servers
+
+Stop every control plane server of the older version before you start the new one.
+They can't work on the updated database. `./update.sh` and the Helm chart do this by
+themselves.
+
+## Before updating: custom roles, guardrails and custom policies
+
+Policies are now the only rules, so custom roles, guardrails and custom policies
+written in Cedar no longer exist. If your installation has none, skip this. If one is
+left, the new version doesn't start: it names each one and changes nothing in the
+database. `./update.sh --check` says so beforehand.
+
+The version `main-418130500974` can still convert them. Update to it first:
+
+```bash
+./update.sh main-418130500974
+docker compose run --rm bootstrap convert-rules --env production
+```
+
+The second command changes nothing. It lists each rule and what becomes of it:
+
+- **`becomes the policy`**: a guardrail becomes a block in the same place, a custom
+  policy an allow or a block. The lines below it show the whole policy. It is set
+  where the rule was set, so the same people can change it. If the rule's text names
+  a smaller place, the condition does too.
+- **`copied into 12 policies`**: a custom role is written out in every policy that
+  uses it, and the role goes. From then on, changing one of those policies changes
+  only that one. Before, changing the role changed all of them.
+- **`REMOVED`**: the rule decides nothing, for example a role that nobody has. The
+  line says why.
+- **`BY HAND`**: a policy can't say this, for example that everyone is allowed
+  something. The line says what to do instead. The new version doesn't start until
+  you have done it.
+
+The command then makes the policies as a trial, asks who can do what before and
+after, and undoes them. If one answer differs, it lists it and converts nothing. In
+a large installation it asks about a sample. When you agree with the list, convert
+the rules:
+
+```bash
+docker compose run --rm bootstrap convert-rules --apply --env production
+```
+
+There is no command to undo this, so make a database backup first. Then update to the
+version you want.
+
+`/api/iam/roles`, `/api/iam/guardrails` and `/api/iam/policies` are gone, and so are
+`strato role`, `strato guardrail` and `strato custom-policy`. Scripts that use them
+need [policies](../guide/cli.md#give-access-with-policies). Sign-in providers name
+a built-in role by its name: `role` and `defaultRole` replace `roleID` and
+`defaultRoleID`, which held an ID. In access decisions, `policy-<id>` takes the place
+of `role-<id>` and `guardrail-<id>`.
+
 ## Before updating: check what machines may do
 
 Service accounts, VMs, and sandboxes used to be refused by most of the API,
@@ -206,13 +273,15 @@ whatever their role said. A service account with the editor role could read,
 and little else. Now the role counts in full, as it does for people: editors
 create and delete, admins create projects, and **operators and above run
 commands in the sandboxes their role covers**. Commands in VMs still take a
-custom role, and one that a machine already holds now works too.
+permission that no built-in role has, and one that a machine already holds now
+works too.
 
-List who that affects before you restart the control plane. Fetch the new
-release, but run only its command at first:
+List who that affects before you start the new control plane. Fetch the new
+release, stop the old control plane, and run only this command at first:
 
 ```bash
 docker compose pull
+docker compose stop control-plane
 docker compose run --rm bootstrap machine-access --env production
 ```
 
@@ -221,9 +290,6 @@ are new to it. Machines that can run commands come first. The command removes
 nothing, but it brings the database up to date like any start of the new
 release. Lower or remove the roles that are too much, then start the control
 plane.
-
-Custom policies can allow machines too. The last line names the enabled ones.
-Check who they apply to.
 
 People with the admin role on a folder can do more as well: they rename and
 delete that folder and add folders inside it without a role on the
@@ -241,10 +307,7 @@ Access decisions in the log show the policy (`policy-<id>`, tier `policy`) where
 they showed the role before (`role-<id>`, tier `grant`). Adjust alerts and
 reports that look for those.
 
-You can update one control plane server after another. Servers that aren't
-updated yet keep reading and writing roles.
-
-Three things work differently from then on:
+Some things work differently from then on:
 
 - **Login no longer takes away what it didn't give.** With a role mapping, a login
   used to replace whatever role somebody had in the organization. Now it changes
@@ -252,25 +315,18 @@ Three things work differently from then on:
   **Policies** and look for those without "Made by sign-in". Roles from before the
   update count as made by sign-in when nobody is recorded as having given them and
   their person signs in through a provider that maps roles.
-- **Giving access takes the permission to do so.** A custom role that has
-  `org:update` without `iam:setPolicy` can still invite people, but only without
-  access.
-- **The endpoints and commands that give one role are deprecated** and stop
-  working after the next release: members and groups of projects and folders,
-  `workload-grants`, `resource-bindings`, `project-role` of service accounts,
-  `project-grant` of VMs, and roles of organization members. They answer with a
-  `Deprecation` header, and `strato` prints a warning. Use
-  [policies](../guide/cli.md#give-access-with-policies) instead.
+- **Giving access takes the permission to do so.** Someone with `org:update` and
+  without `iam:setPolicy` can still invite people, but only without access.
+- **The endpoints and commands that gave one role are gone**: members and groups
+  of projects and folders, `workload-grants`, `resource-bindings`, `project-role`
+  of service accounts, `project-grant` of VMs, and roles of organization members.
+  Scripts that use them need [policies](../guide/cli.md#give-access-with-policies).
 
 ## After updating: machines in groups
 
-VMs, sandboxes and service accounts can be in groups. Update every control plane
-server before you add the first one. Servers that aren't updated yet don't count
-machines in groups: they refuse what the group allows, and don't enforce what a
-policy blocks for the group.
-
-Custom policies in Cedar that say `principal in Group::"..."` without
-`principal is User` count for the machines you add.
+VMs, sandboxes and service accounts can be in groups. A policy whose condition says
+`principal in Group::"..."` without `principal is User` counts for the machines you
+add.
 
 ## After updating: members of synced groups
 
@@ -291,13 +347,10 @@ the groups it filled can be changed by hand again.
 ## After updating: labels in policies
 
 Policies can name people and machines by the labels of their groups, and cover only
-what has a label. Update every control plane server before you save the first one.
-Servers that aren't updated yet allow nothing for such a policy. A block with labels
-blocks more there: everything in its places, and everyone where it names people by
-label.
+what has a label.
 
 Whoever may change a label then decides who a policy counts for. Changing labels
-takes `label:manage`, and [locking a key](../architecture/iam.md#labels-in-rules)
+takes `label:manage`, and [locking a key](../architecture/iam.md#labels-in-conditions)
 keeps that with the admins above a project.
 
 ## After updating: a permission for each job
@@ -316,73 +369,19 @@ organization:
 | Create sites | `agent:createSite` | `agent:manage` |
 | Create floating IP pools | `agent:createFloatingIPPool` | `agent:manage` |
 
-There is nothing to change. Policies, roles, guardrails, API keys and policy files
-that say `org:update` or `agent:manage` still allow and block the same things.
+There is nothing to change. Policies, API keys and policy files that say `org:update` or `agent:manage` still allow and block the same things.
 Removing a member or changing what they may do also takes `iam:setPolicy`.
 
 Read-only API keys can do two things they couldn't before, if the person behind
 them can: read the audit log of an organization and list agent enrollments.
-
-Update all control plane servers before you use the new permissions. A server that
-wasn't updated doesn't know them: a policy that allows one gives nothing there, and
-a policy that blocks one blocks the whole wider permission.
 
 ## After updating: system admins are policies too
 
 Each system admin gets a [policy](#system-admins) that says so, and stays system
 admin. There is nothing to do.
 
-While some control plane servers aren't updated yet, make system admins without
-an end date only. A server that wasn't updated doesn't know end dates, so someone
-who is system admin until a date isn't one there.
-
-`users.is_system_admin` in the database remains for one more release. Reports that
-read it should use `GET /api/users`, which also knows system admins with an end
-date.
-
-## After updating: turn older rules into policies
-
-Custom roles, guardrails and custom policies written in Cedar are now policies.
-The ones you have keep working, and you can still change or delete them, but
-nobody can add new ones: the API answers `410` and the forms are gone. In a later
-release they stop working, so convert them once every control plane server is
-updated:
-
-```bash
-docker compose run --rm bootstrap convert-rules --env production
-```
-
-That changes nothing. It lists each rule and what becomes of it:
-
-- **`becomes the policy`**: a guardrail becomes a block in the same place, a custom
-  policy an allow or a block. The lines below it show the whole policy. It is set
-  where the rule was set, so the same people can change it. If the rule's text names
-  a smaller place, the condition does too.
-- **`copied into 12 policies`**: a custom role is written out in every policy that
-  uses it, and the role goes. From then on, changing one of those policies changes
-  only that one. Before, changing the role changed all of them.
-- **`REMOVED`**: the rule decides nothing, for example a role that nobody has. The
-  line says why.
-- **`BY HAND`**: a policy can't say this, for example that everyone is allowed
-  something. The line says what to do instead. The rule stays and keeps working.
-
-The command then makes the policies as a trial, asks who can do what before and
-after, and undoes them. If one answer differs, it lists it and converts nothing. In
-a large installation it asks about a sample. When you agree with the list, convert
-the rules:
-
-```bash
-docker compose run --rm bootstrap convert-rules --apply --env production
-```
-
-There is no command to undo this, so make a database backup first. A server that
-isn't updated yet doesn't know what the converted policies allow and refuses it
-there. Blocks hold on every server.
-
-Scripts that use `/api/iam/roles`, `/api/iam/guardrails` or `/api/iam/policies`, or
-`strato role`, `strato guardrail` and `strato custom-policy`, need
-[policies](../guide/cli.md#give-access-with-policies) instead. In access decisions,
-`policy-<id>` takes the place of `role-<id>` and `guardrail-<id>`.
+`users.is_system_admin` is gone from the database. Reports that read it should use
+`GET /api/users`, which also knows system admins with an end date.
 
 ## Decide access by label
 
@@ -412,7 +411,7 @@ such a policy. When you save one that blocks at an organization or folder, Strat
 therefore locks the label keys that it depends on: from then on, only people with
 `label:manage` at that place can set, change or remove them. Find the locks under
 **Locked Labels** in the organization's settings and on each folder's page. See
-[labels in rules](../architecture/iam.md#labels-in-rules) for the details.
+[labels in conditions](../architecture/iam.md#labels-in-conditions) for the details.
 
 ## Programmatic credentials
 

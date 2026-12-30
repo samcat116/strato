@@ -53,52 +53,9 @@ final class IAMRoleBindingTests {
         #expect(admin.contains("iam:setPolicy") && !editor.contains("iam:setPolicy"))
     }
 
-    @Test("Registry sync seeds the managed rows and is idempotent")
-    func registrySyncIdempotent() async throws {
-        try await withApp { app in
-            // configure() already ran the sync once; run it again.
-            try await RoleRegistrySync.sync(on: app.db, logger: app.logger)
-
-            // Every managed row matches its seeded descriptor exactly:
-            // fixed id, name, expanded action set, canonical Cedar text.
-            let managed = try await IAMRoleDefinition.query(on: app.db)
-                .filter(\.$managed == true)
-                .all()
-            #expect(managed.count == IAMRole.allCases.count)
-            for desired in RoleDescriptor.seededDefaults() {
-                let row = managed.first { $0.id == desired.id }
-                #expect(row?.name == desired.name)
-                #expect(row?.actions == desired.actions)
-                #expect(row?.cedarText == desired.cedarText)
-                #expect(row?.ownerType == IAMRoleOwnerType.platform.rawValue)
-                #expect(row?.ownerID == IAMRoleDefinition.platformOwnerID)
-            }
-        }
-    }
-
-    @Test("Registry sync never touches user-created rows")
-    func registrySyncLeavesUserRolesAlone() async throws {
-        try await withApp { app in
-            let userRole = IAMRoleDefinition(
-                name: "auditor",
-                ownerType: .organization,
-                ownerID: UUID(),
-                cedarText: "// user-authored",
-                actions: ["vm:read"]
-            )
-            try await userRole.create(on: app.db)
-
-            try await RoleRegistrySync.sync(on: app.db, logger: app.logger)
-
-            let survived = try await IAMRoleDefinition.find(userRole.id, on: app.db)
-            #expect(survived?.cedarText == "// user-authored")
-            #expect(survived?.actions == ["vm:read"])
-        }
-    }
-
     // MARK: - Binding service
 
-    @Test("Grant is an idempotent upsert; revoke and expiry filtering work")
+    @Test("Grant is an idempotent upsert, and what has expired no longer counts")
     func grantRevokeExpiry() async throws {
         try await withApp { app in
             let principal = UUID()
@@ -138,40 +95,8 @@ final class IAMRoleBindingTests {
             #expect(activeNow.count == 1)
             #expect(activeNow.first?.roleID == IAMRole.viewer.seededID)
 
-            // Role-scoped revoke removes only that role; revokeAll clears the node.
-            try await RoleBindingService.revoke(
-                principalType: .user, principalID: principal, role: .viewer,
-                nodeType: .project, nodeID: node, on: app.db)
-            rows = try await bindings(on: app.db, nodeType: .project, nodeID: node)
-            #expect(rows.map(\.roleID) == [IAMRole.editor.seededID])
-
             try await RoleBindingService.revokeAll(nodeType: .project, nodeID: node, on: app.db)
             rows = try await bindings(on: app.db, nodeType: .project, nodeID: node)
-            #expect(rows.isEmpty)
-        }
-    }
-
-    // MARK: - Conditions (STR-108)
-
-    @Test("A conditioned binding is refused at write time, not silently accepted")
-    func conditionedBindingRefusedAtWrite() async throws {
-        try await withApp { app in
-            let refused = try await conditionedRoleBindingsAreRefused(on: app.db)
-            #expect(refused)
-
-            // Conditions are not compiled, so the evaluator skips a conditioned
-            // row and it grants nothing. A row that looks like a live grant in
-            // every listing and confers no access is the hazard; the schema
-            // says no rather than letting one be written.
-            let binding = RoleBinding(
-                principalType: .user, principalID: UUID(), role: .editor,
-                nodeType: .project, nodeID: UUID())
-            binding.condition = #"{"mfa": true}"#
-            await #expect(throws: (any Error).self) {
-                try await binding.save(on: app.db)
-            }
-
-            let rows = try await RoleBinding.query(on: app.db).all()
             #expect(rows.isEmpty)
         }
     }
@@ -220,95 +145,6 @@ final class IAMRoleBindingTests {
             #expect(sites.count == 1)
             #expect(sites.first?.name == Site.defaultName(forOrganizationNamed: "IAM Org"))
             #expect(sites.first?.$organizationalUnit.id == nil)
-        }
-    }
-
-    @Test("Project member grant/update/revoke keeps bindings in lockstep")
-    func projectMemberBindingLifecycle() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let org = try await builder.createOrganization(name: "PMB Org")
-            let actor = try await builder.createUser(username: "pmbactor", email: "pmbactor@example.com")
-            try await builder.addUserToOrganization(user: actor, organization: org, role: "admin")
-            actor.currentOrganizationId = org.id
-            try await actor.save(on: app.db)
-            let target = try await builder.createUser(username: "pmbtarget", email: "pmbtarget@example.com")
-            let project = try await builder.createProject(name: "PMB Project", description: "d", organization: org)
-            let token = try await actor.generateAPIKey(on: app.db)
-
-            // Grant member → editor binding.
-            try await app.test(.POST, "/api/projects/\(project.id!)/members") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    ProjectMemberController.GrantMemberRequest(
-                        userEmail: target.email, userID: nil, role: IAMRole.editor.seededID))
-            } afterResponse: { res in
-                #expect(res.status == .created)
-            }
-            var rows = try await bindings(on: app.db, nodeType: .project, nodeID: project.id!)
-            #expect(rows.count == 1)
-            #expect(rows.first?.roleID == IAMRole.editor.seededID)
-            #expect(rows.first?.principalID == target.id)
-            #expect(rows.first?.createdBy == actor.id)
-
-            // Role change → the editor binding is replaced by admin.
-            try await app.test(.PATCH, "/api/projects/\(project.id!)/members/\(target.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    ProjectMemberController.UpdateMemberRoleRequest(role: IAMRole.admin.seededID))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-            }
-            rows = try await bindings(on: app.db, nodeType: .project, nodeID: project.id!)
-            #expect(rows.count == 1)
-            #expect(rows.first?.roleID == IAMRole.admin.seededID)
-
-            // Revoke → no bindings left on the node.
-            try await app.test(.DELETE, "/api/projects/\(project.id!)/members/\(target.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .noContent)
-            }
-            rows = try await bindings(on: app.db, nodeType: .project, nodeID: project.id!)
-            #expect(rows.isEmpty)
-        }
-    }
-
-    @Test("Group grant/revoke dual-writes group-principal bindings")
-    func groupGrantBindingLifecycle() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let org = try await builder.createOrganization(name: "GGB Org")
-            let actor = try await builder.createUser(username: "ggbactor", email: "ggbactor@example.com")
-            try await builder.addUserToOrganization(user: actor, organization: org, role: "admin")
-            actor.currentOrganizationId = org.id
-            try await actor.save(on: app.db)
-            let project = try await builder.createProject(name: "GGB Project", description: "d", organization: org)
-            let group = Group(name: "GGB Group", description: "d", organizationID: org.id!)
-            try await group.save(on: app.db)
-            let token = try await actor.generateAPIKey(on: app.db)
-
-            try await app.test(.POST, "/api/projects/\(project.id!)/groups") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    ProjectMemberController.GrantGroupRequest(
-                        groupID: group.id!, role: IAMRole.viewer.seededID))
-            } afterResponse: { res in
-                #expect(res.status == .created)
-            }
-            var rows = try await bindings(on: app.db, nodeType: .project, nodeID: project.id!)
-            #expect(rows.count == 1)
-            #expect(rows.first?.principalType == IAMPrincipalType.group.rawValue)
-            #expect(rows.first?.principalID == group.id)
-            #expect(rows.first?.roleID == IAMRole.viewer.seededID)
-
-            try await app.test(.DELETE, "/api/projects/\(project.id!)/groups/\(group.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .noContent)
-            }
-            rows = try await bindings(on: app.db, nodeType: .project, nodeID: project.id!)
-            #expect(rows.isEmpty)
         }
     }
 

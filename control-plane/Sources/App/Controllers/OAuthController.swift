@@ -111,8 +111,7 @@ struct OAuthController: RouteCollection {
         let restriction: CredentialRestriction
         if let payload = request.restriction {
             do {
-                restriction = try await CredentialRestriction.resolve(
-                    payload, issuedUnder: .unrestricted, on: req.db)
+                restriction = try CredentialRestriction.resolve(payload, issuedUnder: .unrestricted)
             } catch let abort as AbortError {
                 throw OAuthError.invalidScope(abort.reason)
             }
@@ -489,6 +488,9 @@ struct OAuthController: RouteCollection {
     func approveDevice(req: Request) async throws -> HTTPStatus {
         let user = try req.auth.require(User.self)
         let userID = try user.requireID()
+        // The new login lives on by itself, so an API key or another CLI login
+        // could outlast its own end by approving one.
+        try req.requireBrowserSession(orRefuse: "A CLI login can only be approved in the browser")
         let authorization = try await pendingAuthorization(req: req)
 
         // The body is optional, but one that can't be read is refused: it may
@@ -506,8 +508,7 @@ struct OAuthController: RouteCollection {
         // is refused at the write boundary below.
         let narrowed: CredentialRestriction?
         if let payload = approval.restriction {
-            narrowed = try await CredentialRestriction.resolve(
-                payload, issuedUnder: authorization.restriction, on: req.db)
+            narrowed = try CredentialRestriction.resolve(payload, issuedUnder: authorization.restriction)
         } else {
             narrowed = nil
         }

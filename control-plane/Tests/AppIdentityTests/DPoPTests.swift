@@ -151,20 +151,23 @@ struct DPoPLoginTests {
         return try #require(answer)
     }
 
-    private func user(on app: Application) async throws -> (user: User, apiKey: String) {
+    private func user(on app: Application) async throws -> User {
         let user = User(username: "keyholder", email: "keyholder@example.com", displayName: "Key Holder")
         try await user.save(on: app.db)
-        return (user, try await user.generateAPIKey(on: app.db))
+        return user
     }
 
     /// Starts a login and approves it, up to where the client asks for tokens.
-    private func approvedCode(_ app: Application, apiKey: String, proof: String?) async throws -> String {
+    private func approvedCode(_ app: Application, as user: User, proof: String?) async throws -> String {
         let start = try await send(app, .POST, "/oauth/device_authorization", proof: proof)
         #expect(start.status == .ok)
         let codes = try JSONDecoder().decode(DeviceAuthorizationResponse.self, from: start.body)
-        let approval = try await send(
-            app, .POST, "/api/oauth/device/\(codes.userCode)/approve", authorization: "Bearer \(apiKey)")
-        #expect(approval.status == .ok)
+        let cookies = try await user.browserCookies(on: app)
+        try await app.test(.POST, "/api/oauth/device/\(codes.userCode)/approve") { req in
+            req.headers.cookie = cookies
+        } afterResponse: { res in
+            #expect(res.status == .ok)
+        }
         return codes.deviceCode
     }
 
@@ -182,9 +185,9 @@ struct DPoPLoginTests {
             app, .POST, "/oauth/token", json: ["grant_type": "refresh_token", "refresh_token": token], proof: proof)
     }
 
-    private func logIn(_ app: Application, _ client: KeyHolder, apiKey: String) async throws -> TokenResponse {
+    private func logIn(_ app: Application, _ client: KeyHolder, as user: User) async throws -> TokenResponse {
         let code = try await approvedCode(
-            app, apiKey: apiKey, proof: client.proof(.POST, "/oauth/device_authorization"))
+            app, as: user, proof: client.proof(.POST, "/oauth/device_authorization"))
         let answer = try await redeem(app, code, proof: client.proof(.POST, "/oauth/token"))
         return try #require(answer.token)
     }
@@ -195,7 +198,7 @@ struct DPoPLoginTests {
     func boundLogin() async throws {
         try await withTestApp { app in
             let client = KeyHolder()
-            let login = try await logIn(app, client, apiKey: user(on: app).apiKey)
+            let login = try await logIn(app, client, as: user(on: app))
             #expect(login.tokenType == "DPoP")
             let token = login.accessToken
 
@@ -229,7 +232,7 @@ struct DPoPLoginTests {
     func configuredAddress() async throws {
         try await withTestApp { app in
             var client = KeyHolder()
-            let login = try await logIn(app, client, apiKey: user(on: app).apiKey)
+            let login = try await logIn(app, client, as: user(on: app))
             client.origin = try #require(
                 CrossOriginRequestMiddleware.trustedOrigins(app.controlPlaneConfiguration).first)
             let answer = try await send(
@@ -243,7 +246,7 @@ struct DPoPLoginTests {
     func underAPath() async throws {
         try await withTestApp { app in
             let client = KeyHolder(origin: "https://example.com/strato")
-            let login = try await logIn(app, client, apiKey: user(on: app).apiKey)
+            let login = try await logIn(app, client, as: user(on: app))
             let answer = try await send(
                 app, .GET, sessions, authorization: "DPoP \(login.accessToken)",
                 proof: client.proof(.GET, sessions, token: login.accessToken))
@@ -256,7 +259,7 @@ struct DPoPLoginTests {
         try await withTestApp { app in
             let client = KeyHolder()
             let code = try await approvedCode(
-                app, apiKey: user(on: app).apiKey, proof: client.proof(.POST, "/oauth/device_authorization"))
+                app, as: user(on: app), proof: client.proof(.POST, "/oauth/device_authorization"))
             #expect(try await redeem(app, code, proof: nil).error == "invalid_dpop_proof")
             #expect(
                 try await redeem(app, code, proof: KeyHolder().proof(.POST, "/oauth/token")).error
@@ -270,7 +273,7 @@ struct DPoPLoginTests {
     func boundRefresh() async throws {
         try await withTestApp { app in
             let client = KeyHolder()
-            let first = try await logIn(app, client, apiKey: user(on: app).apiKey)
+            let first = try await logIn(app, client, as: user(on: app))
 
             #expect(try await refresh(app, first.refreshToken, proof: nil).error == "invalid_dpop_proof")
             #expect(
@@ -295,7 +298,7 @@ struct DPoPLoginTests {
     func boundRevocation(byAccessToken: Bool) async throws {
         try await withTestApp { app in
             let client = KeyHolder()
-            let login = try await logIn(app, client, apiKey: user(on: app).apiKey)
+            let login = try await logIn(app, client, as: user(on: app))
             func revoke(_ proof: String?) async throws -> Answer {
                 try await send(
                     app, .POST, "/oauth/revoke",
@@ -313,8 +316,8 @@ struct DPoPLoginTests {
     @Test("Clients without a key keep getting bearer tokens, and may show one with the code")
     func otherClients() async throws {
         try await withTestApp { app in
-            let apiKey = try await user(on: app).apiKey
-            let plainCode = try await approvedCode(app, apiKey: apiKey, proof: nil)
+            let user = try await user(on: app)
+            let plainCode = try await approvedCode(app, as: user, proof: nil)
             let plain = try #require(try await redeem(app, plainCode, proof: nil).token)
             #expect(plain.tokenType == "Bearer")
             #expect(
@@ -327,7 +330,7 @@ struct DPoPLoginTests {
                     proof: client.proof(.GET, sessions, token: plain.accessToken)
                 ).status == .unauthorized)
 
-            let lateCode = try await approvedCode(app, apiKey: apiKey, proof: nil)
+            let lateCode = try await approvedCode(app, as: user, proof: nil)
             let late = try await redeem(app, lateCode, proof: client.proof(.POST, "/oauth/token"))
             #expect(late.token?.tokenType == "DPoP")
         }
@@ -337,7 +340,7 @@ struct DPoPLoginTests {
     func apiKeyOfLogin(days: Int?) async throws {
         try await withTestApp { app in
             let client = KeyHolder()
-            let login = try await logIn(app, client, apiKey: user(on: app).apiKey)
+            let login = try await logIn(app, client, as: user(on: app))
             try await app.test(
                 .POST, "/api/api-keys",
                 beforeRequest: { req in

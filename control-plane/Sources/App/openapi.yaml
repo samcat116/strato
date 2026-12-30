@@ -30,7 +30,7 @@ info:
       effective permission is the owner's role bindings intersected with it.
       The intersection is evaluated by the same Cedar evaluator that decides
       every other request, so a restriction refusal is an ordinary logged
-      decision and organization guardrails ceiling credentials for free. The
+      decision and organization policies limit credentials for free. The
       same header also accepts a **SPIFFE JWT-SVID**, when the deployment
       enables it, authenticating a registered service account or workload
       rather than a user (see below).
@@ -289,7 +289,7 @@ tags:
       What is allowed or blocked, for whom, where and until when.
   - name: IAM
     description: >-
-      Canonical action checks, guardrails, and decision logs.
+      Canonical action checks and decision logs.
   - name: Audit
     description: Audit event history.
   - name: OIDC
@@ -710,29 +710,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /api/vms/{vmID}/project-grant:
-    parameters:
-      - $ref: "#/components/parameters/VMID"
-    get:
-      operationId: getVMProjectGrant
-      deprecated: true
-      summary: Get the project role held by a VM's instance identity
-      description: >-
-        Returns only this VM principal's active role binding on its project.
-        Requires `vm:read` on the VM, matching the VM detail endpoint; it does
-        not require access to or load the project's complete member inventory.
-      tags: [Virtual Machines]
-      responses:
-        "200":
-          description: The VM's project grant, if one exists.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/VMProjectGrantResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
   /api/vms/{vmID}/certificate-issuance:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -5227,6 +5204,7 @@ paths:
         Binds the pending authorization to the signed-in user so the CLI can
         redeem it. The approver may narrow what the client asked for — never
         widen it — which is where a CLI login stops being all-or-nothing.
+        Takes a browser session: API keys and CLI logins can't approve a login.
       tags: [Authentication]
       requestBody:
         required: false
@@ -5240,7 +5218,9 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403":
-          description: The requested restriction is broader than the one the client asked for.
+          description: >-
+            The request was made with an API key or a CLI login, or the requested
+            restriction is broader than the one the client asked for.
         "404": { $ref: "#/components/responses/NotFound" }
   /api/oauth/device/{userCode}/deny:
     parameters:
@@ -5287,7 +5267,7 @@ paths:
     get:
       operationId: listOrganizations
       summary: List the caller's organizations
-      description: Returns every organization the authenticated user is a member of, each annotated with the caller's role.
+      description: Returns every organization the authenticated user is a member of.
       tags: [Organizations]
       parameters:
         - $ref: "#/components/parameters/MetadataFilterQuery"
@@ -5333,7 +5313,7 @@ paths:
       summary: List every organization (system admin)
       description: >-
         System-admin only. Unlike `GET /api/organizations`, results are not
-        scoped to the caller's memberships, and `userRole` is always null.
+        scoped to the caller's memberships.
       tags: [Organizations]
       parameters:
         - $ref: "#/components/parameters/MetadataFilterQuery"
@@ -5447,7 +5427,7 @@ paths:
     get:
       operationId: getOrganization
       summary: Get an organization
-      description: Requires membership. `userRole` is null for a system admin who is not a member.
+      description: Requires membership or a system admin.
       tags: [Organizations]
       responses:
         "200":
@@ -5530,7 +5510,7 @@ paths:
       tags: [Organizations]
       responses:
         "200":
-          description: The organization's members and their roles.
+          description: The organization's members.
           content:
             application/json:
               schema:
@@ -5549,7 +5529,6 @@ paths:
         Membership and the access take effect only when the invitee accepts.
         Existing members, pending invitations, and an address that belongs to
         another account than `accountID` or `username` return 409.
-        The response previews what blocks take from the access.
       tags: [Organizations]
       requestBody:
         required: true
@@ -5560,10 +5539,6 @@ paths:
       responses:
         "201":
           description: The invitation was created.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -5583,36 +5558,6 @@ paths:
       tags: [Organizations]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    patch:
-      operationId: updateOrganizationMemberRole
-      deprecated: true
-      summary: Change a member's organization role
-      description: >-
-        Requires `org:manageMembers` and `iam:setPolicy` on the organization. Demoting
-        the last remaining admin is rejected with 400.
-        Analyzed against the tier-2 guardrails in force on the node: the
-        grant is never refused over one — ceilings subtract at evaluation —
-        but every ceiling that narrows it comes back in `ceilings`, naming
-        the guardrail, who set it, and which of the role's actions it takes
-        back.
-      tags: [Organizations]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/UpdateOrganizationMemberRoleRequest"
-      responses:
-        "200":
-          description: The role was updated.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -5848,186 +5793,6 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
-  /api/organizations/{organizationID}/ous/{ouID}/members:
-    parameters:
-      - $ref: "#/components/parameters/OrganizationID"
-      - $ref: "#/components/parameters/FolderID"
-    get:
-      operationId: listFolderMembers
-      deprecated: true
-      summary: List a folder's user and group role grants
-      description: >-
-        Requires `iam:readPolicy` on the folder. Folder grants are stored as
-        role bindings and nothing else — there is no membership mirror table —
-        so `role` is always a role id.
-      tags: [Folders]
-      responses:
-        "200":
-          description: The folder's role grants.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/FolderMembers"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    post:
-      operationId: grantFolderMember
-      deprecated: true
-      summary: Grant a user a role on a folder
-      description: >-
-        Requires `iam:setPolicy` on the folder. Identify the user by `userID`
-        or `userEmail`.
-        The grant inherits down every folder, project, and resource beneath
-        the folder, and keeps applying to projects added later.
-        A principal may hold at most one role per folder; use `PATCH` to
-        change it.
-        A user outside the folder's organization can be granted a role, but
-        only by a caller who also holds `iam:grantExternal` on the folder;
-        such cross-org grants are recorded with a distinct
-        `iam.cross_org_grant` audit event.
-        Analyzed against the tier-2 guardrails in force on the node: the
-        grant is never refused over one — ceilings subtract at evaluation —
-        but every ceiling that narrows it comes back in `ceilings`, naming
-        the guardrail, who set it, and which of the role's actions it takes
-        back.
-      tags: [Folders]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/GrantFolderMemberRequest"
-      responses:
-        "201":
-          description: The role was granted.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-  /api/organizations/{organizationID}/ous/{ouID}/members/{userID}:
-    parameters:
-      - $ref: "#/components/parameters/OrganizationID"
-      - $ref: "#/components/parameters/FolderID"
-      - name: userID
-        in: path
-        required: true
-        description: The user's id.
-        schema:
-          type: string
-          format: uuid
-    patch:
-      operationId: updateFolderMemberRole
-      deprecated: true
-      summary: Change a user's role on a folder
-      description: >-
-        Requires `iam:setPolicy` on the folder. Replaces the user's grant on
-        this folder; returns an empty body.
-        Changing an organization-external user's role is a new cross-org
-        grant: it requires `iam:grantExternal` on the folder and is recorded
-        with a distinct `iam.cross_org_grant` audit event.
-        Analyzed against the tier-2 guardrails in force on the node: the
-        grant is never refused over one — ceilings subtract at evaluation —
-        but every ceiling that narrows it comes back in `ceilings`, naming
-        the guardrail, who set it, and which of the role's actions it takes
-        back.
-      tags: [Folders]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/UpdateFolderMemberRoleRequest"
-      responses:
-        "200":
-          description: The role was updated.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    delete:
-      operationId: revokeFolderMember
-      deprecated: true
-      summary: Revoke a user's role on a folder
-      description: >-
-        Requires `iam:setPolicy` on the folder. Revoking an
-        organization-external user's grant is recorded with a distinct
-        `iam.cross_org_revoke` audit event.
-      tags: [Folders]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-  /api/organizations/{organizationID}/ous/{ouID}/groups:
-    parameters:
-      - $ref: "#/components/parameters/OrganizationID"
-      - $ref: "#/components/parameters/FolderID"
-    post:
-      operationId: grantFolderGroup
-      deprecated: true
-      summary: Grant a group a role on a folder
-      description: >-
-        Requires `iam:setPolicy` on the folder.
-        A group from another organization can be granted a role, but only by
-        a caller who also holds `iam:grantExternal` on the folder; such
-        cross-org grants are recorded with a distinct `iam.cross_org_grant`
-        audit event.
-        Analyzed against the tier-2 guardrails in force on the node: the
-        grant is never refused over one — ceilings subtract at evaluation —
-        but every ceiling that narrows it comes back in `ceilings`, naming
-        the guardrail, who set it, and which of the role's actions it takes
-        back.
-      tags: [Folders]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/GrantFolderGroupRequest"
-      responses:
-        "201":
-          description: The role was granted.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-  /api/organizations/{organizationID}/ous/{ouID}/groups/{groupID}:
-    parameters:
-      - $ref: "#/components/parameters/OrganizationID"
-      - $ref: "#/components/parameters/FolderID"
-      - $ref: "#/components/parameters/GroupID"
-    delete:
-      operationId: revokeFolderGroup
-      deprecated: true
-      summary: Revoke a group's role on a folder
-      description: >-
-        Requires `iam:setPolicy` on the folder. Revoking an
-        organization-external group's grant is recorded with a distinct
-        `iam.cross_org_revoke` audit event.
-      tags: [Folders]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
   /api/organizations/{organizationID}/groups:
     parameters:
       - $ref: "#/components/parameters/OrganizationID"
@@ -6807,9 +6572,9 @@ paths:
         Exactly one destination must resolve: `organizationalUnitId` (a folder)
         or `organizationId`. Project-wide network quotas on the destination
         hierarchy are enforced before the move commits. A cross-organization
-        move returns `409` while the project or its resources have active role
-        bindings, the project owns policies, roles or guardrails, or the source
-        organization's policies, roles or guardrails reference the subtree.
+        move returns `409` while a policy applies at the project or a resource in
+        it, or the condition of one of the source organization's policies names
+        something there.
       tags: [Projects]
       requestBody:
         required: true
@@ -6988,113 +6753,6 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
-  /api/projects/{projectID}/members:
-    parameters:
-      - $ref: "#/components/parameters/ProjectID"
-    get:
-      operationId: listProjectMembers
-      deprecated: true
-      summary: List a project's user members and group grants
-      tags: [Projects]
-      responses:
-        "200":
-          description: The project's role grants.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ProjectMembers"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    post:
-      operationId: grantProjectMember
-      deprecated: true
-      summary: Grant a user a role on a project
-      description: >-
-        Requires project admin. Identify the user by `userID` or `userEmail`.
-        A user outside the project's organization can be granted a role, but
-        only by a caller who also holds `iam:grantExternal` on the project;
-        such cross-org grants are recorded with a distinct
-        `iam.cross_org_grant` audit event.
-        Analyzed against the tier-2 guardrails in force on the node: the
-        grant is never refused over one — ceilings subtract at evaluation —
-        but every ceiling that narrows it comes back in `ceilings`, naming
-        the guardrail, who set it, and which of the role's actions it takes
-        back.
-      tags: [Projects]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/GrantProjectMemberRequest"
-      responses:
-        "201":
-          description: The role was granted.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-  /api/projects/{projectID}/resource-bindings:
-    parameters:
-      - $ref: "#/components/parameters/ProjectID"
-    get:
-      operationId: listProjectResourceBindings
-      deprecated: true
-      summary: List active grants on resources in a project
-      description: >-
-        Includes the grants older releases gave a resource's creator. Excludes
-        project membership and inherited grants. Requires `iam:readPolicy` on
-        the project and returns only grants on resources where the caller also
-        has `iam:readPolicy`. Results are ordered by binding ID and paged after
-        authorization.
-      tags: [Projects]
-      parameters:
-        - $ref: "#/components/parameters/ListLimitQuery"
-        - $ref: "#/components/parameters/ListOffsetQuery"
-      responses:
-        "200":
-          description: The caller's visible resource grants.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ProjectResourceBindingListPage"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-  /api/projects/{projectID}/resource-bindings/{bindingID}:
-    parameters:
-      - $ref: "#/components/parameters/ProjectID"
-      - name: bindingID
-        in: path
-        required: true
-        description: The grant ID returned by listProjectResourceBindings.
-        schema:
-          type: string
-          format: uuid
-    delete:
-      operationId: revokeProjectResourceBinding
-      deprecated: true
-      summary: Revoke one direct resource grant without deleting the resource
-      description: >-
-        Requires `iam:setPolicy` on the project and the resource. Only active
-        grants on resources in this project can be revoked here. Revoking an
-        external grant records an `iam.cross_org_revoke` event.
-      tags: [Projects]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
   /api/projects/{projectID}/vm-principals:
     parameters:
       - $ref: "#/components/parameters/ProjectID"
@@ -7116,123 +6774,6 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ProjectVMPrincipal"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-  /api/projects/{projectID}/members/{userID}:
-    parameters:
-      - $ref: "#/components/parameters/ProjectID"
-      - name: userID
-        in: path
-        required: true
-        description: The user's id.
-        schema:
-          type: string
-          format: uuid
-    patch:
-      operationId: updateProjectMemberRole
-      deprecated: true
-      summary: Change a user's role on a project
-      description: >-
-        Requires project admin.
-        Changing an organization-external user's role is a new cross-org
-        grant: it requires `iam:grantExternal` on the project and is recorded
-        with a distinct `iam.cross_org_grant` audit event.
-        Analyzed against the tier-2 guardrails in force on the node: the
-        grant is never refused over one — ceilings subtract at evaluation —
-        but every ceiling that narrows it comes back in `ceilings`, naming
-        the guardrail, who set it, and which of the role's actions it takes
-        back.
-      tags: [Projects]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/UpdateProjectMemberRoleRequest"
-      responses:
-        "200":
-          description: The role was updated.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    delete:
-      operationId: revokeProjectMember
-      deprecated: true
-      summary: Revoke a user's role on a project
-      description: >-
-        Requires project admin. Revoking an organization-external user's grant
-        is recorded with a distinct `iam.cross_org_revoke` audit event.
-      tags: [Projects]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-  /api/projects/{projectID}/groups:
-    parameters:
-      - $ref: "#/components/parameters/ProjectID"
-    post:
-      operationId: grantProjectGroup
-      deprecated: true
-      summary: Grant a group a role on a project
-      description: >-
-        Requires project admin.
-        A group from another organization can be granted a role, but only by
-        a caller who also holds `iam:grantExternal` on the project; such
-        cross-org grants are recorded with a distinct `iam.cross_org_grant`
-        audit event.
-        Analyzed against the tier-2 guardrails in force on the node: the
-        grant is never refused over one — ceilings subtract at evaluation —
-        but every ceiling that narrows it comes back in `ceilings`, naming
-        the guardrail, who set it, and which of the role's actions it takes
-        back.
-      tags: [Projects]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/GrantProjectGroupRequest"
-      responses:
-        "201":
-          description: The role was granted.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-  /api/projects/{projectID}/groups/{groupID}:
-    parameters:
-      - $ref: "#/components/parameters/ProjectID"
-      - name: groupID
-        in: path
-        required: true
-        description: The group's id.
-        schema:
-          type: string
-          format: uuid
-    delete:
-      operationId: revokeProjectGroup
-      deprecated: true
-      summary: Revoke a group's role on a project
-      description: >-
-        Requires project admin. Revoking an organization-external group's
-        grant is recorded with a distinct `iam.cross_org_revoke` audit event.
-      tags: [Projects]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -8119,7 +7660,7 @@ paths:
         in SPIRE until the command runs, at which point the node's previous
         identity stops working. Calling this again invalidates a command that
         has not been run. Requires `agent:renewCredentials`, which only system
-        admins have unless a custom role grants it, and system admin while the
+        admins have unless a policy gives it, and system admin while the
         agent hosts foreign-organization workloads.
       tags: [Agents]
       responses:
@@ -9291,48 +8832,6 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-  /api/service-accounts/{serviceAccountID}/project-role:
-    parameters:
-      - $ref: "#/components/parameters/ServiceAccountID"
-    put:
-      operationId: setServiceAccountProjectRole
-      deprecated: true
-      summary: Grant the service account a role on its project
-      description: >-
-        Requires `iam:setPolicy` on the project. Replaces any existing project
-        role. Analyzed against the tier-2 guardrails in force on the node: the
-        grant is never refused over one, but every ceiling that narrows it
-        comes back in `ceilings`.
-      tags: [Service Accounts]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/SetSeededRoleRequest"
-      responses:
-        "200":
-          description: The role was granted.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    delete:
-      operationId: clearServiceAccountProjectRole
-      deprecated: true
-      summary: Revoke the service account's role on its project
-      description: Requires `iam:setPolicy` on the project.
-      tags: [Service Accounts]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
   /api/service-accounts/{serviceAccountID}/registrations:
     parameters:
       - $ref: "#/components/parameters/ServiceAccountID"
@@ -9531,8 +9030,7 @@ paths:
       summary: Register a customer workload's SPIFFE identity as a principal
       description: >-
         System administrators only. The registration itself is the principal
-        (`principal_type: workload`); grant it project roles via
-        `/api/projects/{projectID}/workload-grants/{registrationID}`.
+        (`workload` in a policy); a policy decides what it may do.
       tags: [Service Accounts]
       requestBody:
         required: true
@@ -9569,50 +9067,6 @@ paths:
         create and there is no re-enable, so the deletion is **one-way** — the
         VM keeps running and stops being vended an identity, and nothing
         re-creates the row.
-      tags: [Service Accounts]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-  /api/projects/{projectID}/workload-grants/{registrationID}:
-    parameters:
-      - $ref: "#/components/parameters/ProjectID"
-      - $ref: "#/components/parameters/WorkloadRegistrationID"
-    put:
-      operationId: setProjectWorkloadGrant
-      deprecated: true
-      summary: Grant a registered workload a role on a project
-      description: >-
-        Requires `iam:setPolicy` on the project. The registration must be a
-        directly registered workload in the project's organization. Replaces
-        any existing role. Analyzed against the tier-2 guardrails in force on
-        the node: the grant is never refused over one, but every ceiling that
-        narrows it comes back in `ceilings`.
-      tags: [Service Accounts]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/SetWorkloadRoleRequest"
-      responses:
-        "200":
-          description: The role was granted.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGrantWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    delete:
-      operationId: revokeProjectWorkloadGrant
-      deprecated: true
-      summary: Revoke a registered workload's role on a project
-      description: Requires `iam:setPolicy` on the project.
       tags: [Service Accounts]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
@@ -9752,7 +9206,7 @@ paths:
         and an IAM node. Without `principal` the caller asks about themselves;
         with `principal` the same evaluator checks that principal. The latter
         form additionally requires admin on each named node or a container
-        above it. Guardrails still apply to system administrators.
+        above it. Policies that block apply to system administrators too.
       tags: [IAM]
       requestBody:
         required: true
@@ -9803,285 +9257,6 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
-  /api/iam/guardrails:
-    get:
-      operationId: listGuardrails
-      summary: List guardrails on a node
-      description: >-
-        By default the guardrails attached directly to the node. With
-        `effective=true`, every enabled guardrail in force there — the node's
-        own plus everything inherited from above — together with the ancestor
-        chain the set was assembled from. Guardrails intersect: the effective
-        set is the whole list, not the nearest entry. Admin-gated on the node,
-        or on one above it.
-      tags: [IAM]
-      parameters:
-        - $ref: "#/components/parameters/GuardrailNodeTypeQuery"
-        - $ref: "#/components/parameters/GuardrailNodeIdQuery"
-        - $ref: "#/components/parameters/GuardrailEffectiveQuery"
-      responses:
-        "200":
-          description: The guardrails in scope for the node.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGuardrailListResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-    post:
-      operationId: createGuardrail
-      summary: Create a guardrail
-      deprecated: true
-      description: >-
-        Guardrails are replaced by policies, so this refuses to add one
-        (`410`). Add a policy instead, with `POST /api/policies`. The ones that
-        exist keep working, and can still be changed and deleted.
-      tags: [IAM]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/IAMGuardrailCreateRequest"
-      responses:
-        "201":
-          description: The created guardrail, and the bindings it now narrows.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGuardrailWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "410": { $ref: "#/components/responses/Gone" }
-  /api/iam/guardrails/{guardrailID}:
-    parameters:
-      - $ref: "#/components/parameters/GuardrailID"
-    get:
-      operationId: getGuardrail
-      summary: Get a guardrail
-      description: Admin-gated on the node the guardrail attaches to, or on one above it.
-      tags: [IAM]
-      responses:
-        "200":
-          description: The guardrail.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGuardrail"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    patch:
-      operationId: updateGuardrail
-      summary: Update a guardrail
-      description: >-
-        Partial update; omitted fields are left unchanged. The node the
-        guardrail attaches to, its name, and its `forbid` effect are immutable.
-        The update and the policy-set version bump commit together.
-      tags: [IAM]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/IAMGuardrailUpdateRequest"
-      responses:
-        "200":
-          description: The updated guardrail, and the bindings it now narrows.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMGuardrailWriteResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    delete:
-      operationId: deleteGuardrail
-      summary: Delete a guardrail
-      description: The delete and the policy-set version bump commit together.
-      tags: [IAM]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-  /api/iam/roles:
-    get:
-      operationId: listRoles
-      summary: List the roles an owner defines
-      description: >-
-        The roles owned by one organization or project. This is not the set
-        bindable at a node — that includes the platform defaults and everything
-        inherited from above, and is served by `/api/iam/roles/bindable`.
-        Admin-gated on the owner.
-      tags: [IAM]
-      parameters:
-        - $ref: "#/components/parameters/RoleOwnerTypeQuery"
-        - $ref: "#/components/parameters/RoleOwnerIdQuery"
-      responses:
-        "200":
-          description: The roles the owner defines.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMRoleListResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-    post:
-      operationId: createRole
-      summary: Create a role
-      deprecated: true
-      description: >-
-        Custom roles are replaced by policies, so this refuses to add one
-        (`410`). Add a policy instead, with `POST /api/policies`. The ones that
-        exist keep working, and can still be changed and deleted.
-      tags: [IAM]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/IAMRoleCreateRequest"
-      responses:
-        "201":
-          description: The created role.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMRole"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "410": { $ref: "#/components/responses/Gone" }
-  /api/iam/roles/validate:
-    post:
-      operationId: validateRole
-      summary: Compile a role without saving it
-      description: >-
-        Runs the same preparation a write does — generate or accept the Cedar
-        text, enforce the role shape, compile against the schema the store
-        would have — and returns the result instead of storing it. Authenticated
-        rather than admin-gated: it touches no stored policy, and it validates
-        against the vocabulary `/api/iam/actions` already publishes.
-      tags: [IAM]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/IAMRoleValidateRequest"
-      responses:
-        "200":
-          description: The accepted Cedar text and the actions derived from it.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMRoleValidateResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-  /api/iam/roles/bindable:
-    get:
-      operationId: listBindableRoles
-      summary: List the roles bindable on a node
-      description: >-
-        The platform-owned defaults plus every role owned by an organization or
-        project on the node's ancestor chain — ownership is what scopes a role,
-        so a project's role is bindable on that project and below it and nowhere
-        else. The ancestor chain the answer was assembled from is returned with
-        it. Gated on read access to the node, not on admin: choosing a role to
-        grant is part of the grant flow. Because that gate is weaker than the
-        rest of the role API's, entries carry names and action sets but not
-        `cedarText` — reading a role's policy text stays an `iam:readPolicy`
-        act.
-      tags: [IAM]
-      parameters:
-        - $ref: "#/components/parameters/RoleBindableNodeTypeQuery"
-        - $ref: "#/components/parameters/RoleBindableNodeIdQuery"
-      responses:
-        "200":
-          description: The bindable roles and the chain they were gathered from.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMBindableRolesResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-  /api/iam/roles/{roleID}:
-    parameters:
-      - $ref: "#/components/parameters/RoleID"
-    get:
-      operationId: getRole
-      summary: Get a role
-      description: >-
-        Admin-gated on the role's owner. Platform-owned (seeded) roles are
-        readable by any authenticated user — they are the same defaults the
-        bindable listing and the action catalog already publish.
-      tags: [IAM]
-      responses:
-        "200":
-          description: The role.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMRole"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    patch:
-      operationId: updateRole
-      summary: Update a role
-      description: >-
-        Partial update; omitted fields are left unchanged. Sending `actions` or
-        `cedarText` rewrites the permit under the same shape rules a create
-        applies. The role's owner is immutable — moving a role changes where it
-        is bindable, which is a different role. Seeded roles are immutable
-        (`403`).
-      tags: [IAM]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/IAMRoleUpdateRequest"
-      responses:
-        "200":
-          description: The updated role.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMRole"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-    delete:
-      operationId: deleteRole
-      summary: Delete a role
-      description: >-
-        Refused with `409` while active bindings still name the role: dropping
-        it out from under them would silently revoke whatever they grant, with
-        nothing in the bindings list to show it happened. Seeded roles are
-        immutable (`403`). The delete and the policy-set version bump commit
-        together.
-      tags: [IAM]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
   /api/policies:
     get:
       operationId: listAccessPolicies
@@ -10104,7 +9279,7 @@ paths:
           description: >-
             A place, as `type/ID`, such as
             `project/6d2f7a0e-4c0b-4f0e-9a53-0d9b1d1f4c11`. The policies that make
-            people system administrators are at
+            someone system administrator are at
             `platform/00000000-0000-0000-0000-0000000000ff`.
           schema: { type: string }
         - name: inherited
@@ -10145,8 +9320,8 @@ paths:
         takes `iam:grantExternal`. Only a system administrator can allow
         `network:announce`, `agent:updateArtifact` or `agent:renewCredentials`.
         They also make someone system administrator, with an allow for
-        `system-admin` alone that names people, applies to `platform` and has no
-        condition. A block that would stop its author from changing it is refused with `409`.
+        `system-admin` alone that names people or service accounts, applies to
+        `platform` and has no condition. A block that would stop its author from changing it is refused with `409`.
         The policy counts from the next request on. A condition in `when` counts
         as soon as each server has compiled it. Until then an allow gives nothing
         and a block applies to all it names.
@@ -10175,8 +9350,7 @@ paths:
       description: >-
         Runs every check that saving runs, with the same refusals, and saves
         nothing. The answer compares who, where and permissions with the policies
-        and guardrails that exist. It doesn't evaluate conditions, and it leaves
-        out custom policies written in Cedar.
+        that exist. It doesn't evaluate conditions.
       tags: [Policies]
       requestBody:
         required: true
@@ -10424,138 +9598,6 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
-  /api/iam/policies:
-    get:
-      operationId: listPolicies
-      summary: List the authored policies an owner defines
-      description: >-
-        The authored Cedar policies owned by one organization or project.
-        Admin-gated on the owner (`iam:readPolicy`).
-      tags: [IAM]
-      parameters:
-        - $ref: "#/components/parameters/PolicyOwnerTypeQuery"
-        - $ref: "#/components/parameters/PolicyOwnerIdQuery"
-      responses:
-        "200":
-          description: The policies the owner defines.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMPolicyListResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-    post:
-      operationId: createPolicy
-      summary: Create an authored policy
-      deprecated: true
-      description: >-
-        Policies with fields replace the ones written in Cedar, so this refuses to add one
-        (`410`). Add a policy instead, with `POST /api/policies`. The ones that
-        exist keep working, and can still be changed and deleted.
-      tags: [IAM]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/IAMPolicyCreateRequest"
-      responses:
-        "201":
-          description: The created policy.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMPolicy"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        "410": { $ref: "#/components/responses/Gone" }
-  /api/iam/policies/validate:
-    post:
-      operationId: validatePolicy
-      summary: Compile an authored policy without saving it
-      description: >-
-        Runs the same preparation a write does — derive the effect, check
-        containment against the owner's subtree, compile against the live
-        schema — and returns the result instead of storing it. Authenticated
-        rather than admin-gated: it touches no stored policy.
-      tags: [IAM]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/IAMPolicyValidateRequest"
-      responses:
-        "200":
-          description: The accepted Cedar text and the effect derived from it.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMPolicyValidateResponse"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-  /api/iam/policies/{policyID}:
-    parameters:
-      - $ref: "#/components/parameters/PolicyID"
-    get:
-      operationId: getPolicy
-      summary: Get an authored policy
-      description: Admin-gated on the policy's owner, or on a node above it (`iam:readPolicy`).
-      tags: [IAM]
-      responses:
-        "200":
-          description: The policy.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMPolicy"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    patch:
-      operationId: updatePolicy
-      summary: Update an authored policy
-      description: >-
-        Sending `cedarText` or enabling a disabled policy runs the same
-        checks as creation. The owner is immutable. Every update bumps the
-        policy-set version.
-      tags: [IAM]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/IAMPolicyUpdateRequest"
-      responses:
-        "200":
-          description: The updated policy.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IAMPolicy"
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-    delete:
-      operationId: deletePolicy
-      summary: Delete an authored policy
-      description: >-
-        Removes the policy. The delete and the policy-set version bump commit
-        together.
-      tags: [IAM]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
   /api/iam/actions:
     get:
       operationId: listIAMActions
@@ -11039,7 +10081,7 @@ paths:
       summary: List an organization's OIDC providers
       description: >-
         Members see the provider list; claim-mapping fields (`groupsClaim`,
-        `groupMappings`, `adminClaimValues`, `roleMappings`, `defaultRoleID`) are
+        `groupMappings`, `adminClaimValues`, `roleMappings`, `defaultRole`) are
         redacted for callers without `org:manageSignIn`. Client secrets are never returned.
       tags: [OIDC]
       responses:
@@ -13057,100 +12099,11 @@ components:
         manage SPIRE entries out of band.
       schema:
         type: boolean
-    GuardrailID:
-      name: guardrailID
-      in: path
-      required: true
-      description: The guardrail's id.
-      schema:
-        type: string
-        format: uuid
-    GuardrailNodeTypeQuery:
-      name: nodeType
-      in: query
-      required: true
-      description: The type of the tree node whose guardrails are being listed.
-      schema:
-        $ref: "#/components/schemas/IAMNodeType"
-    GuardrailNodeIdQuery:
-      name: nodeId
-      in: query
-      required: true
-      description: The id of the tree node whose guardrails are being listed.
-      schema:
-        type: string
-        format: uuid
-    GuardrailEffectiveQuery:
-      name: effective
-      in: query
-      required: false
-      description: >-
-        When true, return every enabled guardrail in force at the node —
-        its own plus everything inherited from ancestors — with the ancestor
-        chain. When false or absent, only the guardrails attached directly.
-      schema:
-        type: boolean
-        default: false
-    RoleID:
-      name: roleID
-      in: path
-      required: true
-      description: The role definition's id.
-      schema:
-        type: string
-        format: uuid
-    RoleOwnerTypeQuery:
-      name: ownerType
-      in: query
-      required: true
-      description: Which kind of owner defines the roles being listed.
-      schema:
-        $ref: "#/components/schemas/IAMRoleOwnerType"
-    RoleOwnerIdQuery:
-      name: ownerId
-      in: query
-      required: true
-      description: The id of the organization or project defining the roles.
-      schema:
-        type: string
-        format: uuid
     PolicyID:
       name: policyID
       in: path
       required: true
       description: The policy's id.
-      schema:
-        type: string
-        format: uuid
-    PolicyOwnerTypeQuery:
-      name: ownerType
-      in: query
-      required: true
-      description: >-
-        Which kind of owner defines the policies being listed. Authored
-        policies are owned by an organization or project only.
-      schema:
-        $ref: "#/components/schemas/IAMRoleOwnerType"
-    PolicyOwnerIdQuery:
-      name: ownerId
-      in: query
-      required: true
-      description: The id of the organization or project defining the policies.
-      schema:
-        type: string
-        format: uuid
-    RoleBindableNodeTypeQuery:
-      name: nodeType
-      in: query
-      required: true
-      description: The type of the tree node a role would be bound on.
-      schema:
-        $ref: "#/components/schemas/IAMNodeType"
-    RoleBindableNodeIdQuery:
-      name: nodeId
-      in: query
-      required: true
-      description: The id of the tree node a role would be bound on.
       schema:
         type: string
         format: uuid
@@ -13541,12 +12494,6 @@ components:
             $ref: "#/components/schemas/Error"
     Conflict:
       description: The request conflicts with current state.
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/Error"
-    Gone:
-      description: This was replaced. The reason says what to use instead.
       content:
         application/json:
           schema:
@@ -18012,12 +16959,12 @@ components:
           format: uuid
           description: Optional organization to provision the invitee into up front.
         role:
-          type: string
-          format: uuid
           nullable: true
+          allOf:
+            - $ref: "#/components/schemas/IAMRole"
           description: >-
-            Canonical organization role id for `organizationId`. Omit or use
-            null to create bare organization membership without a role grant.
+            What the new account may do in `organizationId`. Omit or use null to
+            create bare organization membership.
 
     AdminCreateUserResponse:
       type: object
@@ -18326,11 +17273,11 @@ components:
         further.
       properties:
         role:
-          type: string
-          format: uuid
+          allOf:
+            - $ref: "#/components/schemas/IAMRole"
           description: >-
             Request only. Sugar for the role's action list, expanded at write
-            time so a later edit to the role cannot widen an issued credential.
+            time so that a later version of the role cannot widen an issued credential.
             Mutually exclusive with `actions`.
         actions:
           type: array
@@ -18594,7 +17541,7 @@ components:
         document.
     OrganizationDetail:
       type: object
-      description: An organization, optionally annotated with the caller's role in it.
+      description: An organization.
       required: [name, description]
       properties:
         id:
@@ -18611,14 +17558,6 @@ components:
         createdAt:
           type: string
           format: date-time
-        userRole:
-          type: string
-          format: uuid
-          nullable: true
-          deprecated: true
-          description: >-
-            The highest role that a policy gives the caller on this organization
-            by name, or null.
 
     CreateOrganizationRequest:
       type: object
@@ -18678,8 +17617,8 @@ components:
           description: The invited account. Its email address isn't verified.
         userEmail:
           type: string
-        roleDisplayName:
-          type: string
+        role:
+          $ref: "#/components/schemas/IAMRole"
         expiresAt:
           type: string
           format: date-time
@@ -18697,19 +17636,6 @@ components:
           type: string
         email:
           type: string
-        role:
-          type: string
-          format: uuid
-          nullable: true
-          deprecated: true
-          description: >-
-            The highest role that a policy gives this person on the organization by
-            name, or null. `GET /api/policies?who=user/ID` says all they may do.
-        roleDisplayName:
-          type: string
-          nullable: true
-          deprecated: true
-          description: The name of `role`, or null.
         joinedAt:
           type: string
           format: date-time
@@ -18763,26 +17689,6 @@ components:
           description: >-
             What the invitee may do in the organization. A policy gives it to them
             when they accept. Leave it out for a member without any access.
-        role:
-          deprecated: true
-          allOf:
-            - $ref: "#/components/schemas/OrganizationMemberRole"
-
-    OrganizationMemberRole:
-      type: string
-      format: uuid
-      nullable: true
-      description: >-
-        The canonical id of a role returned by
-        `GET /api/iam/roles/bindable` for the organization, or null for bare
-        membership without a role grant.
-
-    UpdateOrganizationMemberRoleRequest:
-      type: object
-      required: [role]
-      properties:
-        role:
-          $ref: "#/components/schemas/OrganizationMemberRole"
 
     FolderDetail:
       type: object
@@ -18885,125 +17791,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/FolderTreeNode"
-
-    FolderMembers:
-      type: object
-      description: >-
-        A folder's user role grants and group role grants. Backed by
-        `role_bindings` directly — there is no membership mirror table for
-        folders — so only users and groups appear; machine principals are
-        managed from their own surfaces.
-      required: [users, groups]
-      properties:
-        users:
-          type: array
-          items:
-            $ref: "#/components/schemas/FolderMember"
-        groups:
-          type: array
-          items:
-            $ref: "#/components/schemas/FolderGroupGrant"
-
-    FolderMember:
-      type: object
-      required: [username, displayName, email, role, roleDisplayName, external]
-      properties:
-        userId:
-          type: string
-          format: uuid
-        username:
-          type: string
-        displayName:
-          type: string
-        email:
-          type: string
-        role:
-          type: string
-          format: uuid
-          description: The granted role's id.
-        roleDisplayName:
-          type: string
-          description: The role's name, or `(deleted role)` if the role no longer exists.
-        grantedAt:
-          type: string
-          format: date-time
-        expiresAt:
-          type: string
-          format: date-time
-          nullable: true
-          description: When the grant expires; absent if it never does.
-        external:
-          type: boolean
-          description: >-
-            The user is not a member of the folder's organization — a
-            cross-org grant, which UIs should render prominently.
-
-    FolderGroupGrant:
-      type: object
-      required: [name, role, roleDisplayName, external]
-      properties:
-        groupId:
-          type: string
-          format: uuid
-        name:
-          type: string
-        role:
-          type: string
-          format: uuid
-          description: The granted role's id.
-        roleDisplayName:
-          type: string
-          description: The role's name, or `(deleted role)` if the role no longer exists.
-        grantedAt:
-          type: string
-          format: date-time
-        expiresAt:
-          type: string
-          format: date-time
-          nullable: true
-        external:
-          type: boolean
-          description: >-
-            The group belongs to another organization — a cross-org grant,
-            which UIs should render prominently.
-
-    FolderRole:
-      type: string
-      format: uuid
-      description: >-
-        The canonical id of a role returned by
-        `GET /api/iam/roles/bindable` for the folder. The role must be owned at
-        or above the folder.
-
-    GrantFolderMemberRequest:
-      type: object
-      description: Identify the user by `userID` or `userEmail`; supply exactly one.
-      required: [role]
-      properties:
-        userEmail:
-          type: string
-        userID:
-          type: string
-          format: uuid
-        role:
-          $ref: "#/components/schemas/FolderRole"
-
-    UpdateFolderMemberRoleRequest:
-      type: object
-      required: [role]
-      properties:
-        role:
-          $ref: "#/components/schemas/FolderRole"
-
-    GrantFolderGroupRequest:
-      type: object
-      required: [groupID, role]
-      properties:
-        groupID:
-          type: string
-          format: uuid
-        role:
-          $ref: "#/components/schemas/FolderRole"
 
     GroupDetail:
       type: object
@@ -19980,156 +18767,12 @@ components:
           type: string
           enum: [organization, organizational_unit, project]
 
-    ProjectResourceBinding:
-      type: object
-      required: [id, node, principal, roleId]
-      properties:
-        id:
-          type: string
-          format: uuid
-        node:
-          $ref: "#/components/schemas/IAMNode"
-        principal:
-          $ref: "#/components/schemas/IAMPrincipalRef"
-        roleId:
-          type: string
-          format: uuid
-        expiresAt:
-          type: string
-          format: date-time
-    ProjectResourceBindingListPage:
-      type: object
-      required: [items, total, limit, offset]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/ProjectResourceBinding"
-        total:
-          type: integer
-          description: Number of visible grants before pagination.
-        limit:
-          type: integer
-        offset:
-          type: integer
-    ProjectMembers:
-      type: object
-      description: A project's direct user, group, and workload role grants.
-      required: [users, groups, workloads]
-      properties:
-        users:
-          type: array
-          items:
-            $ref: "#/components/schemas/ProjectMember"
-        groups:
-          type: array
-          items:
-            $ref: "#/components/schemas/ProjectGroupGrant"
-        workloads:
-          type: array
-          items:
-            $ref: "#/components/schemas/ProjectWorkloadGrant"
-
-    ProjectMember:
-      type: object
-      required: [username, displayName, email, role, roleDisplayName, external]
-      properties:
-        userId:
-          type: string
-          format: uuid
-        username:
-          type: string
-        displayName:
-          type: string
-        email:
-          type: string
-        role:
-          type: string
-          format: uuid
-          description: The role's canonical `iam_roles` id.
-        roleDisplayName:
-          type: string
-          description: The role's display name.
-        joinedAt:
-          type: string
-          format: date-time
-        external:
-          type: boolean
-          description: >-
-            The user is not a member of the project's organization — a
-            cross-org grant, which UIs should render prominently.
-
-    ProjectGroupGrant:
-      type: object
-      required: [name, role, roleDisplayName, external]
-      properties:
-        groupId:
-          type: string
-          format: uuid
-        name:
-          type: string
-        role:
-          type: string
-          format: uuid
-          description: The role's canonical `iam_roles` id.
-        roleDisplayName:
-          type: string
-          description: The role's display name.
-        grantedAt:
-          type: string
-          format: date-time
-        external:
-          type: boolean
-          description: >-
-            The group belongs to another organization — a cross-org grant,
-            which UIs should render prominently.
-
     CertificateIssuanceRequest:
       type: object
       required: [enabled]
       properties:
         enabled:
           type: boolean
-
-    ProjectWorkloadGrant:
-      type: object
-      required:
-        [registrationId, spiffeId, displayName, role, roleDisplayName]
-      properties:
-        registrationId:
-          type: string
-          format: uuid
-          description: The workload registration id and IAM principal id.
-        spiffeId:
-          type: string
-        vmId:
-          type: string
-          format: uuid
-          description: Present when this principal is a VM's instance identity.
-        sandboxId:
-          type: string
-          format: uuid
-          description: Present when this principal is a sandbox's instance identity.
-        displayName:
-          type: string
-        role:
-          type: string
-          format: uuid
-          description: The role's canonical `iam_roles` id.
-        roleDisplayName:
-          type: string
-        grantedAt:
-          type: string
-          format: date-time
-
-    VMProjectGrantResponse:
-      type: object
-      description: >-
-        The active project binding held by this VM's instance identity. The
-        `grant` field is absent when the identity has no project role.
-      properties:
-        grant:
-          $ref: "#/components/schemas/ProjectWorkloadGrant"
 
     InstanceIdentityStatus:
       type: string
@@ -20155,55 +18798,13 @@ components:
         instanceIdentityStatus:
           $ref: "#/components/schemas/InstanceIdentityStatus"
 
-    ProjectMemberRoleInput:
-      type: string
-      format: uuid
-      description: >-
-        The canonical id of a role returned by
-        `GET /api/iam/roles/bindable` for the project.
-
-    GrantProjectMemberRequest:
-      type: object
-      description: Identify the user by `userID` or `userEmail`; supply exactly one.
-      required: [role]
-      properties:
-        userEmail:
-          type: string
-        userID:
-          type: string
-          format: uuid
-        role:
-          $ref: "#/components/schemas/ProjectMemberRoleInput"
-
-    UpdateProjectMemberRoleRequest:
-      type: object
-      required: [role]
-      properties:
-        role:
-          $ref: "#/components/schemas/ProjectMemberRoleInput"
-
-    GrantProjectGroupRequest:
-      type: object
-      required: [groupID, role]
-      properties:
-        groupID:
-          type: string
-          format: uuid
-        role:
-          $ref: "#/components/schemas/ProjectMemberRoleInput"
-
-    SeededRoleName:
-      type: string
-      description: A seeded IAM role. Each role implies the ones below it.
-      enum: [viewer, operator, editor, admin]
-
     ServiceAccount:
       type: object
       description: >-
         A project-scoped machine principal (issue #491). Workloads
         authenticate as it via registered SPIFFE identities; its access is
-        exactly its role bindings.
-      required: [id, name, description, projectId, projectRoles]
+        exactly what policies give it.
+      required: [id, name, description, projectId]
       properties:
         id:
           type: string
@@ -20215,15 +18816,11 @@ components:
         projectId:
           type: string
           format: uuid
-        projectRoles:
-          type: array
-          deprecated: true
+        isSystemAdmin:
+          type: boolean
           description: >-
-            The seeded roles the account holds on its project (normally zero
-            or one). Custom-role bindings are omitted here; the who-can API
-            reports them.
-          items:
-            $ref: "#/components/schemas/SeededRoleName"
+            Whether a policy makes it system administrator. Then only a system
+            administrator can change or delete it, or change how it signs in.
         labels:
           $ref: "#/components/schemas/ResourceLabels"
         annotations:
@@ -20262,24 +18859,6 @@ components:
           $ref: "#/components/schemas/ResourceLabels"
         annotations:
           $ref: "#/components/schemas/ResourceAnnotations"
-
-    SetSeededRoleRequest:
-      type: object
-      required: [role]
-      properties:
-        role:
-          $ref: "#/components/schemas/SeededRoleName"
-
-    SetWorkloadRoleRequest:
-      type: object
-      required: [role]
-      properties:
-        role:
-          type: string
-          description: >-
-            The canonical id of a role returned by
-            `GET /api/iam/roles/bindable` for the project. Seeded role names
-            remain accepted for compatibility with older clients.
 
     CreateServiceAccountOIDCTrustRequest:
       type: object
@@ -23667,12 +22246,12 @@ components:
 
     WorkloadIdentityRole:
       type: object
-      description: One role that an identity holds.
-      required: [nodeType, roleId, roleName]
+      description: One place where an identity has access.
+      required: [nodeType, roleName]
       properties:
         nodeType:
           type: string
-          description: What it holds the role on, such as `project`.
+          description: What it has access to, such as `project`.
         nodeId:
           type: string
           format: uuid
@@ -23684,11 +22263,11 @@ components:
           description: >-
             Absent when the caller can't read who has access to that, such as when it
             isn't in this organization.
-        roleId:
-          type: string
-          format: uuid
         roleName:
           type: string
+          description: >-
+            The built-in role that it has there, or else the name of the policy.
+            `policy` when that can't be read.
 
     WorkloadIdentitySPIFFEID:
       type: object
@@ -23703,7 +22282,7 @@ components:
     OrganizationWorkloadIdentity:
       type: object
       description: A machine that can act in an organization.
-      required: [id, kind, group, name, roles, policies, spiffeIds, certificateNameOutdated]
+      required: [id, kind, group, name, roles, spiffeIds, certificateNameOutdated]
       properties:
         id:
           type: string
@@ -23717,8 +22296,8 @@ components:
           type: string
           enum: [access, certificate, unused, idle]
           description: >-
-            `access` has a role, or a policy that names it. `certificate` has
-            neither but gets certificates. `unused` is a service account or outside
+            `access` has some through a policy. `certificate` has
+            none but gets certificates. `unused` is a service account or outside
             workload without access, and `idle` a VM or sandbox with nothing.
         name:
           type: string
@@ -23746,22 +22325,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/WorkloadIdentityRole"
-        policies:
-          type: array
-          description: >-
-            Enabled policies that permit it something by naming it, which takes no
-            role. A condition in the policy can still rule it out.
-          items:
-            type: object
-            description: >-
-              Empty for a policy that the caller can't read, such as one of another
-              organization.
-            properties:
-              id:
-                type: string
-                format: uuid
-              name:
-                type: string
         spiffeIds:
           type: array
           description: >-
@@ -23788,7 +22351,7 @@ components:
 
     WorkloadIdentityListPage:
       type: object
-      required: [items, total, limit, offset, counts, openPolicies]
+      required: [items, total, limit, offset, counts]
       properties:
         items:
           type: array
@@ -23812,15 +22375,6 @@ components:
             certificate: { type: integer }
             unused: { type: integer }
             idle: { type: integer }
-        openPolicies:
-          type: array
-          description: >-
-            Names of the enabled policies here that permit something without naming
-            who, as far as the caller can read them. Any identity may have more
-            access through them than `roles` and `policies` say. Policies of other
-            organizations that let everyone in are not reported.
-          items:
-            type: string
 
     WorkloadIdentityIssuer:
       type: object
@@ -24326,18 +22880,14 @@ components:
         `policy`: a policy allows it. `membership`: everyone in the organization
         may. `system_administrator`: allowed for a system administrator, or
         refused to anyone else. `no_policy`: no policy allows it. `blocked`: a
-        policy or guardrail blocks it. `credential`: the API key or CLI session
+        policy blocks it. `credential`: the API key or CLI session
         doesn't cover it. `inactive`: the account is disabled or doesn't exist.
       enum: [policy, membership, system_administrator, no_policy, blocked, credential, inactive]
 
     AccessExplanationPolicy:
       type: object
-      required: [kind, id, name]
+      required: [id, name]
       properties:
-        kind:
-          type: string
-          description: "`custom_policy` is Cedar text from the custom policies page."
-          enum: [policy, guardrail, custom_policy]
         id:
           type: string
           format: uuid
@@ -24376,11 +22926,11 @@ components:
         source:
           $ref: "#/components/schemas/IAMWhoCanSource"
         role:
-          type: string
-          format: uuid
+          allOf:
+            - $ref: "#/components/schemas/IAMRole"
           description: >-
-            The canonical role id that carries the action; absent for
-            non-binding sources and for a policy that no single role describes.
+            The built-in role that the policy gives, whole and alone; absent for any
+            other policy and for the sources that aren't one.
         policyID:
           type: string
           format: uuid
@@ -24423,34 +22973,28 @@ components:
         ceilinged:
           type: boolean
           description: >-
-            The grant is real but a ceiling (a guardrail or authored forbid)
+            The grant is real but a policy that blocks
             denies it, so this principal cannot actually act here and the
             enforcer agrees (#610). Marked, not filtered — a neutralised grant
-            is exactly what an audit needs to see. Absent/false when no ceiling
-            applies.
+            is exactly what an audit needs to see. Absent/false when nothing
+            blocks it.
         ceilingPolicyIDs:
           type: array
           description: >-
-            The ceiling policy ids that deny this grant (`guardrail-<id>` /
-            `policy-<id>`), when `ceilinged`. May be empty even when `ceilinged`
+            The IDs of the policies that deny this grant (`policy-<id>`), when `ceilinged`. May be empty even when `ceilinged`
             is true if the denial is structural — a fail-closed on an
-            inconsistent/truncated ancestor chain — rather than a named ceiling.
+            inconsistent/truncated ancestor chain — rather than a policy.
           items:
             type: string
 
     IAMWhoCanCeiling:
       type: object
       description: >-
-        A ceiling in force on the queried resource — a guardrail inherited down
-        the tree, a policy that blocks, or an authored forbid policy scoped to
-        it (#610). Which grants
+        A policy that blocks the action on the queried resource (#610). Which grants
         it neutralises is on the entries (`ceilinged`); this is the summary of
         what constrains the resource.
-      required: [kind, id, name, node]
+      required: [id, name, node]
       properties:
-        kind:
-          type: string
-          enum: [guardrail, policy]
         id:
           type: string
           format: uuid
@@ -24459,12 +23003,12 @@ components:
         node:
           allOf:
             - $ref: "#/components/schemas/IAMNode"
-          description: The container a guardrail hangs on, the place a policy blocks, or the owner of an authored policy.
+          description: The place it is set for.
 
     IAMWhoCanResponse:
       type: object
       required:
-        [action, node, ancestors, principals, openToAllAuthenticatedUsers, authoredPolicies, authoredPolicyCaveat, ceilings]
+        [action, node, ancestors, principals, openToAllAuthenticatedUsers, ceilings]
       properties:
         action:
           type: string
@@ -24484,346 +23028,14 @@ components:
           description: >-
             When true, `principals` is not the whole answer: every
             authenticated user can perform this action here.
-        authoredPolicies:
-          type: array
-          description: >-
-            Authored **permit** policies (issue #606) in force on this resource
-            that may bear on the action, matched best-effort on action scope and
-            containment. Their principals are not in `principals`. Authored
-            forbids are reflected exactly in `ceilings` instead (#610).
-          items:
-            $ref: "#/components/schemas/IAMWhoCanPolicyMatch"
-        authoredPolicyCaveat:
-          type: boolean
-          description: >-
-            When true, an authored permit above bears on this query and its
-            principals could not be enumerated — `principals` is again partial.
         ceilings:
           type: array
           description: >-
-            The ceilings in force on this resource — guardrails inherited down
-            the tree plus authored forbid policies scoped to it (#610). Which
+            The policies that block the action on this resource (#610). Which
             grants each neutralises is on the entries (`ceilinged`).
           items:
             $ref: "#/components/schemas/IAMWhoCanCeiling"
 
-    IAMWhoCanPolicyMatch:
-      type: object
-      description: >-
-        An authored policy that may bear on the queried action and resource.
-        Best-effort: which principals it permits or forbids, and any
-        conditions, cannot be enumerated from a reverse lookup.
-      required: [policyID, name, effect, owner, actionMatch]
-      properties:
-        policyID:
-          type: string
-          format: uuid
-        name:
-          type: string
-        effect:
-          $ref: "#/components/schemas/IAMPolicyEffect"
-        owner:
-          $ref: "#/components/schemas/IAMNode"
-        actionMatch:
-          type: string
-          description: >-
-            Whether the policy's action scope covers the queried action, as far
-            as its text can be read. `unknown` when the scope cannot be
-            enumerated (an action-group reference).
-          enum: [matches, unknown]
-
-    IAMGuardrailPrincipalMatchKind:
-      type: string
-      description: Which principals a guardrail constrains.
-      enum: [any, user, group, external_to_organization]
-
-    IAMGuardrailPrincipalMatch:
-      type: object
-      required: [kind]
-      properties:
-        kind:
-          $ref: "#/components/schemas/IAMGuardrailPrincipalMatchKind"
-        id:
-          type: string
-          format: uuid
-          description: The user or group id; required for `user` and `group`, absent otherwise.
-
-    IAMGuardrailResourceMatchKind:
-      type: string
-      description: Which resources a guardrail constrains.
-      enum: [any, environment]
-
-    IAMGuardrailResourceMatch:
-      type: object
-      required: [kind]
-      properties:
-        kind:
-          $ref: "#/components/schemas/IAMGuardrailResourceMatchKind"
-        value:
-          type: string
-          description: The environment name; required for `environment`, absent otherwise.
-
-    IAMRoleOwnerType:
-      type: string
-      description: >-
-        Who owns a role definition. `platform` rows are the seeded defaults,
-        reconciled from the code registry and immutable through the API;
-        organization- and project-owned rows are user-created and bindable at
-        or below their owner.
-      enum: [platform, organization, project]
-    IAMRole:
-      type: object
-      description: >-
-        A role definition: a named Cedar permit whose action scope is an
-        explicit, enumerable action list. The four defaults are seeded rows,
-        not a separate kind of thing.
-      required: [id, name, ownerType, ownerId, cedarText, actions, managed]
-      properties:
-        id:
-          type: string
-          format: uuid
-        name:
-          type: string
-        description:
-          type: string
-        ownerType:
-          $ref: "#/components/schemas/IAMRoleOwnerType"
-        ownerId:
-          type: string
-          format: uuid
-          description: >-
-            The owning organization or project. Platform rows carry the
-            all-zero sentinel.
-        cedarText:
-          type: string
-          description: >-
-            The role's permit, in Cedar policy language, compiled into the
-            policy set verbatim. Round-trips: this value is accepted as
-            `cedarText` on a later write.
-        actions:
-          type: array
-          description: >-
-            Derived from `cedarText`'s action scope on every write, never sent
-            by the client.
-          items:
-            type: string
-        managed:
-          type: boolean
-          description: >-
-            A seeded default, reconciled from the code registry at boot and
-            immutable through this API.
-        createdBy:
-          type: string
-          format: uuid
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-    IAMRoleListResponse:
-      type: object
-      required: [roles]
-      properties:
-        roles:
-          type: array
-          items:
-            $ref: "#/components/schemas/IAMRole"
-    IAMBindableRolesResponse:
-      type: object
-      required: [node, ancestors, roles]
-      properties:
-        node:
-          $ref: "#/components/schemas/IAMNode"
-        ancestors:
-          type: array
-          description: >-
-            The chain the answer was assembled from, resource first, so an
-            inherited role is explicable without a second round trip.
-          items:
-            $ref: "#/components/schemas/IAMNode"
-        roles:
-          type: array
-          items:
-            $ref: "#/components/schemas/IAMBindableRole"
-    IAMBindableRole:
-      type: object
-      description: >-
-        A role as the grant flow needs it: enough to choose one and know what
-        it confers, without the policy text. This listing is gated on read of
-        the node rather than on `iam:readPolicy`, and a role's `cedarText` can
-        describe the organization's security posture — which environments are
-        fenced off, where MFA is demanded — so reading it stays an
-        `iam:readPolicy` act.
-      required: [id, name, ownerType, ownerId, actions, managed]
-      properties:
-        id:
-          type: string
-          format: uuid
-        name:
-          type: string
-        description:
-          type: string
-        ownerType:
-          $ref: "#/components/schemas/IAMRoleOwnerType"
-        ownerId:
-          type: string
-          format: uuid
-        actions:
-          type: array
-          items:
-            type: string
-        managed:
-          type: boolean
-    IAMRoleCreateRequest:
-      type: object
-      required: [name, ownerType, ownerId]
-      properties:
-        name:
-          type: string
-          minLength: 1
-          maxLength: 128
-        description:
-          type: string
-          maxLength: 4096
-        ownerType:
-          $ref: "#/components/schemas/IAMRoleOwnerType"
-        ownerId:
-          type: string
-          format: uuid
-        actions:
-          type: array
-          description: >-
-            Pick actions and the server writes the canonical permit. Mutually
-            exclusive with `cedarText`; exactly one is required.
-          items:
-            type: string
-        cedarText:
-          type: string
-          description: >-
-            Write the permit yourself. Use lowercase UUIDs in entity references.
-            Mutually exclusive with `actions`.
-            Because the permit is conditioned on grants fields whose names
-            embed the role id, a client supplying its own text supplies `id`
-            too — `/api/iam/roles/validate` hands out one to build against.
-        id:
-          type: string
-          format: uuid
-          description: >-
-            The id to create the role under. Optional; the server allocates one
-            when it is omitted, in which case only the `actions` mode can be
-            used.
-    IAMRoleUpdateRequest:
-      type: object
-      description: >-
-        Partial update. Sending `actions` or `cedarText` rewrites the permit;
-        sending neither leaves it as it is. The two remain mutually exclusive.
-      properties:
-        name:
-          type: string
-          minLength: 1
-          maxLength: 128
-        description:
-          type: string
-          maxLength: 4096
-        actions:
-          type: array
-          items:
-            type: string
-        cedarText:
-          type: string
-    IAMRoleValidateRequest:
-      type: object
-      description: >-
-        Exactly one of `actions` or `cedarText`, as on a write.
-      properties:
-        actions:
-          type: array
-          items:
-            type: string
-        cedarText:
-          type: string
-        id:
-          type: string
-          format: uuid
-          description: >-
-            The role being edited, so its own grants fields are the accepted
-            ones. Omit for a role that does not exist yet and the response
-            carries a freshly allocated id to build against.
-    IAMRoleValidateResponse:
-      type: object
-      required: [id, cedarText, actions]
-      properties:
-        id:
-          type: string
-          format: uuid
-          description: >-
-            The id the text was checked against — the one being edited, or a
-            freshly allocated one to write `cedarText` against and then send
-            back as the create request's `id`.
-        cedarText:
-          type: string
-        actions:
-          type: array
-          items:
-            type: string
-    IAMPolicyEffect:
-      type: string
-      description: >-
-        A policy's effect, derived from its Cedar text. Unlike a role
-        (permit-only) or a guardrail (forbid-only), an authored policy may be
-        either.
-      enum: [permit, forbid]
-    IAMPolicy:
-      type: object
-      description: >-
-        An authored Cedar policy: a permit or forbid written directly in Cedar
-        policy language, owned by an organization or project and compiled into
-        the policy set under the id `policy-<uuid>`.
-      required: [id, name, ownerType, ownerId, cedarText, effect, enabled]
-      properties:
-        id:
-          type: string
-          format: uuid
-        name:
-          type: string
-        description:
-          type: string
-        ownerType:
-          $ref: "#/components/schemas/IAMRoleOwnerType"
-        ownerId:
-          type: string
-          format: uuid
-          description: The owning organization or project.
-        cedarText:
-          type: string
-          description: >-
-            The policy in Cedar policy language, compiled verbatim.
-            Older rows may need editing to meet current validation rules.
-        effect:
-          $ref: "#/components/schemas/IAMPolicyEffect"
-        enabled:
-          type: boolean
-          description: >-
-            Disabled policies stay in the table but are left out of the
-            compiled set.
-        createdBy:
-          type: string
-          format: uuid
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-    IAMPolicyListResponse:
-      type: object
-      required: [policies]
-      properties:
-        policies:
-          type: array
-          items:
-            $ref: "#/components/schemas/IAMPolicy"
     AccessPolicyEffect:
       type: string
       description: >-
@@ -24967,21 +23179,13 @@ components:
         organizationId:
           type: string
           format: uuid
-          description: Left out for a policy that makes people system administrators.
+          description: Left out for a policy that makes someone system administrator.
         name: { type: string }
         description: { type: string }
         effect: { $ref: "#/components/schemas/AccessPolicyEffect" }
         permissions:
           type: array
-          description: Empty when a custom role decides them.
           items: { type: string }
-        customRoleId:
-          type: string
-          format: uuid
-          description: >-
-            The custom role that decides the permissions, on a policy made from a
-            role that somebody held.
-        customRoleName: { type: string }
         everyone: { type: boolean }
         who:
           type: array
@@ -25037,7 +23241,7 @@ components:
           format: date-time
           description: >-
             From when on its uses count: when recording began, or the last change of
-            it or its custom role if that was later.
+            it if that was later.
         revision:
           type: integer
           description: Goes up with every change.
@@ -25060,7 +23264,7 @@ components:
           format: date-time
           description: >-
             From when on the uses of the policy as it is now are recorded. Starts
-            again when the policy or its custom role is changed.
+            again when the policy is changed.
         enoughHistory:
           type: boolean
           description: Whether that is at least 90 days ago. Until then nothing is called unused.
@@ -25392,6 +23596,14 @@ components:
             allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at
             those places. Keys can't be locked at a project or a single resource.
           items: { type: string }
+        confirmedSignIns:
+          type: array
+          description: >-
+            The IDs of the `signIns` that the preview returned, for a policy that makes
+            a service account system administrator. Saving is refused with `409` while
+            something else signs in as the account, such as an identity that was added
+            after the preview.
+          items: { type: string, format: uuid }
 
     AccessPolicyPreviewRequest:
       type: object
@@ -25470,6 +23682,14 @@ components:
             allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at
             those places. Keys can't be locked at a project or a single resource.
           items: { type: string }
+        confirmedSignIns:
+          type: array
+          description: >-
+            The IDs of the `signIns` that the preview returned, for a policy that makes
+            a service account system administrator. Saving is refused with `409` while
+            something else signs in as the account, such as an identity that was added
+            after the preview.
+          items: { type: string, format: uuid }
 
     AccessPolicyUpdateRequest:
       type: object
@@ -25553,6 +23773,14 @@ components:
             allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at
             those places. Keys can't be locked at a project or a single resource.
           items: { type: string }
+        confirmedSignIns:
+          type: array
+          description: >-
+            The IDs of the `signIns` that the preview returned, for a policy that makes
+            a service account system administrator. Saving is refused with `409` while
+            something else signs in as the account, such as an identity that was added
+            after the preview.
+          items: { type: string, format: uuid }
 
     AccessPolicyPreview:
       type: object
@@ -25585,16 +23813,39 @@ components:
           type: array
           description: The label keys that saving would lock where the policy applies.
           items: { type: string }
+        signIns:
+          type: array
+          description: >-
+            For a policy that makes service accounts system administrators: every
+            identity that signs in as one of them, and so becomes system
+            administrator too. Left out for other policies.
+          items: { $ref: "#/components/schemas/ServiceAccountSignIn" }
+
+    ServiceAccountSignIn:
+      type: object
+      required: [id, serviceAccountId, kind, identity]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The registration or trust, for `confirmedSignIns`.
+        serviceAccountId: { type: string, format: uuid }
+        kind:
+          type: string
+          enum: [spiffe, oidc]
+        identity:
+          type: string
+          description: The SPIFFE ID, or the subject of the outside OIDC token.
+        issuer:
+          type: string
+          description: Who issues the OIDC token.
 
     AccessPolicyPreviewAffected:
       type: object
-      required: [id, name, kind, actions, conditional]
+      required: [id, name, actions, conditional]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
-        kind:
-          type: string
-          enum: [policy, guardrail]
         actions:
           type: array
           description: The permissions that both name.
@@ -25602,84 +23853,8 @@ components:
         conditional:
           type: boolean
           description: >-
-            It has a condition, is narrowed by labels, or is a guardrail that may be
-            for other people, so it may not count.
+            It has a condition or is narrowed by labels, so it may not count.
 
-    IAMPolicyCreateRequest:
-      type: object
-      required: [name, ownerType, ownerId, cedarText]
-      properties:
-        name:
-          type: string
-          minLength: 1
-          maxLength: 128
-        description:
-          type: string
-          maxLength: 4096
-        ownerType:
-          $ref: "#/components/schemas/IAMRoleOwnerType"
-        ownerId:
-          type: string
-          format: uuid
-        cedarText:
-          type: string
-          description: >-
-            A Cedar permit or forbid. Entity UUIDs must be lowercase throughout
-            the policy, including in conditions.
-        enabled:
-          type: boolean
-          description: Defaults to true when omitted.
-        id:
-          type: string
-          format: uuid
-          description: >-
-            Optional pre-allocated id (a `validate` round-trip hands one out).
-            The server allocates one when it is omitted.
-    IAMPolicyUpdateRequest:
-      type: object
-      description: >-
-        Partial update. Sending `cedarText` re-derives the effect and re-checks
-        containment; omitted fields are left unchanged.
-      properties:
-        name:
-          type: string
-          minLength: 1
-          maxLength: 128
-        description:
-          type: string
-          maxLength: 4096
-        cedarText:
-          type: string
-        enabled:
-          type: boolean
-    IAMPolicyValidateRequest:
-      type: object
-      required: [ownerType, ownerId, cedarText]
-      properties:
-        ownerType:
-          $ref: "#/components/schemas/IAMRoleOwnerType"
-        ownerId:
-          type: string
-          format: uuid
-        cedarText:
-          type: string
-        id:
-          type: string
-          format: uuid
-          description: >-
-            The policy being edited, so the id its compiled form uses is
-            stable. Omit for a policy that does not exist yet.
-    IAMPolicyValidateResponse:
-      type: object
-      required: [id, cedarText, effect]
-      properties:
-        id:
-          type: string
-          format: uuid
-        cedarText:
-          type: string
-        effect:
-          $ref: "#/components/schemas/IAMPolicyEffect"
     IAMActionCatalogEntry:
       type: object
       required: [action, service, resourceTypes, roles, membershipDerived]
@@ -25698,17 +23873,14 @@ components:
         roles:
           type: array
           description: >-
-            The seeded roles carrying this action. Empty for an action no
-            default role grants — which is a fine thing for a custom role to
-            grant.
+            The built-in roles that include this action. Empty for one that a
+            policy has to name itself.
           items:
             type: string
         membershipDerived:
           type: boolean
           description: >-
-            Granted by bare organization membership, with no binding behind it.
-            Including such an action in a custom role is legal but buys nothing
-            inside the org.
+            Granted by bare organization membership, with no policy behind it.
     IAMActionCatalogService:
       type: object
       required: [service, actions]
@@ -25727,280 +23899,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/IAMActionCatalogService"
-    IAMGuardrail:
-      type: object
-      description: >-
-        A tier-2 ceiling on what grants beneath a node can reach. Guardrails
-        only ever forbid; they intersect rather than override one another.
-      required: [id, name, node, effect, actions, principalMatch, resourceMatch, shape, authored, enabled]
-      properties:
-        id:
-          type: string
-          format: uuid
-        name:
-          type: string
-        description:
-          type: string
-        node:
-          $ref: "#/components/schemas/IAMNode"
-        effect:
-          type: string
-          description: Always `forbid`. Stated rather than left to be inferred.
-          enum: [forbid]
-        actions:
-          type: array
-          description: >-
-            Exact actions, `service:*` wildcards, or `*`. An empty list means
-            every action. Placeholder (`["*"]`) on an authored guardrail.
-          items:
-            type: string
-        principalMatch:
-          $ref: "#/components/schemas/IAMGuardrailPrincipalMatch"
-        resourceMatch:
-          $ref: "#/components/schemas/IAMGuardrailResourceMatch"
-        shape:
-          type: string
-          description: Which side carries the constraint; derived from the two matches.
-        cedarText:
-          type: string
-          description: >-
-            The Cedar `forbid` this guardrail compiles to — the stored source of
-            truth since #610 (matcher-generated or hand-authored). Absent only
-            when the row cannot be rendered (an unknown node type, or an
-            external-principal ceiling whose attach node resolves to no
-            organization).
-        authored:
-          type: boolean
-          description: >-
-            Whether the forbid was hand-authored (`true`) or assembled from the
-            matchers (`false`, #610). On an authored row the matcher fields are
-            placeholders; a builder UI reads this to choose the editor.
-        enabled:
-          type: boolean
-        labelKeys:
-          type: array
-          description: The label keys that an authored forbid reads, sorted.
-          items:
-            type: string
-        createdBy:
-          type: string
-          format: uuid
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-
-    IAMGuardrailWriteResponse:
-      type: object
-      description: >-
-        A written guardrail, plus the grants it now narrows. The write is never
-        refused over these — subtracting from existing grants is what a ceiling
-        is for — but the author sees what they just took away.
-      required: [guardrail, shadowedBindings]
-      properties:
-        guardrail:
-          $ref: "#/components/schemas/IAMGuardrail"
-        shadowedBindings:
-          type: array
-          description: >-
-            Active role bindings beneath the attach node that this ceiling now
-            constrains. Empty when the symbolic analysis could not run; the
-            ceiling is in force either way.
-          items:
-            $ref: "#/components/schemas/IAMShadowedBinding"
-        lockedLabelKeys:
-          type: array
-          description: The label keys that this write locked at the guardrail's node.
-          items:
-            type: string
-
-    IAMShadowedBinding:
-      type: object
-      required: [principalType, principalID, role, node]
-      properties:
-        principalType:
-          type: string
-          enum: [user, group, service_account, workload]
-        principalID:
-          type: string
-          format: uuid
-        role:
-          type: string
-          enum: [viewer, operator, editor, admin]
-        node:
-          $ref: "#/components/schemas/IAMNode"
-
-    IAMGrantWriteResponse:
-      type: object
-      description: >-
-        What a role grant returns: the tier-2 ceilings in force that narrow it.
-        The mirror of `shadowedBindings` on a guardrail write — there the
-        ceiling's author sees the grants it narrows, here the grant's author
-        sees the ceilings that narrow it.
-      required: [ceilings]
-      properties:
-        ceilings:
-          type: array
-          description: >-
-            Empty in the ordinary case. A non-empty list is not a failure —
-            the binding confers everything the listed ceilings do not take
-            back. Also empty when `analysisUnavailable` is set, which is the
-            only thing distinguishing "nothing narrows this grant" from
-            "nobody could say".
-          items:
-            $ref: "#/components/schemas/IAMGrantCeiling"
-        analysisUnavailable:
-          type: string
-          description: >-
-            Present only when the symbolic analysis could not run — no solver,
-            a solver failure, or the analysis exceeding its wall-clock budget —
-            naming which. The grant is written and the ceilings are enforced at
-            evaluation either way; what is missing is the explanation.
-
-    IAMGrantCeiling:
-      type: object
-      required: [guardrail, explanation, ceilingedActions]
-      properties:
-        guardrail:
-          type: string
-          description: >-
-            `organization/Acme/no-prod-for-contractors` — the attach node and
-            the guardrail's name, so the reader knows where to go to change it.
-        setBy:
-          type: string
-          description: "`alice@acme (organization admin)`, when the author is still resolvable."
-        explanation:
-          type: string
-          description: >-
-            What the grant does that the ceiling forbids, in the vocabulary the
-            ceiling was written in.
-        ceilingedActions:
-          type: array
-          description: >-
-            The role's actions this ceiling takes back: covered by its action
-            scope *and* able to reach a resource type it can match. Everything
-            else in the role is unaffected.
-          items:
-            type: string
-        counterexample:
-          type: string
-          description: >-
-            A concrete request the grant allows and the ceiling forbids, as the
-            solver found it.
-
-    IAMGuardrailCreateRequest:
-      type: object
-      required: [name, nodeType, nodeId]
-      properties:
-        name:
-          type: string
-          minLength: 1
-          maxLength: 128
-        description:
-          type: string
-          maxLength: 4096
-        effect:
-          type: string
-          description: >-
-            Optional, and only ever `forbid`. A request naming anything else is
-            rejected rather than silently coerced.
-          enum: [forbid]
-        nodeType:
-          $ref: "#/components/schemas/IAMNodeType"
-        nodeId:
-          type: string
-          format: uuid
-        actions:
-          type: array
-          description: Defaults to empty, which means every action.
-          items:
-            type: string
-        principalMatch:
-          allOf:
-            - $ref: "#/components/schemas/IAMGuardrailPrincipalMatch"
-          description: Defaults to `any`.
-        resourceMatch:
-          allOf:
-            - $ref: "#/components/schemas/IAMGuardrailResourceMatch"
-          description: Defaults to `any`.
-        cedarText:
-          type: string
-          description: >-
-            Advanced (#610): a hand-written Cedar `forbid`, held to the guardrail
-            shape (forbid-only, contained to the attach node, not self-locking).
-            Use lowercase UUIDs in entity references, including in conditions.
-            Sent instead of the matchers — the two together are a `400`.
-        lockLabelKeys:
-          type: array
-          description: >-
-            The label keys to lock at the guardrail's node, so that nobody below
-            it can change the label to escape the guardrail. Left out, the keys
-            that the text newly reads are locked, except on a project, where keys
-            can't be locked. Send an empty list to lock none. Takes `label:manage`
-            on the node.
-          items:
-            type: string
-        enabled:
-          type: boolean
-          default: true
-
-    IAMGuardrailUpdateRequest:
-      type: object
-      description: >-
-        Partial update; omitted fields are left unchanged. A guardrail's input
-        mode is fixed at creation: send matcher fields for a matcher-built
-        guardrail, `cedarText` for an authored one — the wrong mode's fields are
-        a `400`.
-      properties:
-        description:
-          type: string
-          maxLength: 4096
-        actions:
-          type: array
-          items:
-            type: string
-        principalMatch:
-          $ref: "#/components/schemas/IAMGuardrailPrincipalMatch"
-        resourceMatch:
-          $ref: "#/components/schemas/IAMGuardrailResourceMatch"
-        cedarText:
-          type: string
-          description: >-
-            Advanced (#610): edit an authored guardrail's Cedar text. Rejected
-            on a matcher-built guardrail.
-        lockLabelKeys:
-          type: array
-          description: >-
-            The label keys to lock at the guardrail's node, so that nobody below
-            it can change the label to escape the guardrail. Left out, the keys
-            that the text newly reads are locked, except on a project, where keys
-            can't be locked. Send an empty list to lock none. Takes `label:manage`
-            on the node.
-          items:
-            type: string
-        enabled:
-          type: boolean
-
-    IAMGuardrailListResponse:
-      type: object
-      required: [node, guardrails]
-      properties:
-        node:
-          $ref: "#/components/schemas/IAMNode"
-        ancestors:
-          type: array
-          description: >-
-            Present only when the effective set was requested: the chain the
-            answer was assembled from, resource first.
-          items:
-            $ref: "#/components/schemas/IAMNode"
-        guardrails:
-          type: array
-          items:
-            $ref: "#/components/schemas/IAMGuardrail"
-
     IAMPolicySetVersion:
       type: object
       description: >-
@@ -26100,14 +23998,14 @@ components:
             type: string
         tier:
           type: string
-          description: Which policy tier decided — platform policy, guardrail, or binding.
+          description: >-
+            What decided: `platform`, `policy`, `credential` or `default-deny`. Older
+            rows can say `guardrail` or `grant`.
         cedarErrors:
           type: string
         policyVersion:
           type: integer
           description: The policy-set version in force when the decision was made.
-        skippedConditionedBindings:
-          type: integer
         createdAt:
           type: string
           format: date-time
@@ -26295,8 +24193,8 @@ components:
         usedInRules:
           type: boolean
           description: >-
-            Whether a policy or guardrail that can apply there reads this label.
-            Rules never read annotations.
+            Whether a policy that can apply there reads this label. Policies never
+            read annotations.
     LabelLock:
       type: object
       description: A label key that is locked at an organization or folder.
@@ -26698,19 +24596,21 @@ components:
     OIDCRoleMapping:
       type: object
       description: >-
-        Maps one value of the provider's groups claim to a Strato role bound on
-        the organization node. When a login token carries the claim value, the
-        user's org role is reconciled to this role. The role must be bindable at
-        the org (platform-owned, or owned by the org or one of its ancestors).
-      required: [claimValue, roleID]
+        Maps one value of the provider's groups claim to a built-in role on the
+        organization. When a login token carries the claim value, a policy gives
+        the person this role.
+      required: [claimValue, role]
       properties:
         claimValue:
           type: string
           description: The claim value as emitted by the IdP.
-        roleID:
-          type: string
-          format: uuid
-          description: The role to bind on the organization node.
+        role:
+          $ref: "#/components/schemas/IAMRole"
+
+    IAMRole:
+      type: string
+      description: One of the built-in roles, as in the permissions of a policy.
+      enum: [viewer, operator, editor, admin]
 
     OIDCProviderConfig:
       type: object
@@ -26769,13 +24669,13 @@ components:
             Admin-only. Claim values mapped to org-scoped roles bound on login.
           items:
             $ref: "#/components/schemas/OIDCRoleMapping"
-        defaultRoleID:
-          type: string
-          format: uuid
+        defaultRole:
           nullable: true
+          allOf:
+            - $ref: "#/components/schemas/IAMRole"
           description: >-
-            Admin-only. Canonical organization role id for newly provisioned
-            users when no claim matches. Null or omission creates bare membership.
+            Admin-only. What newly provisioned users get when no claim matches. Null
+            or omission creates bare membership.
         createdAt:
           type: string
           format: date-time
@@ -26835,13 +24735,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/OIDCRoleMapping"
-        defaultRoleID:
-          type: string
-          format: uuid
+        defaultRole:
           nullable: true
+          allOf:
+            - $ref: "#/components/schemas/IAMRole"
           description: >-
-            Canonical role id returned by `GET /api/iam/roles/bindable` for the
-            organization. Null or omission creates bare membership.
+            What newly provisioned users get when no claim matches. Null or omission
+            creates bare membership.
 
     UpdateOIDCProviderRequest:
       type: object
@@ -26889,13 +24789,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/OIDCRoleMapping"
-        defaultRoleID:
-          type: string
-          format: uuid
+        defaultRole:
           nullable: true
+          allOf:
+            - $ref: "#/components/schemas/IAMRole"
           description: >-
-            Canonical role id returned by `GET /api/iam/roles/bindable` for the
-            organization. Null selects bare membership.
+            What newly provisioned users get when no claim matches. Null selects bare
+            membership.
 
     OIDCProviderTestResult:
       type: object

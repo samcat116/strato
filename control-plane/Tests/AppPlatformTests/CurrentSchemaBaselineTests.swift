@@ -94,6 +94,8 @@ struct CurrentSchemaBaselineTests {
             // sandbox's disk, the STR-460 failure reasons, the STR-463 traces, the
             // site of a host's OVN database and the STR-465 labels.
             try await AddOIDCTokenEndpointAuthMethods().revert(on: app.db)
+            try await DropOlderRules().revert(on: app.db)
+            try await DropColumnsOfOlderAccess().revert(on: app.db)
             try await CreateServiceAccountOIDCTrusts().revert(on: app.db)
             try await AddAgentUpdatePreview().revert(on: app.db)
             try await AddAgentDrains().revert(on: app.db)
@@ -261,6 +263,8 @@ struct CurrentSchemaBaselineTests {
             try await AddAgentDrains().prepare(on: app.db)
             try await AddAgentUpdatePreview().prepare(on: app.db)
             try await CreateServiceAccountOIDCTrusts().prepare(on: app.db)
+            try await DropColumnsOfOlderAccess().prepare(on: app.db)
+            try await DropOlderRules().prepare(on: app.db)
             try await AddOIDCTokenEndpointAuthMethods().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
@@ -362,16 +366,19 @@ struct CurrentSchemaBaselineTests {
             // #2133 adds five agents columns with a foreign key and two checks, and one
             // table (nine columns, primary key, two foreign keys, a unique, a check and
             // another index). #2136 adds one agents column.
-            // #2177 adds one table (ten columns, primary key, foreign key, four checks and
-            // a unique).
+            // #2177 adds one table (ten columns, primary key, a foreign key, a unique and
+            // four checks).
+            // #2141 drops one column each of users and user_organizations, and the
+            // four triggers and two functions of the first.
+            // #2011 drops the custom roles, the guardrails and the custom policies.
             // #2200 adds an oidc_providers column.
-            #expect(upgradedCounts.tables == 110)
-            #expect(upgradedCounts.columns == 1485)
-            #expect(upgradedCounts.constraints == 573)
-            #expect(upgradedCounts.indexes == 395)
+            #expect(upgradedCounts.tables == 107)
+            #expect(upgradedCounts.columns == 1440)
+            #expect(upgradedCounts.constraints == 555)
+            #expect(upgradedCounts.indexes == 385)
             #expect(upgradedCounts.enums == baselineCounts.enums)
-            #expect(upgradedCounts.triggers == baselineCounts.triggers + 56)
-            #expect(upgradedCounts.functions == baselineCounts.functions + 12)
+            #expect(upgradedCounts.triggers == baselineCounts.triggers + 52)
+            #expect(upgradedCounts.functions == baselineCounts.functions + 10)
             let logs = try await MigrationLog.query(on: app.db).sort(\.$batch).all()
             #expect(logs.first?.name == CurrentSchemaBaseline().name)
             #expect(logs.count > 1, "the equivalence check must exercise the forward chain")
@@ -400,8 +407,10 @@ struct CurrentSchemaBaselineTests {
                 try await builder.addUserToOrganization(user: user, organization: org)
             }
             let migration = AddIdentityOwnershipAndInvitations()
+            try await DropOlderRules().revert(on: app.db)
             try await migration.revert(on: app.db)
             try await migration.prepare(on: app.db)
+            try await DropOlderRules().prepare(on: app.db)
 
             let users = try await User.query(on: app.db).filter(\.$oidcProvider.$id == provider.id).all()
             #expect(users.count == UserSource.allCases.count)
@@ -417,6 +426,8 @@ struct CurrentSchemaBaselineTests {
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
             try await AddOIDCTokenEndpointAuthMethods().revert(on: app.db)
+            try await DropOlderRules().revert(on: app.db)
+            try await DropColumnsOfOlderAccess().revert(on: app.db)
             try await CreateServiceAccountOIDCTrusts().revert(on: app.db)
             try await AddAgentUpdatePreview().revert(on: app.db)
             try await AddAgentDrains().revert(on: app.db)
@@ -531,6 +542,8 @@ struct CurrentSchemaBaselineTests {
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
             try await AddOIDCTokenEndpointAuthMethods().revert(on: app.db)
+            try await DropOlderRules().revert(on: app.db)
+            try await DropColumnsOfOlderAccess().revert(on: app.db)
             try await CreateServiceAccountOIDCTrusts().revert(on: app.db)
             try await AddAgentUpdatePreview().revert(on: app.db)
             try await AddAgentDrains().revert(on: app.db)

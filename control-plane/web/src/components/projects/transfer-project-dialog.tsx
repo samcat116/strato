@@ -57,8 +57,7 @@ export function TransferProjectDialog({
     }))
   );
   // The backend requires org:update on the destination. Ask the evaluator
-  // directly so canonical role IDs, custom roles, and system-admin bypass all
-  // produce the same decision here as they do on submit.
+  // directly, so that the answer here is the one on submit.
   const destinations = destinationCandidates.filter(
     (organization) => permissions[`destination:${organization.id}`]
   );

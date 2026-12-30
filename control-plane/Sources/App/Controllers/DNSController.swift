@@ -65,7 +65,7 @@ struct DNSController: RouteCollection {
         // Project scoping runs for every caller, admins included: their
         // fleet-wide view comes from the tier-1 `platform-system-admin` policy
         // answering each `view_project` check, so it lands in the decision log
-        // and a tier-2 guardrail can narrow it.
+        // and a policy that blocks can narrow it.
         var visibility: ProjectVisibility?
         if let requestedProjectID {
             try await req.authorize(
@@ -263,7 +263,7 @@ struct DNSController: RouteCollection {
     /// project.
     @Sendable
     func setInbound(req: Request) async throws -> DNSZoneResponse {
-        let admin = try await req.requirePlatformAction("platform:manageInboundDNS")
+        try await req.requirePlatformAction("platform:manageInboundDNS")
         let zoneID = try req.requireUUIDParameter("zoneId", reason: "Invalid DNS zone ID")
         let enabled = try req.content.decodeValidated(SetDNSZoneInboundRequest.self).enabled
 
@@ -294,8 +294,8 @@ struct DNSController: RouteCollection {
             await req.audit.record(
                 AuditRecord(
                     eventType: event.rawValue,
-                    userID: admin.id,
-                    username: admin.username,
+                    userID: req.actingUserID,
+                    username: req.auditUsername,
                     apiKeyID: req.apiKey?.id,
                     organizationID: try? await CrossOrgBindingGate.rootOrganizationID(
                         of: IAMNode(type: .dnsZone, id: zoneID), on: req.db),
@@ -305,7 +305,8 @@ struct DNSController: RouteCollection {
                     resourceID: zoneID.uuidString,
                     action: "platform:manageInboundDNS",
                     sourceIP: req.auditClientIP,
-                    metadata: ["zone": zone.name, "projectId": zone.$project.id.uuidString]))
+                    metadata: ["zone": zone.name, "projectId": zone.$project.id.uuidString]
+                        .merging(await req.auditActorMetadata()) { $1 }))
             req.logger.info(
                 "DNS zone resolution from outside changed",
                 metadata: [

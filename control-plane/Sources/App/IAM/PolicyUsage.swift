@@ -67,7 +67,7 @@ final class PolicyUsage: Sendable {
                 state.day = day
                 state.seen.removeAll(keepingCapacity: true)
             }
-            for id in policies where id.hasPrefix(PolicyDescriptor.policyIDPrefix) {
+            for id in policies where id.hasPrefix(AccessPolicy.decisionIDPrefix) {
                 let use = Use(policy: id, action: action)
                 if state.seen.insert(use).inserted { state.waiting[use] = day }
             }
@@ -129,7 +129,7 @@ final class PolicyUsage: Sendable {
 
     private static func write(_ batch: [(key: Use, value: Int)], on sql: any SQLDatabase) async throws {
         let rows = batch.compactMap { use, day -> (id: UUID, action: String, day: Int)? in
-            UUID(uuidString: String(use.policy.dropFirst(PolicyDescriptor.policyIDPrefix.count)))
+            UUID(uuidString: String(use.policy.dropFirst(AccessPolicy.decisionIDPrefix.count)))
                 .map { ($0, use.action, day) }
         }
         // The join leaves out custom Cedar policies, whose IDs look the same, and
