@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { CopyButton } from "@/components/ui/copy-button";
-import { CopyableCode } from "@/components/ui/copyable-code";
+import { WithInfo } from "@/components/ui/info-tip";
 import { oidcGivesAccess } from "./oidc-access-fields";
 import { OIDCProviderDialog } from "./oidc-provider-dialog";
 import {
@@ -54,6 +54,10 @@ export function OIDCProvidersSection({
   const [editTarget, setEditTarget] = useState<OIDCProvider | null>(null);
   const { data: providers = [], isLoading } = useOIDCProviders(orgId);
   const enabledCount = providers.filter((provider) => provider.enabled).length;
+  const signInLink =
+    orgName && enabledCount > 0
+      ? ssoLinkFor(window.location.origin, orgName)
+      : null;
   const updateProvider = useUpdateOIDCProvider(orgId);
   const deleteProvider = useDeleteOIDCProvider(orgId);
   const testProvider = useTestOIDCProvider(orgId);
@@ -142,19 +146,26 @@ export function OIDCProvidersSection({
         )}
       </CardHeader>
       <CardContent className="space-y-4">
-        {orgName && enabledCount > 0 && (
-          <CopyableCode
-            label="Sign-in link"
-            info={
-              enabledCount === 1
-                ? "Takes people straight to the identity provider, without typing the organization's name."
-                : "Shows the enabled providers to choose from, without typing the organization's name."
-            }
-            value={ssoLinkFor(window.location.origin, orgName)}
-            copyLabel="Copy sign-in link"
-            toastMessage="Sign-in link copied to clipboard"
-            hint="Renaming the organization changes this link."
-          />
+        {signInLink && (
+          <div className="flex min-w-0 items-center gap-2 text-sm">
+            <WithInfo
+              label="Sign-in link"
+              className="shrink-0"
+              info={`${
+                enabledCount === 1
+                  ? "Takes people straight to the identity provider."
+                  : "Lets people choose between the enabled providers."
+              } Renaming the organization changes this link.`}
+            >
+              <span className="text-muted-foreground">Sign-in link</span>
+            </WithInfo>
+            <span className="truncate text-foreground">{signInLink}</span>
+            <CopyButton
+              value={signInLink}
+              label="Copy sign-in link"
+              toastMessage="Sign-in link copied to clipboard"
+            />
+          </div>
         )}
         <ResourceTable
           columns={[
