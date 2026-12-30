@@ -12016,6 +12016,8 @@ export interface components {
             interrupts?: string;
             /** @description Whether the step waits for an operator, because VMs can notice it. */
             needsOperator: boolean;
+            /** @description Why the step cannot be done until someone changes something on the host, if there is such a reason. */
+            conflict?: string;
         };
         /** @description One network port of a card in a hypervisor host. For operators to look at; placement does not use it. */
         HostNetworkPort: {

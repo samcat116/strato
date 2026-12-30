@@ -39,16 +39,19 @@ extension Strato_Agent_V1_HostSetupReport: Codable {
 /// One step of setting a host up.
 public typealias HostSetupChange = Strato_Agent_V1_HostSetupChange
 extension Strato_Agent_V1_HostSetupChange: Codable {
-    public init(id: String, summary: String, interrupts: String? = nil, needsOperator: Bool = false) {
+    public init(
+        id: String, summary: String, interrupts: String? = nil, needsOperator: Bool = false, conflict: String? = nil
+    ) {
         self.init()
         self.id = id
         self.summary = summary
         optionalInterrupts = interrupts
         self.needsOperator = needsOperator
+        optionalConflict = conflict
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, summary, interrupts, needsOperator
+        case id, summary, interrupts, needsOperator, conflict
     }
 
     public init(from decoder: any Swift.Decoder) throws {
@@ -57,7 +60,8 @@ extension Strato_Agent_V1_HostSetupChange: Codable {
             id: try container.decode(String.self, forKey: .id),
             summary: try container.decode(String.self, forKey: .summary),
             interrupts: try container.decodeIfPresent(String.self, forKey: .interrupts),
-            needsOperator: try container.decode(Bool.self, forKey: .needsOperator))
+            needsOperator: try container.decode(Bool.self, forKey: .needsOperator),
+            conflict: try container.decodeIfPresent(String.self, forKey: .conflict))
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -67,5 +71,6 @@ extension Strato_Agent_V1_HostSetupChange: Codable {
         try container.encode(summary, forKey: .summary)
         try container.encodeIfPresent(optionalInterrupts, forKey: .interrupts)
         try container.encode(needsOperator, forKey: .needsOperator)
+        try container.encodeIfPresent(optionalConflict, forKey: .conflict)
     }
 }

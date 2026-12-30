@@ -33,8 +33,8 @@ struct HostSetupPlannerTests {
         #expect(report.optionalAppliedVersion == nil)
         #expect(
             report.changes.map(\.id) == [
-                "service-protection", "apparmor", "alloy", "strato-agent.service", "spiffe-helper-config",
-                "alloy-service",
+                "service-protection", "apparmor", "strato-agent.service", "alloy", "alloy-service",
+                "spiffe-helper-config",
             ])
         // All of it can happen without anyone noticing on a VM.
         #expect(report.changes.allSatisfy { !$0.needsOperator })
@@ -82,6 +82,47 @@ struct HostSetupPlannerTests {
         #expect(changes[0].summary.hasPrefix("Install 2 packages: "))
         #expect(changes[1].summary == "Set dynamic_ownership = 1 in /etc/libvirt/qemu.conf and restart libvirt.")
         #expect(changes[5].summary == "Update the SPIRE agent from 1.15.2 to 1.16.1.")
+    }
+
+    @Test("A SPIRE unit that is gone waits for an operator, because its service may still run")
+    func missingSPIREUnit() async throws {
+        let setup = try upToDateHost()
+        defer { setup.remove() }
+        try setup.write("systemd = yes\n", to: HostSetupOptions.path)
+        try setup.delete(HostSetupPaths.unit(HostSetupService.spire))
+        let changes = try await report(setup).changes
+        #expect(changes.map(\.id) == [HostSetupService.spire])
+        #expect(changes[0].needsOperator)
+        #expect(changes[0].interrupts == HostSetupService.interrupts(HostSetupService.spire))
+    }
+
+    @Test("A setting from a drop-in of a service counts as there")
+    func dropIns() async throws {
+        let setup = try HostSetupTestHost()
+        defer { setup.remove() }
+        func isBehind() async throws -> Bool {
+            try await report(setup).changes.contains { $0.id == "strato-agent.service" }
+        }
+        let directory = "/etc/systemd/system/strato-agent.service.d"
+        try setup.write("[Service]\nLimitNOFILE=8192:524288\n", to: directory + "/61-nofile.conf.off")
+        #expect(try await isBehind())
+        try setup.write("[Service]\nLimitNOFILE=8192:524288\n", to: directory + "/61-nofile.conf")
+        #expect(try await !isBehind())
+        // The same name in /etc hides the package's file.
+        try setup.write("[Service]\nLimitNOFILE=1\n", to: "/usr/lib" + directory.dropFirst(4) + "/61-nofile.conf")
+        try setup.write("", to: directory + "/61-nofile.conf")
+        #expect(try await isBehind())
+    }
+
+    @Test("A Ceph host needs Podman only if it has no Docker")
+    func cephEngine() async throws {
+        var setup = try upToDateHost()
+        defer { setup.remove() }
+        try setup.write("ceph_cluster = yes\n", to: HostSetupOptions.path)
+        setup.packages.formUnion(["cephadm", "lvm2", "chrony", "openssh-server"])
+        #expect(try await report(setup).changes.map(\.summary) == ["Install the package: podman."])
+        try setup.write("", to: "/usr/bin/docker")
+        #expect(try await report(setup).changes.isEmpty)
     }
 
     @Test("A newer program stays, and a version that the operator chose counts instead of the list's")
@@ -162,6 +203,54 @@ struct HostSetupPlannerTests {
         defer { setup.remove() }
         try setup.write("mode = external\n", to: HostSetupOptions.path)
         #expect(try await report(setup) == HostSetupReport(mode: "external"))
+    }
+
+    @Test("What is in the way is part of the plan, and says who can clear it")
+    func conflicts() async throws {
+        var setup = try upToDateHost()
+        defer { setup.remove() }
+        setup.libvirtVersion = "10.0.0"
+        setup.packages.remove("swtpm")
+        setup.aptPlan = "Remv their-tpm [1.0]\nInst swtpm (0.10 Ubuntu:26.04 [amd64])\n"
+        setup.versions["/usr/local/bin/spiffe-helper"] = "0.10.0"
+        try setup.write("spiffe_helper_version = v0.10.9\n", to: HostSetupOptions.path)
+        let changes = try await report(setup).changes
+        let conflicts = Dictionary(uniqueKeysWithValues: changes.map { ($0.id, $0.conflict) })
+        #expect(Set(conflicts.keys) == ["packages", "libvirt-version", "spiffe-helper"])
+        #expect(conflicts["packages"]?.hasPrefix("apt would remove their-tpm for this.") == true)
+        #expect(conflicts["libvirt-version"]?.hasPrefix("Strato doesn't replace the libvirt that a host has.") == true)
+        #expect(conflicts["spiffe-helper"]?.contains("Strato has no checksum") == true)
+
+        setup.aptPlan = nil
+        #expect(try await report(setup).changes.first?.conflict.hasPrefix("apt can't install it.") == true)
+        setup.aptPlan = "Inst libvirt-daemon-system [11.5.0] (11.6.0 Ubuntu:26.04 [amd64])\nInst swtpm (0.10 Ubuntu)\n"
+        let packages = try #require(try await report(setup).changes.first)
+        #expect(packages.optionalConflict == nil)
+        #expect(packages.interrupts.hasPrefix("This also updates libvirt-daemon-system."))
+    }
+
+    @Test("A file that is a link belongs to what made the link")
+    func linkedFile() async throws {
+        let setup = try upToDateHost()
+        defer { setup.remove() }
+        let config = setup.root + HostSetupPaths.qemuConfig
+        try setup.replace("dynamic_ownership = 1\n", with: "", in: HostSetupPaths.qemuConfig)
+        try FileManager.default.moveItem(atPath: config, toPath: config + ".managed")
+        try FileManager.default.createSymbolicLink(atPath: config, withDestinationPath: config + ".managed")
+        let changes = try await report(setup).changes
+        #expect(changes.map(\.id) == ["libvirt-config"])
+        #expect(changes[0].conflict.hasPrefix("/etc/libvirt/qemu.conf is a link"))
+    }
+
+    @Test("An installation that never finished is a problem, and not a list of changes")
+    func unfinishedInstallation() async throws {
+        let setup = try upToDateHost()
+        defer { setup.remove() }
+        try setup.write("telemetry = yes\n", to: HostSetupOptions.path)
+        try setup.delete(HostSetupPaths.spireConfig)
+        let report = try await report(setup)
+        #expect(report.changes.isEmpty)
+        #expect(report.problem.hasPrefix("/etc/spire/agent.conf is missing."))
     }
 
     @Test("Choices that can't be read are a problem that says where, and not a list of changes")

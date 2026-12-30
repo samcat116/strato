@@ -177,6 +177,13 @@ extension Strato_Agent_V1_HostSetupChange {
             if let newValue { needsOperator = newValue } else { clearNeedsOperator() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalConflict: String? {
+        get { hasConflict ? conflict : nil }
+        set {
+            if let newValue { conflict = newValue } else { clearConflict() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_GuestIdentityHealth {

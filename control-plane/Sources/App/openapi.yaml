@@ -21631,6 +21631,11 @@ components:
           type: boolean
           description: >-
             Whether the step waits for an operator, because VMs can notice it.
+        conflict:
+          type: string
+          description: >-
+            Why the step cannot be done until someone changes something on the
+            host, if there is such a reason.
 
     HostNetworkPort:
       type: object

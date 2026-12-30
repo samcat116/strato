@@ -145,6 +145,9 @@ message HostSetupChange {
   // Whether it waits for an operator. Strato may do the others by itself.
   // Required:
   optional bool needs_operator = 4;
+  // Why the step can't be done before someone clears what is in its way.
+  // Optional:
+  optional string conflict = 5;
 }
 
 // Certificates of the guests on one host (STR-175). Numbers only: which guest

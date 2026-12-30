@@ -286,11 +286,42 @@ with what the installer of its version would set up, a few seconds after it star
 and then every ten minutes. **Host setup** on the agent's page lists what would
 change. The agents list says which hosts are behind.
 
+To bring the host up to date, run this on it:
+
+```bash
+sudo strato-agent host setup
+```
+
+It shows what it would install, change and restart, says what each step
+interrupts, and asks before it starts. It needs no enrollment token, keeps the
+choices of the first run, and changes only what differs. If a step fails, it puts
+back what that step changed, and you can run it again. Set up one host at a time,
+so that a problem stays on that host.
+
+| Option | What it does |
+|---|---|
+| `--dry-run` | Shows the changes and stops there. |
+| `--yes` | Doesn't ask. |
+| `--automatic` | Does only the steps that nobody notices, and leaves the rest. Doesn't ask either. |
+| `--json` | Prints the result for programs. |
+
+- The command doesn't change or restart `strato-agent`. When a changed setting
+  counts only from the agent's next start, it says so. VMs keep running during
+  that restart.
+- It keeps the libvirt, Open vSwitch, OVN and FRR that the host has. If one is too
+  old, or a file is managed by something else, it changes nothing and says what
+  is in the way.
+- The steps are those of the program you run. To see what a new version would
+  change before you update, run `sudo ./strato-agent host setup --dry-run` with a
+  downloaded one.
+- The last changes are recorded in `/var/lib/strato/host-setup.json`, and a
+  replaced program stays beside the new one, with `.prev` at the end of its name.
+
 A host that is behind keeps working: placement doesn't look at this. What the host
 must have is checked separately, under
 [Dependencies](../architecture/agent-dependency-management.md). The comparison
 reads files and versions, and changes nothing. It leaves alone what you changed in
-a file yourself, and what the first run's options left out. It doesn't cover
+a file or a service drop-in yourself, and what the first run's options left out. It doesn't cover
 spire-agent's own configuration and the sandbox guest image.
 
 ### Peered gateway witness
@@ -728,6 +759,9 @@ docker compose exec spire-server spire-server agent list
 kubectl exec strato-strato-control-plane-spire-server-0 -c spire-server -- \
   /opt/spire/bin/spire-server agent list
 ```
+
+[`strato-agent host setup`](#when-a-host-s-setup-is-behind) updates `spire-agent`
+in the same way, to the version that belongs to the agent's build.
 
 If `spire-agent` runs in a container or under another supervisor, change its image
 or binary there instead.

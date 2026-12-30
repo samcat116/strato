@@ -76,6 +76,10 @@ struct HostSetupFilesTests {
         #expect(HostSetupFiles.helperConfig == helperConfig)
         let receiver = try file(after: "agent_otlp_receiver() {\n  cat <<")
         #expect(HostSetupFiles.alloyAgentReceiver == receiver)
+        let config = try file(
+            after: #"cat > "$ALLOY_CONF_DIR/config.alloy" <<"#, ["ingest": "https://cp:8443", "agent_name": "hv-01"]
+        ).replacingOccurrences(of: "$(agent_otlp_receiver)", with: receiver.trimmingCharacters(in: .newlines))
+        #expect(HostSetupFiles.alloyConfig(ingest: "https://cp:8443", agentName: "hv-01") == config)
         let dropIn = try file(after: #"cat > "$dropin" <<"#)
         #expect(HostSetupFiles.agentTelemetryDropIn == dropIn)
     }

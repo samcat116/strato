@@ -1491,13 +1491,13 @@ disable_libvirt_default_network() {
       || warn "could not disable autostart of libvirt's 'default' network; do it by hand with 'virsh net-autostart --disable default'"
   fi
 
-  # Only destroy it when no domain is running: on a fresh node there are none,
+  # Only destroy it when no domain is active, running or paused: on a fresh node there are none,
   # and on a host that predates this script a running guest may be using virbr0.
   # Being wrong here disconnects someone's VM, so leave it to the operator.
-  local running
-  running="$(LC_ALL=C virsh -c qemu:///system list --state-running --name 2>/dev/null | tr -d '[:space:]')"
-  if [ -n "$running" ]; then
-    warn "libvirt's 'default' network is still active and this host has running domains; leaving it up. Once they are gone: virsh net-destroy default"
+  local active
+  active="$(LC_ALL=C virsh -c qemu:///system list --name 2>/dev/null | tr -d '[:space:]')"
+  if [ -n "$active" ]; then
+    warn "libvirt's 'default' network is still active and this host has active domains; leaving it up. Once they are gone: virsh net-destroy default"
     return 0
   fi
   if LC_ALL=C virsh -c qemu:///system net-info default 2>/dev/null | grep -q '^Active:.*yes'; then

@@ -260,50 +260,36 @@ public enum HostSoftwareCatalog {
             "Not installed by install.sh; never assume a managed release until a KVM snapshot/restore-tested pin exists."
     )
 
-    static let spireAgent: Entry = {
-        let selected = "1.16.1"
-        let release = Release(repository: "https://github.com/spiffe/spire", version: selected, tag: "v\(selected)") {
-            architecture in
-            let asset = "spire-\(selected)-linux-\(architecture.go)-musl"
-            return ("\(asset).tar.gz", .manifest("\(asset)_sha256sum.txt"))
-        }
-        return Entry(
-            "spire-agent", software: "The SPIRE agent", installWhen: .base, provisioning: .pinnedRelease,
-            ownership: .strato, release: release, binaries: ["/usr/local/bin/spire-agent"],
-            services: ["spire-agent.service"],
-            configuration: ["/etc/spire/agent.conf", "/var/lib/spire/agent", "/var/run/spire/sockets/workload.sock"],
-            settings: [
-                .init(file: "/etc/spire/agent.conf", key: "log_level", value: "WARN"),
-                .init(file: "/etc/spire/agent.conf", key: "socket_path", value: "/var/run/spire/sockets/workload.sock"),
-            ],
-            check:
-                "SPIRENodeDependencyModule: usable X.509 SVID (including an external Workload API or files); supervised agent health",
-            knownProblems: [
-                .init(
-                    since: nil, fixedIn: "1.15",
-                    message: "Strato's SPIRE server supports 1.15 and later. "
-                        + "Run the agent's installer with --upgrade-spire-agent")
-            ],
-            notes: "Keep managed SPIRE aligned with the server at 1.16.1. External identity sources remain external.")
-    }()
+    static let spireAgent = Entry(
+        "spire-agent", software: "The SPIRE agent", installWhen: .base, provisioning: .pinnedRelease,
+        ownership: .strato, release: spireRelease("1.16.1"), binaries: ["/usr/local/bin/spire-agent"],
+        services: ["spire-agent.service"],
+        configuration: ["/etc/spire/agent.conf", "/var/lib/spire/agent", "/var/run/spire/sockets/workload.sock"],
+        settings: [
+            .init(file: "/etc/spire/agent.conf", key: "log_level", value: "WARN"),
+            .init(file: "/etc/spire/agent.conf", key: "socket_path", value: "/var/run/spire/sockets/workload.sock"),
+        ],
+        check:
+            "SPIRENodeDependencyModule: usable X.509 SVID (including an external Workload API or files); supervised agent health",
+        knownProblems: [
+            .init(
+                since: nil, fixedIn: "1.15",
+                message: "Strato's SPIRE server supports 1.15 and later. "
+                    + "Run the agent's installer with --upgrade-spire-agent")
+        ],
+        notes: "Keep managed SPIRE aligned with the server at 1.16.1. External identity sources remain external.")
 
-    static let alloy: Entry = {
-        let selected = "v1.17.1"
-        let release = Release(repository: "https://github.com/grafana/alloy", version: selected, tag: selected) {
-            ("alloy-linux-\($0.go).zip", .manifest("SHA256SUMS"))
-        }
-        return Entry(
-            "alloy", software: "Grafana Alloy", installWhen: .telemetry, provisioning: .pinnedRelease,
-            ownership: .strato, release: release, binaries: ["/usr/local/lib/strato/alloy"],
-            services: ["strato-alloy.service"], configuration: ["/etc/strato/alloy", "/var/lib/strato/alloy"],
-            settings: [
-                .init(
-                    file: "/etc/systemd/system/strato-alloy.service", key: "--server.http.listen-addr",
-                    value: "127.0.0.1:12346")
-            ],
-            check: "AlloyDependencyModule: active Strato Alloy unit and spiffe-helper certificate renewal unit",
-            notes: "The Strato-owned unit and paths must not replace the operator's Alloy. Telemetry requires systemd.")
-    }()
+    static let alloy = Entry(
+        "alloy", software: "Grafana Alloy", installWhen: .telemetry, provisioning: .pinnedRelease,
+        ownership: .strato, release: alloyRelease("v1.17.1"), binaries: ["/usr/local/lib/strato/alloy"],
+        services: ["strato-alloy.service"], configuration: ["/etc/strato/alloy", "/var/lib/strato/alloy"],
+        settings: [
+            .init(
+                file: "/etc/systemd/system/strato-alloy.service", key: "--server.http.listen-addr",
+                value: "127.0.0.1:12346")
+        ],
+        check: "AlloyDependencyModule: active Strato Alloy unit and spiffe-helper certificate renewal unit",
+        notes: "The Strato-owned unit and paths must not replace the operator's Alloy. Telemetry requires systemd.")
 
     static let spiffeHelper: Entry = {
         let selected = "v0.11.0"
@@ -342,6 +328,31 @@ public enum HostSoftwareCatalog {
                 "Agent-supervised process, not a systemd unit. Zone reload behavior is verified for this pin in CoreDNSZoneRenderer."
         )
     }()
+
+    private static func spireRelease(_ version: String) -> Release {
+        Release(repository: "https://github.com/spiffe/spire", version: version, tag: "v\(version)") {
+            let asset = "spire-\(version)-linux-\($0.go)-musl"
+            return ("\(asset).tar.gz", .manifest("\(asset)_sha256sum.txt"))
+        }
+    }
+
+    private static func alloyRelease(_ version: String) -> Release {
+        Release(repository: "https://github.com/grafana/alloy", version: version, tag: version) {
+            ("alloy-linux-\($0.go).zip", .manifest("SHA256SUMS"))
+        }
+    }
+
+    /// Where to get `version` of a program that Strato installs. Nil when there
+    /// is nothing to check a download of that version with.
+    static func release(of entry: Entry, version: String) -> Release? {
+        if version == entry.release?.version { return entry.release }
+        return switch entry.id {
+        case spireAgent.id: spireRelease(version)
+        case alloy.id: alloyRelease(version)
+        // spiffe-helper publishes no checksums, so only the list's version has them.
+        default: nil
+        }
+    }
 
     static let document = Document(software: [
         .init(
