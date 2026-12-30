@@ -821,7 +821,7 @@ extension Agent {
             resources: resourceCapture.resources,
             resourceEnforcement: resourceCapture.enforcement,
             hostResourceTelemetry: hostResourceTelemetry,
-            agentUpdateStatus: autoUpdateStatus,
+            agentUpdateStatus: autoUpdateStatus ?? hostSetupStatus,
             // Workloads this host holds that no sync accounted for (STR-98).
             // They also appear above — the agent is genuinely running them —
             // and stay there until the control plane decides what they are.

@@ -16,6 +16,10 @@ extension AgentMaintenanceLoop {
 
     static let autoUpdateVerificationSeconds: TimeInterval = 60
 
+    /// How long an agent at the target version has for its host's setup (#2134).
+    /// Alloy alone is a download of more than 100 MB.
+    static let hostSetupBudgetSeconds: TimeInterval = 1800
+
     /// Advances the fleet's declarative agent updates one agent at a time
     /// (issue #434). Cluster-singleton via the sweep lock; all rollout state
     /// lives on the agent rows, so any replica can pick up where another
@@ -44,6 +48,10 @@ extension AgentMaintenanceLoop {
     ///   agent converges whenever its blocker clears — but advancement stops
     ///   waiting on it. Parked is marked by a nil `updateAttemptedAt`.
     /// - **waiting** — within budget: the rollout holds.
+    ///
+    /// The agent with the assignment may also change its host, as far as nobody
+    /// notices that (`Agent.hostSetupPermission`). It hasn't converged before
+    /// that is done, so a host that can't be set up stops the rollout too.
     ///
     /// Only when nothing is failed or waiting does the sweep assign the next
     /// eligible *enrolled* agent (deterministic name order), after proving the
@@ -135,7 +143,11 @@ extension AgentMaintenanceLoop {
                     && agent.hostOperatingSystem != nil
                     && agent.cpuArchitecture != nil
             }
-            guard let next, let nextId = next.id else { return }
+            guard let next, let nextId = next.id else {
+                try await assignHostSetup(
+                    among: candidates, target: target, at: eligibilityInstant, currentInstant: currentInstant)
+                return
+            }
 
             // Prove the release serves this agent's platform before assigning
             // — an unresolvable artifact would leave the agent silently
@@ -192,6 +204,37 @@ extension AgentMaintenanceLoop {
         }
     }
 
+    /// Once every agent runs the target version, gives a host its turn that is
+    /// still behind: the agent before couldn't set it up, or somebody changed it.
+    private func assignHostSetup(
+        among candidates: [Agent], target: String, at instant: ClusterInstant,
+        currentInstant: @escaping @Sendable (any Database) async throws -> ClusterInstant
+    ) async throws {
+        @Sendable func isEligible(_ agent: Agent, at instant: ClusterInstant) -> Bool {
+            agent.awaitsHostSetup && agent.updateDesiredVersion == nil && agent.isOnline(at: instant)
+                && !AgentVersionTarget.updateAvailable(agentVersion: agent.version, target: target)
+        }
+        guard let next = candidates.first(where: { isEligible($0, at: instant) }), let id = next.id else { return }
+        let assigned = try await app.db.transaction { transaction -> Agent? in
+            let sql = try transaction.requireSQL()
+            try await sql.raw("SELECT id FROM agents WHERE id = \(bind: id) FOR UPDATE").run()
+            guard let current = try await Agent.find(id, on: transaction) else { return nil }
+            let assignmentInstant = try await currentInstant(transaction)
+            guard isEligible(current, at: assignmentInstant) else { return nil }
+            current.assignHostSetup(at: assignmentInstant)
+            try await current.save(on: transaction)
+            return current
+        }
+        guard let assigned else { return }
+        app.logger.notice(
+            "Agent may set its host up",
+            metadata: [
+                "strato.agent.name": .string(assigned.name), "version": .string(assigned.version),
+                "changes": .array((assigned.hostSetup?.automaticChanges ?? []).map { .string($0.id) }),
+            ])
+        await app.agentService.syncDesiredState(agentId: id.uuidString)
+    }
+
     private enum UpdateDisposition { case cleared, wait, skip }
 
     /// Classify the locked row so every write, including parking and starting
@@ -231,7 +274,15 @@ extension AgentMaintenanceLoop {
                     ])
                 return failure
             }
-            if agent.hasFreshUpdateHealth(at: instant) {
+            let awaitsHostSetup = agent.awaitsHostSetup
+            if awaitsHostSetup {
+                // Changes to the host can break something too, so the interval
+                // starts after them.
+                if agent.updateVerificationStartedAt != nil {
+                    agent.updateVerificationStartedAt = nil
+                    try await agent.save(on: db)
+                }
+            } else if agent.hasFreshUpdateHealth(at: instant) {
                 if let startedAt = agent.updateVerificationStartedAt,
                     now.timeIntervalSince(startedAt) >= autoUpdateVerificationSeconds,
                     let inventoryAt = agent.updateInventoryReceivedAt,
@@ -253,8 +304,17 @@ extension AgentMaintenanceLoop {
             }
             if let attemptedAt = agent.updateAttemptedAt ?? agent.updateTargetRegisteredAt
                 ?? agent.updateHealthBaseline?.assignedAt,
-                now.timeIntervalSince(attemptedAt) > autoUpdateHealthBudgetSeconds
+                now.timeIntervalSince(attemptedAt)
+                    > (awaitsHostSetup ? hostSetupBudgetSeconds : autoUpdateHealthBudgetSeconds)
             {
+                if awaitsHostSetup {
+                    agent.recordUpdateFailure(
+                        "didn't set its host up within \(Int(hostSetupBudgetSeconds / 60)) minutes; run `sudo strato-agent host setup` on the host to see why, and then cancel this assignment"
+                    )
+                    try await agent.save(on: db)
+                    Telemetry.agentAutoUpdateFailed(reason: "host_setup")
+                    return failure
+                }
                 agent.recordUpdateFailure(
                     "no fresh target-version inventory and capability verification within \(Int(autoUpdateHealthBudgetSeconds))s; review agent health, perform any needed recovery, and explicitly cancel this assignment",
                     cause: agent.missingUpdateReportCause(at: instant))

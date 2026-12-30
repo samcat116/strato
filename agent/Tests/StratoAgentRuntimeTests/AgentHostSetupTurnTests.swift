@@ -1,0 +1,113 @@
+import Foundation
+import Logging
+import NIOConcurrencyHelpers
+import StratoShared
+import Testing
+
+@testable import StratoAgentCore
+@testable import StratoAgentRuntime
+
+@Suite("An agent's turn to change its host")
+struct AgentHostSetupTurnTests {
+    private struct Broken: Error, CustomStringConvertible { let description = "alloy is down" }
+
+    private static func report(_ changes: HostSetupChange...) -> HostSetupReport {
+        HostSetupReport(mode: "managed", changes: changes, makesChanges: true)
+    }
+    private static let coredns = HostSetupChange(id: "coredns", summary: "Update CoreDNS.")
+    private static let frr = HostSetupChange(id: "frr-daemons", summary: "Restart FRR.", needsOperator: true)
+
+    /// - Parameter after: What the host lacks once the changes are made.
+    private func withAgent(
+        before: HostSetupReport?, after: HostSetupReport? = report(), fails: Bool = false,
+        _ test: (Agent, _ runs: @Sendable () -> Int) async throws -> Void
+    ) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let agent = Agent(
+            agentID: "setup-test", webSocketURL: "ws://127.0.0.1:1/agent/ws",
+            configuration: runtimeTestConfiguration(
+                path: directory, simulation: SimulationConfig(enabled: true), installMode: .supervisedBinary),
+            logger: Logger(label: "setup-test"))
+        let runs = NIOLockedValueBox(0)
+        await agent.prepareHostSetup(before) { _ in
+            runs.withLockedValue { $0 += 1 }
+            if fails { throw Broken() }
+            return []
+        } inspect: {
+            after
+        }
+        try await test(agent) { runs.withLockedValue { $0 } }
+        await agent.stop()
+    }
+
+    @Test("It makes what is left once for each turn, and only when it is its turn")
+    func turns() async throws {
+        try await withAgent(before: Self.report(Self.coredns), after: Self.report(Self.frr)) { agent, runs in
+            await agent.handleHostSetupPermission(nil, desiredUpdate: nil)
+            #expect(runs() == 0)
+            for _ in 0..<2 {
+                await agent.handleHostSetupPermission(HostSetupPermission(assignedAtMs: 5), desiredUpdate: nil)
+                await agent.hostSetupTask?.value
+            }
+            #expect(runs() == 1)
+            #expect(await agent.hostSetupStatus == nil)
+            #expect(await agent.hostSetup?.changes == [Self.frr])
+        }
+    }
+
+    @Test("Nothing happens for what needs an operator, or when another version is on its way")
+    func nothingToDo() async throws {
+        let update = DesiredAgentUpdate(
+            targetVersion: "v2", artifactURL: "https://example.test/agent", sha256: "ab", artifactKind: .binary)
+        for (before, desired) in [(Self.report(Self.frr), nil), (nil, nil), (Self.report(Self.coredns), update)] {
+            try await withAgent(before: before) { agent, runs in
+                await agent.handleHostSetupPermission(HostSetupPermission(assignedAtMs: 5), desiredUpdate: desired)
+                #expect(await agent.hostSetupTask == nil)
+                #expect(runs() == 0)
+            }
+        }
+    }
+
+    @Test("A failure is reported until its turn is withdrawn, and a later turn tries again")
+    func failure() async throws {
+        try await withAgent(before: Self.report(Self.coredns), after: Self.report(Self.coredns), fails: true) {
+            agent, runs in
+            await agent.handleHostSetupPermission(HostSetupPermission(assignedAtMs: 5), desiredUpdate: nil)
+            await agent.hostSetupTask?.value
+            let status = try #require(await agent.hostSetupStatus)
+            #expect(status.disposition == ObservedAgentUpdateStatus.dispositionFailed)
+            #expect(status.targetVersion == BuildInfo.version)
+            #expect(status.reason == "couldn't set this host up: alloy is down")
+            #expect(status.assignedAtMs == 5)
+
+            await agent.handleHostSetupPermission(nil, desiredUpdate: nil)
+            #expect(await agent.hostSetupStatus == nil)
+            await agent.handleHostSetupPermission(HostSetupPermission(assignedAtMs: 6), desiredUpdate: nil)
+            await agent.hostSetupTask?.value
+            #expect(runs() == 2)
+        }
+    }
+
+    @Test("Changes that don't stick are a failure, so that the turn ends")
+    func stillBehind() async throws {
+        try await withAgent(before: Self.report(Self.coredns), after: Self.report(Self.coredns)) { agent, _ in
+            await agent.handleHostSetupPermission(HostSetupPermission(assignedAtMs: 5), desiredUpdate: nil)
+            await agent.hostSetupTask?.value
+            #expect(
+                await agent.hostSetupStatus?.reason.hasSuffix("still lacks this afterwards: Update CoreDNS.") == true)
+        }
+    }
+}
+
+extension Agent {
+    fileprivate func prepareHostSetup(
+        _ report: HostSetupReport?, make: @escaping @Sendable (Logger) async throws -> [HostSetupChange],
+        inspect: @escaping @Sendable () async -> HostSetupReport?
+    ) {
+        hostSetup = report
+        makeHostChanges = make
+        inspectHostSetup = inspect
+    }
+}

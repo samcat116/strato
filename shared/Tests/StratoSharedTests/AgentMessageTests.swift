@@ -352,7 +352,11 @@ struct AgentMessageTests {
             changes: [
                 HostSetupChange(id: "coredns", summary: "Update CoreDNS."),
                 HostSetupChange(id: "frr", summary: "Restart FRR.", interrupts: "Sessions drop.", needsOperator: true),
-            ])
+            ],
+            recentChanges: [
+                HostSetupPastChange(
+                    id: "alloy", summary: "Install Alloy.", at: Fixtures.timestamp, version: "v0.1.6", automatic: true)
+            ], makesChanges: true)
         func decode(_ report: HostSetupReport?) throws -> AgentHeartbeatMessage {
             try throughEnvelope(
                 AgentHeartbeatMessage(
@@ -367,6 +371,20 @@ struct AgentMessageTests {
             let json = try JSONEncoder().encode(report)
             #expect(try JSONDecoder().decode(HostSetupReport.self, from: json) == report)
         }
+    }
+
+    @Test func onlyWhatNobodyNoticesIsAutomatic() {
+        let changes = [
+            HostSetupChange(id: "coredns", summary: "Update CoreDNS."),
+            HostSetupChange(id: "frr", summary: "Restart FRR.", needsOperator: true),
+            HostSetupChange(id: "alloy", summary: "Update Alloy.", conflict: "Something else manages it."),
+        ]
+        func automatic(_ mode: String, _ makesChanges: Bool?) -> [String] {
+            HostSetupReport(mode: mode, changes: changes, makesChanges: makesChanges).automaticChanges.map(\.id)
+        }
+        #expect(automatic("managed", true) == ["coredns"])
+        #expect(automatic("managed", nil) == [])
+        #expect(automatic("external", true) == [])
     }
 
     @Test func agentUnregisterRoundTrip() throws {

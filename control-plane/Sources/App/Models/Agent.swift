@@ -587,6 +587,27 @@ extension Agent {
         return AgentUpdateReview(verdict: .goBack, reason: reason)
     }
 
+    /// Lets this agent make the changes to its host that nobody notices (#2134),
+    /// while the rollout waits for it and for no other host. Only where automatic
+    /// updates are on: a manual update of another agent changes only the agent.
+    var hostSetupPermission: HostSetupPermission? {
+        guard autoUpdate, updateFailureReason == nil, updateAttemptedAt != nil, let assignedAt = updateAssignedAtMs
+        else { return nil }
+        return HostSetupPermission(assignedAtMs: assignedAt)
+    }
+
+    /// Whether this host still lacks changes that its agent makes by itself. The
+    /// agent looks a few seconds after it starts, and again after it made them.
+    var awaitsHostSetup: Bool { autoUpdate && hostSetup?.automaticChanges.isEmpty == false }
+
+    /// Gives an agent that already runs `version` its turn to set its host up, as
+    /// after an update by an agent that couldn't do it. Callers save.
+    func assignHostSetup(at now: ClusterInstant) {
+        assignUpdate(version: version, source: .rollout, at: now)
+        // It runs the target already, so nothing else would start the checks.
+        updateTargetRegisteredAt = now.date
+    }
+
     /// The new version is here, after nobody could tell what became of it. That
     /// says nothing against it: its checks start over with their full time.
     private func resumeUpdateVerification(at receivedAt: Date) {
@@ -1205,7 +1226,7 @@ extension Agent {
 extension Agent {
     func hasFreshUpdateHealth(at instant: ClusterInstant) -> Bool {
         guard let assignedAt = updateHealthBaseline?.assignedAt,
-            let registeredAt = updateTargetRegisteredAt, registeredAt > assignedAt,
+            let registeredAt = updateTargetRegisteredAt, registeredAt >= assignedAt,
             let inventoryAt = updateInventoryReceivedAt, inventoryAt >= registeredAt,
             inventoryAt >= (updateAttemptedAt ?? assignedAt),
             let dependenciesAt = dependencyObservationsReceivedAt, dependenciesAt >= registeredAt,

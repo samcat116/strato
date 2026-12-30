@@ -38,7 +38,11 @@ struct HostSetupInstallerTests {
                 "spiffe-helper-config",
             ])
 
-        #expect(try await installer(setup).plan() == HostSetupReport(mode: "managed", appliedVersion: "v0.1.8"))
+        let plan = try await installer(setup).plan()
+        #expect(plan.changes.isEmpty)
+        #expect(plan.appliedVersion == "v0.1.8")
+        #expect(plan.recentChanges.map(\.id) == done.map(\.id))
+        #expect(plan.recentChanges.allSatisfy { !$0.automatic && $0.version == "v0.1.8" })
         let unit = try setup.text(HostSetupPaths.unit("strato-agent.service"))
         #expect(unit.contains("TimeoutStopSec=30\nLimitNOFILE=8192:524288\n\n[Install]\n"))
         #expect(!setup.host.exists(HostSetupPaths.unit("alloy.service")))
@@ -85,6 +89,36 @@ struct HostSetupInstallerTests {
         #expect(record.changes.map(\.id) == ["coredns"])
         #expect(record.changes.first?.automatic == true)
         #expect(try FileManager.default.contentsOfDirectory(atPath: setup.root + "/usr/local/bin") == ["coredns"])
+    }
+
+    @Test("Without an operator, a step that something is in the way of waits, and so do the steps that belong to it")
+    func automaticConflict() async throws {
+        let setup = try HostSetupTestHost()
+        defer { setup.remove() }
+        // Something else manages Alloy's config, and the agent's unit isn't part of that.
+        let helper = setup.root + HostSetupPaths.helperConfig
+        try FileManager.default.moveItem(atPath: helper, toPath: helper + ".managed")
+        try FileManager.default.createSymbolicLink(atPath: helper, withDestinationPath: helper + ".managed")
+        let done = try await installer(setup).run(.automatic)
+        #expect(done.map(\.id) == ["service-protection", "apparmor", "strato-agent.service"])
+        let left = try await installer(setup).plan().changes
+        #expect(left.map(\.id) == ["alloy", "alloy-service", "spiffe-helper-config"])
+        #expect(left[0].conflict.hasPrefix("It waits for another step: "))
+        #expect(left[2].conflict.contains("is a link"))
+        #expect(try await installer(setup).run(.automatic).isEmpty)
+    }
+
+    @Test("Strato waits for an operator who is setting the host up, and an operator doesn't wait")
+    func waitsForLock() async throws {
+        let setup = try HostSetupTestHost()
+        defer { setup.remove() }
+        var lock = try HostSetupLock(host: setup.host)
+        #expect(lock != nil)
+        let automatic = Task { try await installer(setup).run(.automatic) }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(HostSetupRecord.read(from: setup.host).changes.isEmpty)
+        lock = nil
+        #expect(try await automatic.value.isEmpty == false)
     }
 
     @Test("Something in the way stops everything before the first change")

@@ -329,7 +329,7 @@ extension Agent {
     /// setup, and each look starts a dozen programs.
     func runHostSetupInspection() async {
         while !Task.isCancelled, !shutdownRequested {
-            hostSetup = await HostSetupPlanner.report()
+            hostSetup = await inspectHostSetup()
             do {
                 try await Task.sleep(for: .seconds(600))
             } catch {

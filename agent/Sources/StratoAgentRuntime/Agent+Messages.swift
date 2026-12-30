@@ -214,6 +214,8 @@ extension Agent {
                 // precondition gate — the update only runs on a sync that
                 // arrives with the lanes already drained.
                 handleAgentUpdateReview(message.optionalAgentUpdateReview)
+                handleHostSetupPermission(
+                    message.optionalHostSetupPermission, desiredUpdate: message.optionalDesiredAgentUpdate)
                 await handleDesiredAgentUpdate(message.optionalDesiredAgentUpdate)
             case .consoleConnect:
                 let message = try decodeInboundMessage(

@@ -175,8 +175,8 @@ the choices in `/etc/strato/host-setup.conf`. The host's state decides, not the
 recorded version, because people also change hosts by hand.
 
 The heartbeat carries the result (`host_setup`) and the control plane keeps it in
-`agents.host_setup` until the agent registers with another version. It gates
-nothing. A host that the installer didn't set up reports nothing, and one with
+`agents.host_setup` until the agent registers with another version. Placement
+doesn't look at it. A host that the installer didn't set up reports nothing, and one with
 `mode = external` reports only that.
 
 `strato-agent host setup` (`HostSetupInstaller`) does the steps of the same plan:
@@ -193,7 +193,11 @@ nothing. A host that the installer didn't set up reports nothing, and one with
 - `/var/lib/strato/host-setup.json` names the services that still have to restart
   after an interrupted run, and the last changes.
 - `needsOperator` separates what VMs can notice from what they can't.
-  `--automatic` does only the second kind.
+  `--automatic` does only the second kind. It leaves a step alone that something
+  is in the way of, and with it the other steps for the same service.
+- The control plane starts `--automatic` during
+  [agent updates](agent-updates.md#changes-to-the-host). `makes_changes` in the
+  report says that this agent can, and `recent_changes` what was done last.
 
 `install.sh` works without an agent, so the files and the way to work out an older
 host's choices exist twice. `HostSetupFilesTests` compares the files, and

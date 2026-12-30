@@ -33,9 +33,10 @@ struct AgentUpdaterHostCheckTests {
     /// - Parameters:
     ///   - contract: What `update-contract` does.
     ///   - check: What `check-host` does. `$n` counts its calls.
+    ///   - setup: What `host setup` does. The control plane doesn't allow it if nil.
     private func update(
         _ host: Host, contract: String = #"echo '{"checksHost":true}'"#, check: String,
-        currentProblems: [HostRequirementReport.Problem] = []
+        currentProblems: [HostRequirementReport.Problem] = [], setup: String? = nil
     ) async throws {
         let staged = """
             #!/bin/sh
@@ -45,16 +46,22 @@ struct AgentUpdaterHostCheckTests {
             --version) echo 'strato-agent new' ;;
             update-contract) \(contract) ;;
             check-host) \(check) ;;
+            host) \(setup ?? "exit 1") ;;
             esac
             """
         let artifact = host.directory + "/artifact"
         try staged.write(toFile: artifact, atomically: true, encoding: .utf8)
+        var willSetUpHost: (@Sendable () async -> Void)?
+        if setup != nil {
+            willSetUpHost = { _ = FileManager.default.createFile(atPath: host.directory + "/told", contents: nil) }
+        }
         var updater = AgentUpdater(
             logger: Logger(label: "test.agent-updater"), installMode: .supervisedBinary, binaryPath: host.binary,
             download: { _, destination in try FileManager.default.copyItem(atPath: artifact, toPath: destination) },
             hostCheck: AgentUpdateHostCheck(options: ["--config-file", "/etc/strato/config.toml"]) {
                 HostRequirementReport(problems: currentProblems)
-            })
+            },
+            willSetUpHost: willSetUpHost)
         updater.hostCheckRetryDelay = .zero
         _ = try await updater.applyUpdate(
             artifactURL: "https://example.test/strato-agent", sha256: try AgentUpdater.sha256Hex(ofFileAt: artifact),
@@ -126,6 +133,45 @@ struct AgentUpdaterHostCheckTests {
             await #expect(throws: AgentUpdateError.self) { try await update(host, contract: answer, check: "") }
             let current = try host.current()
             #expect(current == "old agent")
+        }
+    }
+
+    private static let setsUpHost = #"echo '{"checksHost":true,"setsUpHost":true}'"#
+    private static let ready = "echo '{\"schemaVersion\":1,\"problems\":[]}'"
+
+    @Test("The new agent sets the host up before it checks it, and only when it may and can")
+    func setsUpHost() async throws {
+        let check = "check-host --config-file /etc/strato/config.toml"
+        let setup =
+            #"echo progress >&2; echo '{"done":[{"id":"coredns","summary":"Update CoreDNS.","needsOperator":false}]}'"#
+        for (contract, setup, isDone) in [
+            (Self.setsUpHost, setup, true), (Self.setsUpHost, nil, false),
+            (#"echo '{"checksHost":true}'"#, setup, false),
+        ] {
+            try await withHost { host in
+                try await update(host, contract: contract, check: Self.ready, setup: setup)
+                let setupCall = isDone ? ["host setup --automatic --json"] : []
+                #expect(host.calls() == ["--version", "update-contract"] + setupCall + [check])
+                #expect(FileManager.default.fileExists(atPath: host.directory + "/told") == isDone)
+                #expect(try host.current().hasPrefix("#!/bin/sh"))
+            }
+        }
+    }
+
+    @Test("A host that can't be set up keeps its agent, and the reason is the setup's own")
+    func setupFails() async throws {
+        for (setup, reason) in [
+            (#"echo '{"done":[],"error":"strato-alloy.service is down"}' | cat; exit 1"#, "strato-alloy.service"),
+            ("echo broken >&2; exit 3", "host setup exited 3: broken"),
+        ] {
+            try await withHost { host in
+                let error = await #expect(throws: AgentUpdateError.self) {
+                    try await update(host, contract: Self.setsUpHost, check: Self.ready, setup: setup)
+                }
+                let failure = try #require(error).description
+                #expect(failure.contains(reason))
+                #expect(try host.current() == "old agent")
+            }
         }
     }
 }

@@ -30,6 +30,9 @@ export function AgentAutoUpdate({ agent }: AgentAutoUpdateProps) {
   const patchAgent = usePatchAgent();
   const cancelUpdate = useCancelAgentUpdate();
 
+  const isThere =
+    agent.updateDesiredVersion?.replace(/^v/, "") === agent.version.replace(/^v/, "");
+
   const toggle = async (autoUpdate: boolean) => {
     try {
       await patchAgent.mutateAsync({ id: agent.id, autoUpdate });
@@ -66,7 +69,7 @@ export function AgentAutoUpdate({ agent }: AgentAutoUpdateProps) {
           )}
         </>
       }
-      info="Strato updates agents one at a time, and waits until each is healthy again before the next. VMs keep running. An agent with operations in progress waits, and one in a container isn't updated."
+      info="Strato updates agents one at a time, and waits until each is healthy again before the next. VMs keep running. An agent with operations in progress waits, and one in a container isn't updated. Strato also makes the changes to the host that nobody notices, such as a newer CoreDNS."
       actions={
         <Button
           variant="outline"
@@ -90,7 +93,11 @@ export function AgentAutoUpdate({ agent }: AgentAutoUpdateProps) {
                 <Loader2 className="h-4 w-4 mt-0.5 animate-spin text-muted-foreground" />
               )}
               <p>
-                Updating to <span className="font-medium">{agent.updateDesiredVersion}</span>
+                {/* It keeps the assignment until the new version is known to work
+                    and the host has what it expects. */}
+                {isThere ? "Checking" : "Updating to"}{" "}
+                <span className="font-medium">{agent.updateDesiredVersion}</span>
+                {isThere && " and this host's setup"}
                 {agent.updateAssignmentSource === "manual" ? " (requested manually)" : ""}
                 {agent.updateAttemptedAt
                   ? ` (assigned ${formatDateTime(agent.updateAttemptedAt)})`
@@ -129,8 +136,10 @@ export function AgentAutoUpdate({ agent }: AgentAutoUpdateProps) {
             <AlertTriangle className="h-4 w-4 mt-0.5" />
             <p>
               Update failed{agent.updateAssignmentSource === "manual" ? "" : " (rollout halted here)"}:{" "}
-              {agent.updateFailureReason}. Once the agent is online, retry with
-              Update. Or cancel the update, or turn auto-update on again.
+              {agent.updateFailureReason}.{" "}
+              {isThere
+                ? `Once that is fixed, cancel this${agent.autoUpdate ? ", and Strato tries again" : ""}.`
+                : "Once the agent is online, retry with Update. Or cancel the update, or turn auto-update on again."}
             </p>
           </div>
         )}

@@ -20,7 +20,11 @@ public struct HostSetupPlanner {
     let config: AgentConfig?
 
     /// - Returns: nil on a host that the installer didn't set up.
-    public static func report() async -> HostSetupReport? { await report(on: .current, architecture: .current) }
+    public static func report() async -> HostSetupReport? {
+        guard var report = await report(on: .current, architecture: .current) else { return nil }
+        report.makesChanges = HostSetupInstaller.canChangeThisHost
+        return report
+    }
 
     static func report(
         on host: HostSetupHost, architecture: HostSoftwareCatalog.Architecture
@@ -37,7 +41,8 @@ public struct HostSetupPlanner {
         HostSetupReport(
             mode: options.mode.rawValue, appliedVersion: options.appliedVersion,
             // Another tool's host is left alone.
-            changes: options.mode == .managed ? await changes() : [])
+            changes: options.mode == .managed ? await changes() : [],
+            recentChanges: HostSetupRecord.read(from: host).changes.suffix(10).map(HostSetupPastChange.init))
     }
 
     /// - Returns: nil on a host that the installer didn't set up.
@@ -77,7 +82,22 @@ public struct HostSetupPlanner {
         if options.hasTelemetry { steps += telemetrySteps() }
         steps += unfinishedRestarts(besides: Set(steps.flatMap(\.restarts)))
         // The sort is stable, so the steps of a group keep their order.
-        return steps.map(refusingLinks).sorted { $0.group < $1.group }
+        return Self.holdingBack(steps.map(refusingLinks).sorted { $0.group < $1.group })
+    }
+
+    /// Steps of one group can need each other, so one that something is in the
+    /// way of holds the others back. An operator's run stops at any of them.
+    private static func holdingBack(_ steps: [HostSetupStep]) -> [HostSetupStep] {
+        let blocked = Dictionary(
+            steps.filter { !$0.change.needsOperator && $0.change.optionalConflict != nil }.map { ($0.group, $0) },
+            uniquingKeysWith: { first, _ in first })
+        return steps.map { step in
+            guard !step.change.needsOperator, step.change.optionalConflict == nil, let blocker = blocked[step.group]
+            else { return step }
+            var step = step
+            step.change.conflict = "It waits for another step: \(blocker.change.summary)"
+            return step
+        }
     }
 
     /// Restarts that an earlier run owed, when it was interrupted between a

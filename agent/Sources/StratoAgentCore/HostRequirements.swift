@@ -175,22 +175,26 @@ public struct AgentUpdateContract: Codable, Sendable, Equatable {
     /// Keeps ``AgentUpdateProgress``. The guard would take one that doesn't for an
     /// agent that never starts.
     public var recordsProgress: Bool
+    /// Has `host setup --automatic --json`, which prints a ``HostSetupResult``.
+    public var setsUpHost: Bool
 
-    public static let current = AgentUpdateContract(checksHost: true, recordsProgress: true)
+    public static let current = AgentUpdateContract(checksHost: true, recordsProgress: true, setsUpHost: true)
 
-    init(checksHost: Bool, recordsProgress: Bool) {
+    init(checksHost: Bool, recordsProgress: Bool, setsUpHost: Bool) {
         self.checksHost = checksHost
         self.recordsProgress = recordsProgress
+        self.setsUpHost = setsUpHost
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         checksHost = try container.decodeIfPresent(Bool.self, forKey: .checksHost) ?? false
         recordsProgress = try container.decodeIfPresent(Bool.self, forKey: .recordsProgress) ?? false
+        setsUpHost = try container.decodeIfPresent(Bool.self, forKey: .setsUpHost) ?? false
     }
 
     /// What an agent from before the contract offers.
-    static let none = AgentUpdateContract(checksHost: false, recordsProgress: false)
+    static let none = AgentUpdateContract(checksHost: false, recordsProgress: false, setsUpHost: false)
 }
 
 /// How the running agent has its successor check the host.

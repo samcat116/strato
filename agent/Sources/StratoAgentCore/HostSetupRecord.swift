@@ -1,4 +1,5 @@
 import Foundation
+import StratoShared
 
 #if canImport(Glibc)
 import Glibc
@@ -51,6 +52,27 @@ struct HostSetupRecord: Codable, Equatable, Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try DurableFileWriter().write(try encoder.encode(self), to: host.root + Self.path, permissions: 0o644)
     }
+}
+
+extension HostSetupPastChange {
+    init(_ change: HostSetupRecord.Change) {
+        self.init(
+            id: change.id, summary: change.summary, at: change.at, version: change.version,
+            automatic: change.automatic)
+    }
+}
+
+/// What `strato-agent host setup --json` prints. The agent that is about to be
+/// replaced reads the one of its successor, so this is a contract between
+/// versions: add fields, but don't rename or remove them.
+public struct HostSetupResult: Codable, Sendable {
+    /// The steps that were done.
+    public var done: [HostSetupChange] = []
+    /// What this host still lacks. Absent when that couldn't be found out.
+    public var host: HostSetupReport?
+    public var error: String?
+
+    public init() {}
 }
 
 /// Keeps two setups of one host apart. The kernel lets go of it when the process ends.

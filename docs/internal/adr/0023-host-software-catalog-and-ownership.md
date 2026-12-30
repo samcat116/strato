@@ -1,6 +1,6 @@
 # ADR 0023: Host software has one catalog and explicit ownership
 
-- **Status**: Accepted (`strato-agent host setup` implements managed mode since #1965; the installer handover, #1975, is subsequent work)
+- **Status**: Accepted (`strato-agent host setup` implements managed mode since #1965, and agent updates start its automatic steps since #2134; the installer handover, #1975, is subsequent work)
 - **Date**: 2026-12-28
 - **Scope**: #1960, host software requirements and configuration ownership
 - **Affects**: agent, host installer, host setup, dependency observation

@@ -147,6 +147,18 @@ actor Agent {
     /// What setting this host up again would change. Nil until the agent has
     /// looked, and on a host that Strato's installer didn't set up.
     var hostSetup: HostSetupReport?
+    /// Whether, and for which assignment, this agent may change its host (#2134).
+    var hostSetupPermission: HostSetupPermission?
+    /// The assignment for which it did, or tried to.
+    var hostSetupAttempt: Int64?
+    var hostSetupTask: Task<Void, Never>?
+    /// As `autoUpdateStatus`, for changes by the version that already runs.
+    var hostSetupStatus: ObservedAgentUpdateStatus?
+    /// Both replaced by tests.
+    var makeHostChanges: @Sendable (Logger) async throws -> [HostSetupChange] = { logger in
+        try await HostSetupInstaller(version: BuildInfo.version) { logger.notice("Host setup: \($0)") }.run(.automatic)
+    }
+    var inspectHostSetup: @Sendable () async -> HostSetupReport? = { await HostSetupPlanner.report() }
     // What this host's link-local metadata service serves its guests (STR-52),
     // written by the reconciler from each sync's `DesiredVMState.metadata`.
     // Owned here rather than by the reconciler because the guest-facing
