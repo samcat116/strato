@@ -27,6 +27,7 @@ extension ObservedStateApplier {
 
         let service = VMMigrationService(app: app)
         var outcome = MigrationOutcome()
+        var ended: Set<UUID> = []
         for id in open {
             guard let observed = observations[id] else { continue }
             let applied = try await VMMigration.withLocked(id, on: db) {
@@ -39,12 +40,14 @@ extension ObservedStateApplier {
             }
             guard let applied, let (migration, changed, moved) = applied else { continue }
             await service.audit(moved, by: migration)
+            if !migration.status.isActive { ended.insert(migration.sourceAgentID) }
             guard changed else { continue }
             await service.settleReservation(migration)
             outcome.changed = true
             outcome.peers.formUnion(
                 [migration.sourceAgentID, migration.targetAgentID].filter { $0 != agentID }.map(\.uuidString))
         }
+        AgentDrainService(app: app).moveEnded(from: ended)
         return outcome
     }
 

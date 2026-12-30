@@ -231,14 +231,19 @@ extension VMMigration {
 
     /// Every migration the agent has to be told about.
     static func involving(agentID: UUID, on db: any Database) async throws -> [VMMigration] {
-        try await query(on: db)
+        try await involving(agentIDs: [agentID], on: db)
+    }
+
+    static func involving(agentIDs: [UUID], on db: any Database) async throws -> [VMMigration] {
+        guard !agentIDs.isEmpty else { return [] }
+        return try await query(on: db)
             .group(.or) { any in
                 any.filter(\.$status ~~ VMMigrationStatus.active)
                 any.filter(\.$sourceSettled == false)
             }
             .group(.or) { side in
-                side.filter(\.$sourceAgentID == agentID)
-                side.filter(\.$targetAgentID == agentID)
+                side.filter(\.$sourceAgentID ~~ agentIDs)
+                side.filter(\.$targetAgentID ~~ agentIDs)
             }
             .sort(\.$id)
             .all()
@@ -309,6 +314,8 @@ struct VMMigrationFreeze: Sendable {
     func covers(_ vm: VM) -> Bool { vm.id.map(vmIDs.contains) ?? false }
     func covers(_ volume: Volume) -> Bool { volume.$vm.id.map(vmIDs.contains) ?? false }
 
+    static let refusal = "The VM is being moved to another host. Wait for the move to finish, or cancel it."
+
     /// Refuses a change to a VM that is moving, or to a volume attached to one.
     static func requireSettled<R: ConvergingResource>(_ resource: R, on db: any Database) async throws {
         switch resource {
@@ -322,9 +329,7 @@ struct VMMigrationFreeze: Sendable {
     /// Call it with the VM's row locked, which is what a start waits for.
     static func requireSettled(vmID: UUID, on db: any Database) async throws {
         guard try await VMMigration.active(forVM: vmID, on: db) == nil else {
-            throw Abort(
-                .conflict,
-                reason: "The VM is being moved to another host. Wait for the move to finish, or cancel it.")
+            throw Abort(.conflict, reason: refusal)
         }
     }
 }

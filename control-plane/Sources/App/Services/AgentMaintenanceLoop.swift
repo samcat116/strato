@@ -130,6 +130,8 @@ actor AgentMaintenanceLoop {
         try checkTickPreconditions()
         await VMMigrationService(app: app).sweep(at: instant)
         try checkTickPreconditions()
+        await AgentDrainService(app: app).sweep()
+        try checkTickPreconditions()
         await sweepOrphanedTerminatingResources(at: instant)
         try checkTickPreconditions()
         await sweepIdleSandboxes(at: instant)

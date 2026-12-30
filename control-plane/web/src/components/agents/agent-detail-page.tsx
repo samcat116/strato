@@ -15,6 +15,8 @@ import { AgentDependencies } from "@/components/agents/agent-dependencies";
 import { AgentWorkloadSafety } from "@/components/agents/agent-workload-safety";
 import { MetadataCard, metadataTargets } from "@/components/metadata";
 import { AgentStatusBadge } from "./agent-status-badge";
+import { AgentDrainAction } from "@/components/agents/agent-drain-action";
+import { AgentDrainNotice } from "@/components/agents/agent-drain-notice";
 import { AgentForceOfflineAction } from "@/components/agents/agent-force-offline-action";
 import { AgentRemoveAction } from "@/components/agents/agent-remove-action";
 import { AgentRenewCredentialsAction } from "@/components/agents/agent-renew-credentials-action";
@@ -122,12 +124,14 @@ export function AgentDetailPage({ agentId: id }: { agentId: string }) {
             <AgentRemoveAction agent={agent} />
             <AgentForceOfflineAction agent={agent} />
             <AgentRenewCredentialsAction agent={agent} />
+            <AgentDrainAction agent={agent} />
             <AgentUpdateAction agent={agent} />
           </div>
         }
       />
 
       <AgentResumeNotice agent={agent} />
+      <AgentDrainNotice agent={agent} />
 
       {/* Workloads held or teardowns refused (STR-98); renders nothing normally */}
       <AgentWorkloadSafety agent={agent} />

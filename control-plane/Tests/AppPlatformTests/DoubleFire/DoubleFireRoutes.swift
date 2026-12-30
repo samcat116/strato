@@ -418,6 +418,14 @@ extension DoubleFireRequest {
         .init("DELETE /api/agents/{idleHost}"),
         .init("POST /api/agents/{idleHost}/actions/force-offline"),
         .init("POST /api/agents/{idleHost}/actions/resume"),
+        .init("POST /api/agents/{host}/actions/cordon"),
+        .init(
+            "POST /api/agents/{host}/actions/uncordon",
+            before: "UPDATE agents SET cordoned = true, drain_status = 'finished' WHERE id = '{host}'"),
+        .init("POST /api/agents/{host}/actions/drain"),
+        .init(
+            "DELETE /api/agents/{host}/actions/drain",
+            before: "UPDATE agents SET cordoned = true, drain_status = 'running' WHERE id = '{host}'"),
         .init("POST /api/agents/{idleHost}/actions/renew-credentials"),
         .init("POST /api/agents/{idleHost}/actions/update", #"{"targetVersion":"9.9.9"}"#),
         .init("DELETE /api/agents/{idleHost}/actions/update"),

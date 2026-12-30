@@ -25,6 +25,11 @@ struct AgentController: RouteCollection {
         agents.delete(":agentId", use: deregisterAgent)
         agents.post(":agentId", "actions", "force-offline", use: forceAgentOffline)
         agents.post(":agentId", "actions", "resume", use: resumeAgent)
+        agents.post(":agentId", "actions", "cordon", use: cordonAgent)
+        agents.post(":agentId", "actions", "uncordon", use: uncordonAgent)
+        agents.get(":agentId", "drain", use: showAgentDrain)
+        agents.post(":agentId", "actions", "drain", use: drainAgent)
+        agents.delete(":agentId", "actions", "drain", use: stopAgentDrain)
         agents.post(":agentId", "actions", "renew-credentials", use: renewAgentCredentials)
         agents.post(":agentId", "actions", "update", use: updateAgent)
         // Withdraws an update assignment. The only way back from an update that

@@ -109,6 +109,8 @@ export type HypervisorType = OpenAPISchemas["HypervisorType"];
 export type CPUArchitecture = OpenAPISchemas["CPUArchitecture"];
 
 export type Agent = OpenAPISchemas["AgentDetail"];
+export type AgentDrain = OpenAPISchemas["AgentDrain"];
+export type AgentDrainWorkload = OpenAPISchemas["AgentDrainWorkload"];
 export type HostNetworkPort = OpenAPISchemas["HostNetworkPort"];
 export type NodeDependencyObservation = OpenAPISchemas["NodeDependencyObservation"];
 export type HeldWorkload = OpenAPISchemas["HeldWorkload"];

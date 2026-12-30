@@ -7,6 +7,7 @@ import type {
   AdoptWorkloadsResult,
   Agent,
   AgentDisconnectUnconfirmed,
+  AgentDrain,
   AgentEnrollment,
   AgentEnrollmentListItem,
   AgentUpdateResult,
@@ -53,6 +54,29 @@ export const agentsApi = {
   // once it next reports in, not when this returns.
   resume(id: string): Promise<void> {
     return api.post<void>(`/api/agents/${id}/actions/resume`);
+  },
+
+  // Stops new work from being placed on the host. What runs there goes on.
+  cordon(id: string): Promise<void> {
+    return api.post<void>(`/api/agents/${id}/actions/cordon`);
+  },
+
+  // Takes new work again, and ends a drain.
+  uncordon(id: string): Promise<void> {
+    return api.post<void>(`/api/agents/${id}/actions/uncordon`);
+  },
+
+  // What emptying the host would do, or how far it has got.
+  getDrain(id: string, signal?: AbortSignal): Promise<AgentDrain> {
+    return api.get<AgentDrain>(`/api/agents/${id}/drain`, undefined, signal);
+  },
+
+  drain(id: string): Promise<AgentDrain> {
+    return api.post<AgentDrain>(`/api/agents/${id}/actions/drain`);
+  },
+
+  stopDrain(id: string): Promise<AgentDrain> {
+    return api.delete<AgentDrain>(`/api/agents/${id}/actions/drain`);
   },
 
   // For a registered node whose SPIRE identity has expired. Returns a command

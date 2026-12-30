@@ -5187,6 +5187,104 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agents/{agentId}/actions/cordon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop placing new work on a host
+         * @description From now on the host gets no new VMs, sandboxes or local volumes, and no VM is moved to it. What it already has stays, and can still be stopped and started there. Undo it with the uncordon action. Requires `manage` on the agent, with the same system-admin requirement for foreign workloads as force-offline.
+         */
+        post: operations["cordonAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{agentId}/actions/uncordon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Put a host back to work
+         * @description The host takes new work again. This also ends a drain; moves that have started still finish. VMs that were moved away do not come back by themselves. Requires `manage` on the agent, as for cordon.
+         */
+        post: operations["uncordonAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{agentId}/drain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Show what a drain would do, or how far it has got
+         * @description Lists every VM and sandbox on the host with what a drain does with it. Ask before starting one to learn what would have to stay. While a drain runs, and after it, the list also has the VMs that it moved away. Requires `manage` on the agent, as for cordon.
+         */
+        get: operations["getAgentDrain"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{agentId}/actions/drain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Empty a host of its running VMs
+         * @description Cordons the host and moves its running VMs to other hosts, two at a time, without stopping them. Poll the host's drain until its `status` is `finished`. Workloads that cannot move stay as they are; nothing is ever stopped. A failed move is tried again, three times in all. A VM that you may not move (`migrate` on the VM) stays too.
+         *
+         *     Calling it again looks at everything that is still on the host anew. Refused with `409` while VMs are being moved to this host. Requires `manage` on the agent, as for cordon.
+         */
+        post: operations["drainAgent"];
+        /**
+         * Stop emptying a host
+         * @description No further moves start. Those that have started still finish, unless you cancel them on their VMs. The host stays cordoned. Idempotent. Requires `manage` on the agent, as for cordon.
+         */
+        delete: operations["stopAgentDrain"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agents/{agentId}/actions/renew-credentials": {
         parameters: {
             query?: never;
@@ -11445,6 +11543,56 @@ export interface components {
             /** @description Whether Ceph may use the disk. */
             osdEligible: boolean;
         };
+        /**
+         * @description `running`: VMs are being moved away. `stopped`: somebody stopped it. `finished`: every VM has moved, or is known to stay.
+         * @enum {string}
+         */
+        AgentDrainStatus: "running" | "stopped" | "finished";
+        /** @description One VM or sandbox, and what a drain of its host does with it. */
+        AgentDrainWorkload: {
+            /** @enum {string} */
+            kind: "virtual_machine" | "sandbox";
+            /** Format: uuid */
+            id: string;
+            /** @description Absent if you may not see the workload. */
+            name?: string;
+            /**
+             * Format: uuid
+             * @description Absent if you may not see the workload.
+             */
+            projectId?: string;
+            /**
+             * @description `moves`: it can move and has not started to. `moving` and `moved`: a move away from the host is under way or done. `stays`: it runs and cannot move, so work on the host interrupts it. `off`: it does not run.
+             * @enum {string}
+             */
+            outcome: "moves" | "moving" | "moved" | "stays" | "off";
+            /** @description Why it stays, or what its move waits for. */
+            reason?: string;
+            /**
+             * Format: uuid
+             * @description The move that is under way.
+             */
+            migrationId?: string;
+        };
+        /** @description Emptying a host of its running VMs. */
+        AgentDrain: {
+            /** Format: uuid */
+            agentId: string;
+            /** @description Whether the host takes no new work. */
+            cordoned: boolean;
+            /** @description Absent if nobody has asked for the host to be emptied. */
+            status?: components["schemas"]["AgentDrainStatus"];
+            /**
+             * Format: uuid
+             * @description The user in whose name the VMs are moved.
+             */
+            requestedById?: string;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            endedAt?: string;
+            workloads: components["schemas"]["AgentDrainWorkload"][];
+        };
         /** @description A registered hypervisor node. */
         AgentDetail: {
             /** Format: uuid */
@@ -11457,6 +11605,10 @@ export interface components {
             status: components["schemas"]["AgentStatus"];
             /** @description Operator hold that only the resume action clears. */
             administrativelyOffline: boolean;
+            /** @description Whether the host takes no new work, until the uncordon action. Absent from control planes that don't know the action. */
+            cordoned?: boolean;
+            /** @description Whether the host is being emptied. Absent if nobody asked for it. */
+            drainStatus?: components["schemas"]["AgentDrainStatus"];
             resources: components["schemas"]["AgentResources"];
             architecture?: components["schemas"]["AgentCPUArchitecture"];
             operatingSystem?: components["schemas"]["AgentOperatingSystem"];
@@ -24291,6 +24443,126 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: components["responses"]["NoContent"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    cordonAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: components["responses"]["NoContent"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    uncordonAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: components["responses"]["NoContent"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getAgentDrain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The host's workloads and the state of its drain. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentDrain"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    drainAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The drain, which goes on in the background. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentDrain"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    stopAgentDrain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The host's workloads and the state of its drain. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentDrain"];
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];

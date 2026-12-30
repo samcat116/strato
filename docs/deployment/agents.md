@@ -699,6 +699,48 @@ kubectl exec strato-strato-control-plane-spire-server-0 -c spire-server -- \
 If `spire-agent` runs in a container or under another supervisor, change its image
 or binary there instead.
 
+### Emptying a host
+
+Updating an agent doesn't interrupt VMs, but a reboot of its host does, and so
+can a new version of Open vSwitch or libvirt. Before such work, open the host's
+page and choose **Empty Host**, or use the CLI:
+
+```bash
+strato agent drain <agent-id>          # shows the plan, asks, and starts
+strato agent drain-status <agent-id>   # what has moved, and what has to stay
+strato agent stop-drain <agent-id>     # starts no more moves
+strato agent uncordon <agent-id>       # puts the host back to work
+```
+
+The host then gets no new VMs, sandboxes or local volumes, and its running VMs
+move to other hosts of the site without stopping, two at a time. Strato never
+stops a workload for this. You see what can't move, and why, before anything
+starts:
+
+- VMs with a volume that isn't in Ceph, and Firecracker VMs
+- VMs for which no other host has room, or [is suitable](#live-migration-between-hosts)
+- VMs that you aren't allowed to move (`vm:migrate`)
+- sandboxes
+
+Stop these yourself if they need a clean shutdown. Otherwise the work on the
+host interrupts them. Then do the work:
+
+1. Emptying a host doesn't move its network roles. If it is a gateway, take it
+   offline with `strato agent force-offline <agent-id>`, so that another host
+   takes over first. If it is the site's network controller, choose another one
+   for the site, or accept that network changes wait until it is back.
+2. If the host is part of a Ceph cluster that Strato runs, follow Ceph's own
+   procedure for taking a host down as well.
+3. Do the work, and wait until the agent is online again. If you took it offline
+   in step 1, run `strato agent resume <agent-id>` first.
+4. Run `strato agent uncordon <agent-id>`, or choose **Take New Work Again**.
+
+The host takes no new work until step 4, even if everything on it has left. VMs
+that moved away don't come back by themselves.
+
+To stop only new work and move nothing, use `strato agent cordon <agent-id>`. All
+of this needs `agent:manage` on the agent.
+
 ### Docker / Kubernetes (managed externally)
 
 An agent in a container refuses remote updates and reports "managed externally"

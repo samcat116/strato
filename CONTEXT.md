@@ -198,6 +198,13 @@ Architecture maps live in `docs/architecture/` and decisions in
   guest and sent all of it. From then until the target answers, only the target
   can say where the guest runs, and the source keeps its copy paused.
 
+- **Cordon** — to stop placing new VMs, sandboxes and local volumes on an agent.
+  What it has goes on. Undone by **uncordon**. Say "takes no new work" in the UI.
+- **Drain** — to cordon an agent and move its running VMs away, before work on
+  the host that interrupts them. A drain never stops a workload: what can't move
+  **stays**, and the operator decides about it. Say "empty the host" in the UI.
+  Shutdown "drains" background tasks too; that is unrelated.
+
 ## Cross-replica coordination
 
 - **Replica** — one control-plane process. Each generates a fresh `replicaID`

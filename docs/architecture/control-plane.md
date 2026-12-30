@@ -599,7 +599,8 @@ expire data early, then runs:
 - stale-agent detection (60-second heartbeat threshold) and fleet metrics;
 - pub/sub subscription re-arming;
 - the sweeps: stuck convergence, steady-state divergence, stranded volume
-  attachments, Ceph image bases, live-migration deadlines, orphaned
+  attachments, Ceph image bases, live-migration deadlines, hosts that are
+  being emptied, orphaned
   terminating resources, idle and expired sandboxes, snapshot retention,
   volume snapshot exports, image object cleanup and abandoned image imports,
   and agent auto-update rollout;
@@ -617,6 +618,8 @@ Locking differs by sweep:
   webhook, is claimed by a conditional `UPDATE` on the convergence deadline.
 - **Live migration** takes no sweep lock: it changes a migration only under
   that row's lock, so a second replica finds nothing left to do.
+- **Emptying hosts** takes no sweep lock: a VM can only be in one active
+  migration, and a replica that finds one adopts it.
 - **Steady-state divergence** takes no lock. Its count is harmless to repeat
   and its warning is claimed through `divergence_detected_at`.
 - **Image object cleanup and import recovery** take no lock: they claim rows
@@ -651,6 +654,30 @@ it and its volumes, the inventory guard does not count it, what is left on the
 source is not claimed as a stray workload, and `ResourceMutation.accept` and
 volume attachment answer `409`. An agent with an unfinished migration can't be
 deregistered, adopted from or moved to another site.
+
+### Emptying a host
+
+`AgentDrainService` moves every VM it can off one agent. `agents.cordoned` keeps
+new work away: the scheduler leaves the agent out, and each placement checks
+again under the agent's placement lock, which is also held to change the
+column. So a placement either commits before the host is closed, and is part of
+the drain, or chooses another host.
+
+`agents.drain_status` is `running`, `stopped` or `finished`, and
+`agent_drain_items` has a row for each VM that ran there at the start:
+
+| Item | Meaning |
+| --- | --- |
+| `waiting` | To be moved, or to be tried again at `next_try_at` |
+| `moving` | `migration_id` is under way |
+| `moved` | It runs somewhere else |
+| `stays` | It can't move, its move failed three times or was cancelled, or no host took it for ten minutes |
+
+`advance` follows the moves, starts new ones up to two at a time, and finishes
+the drain when no item is `waiting` or `moving`. It runs when a drain starts,
+when one of its moves ends, and in the maintenance loop. The API doesn't show
+the items but what each workload does now, so it also covers one that somebody
+stopped or moved by hand.
 
 ## Model and migration conventions
 

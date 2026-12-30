@@ -81,6 +81,7 @@ differently from what was requested. In filter order:
 |---|---|---|
 | Resource class site | It is in the site of the workload's [resource class](./resource-classes-contract.md), which must not conflict with network site pinning | `resourceClassAdmissionRefused` |
 | Online | Its status is `online` and it serves the project | `noAvailableAgents` |
+| Takes new work | Nobody has [closed it to new work](../deployment/agents.md#emptying-a-host) | `noAvailableAgents` |
 | Site pinning | It is in the site that one of the VM's networks is pinned to. Linux workloads also need that site's OVN fabric; native Apple workloads use NAT and keep only the same-site constraint | `siteUnsatisfied` |
 | Hypervisor | It reported the workload's hypervisor backend as available at registration | `unsupportedHypervisor`, or `noUsableHypervisors` when no online agent reports any backend |
 | Sandbox runtime | Sandboxes only: it advertised the sandbox runtime (Firecracker and KVM usable, sandbox guest base image installed for the host's CPU). Firecracker support alone does not qualify | `sandboxRuntimeUnsatisfied` |

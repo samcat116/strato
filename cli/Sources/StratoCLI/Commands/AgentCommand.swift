@@ -9,8 +9,9 @@ struct AgentCommand: AsyncParsableCommand {
         abstract: "Manage hypervisor node agents.",
         subcommands: [
             List.self, Get.self, Enroll.self, RenewCredentials.self, Enrollments.self, RevokeEnrollment.self,
-            Update.self, Deregister.self, ForceOffline.self, Resume.self, UpdateBinary.self, CancelUpdate.self,
-            AdoptWorkloads.self, LabelsCommand<AgentMetadataTarget>.self,
+            Update.self, Deregister.self, ForceOffline.self, Resume.self, Cordon.self, Uncordon.self,
+            Drain.self, DrainStatus.self, StopDrain.self, UpdateBinary.self, CancelUpdate.self, AdoptWorkloads.self,
+            LabelsCommand<AgentMetadataTarget>.self,
         ],
         defaultSubcommand: List.self
     )
@@ -40,7 +41,7 @@ struct AgentCommand: AsyncParsableCommand {
                         table.addRow([
                             agent.id, agent.name, agent.hostname,
                             agent.version, agent.architecture?.rawValue ?? "",
-                            agent.isOnline ? "yes" : "no",
+                            (agent.isOnline ? "yes" : "no") + (agent.cordoned == true ? ", cordoned" : ""),
                             formatDate(agent.lastHeartbeat),
                         ])
                     }
@@ -72,6 +73,7 @@ struct AgentCommand: AsyncParsableCommand {
                     table.addRow(["architecture", agent.architecture?.rawValue ?? ""])
                     table.addRow(["os", agent.operatingSystem?.rawValue ?? ""])
                     table.addRow(["online", agent.isOnline ? "yes" : "no"])
+                    table.addRow(["cordoned", agent.cordoned == true ? "yes" : "no"])
                     table.addRow(["labels", formatMetadata(agent.labels?.additionalProperties)])
                     table.addRow(["annotations", formatMetadata(agent.annotations?.additionalProperties)])
                     table.addRow(["last heartbeat", formatDate(agent.lastHeartbeat)])

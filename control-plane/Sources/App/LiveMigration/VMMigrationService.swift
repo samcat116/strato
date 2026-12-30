@@ -37,10 +37,7 @@ struct VMMigrationService {
         let candidates = try await candidates(for: subject, named: targetAgentID, on: db)
 
         let budget = VMMigration.transferBudget(memoryBytes: vm.memory)
-        let requirements = SchedulerService.placementRequirements(
-            for: vm, architecture: subject.source.cpuArchitecture,
-            siteID: subject.hasInterfaces ? subject.source.$site.id : nil, diskBytes: 0,
-            keepingAdmission: true)
+        let requirements = Self.requirements(for: subject)
         // The reservation goes by the move rather than the VM, so that the end
         // of one attempt never releases the room of the next.
         let id = UUID()
@@ -52,7 +49,7 @@ struct VMMigrationService {
                 // Nothing on the target accounts for the guest until it arrives.
                 reservationTTLSeconds: Int(budget + VMMigration.verdictBudget))
         } catch let error as SchedulerError {
-            throw Abort(.conflict, reason: "No host can take this VM: \(error.description)")
+            throw VMMoveRefusal.noRoom(error)
         }
 
         do {
@@ -69,15 +66,12 @@ struct VMMigrationService {
                 guard current.generation == subject.vm.generation,
                     currentSubject.sourceID == subject.sourceID,
                     Set(currentSubject.volumes.compactMap(\.id)) == lockedVolumes,
-                    SchedulerService.placementRequirements(
-                        for: current, architecture: subject.source.cpuArchitecture,
-                        siteID: currentSubject.hasInterfaces ? subject.source.$site.id : nil, diskBytes: 0,
-                        keepingAdmission: true)
-                        == requirements,
+                    Self.requirements(for: currentSubject) == requirements,
+                    try await Agent.acceptsNewWork(selected, on: tx),
                     let target = try await Agent.find(targetID, on: tx),
                     try await refusal(of: target, for: currentSubject, on: tx) == nil
                 else {
-                    throw Abort(.conflict, reason: "The VM or its target host changed in the meantime. Try again.")
+                    throw VMMoveRefusal.changedMeanwhile
                 }
                 let now = try await ClusterClock.read(on: tx).date
                 let migration = VMMigration(
@@ -94,6 +88,38 @@ struct VMMigrationService {
 
     // MARK: - Eligibility
 
+    /// Why each of these VMs cannot move to another host right now. Those that
+    /// can are left out. Whether there is room for all of them at once is only
+    /// known when they move.
+    func refusals(for vms: [VM], on db: any Database) async throws -> [UUID: VMMoveRefusal] {
+        guard !vms.isEmpty else { return [:] }
+        let facts = try await SubjectFacts.load(for: vms, on: db)
+        var refusals: [UUID: VMMoveRefusal] = [:]
+        var hosts: [UUID: ([SchedulableAgent], TargetFacts)] = [:]
+        for vm in vms {
+            guard let vmID = vm.id else { continue }
+            do {
+                let subject = try facts.subject(vm)
+                let projectID = vm.$project.id
+                if hosts[projectID] == nil {
+                    let schedulable = await app.workloadPlacement.schedulableAgentsFromDatabase(
+                        serving: projectID, on: db)
+                    hosts[projectID] = (
+                        schedulable, try await TargetFacts.load(schedulable, serving: projectID, on: db)
+                    )
+                }
+                guard let (schedulable, targets) = hosts[projectID] else { continue }
+                _ = try app.scheduler.filterEligibleAgents(
+                    Self.candidates(for: subject, among: schedulable, targets), for: Self.requirements(for: subject))
+            } catch let refusal as VMMoveRefusal {
+                refusals[vmID] = refusal
+            } catch let error as SchedulerError {
+                refusals[vmID] = .noRoom(error)
+            }
+        }
+        return refusals
+    }
+
     /// A VM that may move, with what decides where to.
     struct Subject: Sendable {
         let vm: VM
@@ -103,58 +129,107 @@ struct VMMigrationService {
         let hasInterfaces: Bool
 
         static func load(_ vm: VM, on db: any Database) async throws -> Subject {
+            try await SubjectFacts.load(for: [vm], on: db).subject(vm)
+        }
+    }
+
+    /// Everything that decides whether VMs may leave their hosts.
+    private struct SubjectFacts {
+        let moving: Set<UUID>
+        let withCheckpoints: Set<UUID>
+        let withInterfaces: Set<UUID>
+        let volumes: [UUID: [Volume]]
+        let sources: [UUID: Agent]
+        let instant: ClusterInstant
+
+        static func load(for vms: [VM], on db: any Database) async throws -> SubjectFacts {
+            let vmIDs = vms.compactMap(\.id)
+            let sourceIDs = Set(vms.compactMap { $0.hypervisorId.flatMap(UUID.init(uuidString:)) })
+            let moving = try await VMMigration.query(on: db).filter(\.$vm.$id ~~ vmIDs)
+                .filter(\.$status ~~ VMMigrationStatus.active).all().map(\.$vm.id)
+            let checkpoints = try await VMSnapshot.query(on: db).filter(\.$vm.$id ~~ vmIDs).all().map(\.$vm.id)
+            let volumes = try await Volume.query(on: db).filter(\.$vm.$id ~~ vmIDs).with(\.$pool).all()
+            let interfaces = try await VMNetworkInterface.query(on: db).filter(\.$vm.$id ~~ vmIDs).all()
+            let sources =
+                sourceIDs.isEmpty ? [] : try await Agent.query(on: db).filter(\.$id ~~ Array(sourceIDs)).all()
+            return SubjectFacts(
+                moving: Set(moving), withCheckpoints: Set(checkpoints),
+                withInterfaces: Set(interfaces.compactMap(\.$vm.id)),
+                volumes: Dictionary(grouping: volumes.filter { $0.$vm.id != nil }, by: { $0.$vm.id! }),
+                sources: Dictionary(
+                    sources.compactMap { agent in agent.id.map { ($0, agent) } }, uniquingKeysWith: { one, _ in one }),
+                // Read after the rows, so that nothing they carry is in its future.
+                instant: try await ClusterClock.read(on: db))
+        }
+
+        func subject(_ vm: VM) throws -> Subject {
             let vmID = try vm.requireID()
-            func refuse(_ reason: String) -> Abort { Abort(.conflict, reason: "This VM cannot be moved: \(reason)") }
-
-            try await VMMigrationFreeze.requireSettled(vmID: vmID, on: db)
-            guard vm.hypervisorType == .qemu else { throw refuse("only QEMU VMs can move while they run.") }
+            guard !moving.contains(vmID) else { throw VMMoveRefusal.alreadyMoving }
+            guard vm.hypervisorType == .qemu else {
+                throw VMMoveRefusal.stays("only QEMU VMs can move while they run.")
+            }
+            guard vm.status != .error, vm.status != .unknown else {
+                throw VMMoveRefusal.stays("its current state is not known.")
+            }
             guard vm.status == .running, vm.desiredStatus == .running else {
-                throw refuse("it is not running.")
+                let isStarting = vm.desiredStatus == .running && vm.status == .starting
+                throw VMMoveRefusal(isStarting ? .passing : .vm, "it is not running.")
             }
-            guard vm.isConverged else { throw refuse("an earlier change to it has not been applied yet.") }
-            guard !vm.tpmEnabled else { throw refuse("its TPM state is kept on its current host.") }
+            guard vm.isConverged else {
+                throw VMMoveRefusal(.passing, "an earlier change to it has not been applied yet.")
+            }
+            guard !vm.tpmEnabled else { throw VMMoveRefusal.stays("its TPM state is kept on its current host.") }
             guard vm.kernelPath?.isEmpty ?? true else {
-                throw refuse("it boots from a kernel file on its current host.")
+                throw VMMoveRefusal.stays("it boots from a kernel file on its current host.")
             }
-            guard try await VMSnapshot.query(on: db).filter(\.$vm.$id == vmID).count() == 0 else {
-                throw refuse("it has checkpoints, which are kept on its current host. Delete them first.")
+            guard !withCheckpoints.contains(vmID) else {
+                throw VMMoveRefusal.stays("it has checkpoints, which are kept on its current host. Delete them first.")
             }
 
-            let volumes = try await Volume.query(on: db).filter(\.$vm.$id == vmID).with(\.$pool).all()
+            let volumes = volumes[vmID] ?? []
             for volume in volumes {
                 guard volume.pool?.mode == .ceph else {
-                    throw refuse("volume '\(volume.name)' is not in a Ceph pool, so no other host can reach it.")
+                    throw VMMoveRefusal.stays(
+                        "volume '\(volume.name)' is not in a Ceph pool, so no other host can reach it.")
                 }
                 guard volume.isConverged, volume.desiredStatus == .present else {
-                    throw refuse("an earlier change to volume '\(volume.name)' has not been applied yet.")
+                    throw VMMoveRefusal(
+                        .passing, "an earlier change to volume '\(volume.name)' has not been applied yet.")
                 }
             }
-            guard volumes.contains(where: { $0.volumeType == .boot }) else { throw refuse("it has no boot volume.") }
-
-            guard let sourceID = vm.hypervisorId.flatMap(UUID.init(uuidString:)),
-                let source = try await Agent.find(sourceID, on: db)
-            else { throw refuse("it is not placed on a host.") }
-            let instant = try await ClusterClock.read(on: db)
-            guard source.isOnline(at: instant), !source.administrativelyOffline else {
-                throw refuse("its host is offline.")
+            guard volumes.contains(where: { $0.volumeType == .boot }) else {
+                throw VMMoveRefusal.stays("it has no boot volume.")
             }
-            guard source.supportsLiveMigration else { throw refuse("live migration is not enabled on its host.") }
-            let interfaces = try await VMNetworkInterface.query(on: db).filter(\.$vm.$id == vmID).count()
-            guard interfaces == 0 || source.supportsInterVMNetworking(at: instant) else {
-                throw refuse("its network exists only on its current host.")
+
+            guard let sourceID = vm.hypervisorId.flatMap(UUID.init(uuidString:)), let source = sources[sourceID] else {
+                throw VMMoveRefusal.stays("it is not placed on a host.")
+            }
+            guard source.isOnline(at: instant), !source.administrativelyOffline else {
+                throw VMMoveRefusal(.passing, "its host is offline.")
+            }
+            guard source.supportsLiveMigration else {
+                throw VMMoveRefusal.stays("live migration is not enabled on its host.")
+            }
+            let hasInterfaces = withInterfaces.contains(vmID)
+            guard !hasInterfaces || source.supportsInterVMNetworking(at: instant) else {
+                throw VMMoveRefusal.stays("its network exists only on its current host.")
             }
             return Subject(
-                vm: vm, source: source, sourceID: sourceID, volumes: volumes, hasInterfaces: interfaces > 0)
+                vm: vm, source: source, sourceID: sourceID, volumes: volumes, hasInterfaces: hasInterfaces)
         }
+    }
+
+    private static func requirements(for subject: Subject) -> VMPlacementRequirements {
+        SchedulerService.placementRequirements(
+            for: subject.vm, architecture: subject.source.cpuArchitecture,
+            siteID: subject.hasInterfaces ? subject.source.$site.id : nil, diskBytes: 0,
+            keepingAdmission: true)
     }
 
     private func candidates(
         for subject: Subject, named targetAgentID: UUID?, on db: any Database
     ) async throws -> [SchedulableAgent] {
-        let siteID = subject.source.$site.id
-        let schedulable = await app.workloadPlacement.schedulableAgentsFromDatabase(
-            serving: subject.vm.$project.id, on: db
-        ).filter { $0.siteID == siteID }
+        let projectID = subject.vm.$project.id
         if let targetAgentID {
             guard let target = try await Agent.find(targetAgentID, on: db) else {
                 throw Abort(.notFound, reason: "Target agent not found")
@@ -162,80 +237,117 @@ struct VMMigrationService {
             if let reason = try await refusal(of: target, for: subject, on: db) {
                 throw Abort(.conflict, reason: "The chosen host cannot take this VM: \(reason).")
             }
-            let named = schedulable.filter { $0.id == targetAgentID.uuidString }
-            guard !named.isEmpty else {
-                throw Abort(.conflict, reason: "The chosen host cannot take this VM: its agent is not connected.")
-            }
-            return named
         }
-
-        let ids = schedulable.compactMap { UUID(uuidString: $0.id) }.filter { $0 != subject.sourceID }
-        var eligible: Set<String> = []
-        var reasons: Set<String> = []
-        for agent in ids.isEmpty ? [] : try await Agent.query(on: db).filter(\.$id ~~ ids).all() {
-            if let reason = try await refusal(of: agent, for: subject, on: db) {
-                reasons.insert(reason)
-            } else if let id = agent.id?.uuidString {
-                eligible.insert(id)
-            }
+        let schedulable = await app.workloadPlacement.schedulableAgentsFromDatabase(serving: projectID, on: db)
+        guard let targetAgentID else {
+            return try Self.candidates(
+                for: subject, among: schedulable, await TargetFacts.load(schedulable, serving: projectID, on: db))
         }
-        guard !eligible.isEmpty else {
-            throw Abort(
-                .conflict,
-                reason: reasons.isEmpty
-                    ? "No other host in this VM's site is online."
-                    : "No other host in this VM's site can take it. Reasons found: "
-                        + reasons.sorted().joined(separator: "; ") + ".")
+        let named = schedulable.filter { $0.id == targetAgentID.uuidString }
+        guard !named.isEmpty else {
+            throw Abort(.conflict, reason: "The chosen host cannot take this VM: its agent is not connected.")
         }
-        return schedulable.filter { eligible.contains($0.id) }
+        return named
     }
 
-    /// Why `target` cannot take the VM, or nil. Room for it is the scheduler's
-    /// question. Worded to follow a colon.
+    private static func candidates(
+        for subject: Subject, among schedulable: [SchedulableAgent], _ targets: TargetFacts
+    ) throws -> [SchedulableAgent] {
+        var eligible: [SchedulableAgent] = []
+        var reasons: Set<String> = []
+        for host in schedulable where host.siteID == subject.source.$site.id && host.id != subject.sourceID.uuidString {
+            guard let agent = UUID(uuidString: host.id).flatMap({ targets.agents[$0] }) else { continue }
+            if let reason = try targets.refusal(of: agent, for: subject) {
+                reasons.insert(reason)
+            } else {
+                eligible.append(host)
+            }
+        }
+        guard !eligible.isEmpty else { throw VMMoveRefusal.noHost(because: reasons) }
+        return eligible
+    }
+
     private func refusal(of target: Agent, for subject: Subject, on db: any Database) async throws -> String? {
-        let targetID = try target.requireID()
-        let instant = try await ClusterClock.read(on: db)
-        guard targetID != subject.sourceID else { return "the VM already runs there" }
-        guard target.$site.id == subject.source.$site.id else { return "it is in another site" }
-        guard try await !CollectionOfOne(target).serving(projectID: subject.vm.$project.id, on: db).isEmpty else {
-            return "it does not serve the VM's organization or folder"
+        try await TargetFacts.load([target], serving: subject.vm.$project.id, on: db).refusal(of: target, for: subject)
+    }
+
+    /// Everything that decides whether hosts can take the VMs of one project.
+    private struct TargetFacts {
+        let agents: [UUID: Agent]
+        let serving: Set<UUID>
+        /// The VMs of which a host may still hold something from an earlier move.
+        let leftovers: [UUID: Set<UUID>]
+        let instant: ClusterInstant
+
+        static func load(
+            _ hosts: [SchedulableAgent], serving projectID: UUID, on db: any Database
+        ) async throws -> TargetFacts {
+            let ids = hosts.compactMap { UUID(uuidString: $0.id) }
+            return try await load(
+                ids.isEmpty ? [] : Agent.query(on: db).filter(\.$id ~~ ids).all(), serving: projectID, on: db)
         }
-        guard target.isOnline(at: instant), !target.administrativelyOffline else { return "it is offline" }
-        guard target.liveMigrationEndpoint != nil else { return "live migration is not enabled on it" }
-        // Emulated and hardware-accelerated guests have different CPUs, also of the same type.
-        guard subject.source.hypervisors.acceleratesQEMU == target.hypervisors.acceleratesQEMU else {
-            return "only one of the two hosts has hardware acceleration"
-        }
-        // The guest keeps the CPU it booted with.
-        if subject.vm.cpuType == .host {
-            guard let model = subject.source.hostInfo?.cpuModel, model == target.hostInfo?.cpuModel else {
-                return "its CPU model differs from that of the VM's current host, whose own CPU the VM uses"
+
+        static func load(
+            _ agents: [Agent], serving projectID: UUID, on db: any Database
+        ) async throws -> TargetFacts {
+            var byID: [UUID: Agent] = [:]
+            for agent in agents { byID[try agent.requireID()] = agent }
+            var leftovers: [UUID: Set<UUID>] = [:]
+            for migration in try await VMMigration.involving(agentIDs: Array(byID.keys), on: db) {
+                leftovers[migration.sourceAgentID, default: []].insert(migration.$vm.id)
+                leftovers[migration.targetAgentID, default: []].insert(migration.$vm.id)
             }
-        } else {
-            guard let vendor = subject.source.hostInfo?.cpuVendor, vendor == target.hostInfo?.cpuVendor else {
-                return "its CPU is from another vendor than that of the VM's current host"
+            return TargetFacts(
+                agents: byID,
+                serving: Set(try await agents.serving(projectID: projectID, on: db).compactMap(\.id)),
+                leftovers: leftovers, instant: try await ClusterClock.read(on: db))
+        }
+
+        /// Why `target` cannot take the VM, or nil. Room for it is the scheduler's
+        /// question. Worded to follow a colon.
+        func refusal(of target: Agent, for subject: Subject) throws -> String? {
+            let targetID = try target.requireID()
+            guard targetID != subject.sourceID else { return "the VM already runs there" }
+            guard target.$site.id == subject.source.$site.id else { return "it is in another site" }
+            guard serving.contains(targetID) else {
+                return "it does not serve the VM's organization or folder"
             }
-            guard target.hypervisors.offers(subject.vm.cpuType) else {
-                return "it cannot run the VM's CPU type '\(subject.vm.cpuType.rawValue)'"
+            guard target.isOnline(at: instant), !target.administrativelyOffline else { return "it is offline" }
+            guard !target.cordoned else { return "it is cordoned, so it takes no new work" }
+            guard target.liveMigrationEndpoint != nil else { return "live migration is not enabled on it" }
+            // Emulated and hardware-accelerated guests have different CPUs, also of the same type.
+            guard subject.source.hypervisors.acceleratesQEMU == target.hypervisors.acceleratesQEMU else {
+                return "only one of the two hosts has hardware acceleration"
             }
-        }
-        guard !subject.hasInterfaces || target.supportsInterVMNetworking(at: instant) else {
-            return "it cannot provide the VM's network"
-        }
-        for volume in subject.volumes {
-            guard
-                StoragePool.agentCanReach(agent: target, pool: volume.pool, replicaAgentIds: [], at: instant)
-            else { return "it cannot reach the VM's Ceph pool" }
-            guard volume.ioLimits == nil || target.supportsVolumeIOLimits(at: instant) else {
-                return "it cannot apply the VM's volume I/O limits"
+            // The guest keeps the CPU it booted with.
+            if subject.vm.cpuType == .host {
+                guard let model = subject.source.hostInfo?.cpuModel, model == target.hostInfo?.cpuModel else {
+                    return "its CPU model differs from that of the VM's current host, whose own CPU the VM uses"
+                }
+            } else {
+                guard let vendor = subject.source.hostInfo?.cpuVendor, vendor == target.hostInfo?.cpuVendor else {
+                    return "its CPU is from another vendor than that of the VM's current host"
+                }
+                guard target.hypervisors.offers(subject.vm.cpuType) else {
+                    return "it cannot run the VM's CPU type '\(subject.vm.cpuType.rawValue)'"
+                }
             }
+            guard !subject.hasInterfaces || target.supportsInterVMNetworking(at: instant) else {
+                return "it cannot provide the VM's network"
+            }
+            for volume in subject.volumes {
+                guard
+                    StoragePool.agentCanReach(agent: target, pool: volume.pool, replicaAgentIds: [], at: instant)
+                else { return "it cannot reach the VM's Ceph pool" }
+                guard volume.ioLimits == nil || target.supportsVolumeIOLimits(at: instant) else {
+                    return "it cannot apply the VM's volume I/O limits"
+                }
+            }
+            guard leftovers[targetID]?.contains(try subject.vm.requireID()) != true else {
+                return "it has not finished cleaning up after an earlier move of this VM"
+            }
+            return nil
         }
-        // It may still hold what an earlier move left there.
-        let leftovers = try await VMMigration.involving(agentID: targetID, on: db)
-        guard !leftovers.contains(where: { $0.$vm.id == subject.vm.id }) else {
-            return "it has not finished cleaning up after an earlier move of this VM"
-        }
-        return nil
     }
 
     // MARK: - Cancel

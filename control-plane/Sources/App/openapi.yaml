@@ -7886,6 +7886,114 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/agents/{agentId}/actions/cordon:
+    parameters:
+      - $ref: "#/components/parameters/AgentID"
+    post:
+      operationId: cordonAgent
+      summary: Stop placing new work on a host
+      description: >-
+        From now on the host gets no new VMs, sandboxes or local volumes, and no
+        VM is moved to it. What it already has stays, and can still be stopped
+        and started there. Undo it with the uncordon action. Requires `manage` on
+        the agent, with the same system-admin requirement for foreign workloads
+        as force-offline.
+      tags: [Agents]
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/agents/{agentId}/actions/uncordon:
+    parameters:
+      - $ref: "#/components/parameters/AgentID"
+    post:
+      operationId: uncordonAgent
+      summary: Put a host back to work
+      description: >-
+        The host takes new work again. This also ends a drain; moves that have
+        started still finish. VMs that were moved away do not come back by
+        themselves. Requires `manage` on the agent, as for cordon.
+      tags: [Agents]
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/agents/{agentId}/drain:
+    parameters:
+      - $ref: "#/components/parameters/AgentID"
+    get:
+      operationId: getAgentDrain
+      summary: Show what a drain would do, or how far it has got
+      description: >-
+        Lists every VM and sandbox on the host with what a drain does with it. Ask
+        before starting one to learn what would have to stay. While a drain runs,
+        and after it, the list also has the VMs that it moved away. Requires
+        `manage` on the agent, as for cordon.
+      tags: [Agents]
+      responses:
+        "200":
+          description: The host's workloads and the state of its drain.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDrain"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/agents/{agentId}/actions/drain:
+    parameters:
+      - $ref: "#/components/parameters/AgentID"
+    post:
+      operationId: drainAgent
+      summary: Empty a host of its running VMs
+      description: >-
+        Cordons the host and moves its running VMs to other hosts, two at a time,
+        without stopping them. Poll the host's drain until its `status` is
+        `finished`. Workloads that cannot move stay as they are; nothing is ever
+        stopped. A failed move is tried again, three times in all. A VM that you
+        may not move (`migrate` on the VM) stays too.
+
+
+        Calling it again looks at everything that is still on the host anew.
+        Refused with `409` while VMs are being moved to this host. Requires
+        `manage` on the agent, as for cordon.
+      tags: [Agents]
+      responses:
+        "202":
+          description: The drain, which goes on in the background.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDrain"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      operationId: stopAgentDrain
+      summary: Stop emptying a host
+      description: >-
+        No further moves start. Those that have started still finish, unless you
+        cancel them on their VMs. The host stays cordoned. Idempotent. Requires
+        `manage` on the agent, as for cordon.
+      tags: [Agents]
+      responses:
+        "200":
+          description: The host's workloads and the state of its drain.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDrain"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/agents/{agentId}/actions/renew-credentials:
     parameters:
       - $ref: "#/components/parameters/AgentID"
@@ -20582,6 +20690,73 @@ components:
         osdEligible:
           type: boolean
           description: Whether Ceph may use the disk.
+    AgentDrainStatus:
+      type: string
+      description: >-
+        `running`: VMs are being moved away. `stopped`: somebody stopped it.
+        `finished`: every VM has moved, or is known to stay.
+      enum: [running, stopped, finished]
+    AgentDrainWorkload:
+      type: object
+      description: One VM or sandbox, and what a drain of its host does with it.
+      required: [kind, id, outcome]
+      properties:
+        kind:
+          type: string
+          enum: [virtual_machine, sandbox]
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: Absent if you may not see the workload.
+        projectId:
+          type: string
+          format: uuid
+          description: Absent if you may not see the workload.
+        outcome:
+          type: string
+          description: >-
+            `moves`: it can move and has not started to. `moving` and `moved`: a
+            move away from the host is under way or done. `stays`: it runs and
+            cannot move, so work on the host interrupts it. `off`: it does not run.
+          enum: [moves, moving, moved, stays, "off"]
+        reason:
+          type: string
+          description: Why it stays, or what its move waits for.
+        migrationId:
+          type: string
+          format: uuid
+          description: The move that is under way.
+    AgentDrain:
+      type: object
+      description: Emptying a host of its running VMs.
+      required: [agentId, cordoned, workloads]
+      properties:
+        agentId:
+          type: string
+          format: uuid
+        cordoned:
+          type: boolean
+          description: Whether the host takes no new work.
+        status:
+          description: Absent if nobody has asked for the host to be emptied.
+          allOf:
+            - $ref: "#/components/schemas/AgentDrainStatus"
+        requestedById:
+          type: string
+          format: uuid
+          description: The user in whose name the VMs are moved.
+        startedAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+        workloads:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentDrainWorkload"
     AgentDetail:
       type: object
       description: A registered hypervisor node.
@@ -20621,6 +20796,15 @@ components:
         administrativelyOffline:
           type: boolean
           description: Operator hold that only the resume action clears.
+        cordoned:
+          type: boolean
+          description: >-
+            Whether the host takes no new work, until the uncordon action. Absent
+            from control planes that don't know the action.
+        drainStatus:
+          description: Whether the host is being emptied. Absent if nobody asked for it.
+          allOf:
+            - $ref: "#/components/schemas/AgentDrainStatus"
         resources:
           $ref: "#/components/schemas/AgentResources"
         architecture:

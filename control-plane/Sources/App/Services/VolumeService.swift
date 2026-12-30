@@ -32,7 +32,8 @@ enum VolumeService {
                 .map { "`\($0.name)` (\($0.available.formattedByteSize) available)" }
                 .joined(separator: ", ")
             return "No local-pool agent has enough committed disk capacity for "
-                + "\(required.formattedByteSize). Checked: \(hosts.isEmpty ? "no eligible agents" : hosts)."
+                + "\(required.formattedByteSize). Checked: "
+                + "\(hosts.isEmpty ? "no eligible agents, which leaves out cordoned ones" : hosts)."
         }
     }
 
@@ -401,7 +402,7 @@ enum VolumeService {
         requiresIOLimits: Bool = false, at instant: ClusterInstant
     ) -> Agent? {
         agents.first {
-            $0.status == .online && $0.supportedHypervisors(at: instant).contains(.qemu)
+            $0.status == .online && !$0.cordoned && $0.supportedHypervisors(at: instant).contains(.qemu)
                 && (!requiresIOLimits || $0.supportsVolumeIOLimits(at: instant))
                 && (memberAgentIds.isEmpty || memberAgentIds.contains($0.id?.uuidString ?? ""))
                 && $0.availableDisk >= sizeBytes
@@ -478,7 +479,7 @@ enum VolumeService {
         at instant: ClusterInstant
     ) -> [Agent] {
         agents.filter {
-            $0.status == .online && $0.supportedHypervisors(at: instant).contains(.qemu)
+            $0.status == .online && !$0.cordoned && $0.supportedHypervisors(at: instant).contains(.qemu)
                 && (!requiresIOLimits || $0.supportsVolumeIOLimits(at: instant))
                 && (memberAgentIds.isEmpty || memberAgentIds.contains($0.id?.uuidString ?? ""))
         }

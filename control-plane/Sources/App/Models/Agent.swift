@@ -21,6 +21,20 @@ final class Agent: Model, Content, @unchecked Sendable {
         else { throw Abort(.conflict, reason: "The selected agent no longer exists") }
     }
 
+    /// `requirePlacementTarget` for work that could also go elsewhere. False when
+    /// the host has stopped taking new work, or is about to, since it was chosen.
+    static func acceptsNewWork(_ key: String, on db: any Database) async throws -> Bool {
+        let sql = try db.requireSQL()
+        guard let id = UUID(uuidString: key) else { return false }
+        guard try await AdvisoryLock.tryAcquireSharedTransactionLock(.object(.agentPlacement, id: id), on: db)
+        else { return false }
+        return try await sql.raw("SELECT id FROM agents WHERE id = \(bind: id) AND NOT cordoned FOR KEY SHARE").first()
+            != nil
+    }
+
+    static let stoppedTakingNewWork = Abort(
+        .conflict, reason: "The selected host has just stopped taking new work. Try again.")
+
     @ID(key: .id)
     var id: UUID?
 
@@ -44,6 +58,24 @@ final class Agent: Model, Content, @unchecked Sendable {
     /// Operator intent; only the explicit resume action clears it.
     @Field(key: "administratively_offline")
     var administrativelyOffline: Bool
+
+    /// Operator intent: nothing new is placed here. What is here already goes on.
+    @Field(key: "cordoned")
+    var cordoned: Bool
+
+    /// See `AgentDrainService`.
+    @OptionalEnum(key: "drain_status")
+    var drainStatus: AgentDrainStatus?
+
+    /// In whose name the VMs are moved. Nil for a machine.
+    @OptionalField(key: "drain_requested_by_id")
+    var drainRequestedByID: UUID?
+
+    @OptionalField(key: "drain_started_at")
+    var drainStartedAt: Date?
+
+    @OptionalField(key: "drain_ended_at")
+    var drainEndedAt: Date?
 
     @Field(key: "total_cpu")
     var totalCPU: Int
@@ -378,6 +410,7 @@ final class Agent: Model, Content, @unchecked Sendable {
         self.$site.id = siteID
         self.status = status
         self.administrativelyOffline = false
+        self.cordoned = false
         self.totalCPU = Int(resources.totalCpu)
         self.totalMemory = resources.totalMemory
         self.memoryAccounting = resources.optionalMemoryAccounting
@@ -912,6 +945,8 @@ struct AgentResponse: Content {
     let version: String
     let status: AgentStatus
     let administrativelyOffline: Bool
+    let cordoned: Bool
+    let drainStatus: AgentDrainStatus?
     let resources: AgentResources
     let architecture: CPUArchitecture?
     let operatingSystem: OperatingSystem?
@@ -1041,6 +1076,8 @@ struct AgentResponse: Content {
         self.version = agent.version
         self.status = agent.statusBasedOnHeartbeat(at: instant)
         self.administrativelyOffline = agent.administrativelyOffline
+        self.cordoned = agent.cordoned
+        self.drainStatus = agent.drainStatus
         self.resources = agent.resources
         self.architecture = agent.architecture.flatMap(CPUArchitecture.init(rawValue:))
         self.operatingSystem = agent.hostOperatingSystem

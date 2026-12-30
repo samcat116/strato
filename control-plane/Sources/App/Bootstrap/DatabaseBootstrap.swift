@@ -384,5 +384,7 @@ extension Application {
         // After the history that it adds to.
         migrations.add(AddLabelsToGroups())
         migrations.add(AddLabelsToPolicies())
+        // #2133: hosts that take no new work, and emptying them.
+        migrations.add(AddAgentDrains())
     }
 }

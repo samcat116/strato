@@ -34,6 +34,8 @@ vi.mock("@/components/policies", () => ({ PlaceAccess: () => null }));
 vi.mock("@/components/agents/agent-update-action", () => ({ AgentUpdateAction: () => null }));
 vi.mock("@/components/agents/agent-auto-update", () => ({ AgentAutoUpdate: () => null }));
 vi.mock("@/components/agents/agent-workload-safety", () => ({ AgentWorkloadSafety: () => null }));
+vi.mock("@/components/agents/agent-drain-action", () => ({ AgentDrainAction: () => null }));
+vi.mock("@/components/agents/agent-drain-notice", () => ({ AgentDrainNotice: () => null }));
 vi.mock("@/components/agents/agent-force-offline-action", () => ({ AgentForceOfflineAction: () => null }));
 vi.mock("@/components/agents/agent-remove-action", () => ({ AgentRemoveAction: () => null }));
 vi.mock("@/components/agents/agent-renew-credentials-action", () => ({ AgentRenewCredentialsAction: () => null }));
