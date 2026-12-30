@@ -27,12 +27,20 @@ import {
 import type { PublicOIDCProvider } from "@/types/api";
 import { toast } from "sonner";
 
+// Where a sign-in through an identity provider ends when it doesn't work.
+const ssoErrors: Record<string, string | undefined> = {
+  oidc_failed:
+    "Single sign-on failed. Please try again, or contact your organization administrator.",
+  oidc_expired:
+    "That single sign-on attempt was already used or has expired. Start again from here.",
+};
+
 export function LoginForm() {
   const [username, setUsername] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const { login, isWebAuthnSupported } = useAuth();
   const searchParams = useSearchParams();
-  const ssoFailed = searchParams.get("error") === "oidc_failed";
+  const ssoError = ssoErrors[searchParams.get("error") ?? ""];
   const requestedDestination = searchParams.get("next");
 
   // Operators can close self-registration; a deployment with no users yet
@@ -148,13 +156,12 @@ export function LoginForm() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {ssoFailed && (
+        {ssoError && (
           <div
             role="alert"
             className="p-3 bg-destructive/10 border border-destructive/40 rounded-md text-sm text-destructive"
           >
-            Single sign-on failed. Please try again, or contact your
-            organization administrator.
+            {ssoError}
           </div>
         )}
 

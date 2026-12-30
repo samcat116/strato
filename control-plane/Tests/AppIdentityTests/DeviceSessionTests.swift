@@ -70,6 +70,23 @@ struct DeviceSessionTests {
         }
     }
 
+    @Test("Ending a session removes its cookie with the attributes that browsers require", arguments: [true, false])
+    func removesSessionCookie(byLogout: Bool) async throws {
+        try await login { app, user, headers, _ in
+            if !byLogout {
+                user.sessionEpoch += 1
+                try await user.save(on: app.db)
+            }
+            let response = try await app.sendRequest(
+                byLogout ? .POST : .GET, byLogout ? "/auth/logout" : "/auth/session", headers: headers)
+            #expect(response.status == (byLogout ? .ok : .unauthorized))
+            let removed = try #require(response.headers.setCookie?[sessionCookie])
+            #expect(removed.string.isEmpty)
+            #expect(try #require(removed.expires) < Date())
+            #expect(removed.isSecure && removed.path == "/" && removed.domain == nil)
+        }
+    }
+
     private func enroll(
         _ test: (Application, User, HTTPHeaders, String, HTTPCookies.Value) async throws -> Void
     ) async throws {

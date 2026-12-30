@@ -7006,7 +7006,7 @@ export interface paths {
         };
         /**
          * Complete an OIDC login
-         * @description Unauthenticated redirect target for the identity provider. Validates state, exchanges the code for tokens, verifies the ID token, resolves the user and establishes a session. On success it redirects to `/`; any failure redirects to `/login?error=oidc_failed`.
+         * @description Unauthenticated redirect target for the identity provider. Validates state, exchanges the code for tokens, verifies the ID token, resolves the user and establishes a session. On success it redirects to `/`; any failure redirects to `/login?error=oidc_failed`. A `state` that is not the browser's pending sign-in, such as one that was used before, redirects to `/login?error=oidc_expired`.
          */
         get: operations["completeOIDCLogin"];
         put?: never;
@@ -27561,11 +27561,13 @@ export interface operations {
     };
     completeOIDCLogin: {
         parameters: {
-            query: {
+            query?: {
                 /** @description The authorization code issued by the provider. */
-                code: string;
+                code?: string;
+                /** @description Why the provider refused the sign-in, sent instead of a code. */
+                error?: string;
                 /** @description The opaque state value minted at authorize time. */
-                state: string;
+                state?: string;
             };
             header?: never;
             path: {
@@ -27578,7 +27580,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Redirect to `/` on success or `/login?error=oidc_failed` on failure. */
+            /** @description Redirect to `/` on success, or to `/login` with an `error` on failure. */
             303: {
                 headers: {
                     /** @description The post-login redirect target. */

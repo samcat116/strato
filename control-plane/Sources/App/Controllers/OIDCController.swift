@@ -487,24 +487,19 @@ struct OIDCController: RouteCollection {
             "organizationID", reason: "Invalid organization or provider ID")
         let providerID = try req.requireUUIDParameter("providerID", reason: "Invalid organization or provider ID")
 
-        // Extract query parameters
-        let code = try req.query.get(String.self, at: "code")
-        let state = try req.query.get(String.self, at: "state")
-
-        // Verify state parameter for CSRF protection
-        guard let sessionState = req.session.data["oidc_state"],
-            state == sessionState
+        // The state ties this callback to the sign-in this browser started, for
+        // CSRF protection, and the provider and organization must be the ones it
+        // started with. Each state works once, so going back to the identity
+        // provider's page and signing in there again brings a used one. A person
+        // is looking at this response: send them where they can start over. The
+        // login page forwards anyone who is still signed in to the dashboard.
+        guard let state = req.query[String.self, at: "state"],
+            let sessionState = req.session.data["oidc_state"], state == sessionState,
+            req.session.data["oidc_provider_id"] == providerID.uuidString,
+            req.session.data["oidc_organization_id"] == organizationID.uuidString
         else {
-            throw Abort(.badRequest, reason: "Invalid state parameter")
-        }
-
-        // Verify session provider and organization match
-        guard let sessionProviderID = req.session.data["oidc_provider_id"],
-            let sessionOrgID = req.session.data["oidc_organization_id"],
-            sessionProviderID == providerID.uuidString,
-            sessionOrgID == organizationID.uuidString
-        else {
-            throw Abort(.badRequest, reason: "Session mismatch")
+            req.logger.info("Refusing an OIDC callback that matches no pending sign-in")
+            return loginRedirect(error: "oidc_expired")
         }
 
         // Fetch the OIDC provider
@@ -520,6 +515,13 @@ struct OIDCController: RouteCollection {
         }
 
         do {
+            // Without a code the provider refused, such as when the person
+            // declined there, and `error` says why (RFC 6749, section 4.1.2.1).
+            guard let code = req.query[String.self, at: "code"] else {
+                let error = req.query[String.self, at: "error"].map { String($0.prefix(100)) }
+                throw Abort(.badRequest, reason: "The identity provider sent no code: \(error ?? "no error given")")
+            }
+
             // Exchange authorization code for tokens. The PKCE verifier is
             // optional only to tolerate flows initiated before a deploy that
             // introduced PKCE: such flows sent no code_challenge, so sending
@@ -610,8 +612,13 @@ struct OIDCController: RouteCollection {
             req.session.data["oidc_organization_id"] = nil
 
             // Redirect to login with error
-            return Response(status: .seeOther, headers: HTTPHeaders([("Location", "/login?error=oidc_failed")]))
+            return loginRedirect(error: "oidc_failed")
         }
+    }
+
+    /// Back to the login page, which explains the error (`LoginForm`).
+    private func loginRedirect(error: String) -> Response {
+        Response(status: .seeOther, headers: HTTPHeaders([("Location", "/login?error=\(error)")]))
     }
 
     // MARK: - Helper Methods

@@ -16,3 +16,11 @@ test("explains an identity-provider callback failure", async ({ page }) => {
     page.getByRole("alert").filter({ hasText: "Single sign-on failed" })
   ).toBeVisible();
 });
+
+test("explains a single sign-on attempt that was used before", async ({ page }) => {
+  await page.goto("/login?error=oidc_expired");
+
+  await expect(
+    page.getByRole("alert").filter({ hasText: "already used or has expired" })
+  ).toBeVisible();
+});
