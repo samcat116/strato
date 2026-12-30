@@ -32,10 +32,10 @@ export function DrainWorkloadList({
   return (
     <ul
       aria-label={label}
-      className="max-h-56 divide-y divide-foreground/10 overflow-y-auto rounded-md border border-foreground/10 text-sm"
+      className="max-h-56 space-y-2 overflow-y-auto text-sm"
     >
       {workloads.map((workload) => (
-        <li key={workload.id} className="px-3 py-2">
+        <li key={workload.id}>
           <p className="truncate font-medium">
             {workload.name ? (
               <Link
