@@ -330,9 +330,21 @@ function IdentityRow({
         {problem && <span className="block text-xs text-warning">{problem}</span>}
       </span>
       <span className="hidden text-xs text-muted-foreground sm:block">
-        {identity.certificateSpiffeId ? "On" : "Off"}
+        <CertificateState identity={identity} />
       </span>
     </button>
+  );
+}
+
+/** Only guests get a certificate from Strato. For the others it knows nothing about one. */
+function CertificateState({ identity }: { identity: WorkloadIdentity }) {
+  const isGuest = identity.kind === "vm" || identity.kind === "sandbox";
+  if (!isGuest) return <span aria-hidden="true">—</span>;
+  return (
+    <>
+      <span className="sr-only">Certificate </span>
+      {identity.certificateSpiffeId ? "On" : "Off"}
+    </>
   );
 }
 
