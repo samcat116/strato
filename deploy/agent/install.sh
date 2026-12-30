@@ -1483,9 +1483,12 @@ grant_libvirt_access() {
 # cannot disturb a guest.
 disable_libvirt_default_network() {
   command -v virsh >/dev/null 2>&1 || return 0
-  LC_ALL=C virsh -c qemu:///system net-info default >/dev/null 2>&1 || return 0
+  # Not piped into `grep -q`: virsh writes line by line, so it dies of SIGPIPE once
+  # grep has its match, and with pipefail a match then counts as none.
+  local network
+  network="$(LC_ALL=C virsh -c qemu:///system net-info default 2>/dev/null)" || return 0
 
-  if LC_ALL=C virsh -c qemu:///system net-info default 2>/dev/null | grep -q '^Autostart:.*yes'; then
+  if grep -q '^Autostart:.*yes' <<<"$network"; then
     log "Disabling autostart of libvirt's 'default' NAT network (Strato does not use libvirt networking)"
     LC_ALL=C virsh -c qemu:///system net-autostart --disable default >/dev/null 2>&1 \
       || warn "could not disable autostart of libvirt's 'default' network; do it by hand with 'virsh net-autostart --disable default'"
@@ -1500,7 +1503,7 @@ disable_libvirt_default_network() {
     warn "libvirt's 'default' network is still active and this host has active domains; leaving it up. Once they are gone: virsh net-destroy default"
     return 0
   fi
-  if LC_ALL=C virsh -c qemu:///system net-info default 2>/dev/null | grep -q '^Active:.*yes'; then
+  if grep -q '^Active:.*yes' <<<"$network"; then
     log "Tearing down libvirt's 'default' NAT network (virbr0 + dnsmasq)"
     LC_ALL=C virsh -c qemu:///system net-destroy default >/dev/null 2>&1 \
       || warn "could not destroy libvirt's 'default' network; do it by hand with 'virsh net-destroy default'"

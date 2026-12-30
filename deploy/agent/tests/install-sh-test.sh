@@ -50,6 +50,7 @@ HARNESS="$WORK_DIR/harness.sh"
   extract_function redeem_enrollment
   extract_function set_qemu_conf_key
   extract_function allow_ceph_conf_in_apparmor
+  extract_function disable_libvirt_default_network
   extract_function version_ge
   extract_function render_spire_guest_identity_config
   extract_function spire_server_host
@@ -345,6 +346,35 @@ CONFIGURE_LIBVIRT=1 allow_ceph_conf_in_apparmor
 CONFIGURE_LIBVIRT=1 allow_ceph_conf_in_apparmor
 check "the rule is added once, after the site's own" \
   "$(printf '/srv/isos/** r,\n%s' "$CEPH_RULE")" "$(cat "$LOCAL_PROFILE")"
+
+echo "disable_libvirt_default_network: Strato doesn't use it"
+default_network() { # <autostart> <active> <running VM>: the changes it makes
+  (
+    autostart="$1" active="$2" vm="$3"
+    # Like the real one, it writes a line at a time, so a reader that stops at
+    # its match breaks the pipe.
+    virsh() {
+      case "$*" in
+        *net-info*)
+          printf 'Name:           default\nActive:         %s\n' "$active"
+          sleep 0.1
+          printf 'Autostart:      %s\n' "$autostart"
+          sleep 0.1
+          printf 'Bridge:         virbr0\n'
+          ;;
+        *list*) printf '%s\n' "$vm" ;;
+        *) printf '%s;' "${*:3}" >> "$WORK_DIR/virsh-calls" ;;
+      esac
+    }
+    : > "$WORK_DIR/virsh-calls"
+    disable_libvirt_default_network
+    cat "$WORK_DIR/virsh-calls"
+  )
+}
+check "a new host's network is turned off" "net-autostart --disable default;net-destroy default;" \
+  "$(default_network yes yes '')"
+check "a running VM keeps its network" "net-autostart --disable default;" "$(default_network yes yes web-1)"
+check "a network that is off stays as it is" "" "$(default_network no no '')"
 
 echo "set_qemu_conf_key: a stock libvirt qemu.conf"
 STOCK="$WORK_DIR/stock.conf"
