@@ -401,5 +401,7 @@ extension Application {
         // #2136: what an update would do to a host.
         migrations.add(AddAgentUpdatePreview())
         migrations.add(CreateServiceAccountOIDCTrusts())
+        // #2197: names as SCIM sent them.
+        migrations.add(AddSCIMProfile())
     }
 }

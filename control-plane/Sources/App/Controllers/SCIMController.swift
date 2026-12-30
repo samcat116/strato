@@ -219,7 +219,7 @@ struct SCIMController: RouteCollection {
             defaultPageSize: 100,
             serviceProviderConfig: serviceProviderConfig(),
             resourceTypes: resourceTypes(),
-            schemas: schemas()
+            schemas: SCIMSchemas.all
         )
 
         // Create processor with authenticator that validates our auth context
@@ -319,11 +319,6 @@ struct SCIMController: RouteCollection {
                 schema: GroupSCIMHandler.schemaURI
             ),
         ]
-    }
-
-    private func schemas() -> [SCIMSchema] {
-        // Return minimal schemas - IdPs usually don't need full schema definitions
-        []
     }
 }
 

@@ -93,6 +93,34 @@ enum SCIMQueryFilter {
         return query.filter(.custom(op == .notEqual ? "NOT \(exists)" as SQLQueryString : exists))
     }
 
+    /// Sorts by the attribute in `sortBy`. Whatever has no value for it comes last in
+    /// ascending order and first in descending order (RFC 7644, section 3.4.2.3),
+    /// which is how PostgreSQL does it.
+    static func sort<M: Model>(
+        _ resources: QueryBuilder<M>, by query: SCIMServerQuery, schema: String,
+        column: (String) -> SQLQueryString?
+    ) throws -> QueryBuilder<M> {
+        guard let sortBy = query.sortBy, !sortBy.isEmpty else { return resources }
+        guard let column = column(attributeName(sortBy, schema: schema)) else {
+            throw SCIMServerError.badRequest(
+                detail: "SCIM can't sort by '\(sortBy)'", scimType: .invalidValue)
+        }
+        let order: SQLQueryString = query.sortOrder == .descending ? "\(column) DESC" : "\(column) ASC"
+        return resources.sort(.custom(order))
+    }
+
+    /// The external ID of a resource, to sort by.
+    static func externalIDColumn(
+        of type: SCIMExternalID.ResourceType, schema: String, in organizationID: UUID
+    ) -> SQLQueryString {
+        """
+        (SELECT MAX(external.external_id) FROM scim_external_ids AS external
+            WHERE external.internal_id = \(ident: schema).\(ident: "id")
+              AND external.organization_id = \(bind: organizationID)
+              AND external.resource_type = \(bind: type.rawValue))
+        """
+    }
+
     /// The attribute's name in lower case, without the schema that may precede it.
     static func attributeName(_ path: String, schema: String) -> String {
         let path = path.lowercased()
