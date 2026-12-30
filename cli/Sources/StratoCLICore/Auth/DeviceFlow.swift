@@ -58,6 +58,8 @@ public struct DeviceFlow: Sendable {
             return try ok.body.json
         case .badRequest(let badRequest):
             throw CLIError.api(status: 400, message: Self.message(for: try badRequest.body.json))
+        case .unsupportedMediaType:
+            throw CLIError.api(status: 415, message: "Could not start sign-in.")
         case .undocumented(let statusCode, _):
             throw CLIError.api(status: statusCode, message: "Could not start sign-in.")
         }
@@ -100,6 +102,8 @@ public struct DeviceFlow: Sendable {
                 default:
                     throw CLIError.api(status: 400, message: Self.message(for: error))
                 }
+            case .unsupportedMediaType:
+                throw CLIError.api(status: 415, message: "Could not complete sign-in.")
             case .undocumented(let statusCode, _):
                 throw CLIError.api(status: statusCode, message: "Could not complete sign-in.")
             }
