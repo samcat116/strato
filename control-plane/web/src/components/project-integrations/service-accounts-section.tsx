@@ -1,9 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { Fingerprint, Pencil, Plus, Trash2 } from "lucide-react";
+import { Fingerprint, Pencil, Plus, ShieldPlus, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { PoliciesAction } from "@/components/policies";
+import { INSTALLATION } from "@/components/policies/policy-model";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
@@ -26,6 +29,7 @@ import {
   useServiceAccounts,
 } from "@/lib/hooks/use-project-integrations";
 import { selectedServiceAccountForProject } from "@/lib/service-account-selection";
+import { useAuth } from "@/providers";
 import { confirmAction } from "@/providers/confirmation-provider";
 import { CreateServiceAccountDialog } from "./create-service-account-dialog";
 import { EditServiceAccountDialog } from "./edit-service-account-dialog";
@@ -43,6 +47,10 @@ export function ServiceAccountsSection({
   /** Whether the user may change the accounts' SPIFFE IDs. */
   canManageIdentities: boolean;
 }) {
+  const router = useRouter();
+  const { user } = useAuth();
+  // Only a system admin may touch an account that is one.
+  const isOpen = (account: ServiceAccount) => !account.isSystemAdmin || !!user?.isSystemAdmin;
   const [createOpen, setCreateOpen] = useState(false);
   const [openAccountId, setOpenAccountId] = useState("");
   const [editing, setEditing] = useState<ServiceAccount | null>(null);
@@ -117,6 +125,11 @@ export function ServiceAccountsSection({
                 {selection.cell(account)}
                 <TableCell className="font-medium">
                   {account.name}
+                  {account.isSystemAdmin && (
+                    <Badge className="ml-2 bg-highlight/20 text-highlight border-transparent">
+                      System Admin
+                    </Badge>
+                  )}
                   <LabelBadges labels={account.labels} />
                 </TableCell>
                 <TableCell className="max-w-md whitespace-normal text-muted-foreground">
@@ -130,7 +143,19 @@ export function ServiceAccountsSection({
                         id={account.id}
                         name={account.name}
                       />
-                      {canManageIdentities && (
+                      {user?.isSystemAdmin && !account.isSystemAdmin && (
+                        <RowAction
+                          icon={ShieldPlus}
+                          label={`Make ${account.name} system admin`}
+                          title="Make system admin"
+                          onClick={() =>
+                            router.push(
+                              `/access/policies/new?where=${INSTALLATION.type}/${INSTALLATION.id}&who=service_account/${account.id}`
+                            )
+                          }
+                        />
+                      )}
+                      {canManageIdentities && isOpen(account) && (
                         <RowAction
                           icon={Fingerprint}
                           label={`SPIFFE IDs of ${account.name}`}
@@ -138,7 +163,7 @@ export function ServiceAccountsSection({
                           onClick={() => setOpenAccountId(account.id)}
                         />
                       )}
-                      {permissions[`update:${account.id}`] && (
+                      {permissions[`update:${account.id}`] && isOpen(account) && (
                         <RowAction
                           icon={Pencil}
                           label={`Edit ${account.name}`}
@@ -146,7 +171,7 @@ export function ServiceAccountsSection({
                           onClick={() => setEditing(account)}
                         />
                       )}
-                      {permissions[`delete:${account.id}`] && (
+                      {permissions[`delete:${account.id}`] && isOpen(account) && (
                         <RowAction
                           icon={Trash2}
                           label={`Delete ${account.name}`}

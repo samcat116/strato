@@ -581,24 +581,48 @@ the grant before returning a cached outcome.
 A policy makes someone system admin (`IAM/SystemAdmins.swift`). It allows
 `system-admin` and nothing else, belongs to no organization
 (`policies.organization_id` is null), and applies to `platform` with the zero
-UUID. It names people, says until when, and has no condition. Groups and machines
-are refused, and it can't come from files. So no organization's groups, labels or
-files can make anyone system admin.
+UUID. It names people and service accounts, says until when, and has no condition.
+Groups, VMs, sandboxes and other workloads are refused, and it can't come from
+files. So no organization's groups, labels or files can make anyone system admin.
 
 - **The built-in policy decides.** `platform-system-admin` permits what
-  `principal.isSystemAdmin` says. `IAMPrincipalFacts` loads that attribute from
+  `principal.systemAdmin` says. `IAMPrincipalFacts` loads that attribute from
   the active `role_bindings` rows of these policies, once per request, so an end
   date counts from the moment it passes.
 - **The actions** are `platform:readSystemAdmins` and
   `platform:manageSystemAdmins`. Creating a user who is system admin takes the
   second one too. API key restrictions apply to both.
-- **One stays.** Changing or deleting the policy, and deleting the person, is
+- **One person stays.** Changing or deleting the policy, and deleting the person, is
   refused with `409` when nobody would be left who can sign in and has no end
-  date. A transaction lock keeps two admins from removing each other. SCIM and
+  date. Service accounts don't count, because Strato can't know whether something
+  still signs in as them. A transaction lock keeps two admins from removing each other. SCIM and
   shared signals can still disable the last one, since the identity provider's
   word counts. `grant-platform-admin` is the way back in.
 - **The audit log** gets `iam.platform_admin_granted` and
-  `iam.platform_admin_revoked` for each person, whichever way it changed.
+  `iam.platform_admin_revoked` for each of them, whichever way it changed. For a
+  service account, `signIns` in the metadata says what signed in as it then.
+
+A service account belongs to a project, and who has `iam:setPolicy` there normally
+decides what signs in as it. For one that is system admin, that would be a way to
+become system admin. So these also take `platform:manageSystemAdmins`, and others
+get a `403` that says why (`Request.authorizeChange(ofServiceAccounts:)`):
+
+- changing or deleting the account,
+- adding or removing one of its SPIFFE IDs or [outside OIDC
+  trusts](#outside-oidc-issuers-for-service-accounts),
+- deleting its project or its organization. A folder can only be deleted when it
+  holds no projects.
+
+Moving its project changes nobody's way to it, so that takes no more than usual.
+Each change asks again with the account's row locked. A policy that names the
+account waits for that row, so a sign-in can't slip in while the account becomes
+system admin. What signed in as it before stays: a preview of the policy lists it in
+`signIns`, and so does the page that adds a system admin. Saving takes the IDs of
+those as `confirmedSignIns`, and gets a `409` when anything else signs in as the
+account by then (`SystemAdmins.requireConfirmedSignIns`). That also goes for renewing
+a policy that has ended. Strato can't see who holds
+such an identity. Anyone who can push to a repository that an OIDC trust names, or
+is root on a host where SPIRE issues the SPIFFE ID, can act as the account.
 
 ### Membership and visibility
 
@@ -912,8 +936,9 @@ resolves to none — is **external to every organization**, so binding a role to
 it requires `iam:grantExternal`.
 
 **Cedar schema.** `Workload` and `ServiceAccount` are principal types beside
-`User`. The built-in policies about people (`platform-system-admin`,
-`platform-user-self`, `org-membership`) are scoped to `principal is User`.
+`User`. The built-in policies about people (`platform-user-self`,
+`org-membership`) are scoped to `principal is User`, and `platform-system-admin`
+to people and service accounts.
 
 ### Outside OIDC issuers for service accounts
 
@@ -1462,7 +1487,7 @@ behind it. Handlers ask through `req.requirePlatformAction(_:)`.
 | `platform:readWorkloadIdentities`, `platform:manageWorkloadIdentities` | `/api/workload-registrations`, `GET /api/workload-identity`, `GET /api/workload-identity/hosts` |
 | `platform:manageFloatingIPPools` | Changing a floating IP pool that has no organization |
 | `platform:manageInboundDNS` | `PUT /api/dns-zones/{id}/inbound` |
-| `platform:readSystemAdmins`, `platform:manageSystemAdmins` | The [policies that make people system admins](#system-admins) |
+| `platform:readSystemAdmins`, `platform:manageSystemAdmins` | The [policies that make someone system admin](#system-admins), and [service accounts](#system-admins) that are |
 | `platform:manageRules` | Reading, changing or deleting a [policy that blocks it](#policies) at its place and everywhere above |
 
 **A row with no organization is decided here too, on its own action**:
@@ -1473,7 +1498,7 @@ resource is gone. The list and the item route therefore give one answer.
 
 Only `platform-system-admin` permits anything on this node:
 
-- Only the policies that make people [system admins](#system-admins) apply to it.
+- Only the policies that make someone [system admin](#system-admins) apply to it.
   Any other policy that names `platform` as a place, or lists a `platform:*`
   action, is refused, and the action catalog leaves these actions out.
 - **Policies can't block these.** A credential restriction can.
@@ -1484,8 +1509,7 @@ Only `platform-system-admin` permits anything on this node:
   `agent:renewCredentials` when the agent hosts a VM, sandbox, or volume
   belonging to another organization and the principal is not a system admin.
   A delegated org admin must not force-offline, deregister, or restart an
-  agent carrying another tenant's workloads. Service accounts and workloads
-  are never exempt.
+  agent carrying another tenant's workloads.
   - `Agent.hostsForeignWorkloads` costs a workload inventory, so the
     entity-slice loader fills it in only for
     `IAMRoleRegistry.agentForeignWorkloadGuardedActions` — the same constant

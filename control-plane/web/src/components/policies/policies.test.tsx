@@ -63,7 +63,7 @@ vi.mock("./use-policy-options", () => ({
     places: [{ key: "project/p-1", item: billing, label: "billing", group: "Projects" }],
     isLoading: false,
   }),
-  useUserOptions: () => [
+  useSystemAdminOptions: () => [
     { key: "user/u-1", item: { type: "user", id: "u-1", name: "ana" }, label: "Ana", group: "People" },
   ],
   usePermissionOptions: () => [
@@ -161,6 +161,28 @@ describe("the policy editor", () => {
     expect(router.push).toHaveBeenCalledWith("/admin/users");
     // Who is system admin is in the session, also for the viewer.
     expect(refreshSession).toHaveBeenCalledOnce();
+  });
+
+  it("shows what signs in as a service account before it becomes system admin", async () => {
+    api.preview.mockResolvedValue({
+      actions: [], people: 0, machines: 1, affected: [], hiddenAffected: 0,
+      signIns: [
+        { id: "r-1", serviceAccountId: "sa-1", kind: "spiffe", identity: "spiffe://strato.local/ops/robot" },
+        { id: "t-1", serviceAccountId: "sa-1", kind: "oidc", identity: "repo:acme@1/deploy@2", issuer: "https://ci.example.com" },
+      ],
+    });
+    show(<PolicyEditor who={{ type: "service_account", id: "sa-1", name: "robot" }} />);
+    expect(await screen.findByText("spiffe://strato.local/ops/robot")).toBeInTheDocument();
+    expect(screen.getByText("repo:acme@1/deploy@2")).toHaveTextContent("from https://ci.example.com");
+    // Not the name in the form, and none that another policy could have.
+    expect(api.preview.mock.calls[0][0]).toMatchObject({ name: "sign-ins-of-sa-1" });
+
+    // A save says what was shown, and a refusal loads it again.
+    api.create.mockRejectedValueOnce(new Error("Something else signs in"));
+    fireEvent.click(screen.getByRole("button", { name: "Create Policy" }));
+    expect(await screen.findByText("Something else signs in")).toBeInTheDocument();
+    expect(api.create.mock.calls[0][0]).toMatchObject({ confirmedSignIns: ["r-1", "t-1"] });
+    await waitFor(() => expect(api.preview).toHaveBeenCalledTimes(2));
   });
 
   it("narrows a place by a label, and asks what a block does without it", async () => {

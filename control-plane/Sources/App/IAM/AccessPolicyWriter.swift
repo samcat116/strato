@@ -473,6 +473,10 @@ struct AccessPolicyWriter {
             let (before, after) = change
             new.formUnion(after.who.union(after.except).subtracting(before.who.union(before.except)))
         }
+        // Renewing one that ended makes everyone in it system admin again, and must
+        // wait for changes of the service accounts among them.
+        let kept =
+            organizationID == nil ? names.reduce(into: newPrincipals) { $0.formUnion($1.1.who) } : newPrincipals
         let newMembers = Set(changes.flatMap { $0.checked?.newMembers ?? [] })
         let newPlaces = names.reduce(into: Set<IAMNode>()) { $0.formUnion($1.1.places.subtracting($1.0.places)) }
         let labelLocks = changes.reduce(into: [IAMNode: Set<String>]()) {
@@ -497,7 +501,12 @@ struct AccessPolicyWriter {
                 try await FolderTreeService.lockFolderTree(organizationID: organizationID, on: db)
             }
             if organizationID == nil { try await SystemAdmins.lock(on: db) }
-            try await AccessPolicyStore.keep(newPrincipals, on: db)
+            try await AccessPolicyStore.keep(kept, on: db)
+            if organizationID == nil {
+                for case let checked? in changes.map(\.checked) {
+                    try await SystemAdmins.requireConfirmedSignIns(of: checked.draft, on: db)
+                }
+            }
             if let organizationID {
                 // Not FOR UPDATE: a role grant elsewhere holds a folder or project and
                 // then refers to the organization, which would be a deadlock.
@@ -550,23 +559,32 @@ struct AccessPolicyWriter {
         return try await OrganizationAdmins.hasLasting(organizationID, on: db)
     }
 
-    /// Whom these changes made system admin, and whom they removed.
+    /// Whom these changes made system admin, and whom they removed. For a service
+    /// account it also says what signed in as it at that moment.
     private func recordSystemAdmins(_ changes: [Change]) async {
         let actor = await req.auditActorMetadata()
         for change in changes {
-            let before = change.replaced?.names.who ?? []
-            let after = change.checked?.draft.names.who ?? []
+            let hadEnded = change.replaced?.policy.endsAt.map { $0 <= Date() } ?? false
+            let before = hadEnded ? [] : change.replaced?.names.who ?? []
+            let after = change.checked.map { $0.draft.hasEnded ? [] : $0.draft.names.who } ?? []
             let events =
                 after.subtracting(before).map { ($0, "iam.platform_admin_granted", "grant") }
                 + before.subtracting(after).map { ($0, "iam.platform_admin_revoked", "revoke") }
-            for (person, event, action) in events {
+            for (admin, event, action) in events {
+                var metadata = ["via": "policy"].merging(actor) { $1 }
+                if admin.type == .serviceAccount {
+                    let signIns = (try? await ServiceAccountSignIn.of([admin.id], on: req.db)) ?? []
+                    metadata["signIns"] = signIns.map {
+                        [$0.issuer, $0.identity].compactMap(\.self).joined(separator: " ")
+                    }
+                    .joined(separator: ", ")
+                }
                 await req.audit.record(
                     AuditRecord(
                         eventType: event, userID: req.actingUserID, username: req.auditUsername,
                         apiKeyID: req.apiKey?.id, method: req.method.rawValue, path: req.url.path,
-                        resourceType: "user", resourceID: person.id.uuidString, action: action,
-                        sourceIP: req.auditClientIP, adminBypass: true,
-                        metadata: ["via": "policy"].merging(actor) { $1 }))
+                        resourceType: admin.type.rawValue, resourceID: admin.id.uuidString, action: action,
+                        sourceIP: req.auditClientIP, adminBypass: true, metadata: metadata))
             }
         }
     }

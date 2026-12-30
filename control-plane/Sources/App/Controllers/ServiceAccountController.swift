@@ -8,6 +8,10 @@ import Vapor
 /// A service account is a resource in the IAM tree (`serviceaccount:*`
 /// actions under its project, including `impersonate`) *and* a principal:
 /// a policy names it like a person.
+///
+/// Every route that changes an account, how it signs in or whether it exists calls
+/// `Request.authorizeChange(ofServiceAccounts:)`. The project's admins may do that,
+/// unless the account is system admin (#2212).
 struct ServiceAccountController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
         let projectScoped = routes.grouped("api", "projects", ":projectID", "service-accounts")
@@ -37,8 +41,11 @@ struct ServiceAccountController: RouteCollection {
         let annotations: [String: String]
         let createdAt: Date?
         let updatedAt: Date?
+        /// Only a system admin may then change or delete it, or how it signs in.
+        let isSystemAdmin: Bool
 
-        init(_ account: ServiceAccount) throws {
+        init(_ account: ServiceAccount, isSystemAdmin: Bool) throws {
+            self.isSystemAdmin = isSystemAdmin
             id = try account.requireID()
             name = account.name
             description = account.accountDescription
@@ -127,7 +134,8 @@ struct ServiceAccountController: RouteCollection {
             .filter(req.metadataFilters())
             .sort(\.$name)
             .all()
-        return try accounts.map(ServiceAccountResponse.init)
+        let admins = try await SystemAdmins.among(accounts.compactMap(\.id), .serviceAccount, on: req.db)
+        return try accounts.map { try ServiceAccountResponse($0, isSystemAdmin: admins.contains($0.requireID())) }
     }
 
     /// POST /api/projects/:projectID/service-accounts
@@ -159,7 +167,7 @@ struct ServiceAccountController: RouteCollection {
             throw Abort(.conflict, reason: "A service account with this name already exists in the project")
         }
 
-        let payload = try ServiceAccountResponse(account)
+        let payload = try ServiceAccountResponse(account, isSystemAdmin: false)
         let response = Response(status: .created)
         try response.content.encode(payload)
         return response
@@ -170,7 +178,7 @@ struct ServiceAccountController: RouteCollection {
         let account = try await loadAccount(req)
         let accountID = try account.requireID()
         try await req.authorize("serviceaccount:read", on: IAMNode(type: .serviceAccount, id: accountID))
-        return try ServiceAccountResponse(account)
+        return try await Self.response(account, on: req.db)
     }
 
     /// PATCH /api/service-accounts/:serviceAccountID
@@ -178,6 +186,7 @@ struct ServiceAccountController: RouteCollection {
         let account = try await loadAccount(req)
         let accountID = try account.requireID()
         try await req.authorize("serviceaccount:update", on: IAMNode(type: .serviceAccount, id: accountID))
+        let change = try await req.authorizeChange(ofServiceAccounts: [accountID])
 
         let body = try req.content.decodeValidated(UpdateServiceAccountRequest.self)
         if let description = body.description {
@@ -186,8 +195,12 @@ struct ServiceAccountController: RouteCollection {
         let labels = try await req.authorizedMetadataChange(
             body.labels, annotations: body.annotations, to: account,
             at: IAMNode(type: .serviceAccount, id: accountID))
-        try await account.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
-        return try ServiceAccountResponse(account)
+        let actor = try req.requireMutationActor()
+        try await req.db.transaction { db in
+            try await change.confirm(on: db)
+            try await account.save(labelsBy: actor, authorized: labels, on: db)
+        }
+        return try await Self.response(account, on: req.db)
     }
 
     /// DELETE /api/service-accounts/:serviceAccountID
@@ -195,12 +208,14 @@ struct ServiceAccountController: RouteCollection {
         let account = try await loadAccount(req)
         let accountID = try account.requireID()
         try await req.authorize("serviceaccount:delete", on: IAMNode(type: .serviceAccount, id: accountID))
+        let change = try await req.authorizeChange(ofServiceAccounts: [accountID])
 
         try await req.db.transaction { db in
             // A grant to the account at the same time has to end first.
             guard try await ServiceAccount.lockRow(accountID, on: db) else {
                 throw Abort(.notFound, reason: "Service account not found")
             }
+            try await change.confirm(on: db)
             // Registrations and OIDC trusts cascade with the row; the bindings need explicit
             // cleanup on both sides — those attached *to* the account (it is
             // a node) and those *held by* it (it is a principal). Leaving the
@@ -244,6 +259,7 @@ struct ServiceAccountController: RouteCollection {
         let account = try await loadAccount(req)
         let accountID = try account.requireID()
         try await req.authorize("iam:setPolicy", on: IAMNode(type: .project, id: account.$project.id))
+        let change = try await req.authorizeChange(ofServiceAccounts: [accountID])
 
         let body = try req.content.decode(CreateRegistrationRequest.self)
         let spiffeID = try WorkloadRegistry.validateRegistrable(spiffeID: body.spiffeId)
@@ -255,7 +271,10 @@ struct ServiceAccountController: RouteCollection {
             createdBy: req.actingUserID
         )
         do {
-            try await registration.save(on: req.db)
+            try await req.db.transaction { db in
+                try await change.confirm(on: db)
+                try await registration.save(on: db)
+            }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             // One identity, one principal: the registry is a function.
             throw Abort(.conflict, reason: "This SPIFFE ID is already registered")
@@ -272,6 +291,7 @@ struct ServiceAccountController: RouteCollection {
         let account = try await loadAccount(req)
         let accountID = try account.requireID()
         try await req.authorize("iam:setPolicy", on: IAMNode(type: .project, id: account.$project.id))
+        let change = try await req.authorizeChange(ofServiceAccounts: [accountID])
 
         let registrationID = try req.requireUUIDParameter("registrationID", reason: "Invalid registration ID")
         guard
@@ -282,11 +302,20 @@ struct ServiceAccountController: RouteCollection {
         else {
             throw Abort(.notFound, reason: "Registration not found")
         }
-        try await registration.delete(on: req.db)
+        try await req.db.transaction { db in
+            try await change.confirm(on: db)
+            try await registration.delete(on: db)
+        }
         return .noContent
     }
 
     // MARK: - Helpers
+
+    private static func response(_ account: ServiceAccount, on db: any Database) async throws -> ServiceAccountResponse
+    {
+        let isAdmin = try await !SystemAdmins.among([account.requireID()], .serviceAccount, on: db).isEmpty
+        return try ServiceAccountResponse(account, isSystemAdmin: isAdmin)
+    }
 
     func loadAccount(_ req: Request) async throws -> ServiceAccount {
         let accountID = try req.requireUUIDParameter("serviceAccountID", reason: "Invalid service account ID")

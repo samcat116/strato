@@ -110,6 +110,7 @@ extension ServiceAccountController {
         let id = try account.requireID()
         let project = IAMNode(type: .project, id: account.$project.id)
         try await req.authorize("iam:setPolicy", on: project)
+        let change = try await req.authorizeChange(ofServiceAccounts: [id])
         let trust = try req.content.decode(CreateOIDCTrustRequest.self).trust(
             accountID: id, creator: req.requireActingPrincipal(), configuration: req.controlPlaneConfiguration)
 
@@ -118,6 +119,7 @@ extension ServiceAccountController {
                 try await ProjectTransferIAM.lockAuthorizedProject(project, cache: req.iamCache, on: db)
                 // Serialize the count and insert with other edits on this account.
                 guard try await ServiceAccount.lockRow(id, on: db) else { throw Abort(.notFound) }
+                try await change.confirm(on: db)
                 let count = try await ServiceAccountOIDCTrust.query(on: db).filter(\.$serviceAccount.$id == id).count()
                 guard count < ServiceAccountOIDCTrust.limit else {
                     throw Abort(
@@ -138,6 +140,7 @@ extension ServiceAccountController {
         let id = try account.requireID()
         let project = IAMNode(type: .project, id: account.$project.id)
         try await req.authorize("iam:setPolicy", on: project)
+        let change = try await req.authorizeChange(ofServiceAccounts: [id])
         let trustID = try req.requireUUIDParameter("trustID", reason: "Invalid OIDC trust ID")
         let trust = try await req.db.transaction { db in
             try await ProjectTransferIAM.lockAuthorizedProject(project, cache: req.iamCache, on: db)
@@ -145,6 +148,7 @@ extension ServiceAccountController {
                 let row = try await ServiceAccountOIDCTrust.query(on: db)
                     .filter(\.$serviceAccount.$id == id).filter(\.$id == trustID).first()
             else { throw Abort(.notFound, reason: "OIDC trust not found") }
+            try await change.confirm(on: db)
             try await row.delete(on: db)
             return row
         }

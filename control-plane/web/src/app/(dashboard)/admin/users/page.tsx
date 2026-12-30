@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
@@ -14,6 +15,30 @@ import { CreateUserDialog } from "@/components/users/create-user-dialog";
 import { useAccessPolicies } from "@/lib/hooks";
 import { useUsers } from "@/lib/hooks/use-users";
 import { useAuth } from "@/providers";
+import type { AccessPolicy } from "@/types/api";
+
+/** Service accounts have no row in the table, but some can do as much as a system admin. */
+function SystemAdminAccounts({ policies }: { policies: AccessPolicy[] }) {
+  const accounts = policies
+    .filter(({ ended }) => !ended)
+    .flatMap((policy) =>
+      policy.who.filter(({ type }) => type === "service_account").map((account) => ({ account, policy }))
+    );
+  if (accounts.length === 0) return null;
+  return (
+    <p className="text-sm text-muted-foreground">
+      Service accounts that are system admin:{" "}
+      {accounts.map(({ account, policy }, index) => (
+        <span key={`${policy.id} ${account.id}`}>
+          {index > 0 && ", "}
+          <Link href={`/access/policies/${policy.id}`} className="text-foreground underline">
+            {account.name ?? account.id}
+          </Link>
+        </span>
+      ))}
+    </p>
+  );
+}
 
 export default function AdminUsersPage() {
   const { user, isLoading: isAuthLoading } = useAuth();
@@ -56,6 +81,8 @@ export default function AdminUsersPage() {
         hasData={adminPoliciesQuery.data !== undefined}
         onRetry={() => void adminPoliciesQuery.refetch()}
       />
+
+      <SystemAdminAccounts policies={adminPoliciesQuery.data ?? []} />
 
       <Card className="bg-card border-border">
         <CardContent>

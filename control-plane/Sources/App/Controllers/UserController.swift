@@ -193,7 +193,7 @@ struct UserController: RouteCollection {
     /// resource: the user does not exist yet, and a user has no container to
     /// check instead. So it is decided on the platform node.
     func create(req: Request) async throws -> AdminCreateUserResponse {
-        let currentUser = try await req.requirePlatformAction(
+        try await req.requirePlatformAction(
             "platform:inviteUser", "System admin access required")
 
         let body = try req.content.decodeValidated(AdminCreateUserRequest.self)
@@ -206,7 +206,7 @@ struct UserController: RouteCollection {
             try await req.requirePlatformAction(
                 "platform:manageSystemAdmins", "Only a system administrator can make someone system administrator")
         }
-        let createdByID = currentUser.id
+        let createdByID = req.actingUserID
         let rawToken = AccountClaimToken.generateToken()
 
         // Optional org assignment: a nil role is bare membership; otherwise the

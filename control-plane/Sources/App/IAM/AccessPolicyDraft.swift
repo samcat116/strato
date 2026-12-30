@@ -14,6 +14,9 @@ struct AccessPolicyDraft: Sendable {
     /// The label keys to lock where the policy applies, or nil for the ones that it
     /// newly reads. Not part of what is saved.
     var lockLabelKeys: [String]?
+    /// What the author saw sign in as the service accounts that this makes system
+    /// admin (`ServiceAccountSignIn.id`). Saving refuses any other.
+    var confirmedSignIns: Set<UUID> = []
 
     static let maximumPermissions = 256
     /// The pairs of who and where that one policy may have. Each is a row.
@@ -95,10 +98,14 @@ struct AccessPolicyDraft: Sendable {
         }
     }
 
-    /// Whether it makes people system admins, which no other policy can.
+    /// Whether it gives or blocks nothing any more.
+    var hasEnded: Bool { endsAt.map { $0 <= Date() } ?? false }
+
+    /// Whether it makes somebody system admin, which no other policy can.
     var isForInstallation: Bool { permissions.contains(SystemAdmins.permission) }
 
-    /// Such a policy names people and says until when, and nothing else.
+    /// Such a policy names people and service accounts, says until when, and nothing
+    /// else.
     private func requireSystemAdminShape() throws {
         let permission = SystemAdmins.permission
         guard effect == .allow, permissions == [permission], names.places == [.platform] else {
@@ -113,10 +120,14 @@ struct AccessPolicyDraft: Sendable {
                 .badRequest, reason: "A policy with '\(permission)' can't have exceptions, a condition or labels")
         }
         guard !names.who.isEmpty else { throw Abort(.badRequest, reason: "Say who the policy is for in 'who'") }
-        guard names.who.count <= Self.maximumPairs, names.who.allSatisfy({ $0.type == .user }) else {
+        guard names.who.count <= Self.maximumPairs,
+            names.who.allSatisfy({ SystemAdmins.principalTypes.contains($0.type) })
+        else {
             throw Abort(
                 .badRequest,
-                reason: "Only people can be system admin, each by name. A group or a machine can't")
+                reason:
+                    "Only people and service accounts can be system admin, each by name. A group, a VM, a sandbox or another workload can't"
+            )
         }
     }
 

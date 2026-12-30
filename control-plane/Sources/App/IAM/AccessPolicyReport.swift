@@ -33,7 +33,8 @@ struct AccessPolicyReport: Sendable {
         // Every block in the installation takes from a system admin. Listing them
         // all would say nothing.
         guard let organizationID else {
-            return AccessPolicyReport(people: draft.names.who.count, machines: 0, related: [])
+            let people = draft.names.who.count { $0.type == .user }
+            return AccessPolicyReport(people: people, machines: draft.names.who.count - people, related: [])
         }
         let actions = Self.actions(of: draft.permissions)
         var others = try await AccessPolicy.query(on: db)

@@ -18,7 +18,7 @@ struct CedarPolicyAssemblyTests {
         for policy in policies { #expect(policy.text.contains("@id(\"\(policy.id)\")")) }
 
         let text = policies.map(\.text).joined(separator: "\n")
-        #expect(text.contains("when { principal.systemAdmin };"))
+        #expect(text.contains("principal is ServiceAccount && principal has systemAdmin && principal.systemAdmin"))
         #expect(text.contains("action in [Action::\"org:read\", Action::\"project:create\"]"))
         #expect(text.contains("when { resource in principal.memberOfOrgs };"))
         #expect(text.contains("when { context has credentialRestricted && context.credentialRestricted };"))

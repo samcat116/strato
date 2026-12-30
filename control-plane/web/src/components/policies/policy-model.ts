@@ -90,7 +90,7 @@ export function emptyDraft(where: Place[] = [], who: Principal[] = []): PolicyDr
   };
 }
 
-/** A policy that makes people system admins, which is all it can do. */
+/** A policy that makes someone system admin, which is all it can do. */
 export function systemAdminDraft(who?: Principal): PolicyDraft {
   return {
     ...emptyDraft([INSTALLATION], who && [who]),

@@ -140,9 +140,16 @@ admin. Each has a policy, which can end on a day you choose, for example when
 someone only helps with an upgrade. The **System Admin** badge next to a person
 opens that policy, where you can change or delete it.
 
-One system admin must stay without an end date and with an account that can sign
-in. Strato refuses to remove the last one. If nobody can sign in as system admin
-any more, use
+A service account can be system admin too, for scripts that run the installation. On
+the Project Integrations page, **Make system admin** shows first what signs in as it, because
+each of these identities becomes system admin with it. From then on, only system
+admins can change or delete the account, change how it signs in, or delete its
+project or organization. Give it an end date if the job is a short one. A stolen token
+controls the whole installation until it expires.
+
+One person must stay system admin without an end date and with an account that can
+sign in. A service account doesn't count. Strato refuses to remove the last person.
+If nobody can sign in as system admin any more, use
 [`grant-platform-admin`](./docker-compose.md) on the server.
 
 From the API, it is a policy like any other:
@@ -157,6 +164,12 @@ From the API, it is a policy like any other:
   "until": "2027-02-01T00:00:00Z"
 }
 ```
+
+For a service account, `who` has the type `service_account`. Send the same body to
+`POST /api/policies/preview` first. Its `signIns` are the identities that sign in as
+the account. Once you have checked them, add their IDs to the policy as
+`confirmedSignIns`. Strato refuses the policy when something else signs in as the
+account by then.
 
 ## Access left over from creating a resource
 

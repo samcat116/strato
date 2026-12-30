@@ -9279,7 +9279,7 @@ paths:
           description: >-
             A place, as `type/ID`, such as
             `project/6d2f7a0e-4c0b-4f0e-9a53-0d9b1d1f4c11`. The policies that make
-            people system administrators are at
+            someone system administrator are at
             `platform/00000000-0000-0000-0000-0000000000ff`.
           schema: { type: string }
         - name: inherited
@@ -9320,8 +9320,8 @@ paths:
         takes `iam:grantExternal`. Only a system administrator can allow
         `network:announce`, `agent:updateArtifact` or `agent:renewCredentials`.
         They also make someone system administrator, with an allow for
-        `system-admin` alone that names people, applies to `platform` and has no
-        condition. A block that would stop its author from changing it is refused with `409`.
+        `system-admin` alone that names people or service accounts, applies to
+        `platform` and has no condition. A block that would stop its author from changing it is refused with `409`.
         The policy counts from the next request on. A condition in `when` counts
         as soon as each server has compiled it. Until then an allow gives nothing
         and a block applies to all it names.
@@ -18816,6 +18816,11 @@ components:
         projectId:
           type: string
           format: uuid
+        isSystemAdmin:
+          type: boolean
+          description: >-
+            Whether a policy makes it system administrator. Then only a system
+            administrator can change or delete it, or change how it signs in.
         labels:
           $ref: "#/components/schemas/ResourceLabels"
         annotations:
@@ -23174,7 +23179,7 @@ components:
         organizationId:
           type: string
           format: uuid
-          description: Left out for a policy that makes people system administrators.
+          description: Left out for a policy that makes someone system administrator.
         name: { type: string }
         description: { type: string }
         effect: { $ref: "#/components/schemas/AccessPolicyEffect" }
@@ -23591,6 +23596,14 @@ components:
             allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at
             those places. Keys can't be locked at a project or a single resource.
           items: { type: string }
+        confirmedSignIns:
+          type: array
+          description: >-
+            The IDs of the `signIns` that the preview returned, for a policy that makes
+            a service account system administrator. Saving is refused with `409` while
+            something else signs in as the account, such as an identity that was added
+            after the preview.
+          items: { type: string, format: uuid }
 
     AccessPolicyPreviewRequest:
       type: object
@@ -23669,6 +23682,14 @@ components:
             allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at
             those places. Keys can't be locked at a project or a single resource.
           items: { type: string }
+        confirmedSignIns:
+          type: array
+          description: >-
+            The IDs of the `signIns` that the preview returned, for a policy that makes
+            a service account system administrator. Saving is refused with `409` while
+            something else signs in as the account, such as an identity that was added
+            after the preview.
+          items: { type: string, format: uuid }
 
     AccessPolicyUpdateRequest:
       type: object
@@ -23752,6 +23773,14 @@ components:
             allow. Other allows lock none. Send an empty list to lock none. Takes `label:manage` at
             those places. Keys can't be locked at a project or a single resource.
           items: { type: string }
+        confirmedSignIns:
+          type: array
+          description: >-
+            The IDs of the `signIns` that the preview returned, for a policy that makes
+            a service account system administrator. Saving is refused with `409` while
+            something else signs in as the account, such as an identity that was added
+            after the preview.
+          items: { type: string, format: uuid }
 
     AccessPolicyPreview:
       type: object
@@ -23784,6 +23813,32 @@ components:
           type: array
           description: The label keys that saving would lock where the policy applies.
           items: { type: string }
+        signIns:
+          type: array
+          description: >-
+            For a policy that makes service accounts system administrators: every
+            identity that signs in as one of them, and so becomes system
+            administrator too. Left out for other policies.
+          items: { $ref: "#/components/schemas/ServiceAccountSignIn" }
+
+    ServiceAccountSignIn:
+      type: object
+      required: [id, serviceAccountId, kind, identity]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The registration or trust, for `confirmedSignIns`.
+        serviceAccountId: { type: string, format: uuid }
+        kind:
+          type: string
+          enum: [spiffe, oidc]
+        identity:
+          type: string
+          description: The SPIFFE ID, or the subject of the outside OIDC token.
+        issuer:
+          type: string
+          description: Who issues the OIDC token.
 
     AccessPolicyPreviewAffected:
       type: object

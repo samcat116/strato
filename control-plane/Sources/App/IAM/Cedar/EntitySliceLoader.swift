@@ -654,6 +654,9 @@ enum EntitySliceLoader {
         // principal entity and lets the chain supply it — so skipping the
         // chain entry would leave the store with none at all.
         let principalIsResource = principal.type == .user && node.cedarUID == principalUID
+        // What else the caller has as an entity, wherever that is made below.
+        let machineAttrs: [String: CedarValue] =
+            principal.type != .user && own.isSystemAdmin ? ["systemAdmin": .bool(true)] : [:]
         if principal.type == .user {
             var attrs = userAttrs(organizationIDs: own.organizationIDs, isSystemAdmin: own.isSystemAdmin)
             if principalIsResource, let environment = resolution.leaf.environment {
@@ -661,13 +664,12 @@ enum EntitySliceLoader {
             }
             entities.append(CedarEntity(uid: principalUID, attrs: attrs, parents: groupParents))
         } else if !chain.contains(where: { $0.cedarUID == principalUID }) {
-            // A machine has groups but no attributes: it is never a member of
-            // an organization or a system admin, so the platform policies for
-            // those can't apply. When the
+            // A machine has groups, and a service account can be system admin, but it
+            // is never a member of an organization. When the
             // principal *is* the resource (a service account checked against
             // its own node), the chain entity below already carries the UID —
             // adding it twice would duplicate the entity in the store.
-            entities.append(CedarEntity(uid: principalUID, attrs: [:], parents: groupParents))
+            entities.append(CedarEntity(uid: principalUID, attrs: machineAttrs, parents: groupParents))
         }
         entities += groupParents.map { CedarEntity(uid: $0, attrs: [:], parents: []) }
 
@@ -692,8 +694,12 @@ enum EntitySliceLoader {
                 }
             }
             var parents = index + 1 < chain.count ? [chain[index + 1].cedarUID] : []
-            // A service account that is asked about itself keeps its groups.
-            if chainNode.cedarUID == principalUID { parents += groupParents }
+            // A service account that is asked about itself keeps what it has as the
+            // caller.
+            if chainNode.cedarUID == principalUID {
+                parents += groupParents
+                attrs.merge(machineAttrs) { $1 }
+            }
             // Only the resource itself has its labels here. They aren't
             // inherited, and Cedar has no way to ask for a parent's anyway.
             entities.append(

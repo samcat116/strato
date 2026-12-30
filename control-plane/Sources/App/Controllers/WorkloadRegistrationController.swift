@@ -125,7 +125,7 @@ struct WorkloadRegistrationController: RouteCollection {
     /// SPIFFE identity as a principal in its own right. The registration row
     /// *is* the principal (`principal_type = workload`, id = row id).
     func create(req: Request) async throws -> Response {
-        let admin = try await req.requirePlatformAction("platform:manageWorkloadIdentities")
+        try await req.requirePlatformAction("platform:manageWorkloadIdentities")
         let body = try req.content.decodeValidated(CreateWorkloadRegistrationRequest.self)
 
         // Same reserved-namespace rule as the service-account endpoint: even
@@ -140,7 +140,7 @@ struct WorkloadRegistrationController: RouteCollection {
             kind: .workload,
             organizationID: body.organizationId,
             displayName: body.displayName,
-            createdBy: admin.id
+            createdBy: req.actingUserID
         )
         do {
             try await registration.save(on: req.db)
