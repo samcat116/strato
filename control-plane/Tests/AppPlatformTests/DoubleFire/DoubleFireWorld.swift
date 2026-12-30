@@ -600,18 +600,28 @@ final class DoubleFireWorldBuilder {
 
     // MARK: - Signing in
 
+    private func approve(_ userCode: String) async throws {
+        let admin = try #require(try await User.find(UUID(uuidString: values["admin"]!), on: db))
+        let cookies = try await admin.browserCookies(on: app)
+        try await app.test(.POST, "/api/oauth/device/\(userCode)/approve") { req in
+            req.headers.cookie = cookies
+        } afterResponse: { res in
+            #expect(res.status == .ok, "\(res.body.string)")
+        }
+    }
+
     private func buildSignIn() async throws {
         for name in ["pending", "approved"] {
             let start = try await api(.POST, "/oauth/device_authorization", #"{"client_name":"cli"}"#)
             values["\(name)Code"] = start["user_code"] as? String
             values["\(name)DeviceCode"] = start["device_code"] as? String
         }
-        try await api(.POST, "/api/oauth/device/{approvedCode}/approve")
+        try await approve(values["approvedCode"]!)
         for name in ["cli", "spareCLI"] {
             let start = try await api(.POST, "/oauth/device_authorization", #"{"client_name":"cli"}"#)
             values["code"] = start["user_code"] as? String
             values["deviceCode"] = start["device_code"] as? String
-            try await api(.POST, "/api/oauth/device/{code}/approve")
+            try await approve(values["code"]!)
             let tokens = try await api(
                 .POST, "/oauth/token",
                 #"{"grant_type":"urn:ietf:params:oauth:grant-type:device_code","device_code":"{deviceCode}"}"#)

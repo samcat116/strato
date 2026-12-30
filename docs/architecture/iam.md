@@ -1002,6 +1002,8 @@ establishes *who*; what they may do is looked up in the stores.
   mutate persistent membership and bindings at login, and requests are
   evaluated from the store. The token is never a standing grant.
 - API keys name a user principal and may narrow what that principal can do.
+- A CLI login is approved in the browser. API keys and other CLI logins get a
+  `403`, because the new login would outlast the one that approved it.
 - The login of a command line client can be bound to a key, as described next.
 
 ### CLI logins bound to a key

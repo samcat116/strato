@@ -574,7 +574,7 @@ extension DoubleFireRequest {
             "POST /oauth/token", #"{"grant_type":"refresh_token","refresh_token":"{cliRefresh}"}"#, token: nil,
             note: "refresh"),
         .init("POST /oauth/revoke", #"{"token":"{spareCLIRefresh}"}"#, token: nil),
-        .init("POST /api/oauth/device/{pendingCode}/approve"),
+        .init("POST /api/oauth/device/{pendingCode}/approve", session: "{admin}"),
         .init("POST /api/oauth/device/{pendingCode}/deny"),
         .init("DELETE /api/oauth/sessions/{spareCLISession}"),
         .init("POST /auth/login/begin", #"{"username":"member"}"#, token: nil),
