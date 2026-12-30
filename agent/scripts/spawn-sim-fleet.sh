@@ -72,7 +72,7 @@
 #   --status             Show running/stopped state for this base-dir
 #   -h, --help           Show this help
 #
-# STRATO_CLI names another CLI than `strato` on PATH.
+# STRATO_CLI picks another CLI than this repository's debug build or `strato` on PATH.
 #
 # Never mix simulated and real agents in one control plane / org
 #   A simulated agent advertises QEMU, sandbox support, and full capacity, so
@@ -120,8 +120,6 @@ set -euo pipefail
 COUNT=10
 ORG_ID=""
 SITE_ID=""
-CONTEXT=""
-STRATO_CLI="${STRATO_CLI:-strato}"
 NAME_PREFIX="sim"
 AGENT_BIN=""
 BASE_DIR="/tmp/strato-sim-fleet"
@@ -148,7 +146,7 @@ while [[ $# -gt 0 ]]; do
     --count) COUNT="$2"; shift 2 ;;
     --org-id) ORG_ID="$2"; shift 2 ;;
     --site-id) SITE_ID="$2"; shift 2 ;;
-    --context) CONTEXT="$2"; shift 2 ;;
+    --context) export STRATO_CONTEXT="$2"; shift 2 ;;
     --name-prefix) NAME_PREFIX="$2"; shift 2 ;;
     --agent-bin) AGENT_BIN="$2"; shift 2 ;;
     --base-dir) BASE_DIR="$2"; shift 2 ;;
@@ -318,7 +316,6 @@ if [[ "$ACTION" == "stop" ]]; then stop_fleet; exit 0; fi
 if [[ "$ACTION" == "status" ]]; then status_fleet; exit 0; fi
 
 # --- start: preconditions -----------------------------------------------------
-command -v "$STRATO_CLI" >/dev/null || { echo "the strato CLI is required" >&2; exit 1; }
 command -v jq   >/dev/null || { echo "jq is required (brew install jq)" >&2; exit 1; }
 
 if [[ -z "$ORG_ID" ]]; then
@@ -327,7 +324,8 @@ if [[ -z "$ORG_ID" ]]; then
   exit 2
 fi
 
-strato_api() { "$STRATO_CLI" api ${CONTEXT:+--context "$CONTEXT"} "$@"; }
+# shellcheck source=../../deploy/compose/lib/api.sh
+. "$REPO_ROOT/deploy/compose/lib/api.sh"
 
 # Every item of a paged list, one JSON object per line.
 list_all() { # list_all <path>
@@ -341,10 +339,9 @@ list_all() { # list_all <path>
   done
 }
 
-CONTROL_PLANE="$("$STRATO_CLI" context show ${CONTEXT:+"$CONTEXT"} | sed -n 's/^server: *//p')"
+require_login || exit 2
+CONTROL_PLANE="$(context_server)"
 CONTROL_PLANE="${CONTROL_PLANE%/}"
-strato_api /api/projects --file /dev/null || {
-  echo "error: the strato CLI is not signed in. Run: strato login --server URL" >&2; exit 2; }
 
 # Agents authenticate only by SVID, and a simulated fleet cannot attest itself
 # (see the header). One SVID per agent, minted out of band, is the only way in.

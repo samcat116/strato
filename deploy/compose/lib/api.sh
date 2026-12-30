@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared API helpers for the live Compose scripts.
+# Shared API helpers for the live Compose scripts and spawn-sim-fleet.sh.
 #
 # Requests go through `strato api`, so they carry the login of a CLI context
 # instead of an API key. STRATO_CONTEXT names one; otherwise the current context

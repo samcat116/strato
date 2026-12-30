@@ -50,9 +50,9 @@ public struct RawAPIRequest: Sendable {
     ///   - method: Defaults to GET, or POST with a body.
     ///   - headers: Lines such as `Range: bytes=0-1023`.
     public init(method: String? = nil, path: String, headers: [String] = [], body: Body = .none) throws {
-        // The login belongs to the context's server, so the caller can't name another one.
+        // Only the context or --server chooses where the login goes, never the path.
         guard path.hasPrefix("/"), !path.hasPrefix("//") else {
-            throw CLIError.config("Give a path such as /api/projects. The server comes from the context.")
+            throw CLIError.config("Give a path such as /api/projects. The server comes from the context or --server.")
         }
         self.path = path
 
