@@ -1008,8 +1008,8 @@ extension AgentService {
         // Re-validation runs first: every condition the designation was made
         // under is a property of *this* registration, and an agent that came
         // back in user-mode or on a rolled-back binary would otherwise keep the
-        // job while authoring nothing (issue #833). When it hands the job back,
-        // an eligible peer claims it on its own next registration.
+        // job while authoring nothing (issue #833). The job goes to an eligible
+        // peer that is online, or else to the next one that registers.
         //
         // Both ask what the agent offers, so they follow its protocol session.
         let persistedSiteID = agent.$site.id

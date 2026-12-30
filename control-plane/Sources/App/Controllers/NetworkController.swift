@@ -847,7 +847,9 @@ struct NetworkController: RouteCollection {
 
     /// Whether two IPv4 subnets are the same network, however they are written.
     static func isSameNetwork(_ a: String?, _ b: String?) -> Bool {
-        a.flatMap(IPv4CIDR.init)?.description == b.flatMap(IPv4CIDR.init)?.description
+        guard let a, let b else { return a == b }
+        guard let a4 = IPv4CIDR(a), let b4 = IPv4CIDR(b) else { return a == b }
+        return a4.description == b4.description
     }
 
     /// Whether two CIDRs overlap. For CIDRs, ranges are either disjoint or one
@@ -983,7 +985,9 @@ struct NetworkController: RouteCollection {
             return nil
         }
         if let trimmedSubnet6 {
-            return try validateAddressing6(subnet6: trimmedSubnet6, gateway6: gateway6)
+            let requested = try validateAddressing6(subnet6: trimmedSubnet6, gateway6: gateway6)
+            try assertNotReservedForNAT64(requested.subnet6)
+            return requested
         }
         guard gateway6?.nilIfEmpty == nil else {
             throw Abort(.badRequest, reason: "gateway6 requires an explicit subnet6")
@@ -993,6 +997,17 @@ struct NetworkController: RouteCollection {
     }
 
     private static let nat64Prefixes = ["64:ff9b::/96", "64:ff9b:1::/48"].compactMap(IPv6CIDR.init)
+
+    /// Addresses in these ranges stand for IPv4 ones (RFC 6052, RFC 8215), also
+    /// in the answers of DNS64 servers outside. Only for a new choice of subnet:
+    /// a network that already has such a one must stay editable.
+    static func assertNotReservedForNAT64(_ subnet6: String) throws {
+        guard let cidr = IPv6CIDR(subnet6), nat64Prefixes.contains(where: { $0.overlaps(cidr) }) else { return }
+        throw Abort(
+            .badRequest,
+            reason: "IPv6 subnet '\(subnet6)' overlaps a range that is reserved for NAT64; choose a different "
+                + "prefix, or omit subnet6 to have one generated")
+    }
 
     /// Validates an IPv6 subnet/gateway pair, canonicalizing both (the
     /// database compares addresses as strings, so exactly one spelling may
@@ -1014,14 +1029,6 @@ struct NetworkController: RouteCollection {
                 .badRequest,
                 reason: "Invalid IPv6 subnet '\(subnet6)': multicast, link-local, loopback, and "
                     + "unspecified prefixes are not routable tenant networks")
-        }
-        // Addresses in these stand for IPv4 ones (RFC 6052, RFC 8215), also in
-        // the answers of DNS64 servers outside.
-        guard !nat64Prefixes.contains(where: { $0.overlaps(cidr) }) else {
-            throw Abort(
-                .badRequest,
-                reason: "IPv6 subnet '\(trimmed)' overlaps a range that is reserved for NAT64; choose a different "
-                    + "prefix, or omit subnet6 to have one generated")
         }
         // The v4 metadata address is link-local and can never collide with a
         // tenant subnet; its v6 counterpart is a ULA drawn from the same space
@@ -1078,6 +1085,7 @@ struct NetworkController: RouteCollection {
         if let requestedSubnet6 = request.subnet6 {
             let requested = try validateAddressing6(
                 subnet6: requestedSubnet6, gateway6: request.gateway6)
+            if requested.subnet6 != currentSubnet6 { try assertNotReservedForNAT64(requested.subnet6) }
             return (requested.subnet6, requested.gateway6)
         }
         if let currentSubnet6 {

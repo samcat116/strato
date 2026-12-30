@@ -309,6 +309,11 @@ final class NetworkControllerTests {
             let refused = try await send(
                 .PUT, "/\(id)", token: token, body: UpdateNetworkRequest(ipv6Enabled: false), in: app)
             #expect(refused.status == .conflict, "\(refused.body.string)")
+            for subnet in ["10.44.0.0", "nonsense", ""] {
+                let invalid = try await send(
+                    .PUT, "/\(id)", token: token, body: UpdateNetworkRequest(subnet: subnet), in: app)
+                #expect(invalid.status == .badRequest, "\(subnet): \(invalid.body.string)")
+            }
 
             let vm = try await TestDataBuilder(db: app.db).createVM(name: "six-vm", project: project)
             try await VMNetworkInterface(
@@ -485,14 +490,27 @@ final class NetworkControllerTests {
     }
 
     @Test("A network can't take the ranges reserved for NAT64")
-    func rejectsNAT64Ranges() throws {
+    func rejectsNAT64Ranges() async throws {
+        try await withNetworkTestApp { app, _, project, token in
+            let body = CreateNetworkRequest(name: "nat64", subnet6: "64:ff9b::/64", projectId: project.id!)
+            let response = try await send(.POST, "", token: token, body: body, in: app)
+            #expect(response.status == .badRequest, "\(response.body.string)")
+        }
         for subnet6 in ["64:ff9b::/64", "64:ff9b:1::/64", "64:ff9b:1:ffff::/64"] {
+            let request = UpdateNetworkRequest(subnet6: subnet6)
             #expect(throws: Abort.self) {
+                try NetworkController.requestedIPv6Addressing(
+                    request: request, currentSubnet6: nil, currentGateway6: nil)
+            }
+            // One that has it from before the rule stays editable.
+            let kept = try NetworkController.requestedIPv6Addressing(
+                request: request, currentSubnet6: subnet6, currentGateway6: nil)
+            #expect(kept?.subnet6 == subnet6)
+            #expect(throws: Never.self) {
                 try NetworkController.validateAddressing6(subnet6: subnet6, gateway6: nil)
             }
         }
-        let next = try NetworkController.validateAddressing6(subnet6: "64:ff9b:2::/64", gateway6: nil)
-        #expect(next.gateway6 == "64:ff9b:2::1")
+        #expect(throws: Never.self) { try NetworkController.assertNotReservedForNAT64("64:ff9b:2::/64") }
     }
 
     @Test("PUT /api/networks rejects an IPv6 subnet overlapping the reserved service space (400)")

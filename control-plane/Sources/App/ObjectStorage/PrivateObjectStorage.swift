@@ -37,13 +37,15 @@ enum PrivateObjectStorage {
     private static func networksWithIPv6OnlyGuests(
         among networks: [LogicalNetwork], on db: any Database
     ) async throws -> Set<UUID> {
-        // Only a network created without IPv4 has a MAC address of its own.
+        // Only a network created without IPv4 has a MAC address of its own. Apple
+        // VMs use their host's NAT and never have a managed address.
         let ids = networks.filter { $0.subnet != nil && $0.routerMAC != nil }.compactMap(\.id)
         guard !ids.isEmpty else { return [] }
         let rows = try await db.requireSQL().raw(
             """
-            SELECT nic.logical_network_id AS id FROM vm_network_interfaces nic
-            WHERE nic.logical_network_id = ANY(\(bind: ids)) AND NOT EXISTS (
+            SELECT nic.logical_network_id AS id FROM vm_network_interfaces nic JOIN vms ON vms.id = nic.vm_id
+            WHERE vms.hypervisor_type <> \(bind: HypervisorType.appleVirtualization.protocolValue)
+                AND nic.logical_network_id = ANY(\(bind: ids)) AND NOT EXISTS (
                 SELECT 1 FROM vm_interface_addresses address
                 WHERE address.interface_id = nic.id AND address.family = \(bind: IPFamily.ipv4.protocolValue))
             UNION
@@ -98,8 +100,8 @@ enum PrivateObjectStorage {
                     + "\(withholding.joined(separator: ", ")) cannot run. Install CoreDNS there and restart the agent."
             }
             guard network.id.map(withIPv6OnlyGuests.contains) != true else {
-                return "Private object storage is off while guests on this network have no IPv4 address. Detach and "
-                    + "attach the network on VMs from before it had IPv4, and recreate such sandboxes."
+                return "Private object storage is off while guests on this network have no IPv4 address. Recreate "
+                    + "the VMs and sandboxes from before the network had IPv4."
             }
             guard let old = incapable[siteID], !old.isEmpty else { return nil }
             return "Guests on \(old.joined(separator: ", ")) can't use private object storage until the agent there "

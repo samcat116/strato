@@ -346,12 +346,14 @@ enum SiteNetworkAuthority {
     /// re-checks this — `designateIfUnset` only looks at designations that are
     /// *unset*.
     ///
-    /// Hands the job back only when the site has another eligible member.
+    /// Hands the job over only when the site has another eligible member, to one
+    /// that is online if there is one. Otherwise the next of them to register
+    /// claims it.
     /// Clearing an irreplaceable designation would trade one silent failure for
     /// another: `designateIfUnset` would have nothing to pick, and the refusal
     /// would stop naming the node the operator actually has to fix.
     ///
-    /// Returns whether the designation was cleared. Best effort like
+    /// Returns whether the agent lost the designation. Best effort like
     /// `designateIfUnset`: it must never fail the registration that ran it.
     @discardableResult
     static func revalidateDesignation(
@@ -395,17 +397,21 @@ enum SiteNetworkAuthority {
                 ])
             guard !eligiblePeers.isEmpty else { return false }
 
+            let successor = eligiblePeers.filter { $0.isOnline(at: instant) && !$0.administrativelyOffline }
+                .min { $0.name < $1.name }
+
             // Conditional on still being the designated controller, so a
             // replacement another replica designated concurrently survives.
             try await Site.query(on: db)
                 .filter(\.$id == siteID)
                 .filter(\.$networkControllerAgent.$id == agentID)
-                .set(\.$networkControllerAgent.$id, to: nil)
+                .set(\.$networkControllerAgent.$id, to: successor?.id)
                 .update()
             logger.warning(
-                "Cleared the site's network controller designation; an eligible member takes it on its next registration",
+                "Took the site's network controller designation from an agent that can't do the job",
                 metadata: [
                     "strato.agent.name": .string(agent.name),
+                    "successor": .string(successor?.name ?? "the next eligible member to register"),
                     "site": .string(site.name),
                 ])
             return true

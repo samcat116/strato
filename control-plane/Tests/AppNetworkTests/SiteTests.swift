@@ -1077,9 +1077,6 @@ final class SiteTests {
             _ = try await builder.registerAgent(
                 on: app, named: "old-host", protocolCapabilities: current, siteID: siteID)
             _ = try await builder.registerAgent(on: app, named: "new-host", siteID: siteID)
-            #expect(try await controller() == nil)
-            _ = try await builder.registerAgent(
-                on: app, named: "old-host", protocolCapabilities: current, siteID: siteID)
             #expect(try await controller() == old)
         }
     }
@@ -1470,10 +1467,23 @@ final class SiteTests {
             // Comes back in user-mode: it has no OVN service to reconcile with.
             _ = try await self.registerAgent(
                 app: app, named: "handover-ctl", siteID: siteID, networkCapability: .userMode)
-            #expect(try await Site.find(siteID, on: app.db)?.$networkControllerAgent.id == nil)
+            #expect(try await Site.find(siteID, on: app.db)?.$networkControllerAgent.id?.uuidString == peerId)
+        }
+    }
 
-            // The eligible peer claims it on its own next registration, which
-            // is the existing `designateIfUnset` path.
+    @Test("An offline eligible peer takes over only when it registers again")
+    func regressedControllerWaitsForAnOfflinePeer() async throws {
+        try await withSiteTestApp { app, _, _, _ in
+            let siteID = try await self.makeSite(app: app, name: "dc-handover-offline").requireID()
+            _ = try await self.registerAgent(app: app, named: "handover-ctl", siteID: siteID)
+            let peerId = try await self.registerAgent(app: app, named: "handover-peer", siteID: siteID)
+            let peer = try #require(try await Agent.find(UUID(uuidString: peerId), on: app.db))
+            peer.lastHeartbeat = Date().addingTimeInterval(-3600)
+            try await peer.save(on: app.db)
+
+            _ = try await self.registerAgent(
+                app: app, named: "handover-ctl", siteID: siteID, networkCapability: .userMode)
+            #expect(try await Site.find(siteID, on: app.db)?.$networkControllerAgent.id == nil)
             _ = try await self.registerAgent(app: app, named: "handover-peer", siteID: siteID)
             #expect(try await Site.find(siteID, on: app.db)?.$networkControllerAgent.id?.uuidString == peerId)
         }
