@@ -95,10 +95,11 @@ struct AccessPolicyDraft: Sendable {
         }
     }
 
-    /// Whether it makes people system admins, which no other policy can.
+    /// Whether it makes somebody system admin, which no other policy can.
     var isForInstallation: Bool { permissions.contains(SystemAdmins.permission) }
 
-    /// Such a policy names people and says until when, and nothing else.
+    /// Such a policy names people and service accounts, says until when, and nothing
+    /// else.
     private func requireSystemAdminShape() throws {
         let permission = SystemAdmins.permission
         guard effect == .allow, permissions == [permission], names.places == [.platform] else {
@@ -113,10 +114,14 @@ struct AccessPolicyDraft: Sendable {
                 .badRequest, reason: "A policy with '\(permission)' can't have exceptions, a condition or labels")
         }
         guard !names.who.isEmpty else { throw Abort(.badRequest, reason: "Say who the policy is for in 'who'") }
-        guard names.who.count <= Self.maximumPairs, names.who.allSatisfy({ $0.type == .user }) else {
+        guard names.who.count <= Self.maximumPairs,
+            names.who.allSatisfy({ SystemAdmins.principalTypes.contains($0.type) })
+        else {
             throw Abort(
                 .badRequest,
-                reason: "Only people can be system admin, each by name. A group or a machine can't")
+                reason:
+                    "Only people and service accounts can be system admin, each by name. A group, a VM, a sandbox or another workload can't"
+            )
         }
     }
 

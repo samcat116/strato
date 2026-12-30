@@ -211,6 +211,10 @@ enum CedarSchemaBuilder {
                 // read with `has`. Fleet listing does not pay for it.
                 attrs.append("\(CedarText.stringLiteral("hostsForeignWorkloads"))?: Bool")
             }
+            if entity == .serviceAccount {
+                // Optional: only the caller has it, not an account that is asked about.
+                attrs.append("\(CedarText.stringLiteral("systemAdmin"))?: Bool")
+            }
             lines.append("\(head) {")
             for attr in attrs {
                 lines.append("    \(attr),")

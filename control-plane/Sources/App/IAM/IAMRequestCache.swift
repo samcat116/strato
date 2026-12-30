@@ -22,10 +22,11 @@ import Vapor
 /// The per-principal facts every check in a request needs: the memberships the
 /// tier-1 policies read and the groups whose bindings count as the principal's.
 ///
-/// Loaded once per principal per request. A machine can be in groups (#2007), but
-/// it is never a system admin or a member of an organization.
+/// Loaded once per principal per request. A machine can be in groups (#2007) and a
+/// service account can be system admin (#2212), but no machine is a member of an
+/// organization.
 struct IAMPrincipalFacts: Sendable, Equatable {
-    /// The policies that make a person system admin now (`SystemAdmins`).
+    /// The policies that make the principal system admin now (`SystemAdmins`).
     let systemAdminPolicyIDs: [UUID]
     let groups: [GroupMembers.Membership]
     let organizationIDs: [UUID]
@@ -69,11 +70,11 @@ struct IAMPrincipalFacts: Sendable, Equatable {
 
         // The two loads are independent, so they go out together.
         async let groups = GroupMembers.groups(of: pending, on: db)
-        async let standing = standing(of: pending.filter { $0.type == .user }.map(\.id), on: db)
-        let (memberships, people) = try await (groups, standing)
+        async let standing = standing(of: pending.filter { SystemAdmins.principalTypes.contains($0.type) }, on: db)
+        let (memberships, standings) = try await (groups, standing)
 
         for principal in pending {
-            let own = principal.type == .user ? people[principal.id] : nil
+            let own = standings[principal]
             let loaded = IAMPrincipalFacts(
                 systemAdminPolicyIDs: own?.systemAdminPolicyIDs ?? [], groups: memberships[principal] ?? [],
                 organizationIDs: own?.organizationIDs ?? [])
@@ -88,32 +89,41 @@ struct IAMPrincipalFacts: Sendable, Equatable {
         var systemAdminPolicyIDs: [UUID] = []
     }
 
-    /// The organizations each of these people is a member of, and the policies that
-    /// make them system admins, in one query because every request asks both.
-    private static func standing(of userIDs: [UUID], on db: any Database) async throws -> [UUID: Standing] {
-        guard !userIDs.isEmpty else { return [:] }
+    /// The organizations each of these is a member of, and the policies that make
+    /// them system admins, in one query because every request asks both.
+    private static func standing(
+        of principals: Set<IAMPrincipal>, on db: any Database
+    ) async throws -> [IAMPrincipal: Standing] {
+        guard !principals.isEmpty else { return [:] }
         let sql = try db.requireSQL()
+        let users = principals.filter { $0.type == .user }.map(\.id)
+        let accounts = principals.filter { $0.type == .serviceAccount }.map(\.id)
         struct Row: Decodable {
-            let user: UUID
+            let type: String
+            let id: UUID
             let organization: UUID?
             let policy: UUID?
         }
         let rows = try await sql.raw(
             """
-            SELECT user_id AS "user", organization_id AS organization, NULL::uuid AS policy
-            FROM user_organizations WHERE user_id = ANY(\(bind: userIDs))
+            SELECT 'user' AS type, user_id AS id, organization_id AS organization, NULL::uuid AS policy
+            FROM user_organizations WHERE user_id = ANY(\(bind: users))
             UNION ALL
-            SELECT b.principal_id, NULL, p.id
+            SELECT b.principal_type, b.principal_id, NULL, p.id
             FROM role_bindings b JOIN policies p ON p.id = b.policy_id AND p.organization_id IS NULL
-            WHERE b.principal_type = 'user' AND b.principal_id = ANY(\(bind: userIDs)) AND b.node_type = 'platform'
+            WHERE ((b.principal_type = 'user' AND b.principal_id = ANY(\(bind: users)))
+                    OR (b.principal_type = 'service_account' AND b.principal_id = ANY(\(bind: accounts))))
+                AND b.node_type = 'platform'
                 AND (b.expires_at IS NULL OR b.expires_at > \(bind: Date()))
             """
         ).all(decoding: Row.self)
-        return rows.reduce(into: [:]) { people, row in
+        return rows.reduce(into: [:]) { standings, row in
+            guard let type = IAMPrincipalType(rawValue: row.type) else { return }
+            let principal = IAMPrincipal(type: type, id: row.id)
             if let organization = row.organization {
-                people[row.user, default: Standing()].organizationIDs.append(organization)
+                standings[principal, default: Standing()].organizationIDs.append(organization)
             } else if let policy = row.policy {
-                people[row.user, default: Standing()].systemAdminPolicyIDs.append(policy)
+                standings[principal, default: Standing()].systemAdminPolicyIDs.append(policy)
             }
         }
     }

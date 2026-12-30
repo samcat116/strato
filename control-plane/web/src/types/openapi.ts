@@ -5962,7 +5962,7 @@ export interface paths {
         put?: never;
         /**
          * Add a policy
-         * @description Takes `iam:setPolicy` at every place it applies to, which must all be in one organization. Naming someone from outside that organization also takes `iam:grantExternal`. Only a system administrator can allow `network:announce`, `agent:updateArtifact` or `agent:renewCredentials`. They also make someone system administrator, with an allow for `system-admin` alone that names people, applies to `platform` and has no condition. A block that would stop its author from changing it is refused with `409`. The policy counts from the next request on. A condition in `when` counts as soon as each server has compiled it. Until then an allow gives nothing and a block applies to all it names.
+         * @description Takes `iam:setPolicy` at every place it applies to, which must all be in one organization. Naming someone from outside that organization also takes `iam:grantExternal`. Only a system administrator can allow `network:announce`, `agent:updateArtifact` or `agent:renewCredentials`. They also make someone system administrator, with an allow for `system-admin` alone that names people or service accounts, applies to `platform` and has no condition. A block that would stop its author from changing it is refused with `409`. The policy counts from the next request on. A condition in `when` counts as soon as each server has compiled it. Until then an allow gives nothing and a block applies to all it names.
          */
         post: operations["createAccessPolicy"];
         delete?: never;
@@ -10521,6 +10521,8 @@ export interface components {
             description: string;
             /** Format: uuid */
             projectId: string;
+            /** @description Whether a policy makes it system administrator. Then only a system administrator can change or delete it, or change how it signs in. */
+            isSystemAdmin?: boolean;
             labels?: components["schemas"]["ResourceLabels"];
             annotations?: components["schemas"]["ResourceAnnotations"];
             /** Format: date-time */
@@ -12786,7 +12788,7 @@ export interface components {
             id: string;
             /**
              * Format: uuid
-             * @description Left out for a policy that makes people system administrators.
+             * @description Left out for a policy that makes someone system administrator.
              */
             organizationId?: string;
             name: string;
@@ -13090,6 +13092,18 @@ export interface components {
             hiddenAffected: number;
             /** @description The label keys that saving would lock where the policy applies. */
             lockedLabelKeys?: string[];
+            /** @description For a policy that makes service accounts system administrators: every identity that signs in as one of them, and so becomes system administrator too. Left out for other policies. */
+            signIns?: components["schemas"]["ServiceAccountSignIn"][];
+        };
+        ServiceAccountSignIn: {
+            /** Format: uuid */
+            serviceAccountId: string;
+            /** @enum {string} */
+            kind: "spiffe" | "oidc";
+            /** @description The SPIFFE ID, or the subject of the outside OIDC token. */
+            identity: string;
+            /** @description Who issues the OIDC token. */
+            issuer?: string;
         };
         AccessPolicyPreviewAffected: {
             /** Format: uuid */
@@ -24989,7 +25003,7 @@ export interface operations {
             query?: {
                 /** @description The organization whose policies to list. */
                 organization?: string;
-                /** @description A place, as `type/ID`, such as `project/6d2f7a0e-4c0b-4f0e-9a53-0d9b1d1f4c11`. The policies that make people system administrators are at `platform/00000000-0000-0000-0000-0000000000ff`. */
+                /** @description A place, as `type/ID`, such as `project/6d2f7a0e-4c0b-4f0e-9a53-0d9b1d1f4c11`. The policies that make someone system administrator are at `platform/00000000-0000-0000-0000-0000000000ff`. */
                 where?: string;
                 /** @description With `where`, also list the policies set above the place. For a single resource, those whose labels leave it out are not listed. */
                 inherited?: boolean;

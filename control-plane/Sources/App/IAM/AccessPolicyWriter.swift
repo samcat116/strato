@@ -550,7 +550,8 @@ struct AccessPolicyWriter {
         return try await OrganizationAdmins.hasLasting(organizationID, on: db)
     }
 
-    /// Whom these changes made system admin, and whom they removed.
+    /// Whom these changes made system admin, and whom they removed. For a service
+    /// account it also says what signed in as it at that moment.
     private func recordSystemAdmins(_ changes: [Change]) async {
         let actor = await req.auditActorMetadata()
         for change in changes {
@@ -559,14 +560,21 @@ struct AccessPolicyWriter {
             let events =
                 after.subtracting(before).map { ($0, "iam.platform_admin_granted", "grant") }
                 + before.subtracting(after).map { ($0, "iam.platform_admin_revoked", "revoke") }
-            for (person, event, action) in events {
+            for (admin, event, action) in events {
+                var metadata = ["via": "policy"].merging(actor) { $1 }
+                if admin.type == .serviceAccount {
+                    let signIns = (try? await ServiceAccountSignIn.of([admin.id], on: req.db)) ?? []
+                    metadata["signIns"] = signIns.map {
+                        [$0.issuer, $0.identity].compactMap(\.self).joined(separator: " ")
+                    }
+                    .joined(separator: ", ")
+                }
                 await req.audit.record(
                     AuditRecord(
                         eventType: event, userID: req.actingUserID, username: req.auditUsername,
                         apiKeyID: req.apiKey?.id, method: req.method.rawValue, path: req.url.path,
-                        resourceType: "user", resourceID: person.id.uuidString, action: action,
-                        sourceIP: req.auditClientIP, adminBypass: true,
-                        metadata: ["via": "policy"].merging(actor) { $1 }))
+                        resourceType: admin.type.rawValue, resourceID: admin.id.uuidString, action: action,
+                        sourceIP: req.auditClientIP, adminBypass: true, metadata: metadata))
             }
         }
     }

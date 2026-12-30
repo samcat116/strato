@@ -152,19 +152,27 @@ export function useNameOptions(organizationId: string): {
   }, [groups, hierarchy, identities, isLoading, members, sandboxes, vms]);
 }
 
-/** Everyone with an account, for policies of the whole installation. */
-export function useUserOptions(enabled: boolean): NamedOption<Principal>[] {
+/**
+ * Who can become system admin: everyone with an account, and the service accounts
+ * among the names of an organization.
+ */
+export function useSystemAdminOptions(
+  enabled: boolean,
+  { principals }: { principals: NamedOption<Principal>[] }
+): NamedOption<Principal>[] {
   const { data: users } = useUsers(enabled);
   return useMemo(
-    () =>
-      (users ?? []).map(({ id, username, displayName, email }) => ({
+    () => [
+      ...(users ?? []).map(({ id, username, displayName, email }) => ({
         key: `user/${id}`,
         item: { type: "user" as const, id, name: username },
         label: displayName || username,
         detail: email,
         group: "People",
       })),
-    [users]
+      ...principals.filter(({ item }) => item.type === "service_account"),
+    ],
+    [principals, users]
   );
 }
 

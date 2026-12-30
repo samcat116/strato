@@ -203,6 +203,7 @@ struct ProjectsAPIService: APIProtocol {
         let project = try await req.requireProject(id: projectID)
 
         try await OrganizationAccessService.requireProjectAction("project:delete", project: project, on: req)
+        let accounts = try await req.authorizeDeletion(ofProjects: [projectID])
 
         let vmCount = try await Self.vmCount(projectID, on: req.db)
         if vmCount > 0 {
@@ -259,7 +260,8 @@ struct ProjectsAPIService: APIProtocol {
                         "Cannot delete project with Ceph storage access. Delete its Ceph volumes and project access first."
                 )
             }
-            try await ResourceBindingCleanup.revokeBindings(forDeletedProject: projectID, on: db)
+            try await ResourceBindingCleanup.revokeBindings(
+                forDeletedProject: projectID, authorized: accounts, on: db)
 
             // A security group's owner-side FK cascades its rules, but a
             // default group's ingress rules also point back to that same group

@@ -51,4 +51,9 @@ final class ServiceAccount: Model, Content, @unchecked Sendable {
         self.labels = [:]
         self.annotations = [:]
     }
+
+    static func ids(in projects: [UUID], on db: any Database) async throws -> [UUID] {
+        guard !projects.isEmpty else { return [] }
+        return try await query(on: db).filter(\.$project.$id ~~ projects).all(\.$id)
+    }
 }

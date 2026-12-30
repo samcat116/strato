@@ -575,20 +575,16 @@ extension Request {
     /// An ordinary evaluator decision. `platform-system-admin` is the only
     /// policy that permits anything there, a credential restriction intersects
     /// with it like any other action, and either answer writes a decision row.
-    /// Returns the administrator, for handlers that record who acted.
-    ///
-    /// Only a person can be system administrator, so a machine
-    /// principal is always refused, with a 403 rather than the 401 a missing
-    /// user would produce: the credential authenticated, it simply cannot hold
-    /// this privilege (issue #495).
+    /// A person or a service account can be system administrator (#2212), so a
+    /// handler records who acted as any other does (`actingUserID`,
+    /// `auditActorMetadata`).
     ///
     /// - Throws: `.unauthorized` if unauthenticated, `.forbidden` for
-    ///   non-admins, workload principals, and credentials whose restriction
-    ///   does not cover `action`.
-    @discardableResult
+    ///   non-admins and for credentials whose restriction does not cover
+    ///   `action`.
     func requirePlatformAction(
         _ action: String, _ deniedReason: String = "System administrator access required"
-    ) async throws -> User {
+    ) async throws {
         guard try await can(action, on: .platform) else {
             // Only its credential can stop a system admin here, so say that
             // instead of telling an admin they are not one.
@@ -601,10 +597,6 @@ extension Request {
                 reason: deniedReason,
                 explanation: AccessExplanation(permission: action, cause: .systemAdministrator))
         }
-        guard let user = auth.get(User.self) else {
-            throw Abort(.forbidden, reason: deniedReason)
-        }
-        return user
     }
 
     /// Declare that this handler's authorization is row scoping or an

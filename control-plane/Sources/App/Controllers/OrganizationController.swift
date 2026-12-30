@@ -329,6 +329,7 @@ struct OrganizationController: RouteCollection {
                 .all(\.$id)
         }
         let cascadedProjectIDs = orgProjectIDs + ouProjectIDs
+        let accounts = try await req.authorizeDeletion(ofProjects: cascadedProjectIDs)
 
         // Refuse an org whose projects still hold workloads, before touching
         // anything. The FK below is what makes this *correct* under a race;
@@ -355,7 +356,8 @@ struct OrganizationController: RouteCollection {
             // Bindings first: the sweep reads the rows the delete cascades
             // away — the org node, its folders, its projects, and everything
             // each project carries (STR-137) — so it cannot run after them.
-            try await ResourceBindingCleanup.revokeBindings(forDeletedOrganization: organizationID, on: db)
+            try await ResourceBindingCleanup.revokeBindings(
+                forDeletedOrganization: organizationID, authorized: accounts, on: db)
             // A rule may name a security group as its remote, the way every
             // project's default group names itself, and that reference refuses
             // the cascade.

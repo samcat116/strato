@@ -265,7 +265,7 @@ struct AccessPolicyController: RouteCollection {
 
     struct Policy: Content {
         let id: UUID
-        /// Nil for a policy that makes people system admins.
+        /// Nil for a policy that makes somebody system admin.
         let organizationId: UUID?
         let name: String
         let description: String?
@@ -332,6 +332,9 @@ struct AccessPolicyController: RouteCollection {
         let hiddenAffected: Int
         /// The label keys that saving would lock where the policy applies.
         let lockedLabelKeys: [String]
+        /// For a policy that makes service accounts system admin: what signs in as
+        /// them, since each of these becomes system admin too.
+        let signIns: [ServiceAccountSignIn]?
 
         struct Affected: Content {
             let id: UUID
@@ -564,7 +567,11 @@ struct AccessPolicyController: RouteCollection {
             affected: visible.map {
                 .init(id: $0.id, name: $0.name, actions: $0.actions, conditional: $0.conditional)
             },
-            hiddenAffected: report.related.count - visible.count, lockedLabelKeys: checked.lockedLabelKeys)
+            hiddenAffected: report.related.count - visible.count, lockedLabelKeys: checked.lockedLabelKeys,
+            signIns: checked.draft.isForInstallation
+                ? try await ServiceAccountSignIn.of(
+                    checked.draft.names.who.filter { $0.type == .serviceAccount }.map(\.id), on: req.db)
+                : nil)
     }
 
     /// POST /api/policies/lookup

@@ -531,9 +531,10 @@ enum WhoCanService {
 
     /// System admins can perform any action on any resource.
     private static func systemAdminEntries(on db: any Database) async throws -> [WhoCanEntry] {
-        try await SystemAdmins.bindings(on: db).all().map { admin in
-            WhoCanEntry(
-                principal: WhoCanPrincipalRef(type: .user, id: admin.principalID),
+        try await SystemAdmins.bindings(on: db).all().compactMap { admin in
+            guard let type = IAMPrincipalType(rawValue: admin.principalType) else { return nil }
+            return WhoCanEntry(
+                principal: WhoCanPrincipalRef(type: type, id: admin.principalID),
                 source: .systemAdmin,
                 role: nil,
                 grantedOn: nil,

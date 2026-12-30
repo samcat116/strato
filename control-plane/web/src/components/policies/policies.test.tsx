@@ -63,7 +63,7 @@ vi.mock("./use-policy-options", () => ({
     places: [{ key: "project/p-1", item: billing, label: "billing", group: "Projects" }],
     isLoading: false,
   }),
-  useUserOptions: () => [
+  useSystemAdminOptions: () => [
     { key: "user/u-1", item: { type: "user", id: "u-1", name: "ana" }, label: "Ana", group: "People" },
   ],
   usePermissionOptions: () => [
@@ -161,6 +161,19 @@ describe("the policy editor", () => {
     expect(router.push).toHaveBeenCalledWith("/admin/users");
     // Who is system admin is in the session, also for the viewer.
     expect(refreshSession).toHaveBeenCalledOnce();
+  });
+
+  it("shows what signs in as a service account before it becomes system admin", async () => {
+    api.preview.mockResolvedValue({
+      actions: [], people: 0, machines: 1, affected: [], hiddenAffected: 0,
+      signIns: [
+        { serviceAccountId: "sa-1", kind: "spiffe", identity: "spiffe://strato.local/ops/robot" },
+        { serviceAccountId: "sa-1", kind: "oidc", identity: "repo:acme@1/deploy@2", issuer: "https://ci.example.com" },
+      ],
+    });
+    show(<PolicyEditor who={{ type: "service_account", id: "sa-1", name: "robot" }} />);
+    expect(await screen.findByText("spiffe://strato.local/ops/robot")).toBeInTheDocument();
+    expect(screen.getByText("repo:acme@1/deploy@2")).toHaveTextContent("from https://ci.example.com");
   });
 
   it("narrows a place by a label, and asks what a block does without it", async () => {

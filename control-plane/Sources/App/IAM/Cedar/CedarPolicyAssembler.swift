@@ -22,6 +22,11 @@ struct CedarPolicySource: Equatable, Sendable {
 }
 
 enum CedarPolicyAssembler {
+    /// Whether a policy made the caller system admin (`SystemAdmins`).
+    private static let isSystemAdmin = """
+        (principal is User && principal.systemAdmin)
+            || (principal is ServiceAccount && principal has systemAdmin && principal.systemAdmin)
+        """
 
     /// The policies that are the same in every installation: the platform's own
     /// and the two that decide from the rows. Every policy carries an `@id` so
@@ -32,17 +37,17 @@ enum CedarPolicyAssembler {
         // The system-admin bypass as a tier-1 platform policy — the design's
         // replacement for today's middleware short-circuit, so it flows
         // through the evaluator and shows up in decision logs. Scoped to
-        // `principal is User` (as is org-membership below): system-admin and
-        // org membership are user concepts, and the workload principal types
-        // (issue #491) carry neither attribute — an unscoped `principal.…`
-        // access would fail strict validation in their request environments.
+        // the principal types that a policy can make system admin
+        // (`SystemAdmins.principalTypes`): workloads don't carry the attribute, so
+        // an unscoped `principal.…` access would fail strict validation in their
+        // request environments. Org membership below is for users only.
         policies.append(
             CedarPolicySource(
                 id: "platform-system-admin",
                 text: """
                     @id("platform-system-admin")
-                    permit (principal is User, action, resource)
-                    when { principal.systemAdmin };
+                    permit (principal, action, resource)
+                    when { \(isSystemAdmin) };
                     """))
 
         // The identity plane: a user reaches their own record. Before this,
@@ -72,8 +77,7 @@ enum CedarPolicyAssembler {
         // belonging to a tenant they have no authority over. Only a system
         // admin may, which is why this forbid excludes them explicitly: a
         // `forbid` beats every `permit` in Cedar, `platform-system-admin`
-        // included. It covers service accounts and workloads too: neither is
-        // ever a system admin.
+        // included. It covers service accounts and workloads too.
         //
         // The `has` guard is what makes the attribute optional-by-action: the
         // loader computes the inventory only for these actions, so an agent
@@ -90,7 +94,7 @@ enum CedarPolicyAssembler {
                     when {
                         resource has hostsForeignWorkloads
                         && resource.hostsForeignWorkloads
-                        && !(principal is User && principal.systemAdmin)
+                        && !(\(isSystemAdmin))
                     };
                     """))
 
