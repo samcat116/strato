@@ -35,15 +35,14 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
             organizationID: organizationID,
             scimProvisioned: true
         )
-        let groupID = try await db.transaction { transaction in
+        return try await db.transaction { transaction in
+            try await SCIMExternalID.lock(organizationID: organizationID, on: transaction)
             try await save(group, on: transaction)
             let groupID = try group.requireID()
             try await addMembers(memberIDs(of: resource), to: groupID, on: transaction)
-            return groupID
+            try await store(externalID: resource.externalId, of: groupID, on: transaction)
+            return try await groupToSCIMGroup(group, context: context, on: transaction)
         }
-        try await store(externalID: resource.externalId, of: groupID)
-
-        return try await groupToSCIMGroup(group, context: context, on: db)
     }
 
     // MARK: - Get
@@ -70,17 +69,17 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
     func replace(id: String, with resource: SCIMGroup, context: SCIMRequestContext) async throws -> SCIMGroup {
         // In one step, because a replacement that fails halfway would leave the
         // group without members and take away what they may do.
-        let group = try await db.transaction { transaction in
+        try await db.transaction { transaction in
+            try await SCIMExternalID.lock(organizationID: organizationID, on: transaction)
             let group = try await lockGroup(id: id, on: transaction)
             try await requireMatch(group, context: context, on: transaction)
             try await adopt(group, on: transaction)
             try await rename(group, to: resource.displayName, on: transaction)
             try await save(group, on: transaction)
             try await replaceMembers(of: group.requireID(), with: memberIDs(of: resource), on: transaction)
-            return group
+            try await store(externalID: resource.externalId, of: group.requireID(), on: transaction)
+            return try await groupToSCIMGroup(group, context: context, on: transaction)
         }
-        try await store(externalID: resource.externalId, of: group.requireID())
-        return try await groupToSCIMGroup(group, context: context, on: db)
     }
 
     // MARK: - Delete
@@ -142,7 +141,8 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
 
     func patch(id: String, operations: [SCIMPatchOperation], context: SCIMRequestContext) async throws -> SCIMGroup {
         // All operations or none (RFC 7644, section 3.5.2).
-        let (group, externalID) = try await db.transaction { transaction in
+        try await db.transaction { transaction in
+            try await SCIMExternalID.lock(organizationID: organizationID, on: transaction)
             let group = try await lockGroup(id: id, on: transaction)
             try await requireMatch(group, context: context, on: transaction)
             try await adopt(group, on: transaction)
@@ -151,15 +151,16 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
                 try await applyPatchOperation(operation, to: group, externalID: &externalID, on: transaction)
             }
             try await save(group, on: transaction)
-            if case .remove = externalID {
+            switch externalID {
+            case .none: break
+            case .set(let value): try await store(externalID: value, of: group.requireID(), on: transaction)
+            case .remove:
                 try await SCIMExternalID.deleteMapping(
                     internalId: group.requireID(), resourceType: .group, organizationID: organizationID,
                     on: transaction)
             }
-            return (group, externalID)
+            return try await groupToSCIMGroup(group, context: context, on: transaction)
         }
-        if case .set(let value) = externalID { try await store(externalID: value, of: group.requireID()) }
-        return try await groupToSCIMGroup(group, context: context, on: db)
     }
 
     // MARK: - Helpers
@@ -301,12 +302,11 @@ struct GroupSCIMHandler: SCIMResourceHandler, Sendable {
         group.name = name
     }
 
-    /// Outside of the transaction that changes the group: it recovers from another
-    /// request that stores the same mapping, which it can't do inside of one.
-    private func store(externalID: String?, of groupID: UUID) async throws {
+    private func store(externalID: String?, of groupID: UUID, on transaction: any Database) async throws {
         guard let externalID else { return }
         try await SCIMExternalID.upsert(
-            organizationID: organizationID, resourceType: .group, externalId: externalID, internalId: groupID, on: db)
+            organizationID: organizationID, resourceType: .group, externalId: externalID, internalId: groupID,
+            on: transaction)
     }
 
     private func memberIDs(of resource: SCIMGroup) -> [UUID] {

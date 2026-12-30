@@ -229,6 +229,56 @@ struct SCIMConformanceTests {
         }
     }
 
+    @Test("Filters and sorting see the same display name and email type as the answers")
+    func derivedValuesInQueries() async throws {
+        try await withTestApp { app in
+            let directory = try await Directory(app, name: "acme")
+            let ada = try await directory.addUser("ada", Self.email)
+            _ = try await directory.addUser("bob", #","displayName":"Bob","emails":[{"value":"bob@example.com"}]"#)
+            _ = try await directory.addUser(
+                "cyd", #","displayName":"ada","emails":[{"value":"cyd@example.com","type":"work"}]"#)
+
+            func find(_ filter: String) async throws -> [String] {
+                let query = try #require(filter.addingPercentEncoding(withAllowedCharacters: .alphanumerics))
+                return try await directory.send(.GET, "Users?filter=\(query)").names
+            }
+            // Strato calls Ada "ada", but the directory never said so.
+            #expect(try await find(#"displayName eq "ada""#) == ["cyd"])
+            #expect(try await find(#"displayName co "a""#) == ["cyd"])
+            #expect(try await find(#"displayName ne "Bob""#) == ["ada", "cyd"])
+            #expect(try await find("displayName pr") == ["bob", "cyd"])
+            #expect(try await directory.send(.GET, "Users?sortBy=displayName").names == ["cyd", "bob", "ada"])
+
+            #expect(try await find(#"emails[type eq "work"].value eq "ada@example.com""#).isEmpty)
+            #expect(try await find(#"emails[type eq "home"].value eq "ada@example.com""#) == ["ada"])
+            #expect(try await find(#"emails[type eq "work"].value co "example.com""#) == ["bob", "cyd"])
+            #expect(try await find(#"emails[type eq "work"].value ne "cyd@example.com""#) == ["ada", "bob"])
+            #expect(try await find(#"emails.value eq "ada@example.com""#) == ["ada"])
+
+            // Someone who changes the name in Strato gives them one that shows.
+            let user = try await directory.user(ada)
+            user.displayName = "Countess"
+            try await user.save(on: app.db)
+            #expect(try await find(#"displayName eq "Countess""#) == ["ada"])
+        }
+    }
+
+    @Test("A new primary email takes the place of the old one")
+    func newPrimaryEmail() async throws {
+        try await withTestApp { app in
+            let directory = try await Directory(app, name: "acme")
+            // Strato makes an address up for someone without one.
+            for rest in ["", Self.email] {
+                let ada = try await directory.addUser("ada\(rest.count)", rest)
+                let change =
+                    #"{"op":"add","path":"emails","value":[{"value":"new\#(rest.count)@example.com","primary":true}]}"#
+                let changed = try await directory.patch("Users/\(ada.id)", change)
+                #expect(changed["emails"]?.arrayValue?.count == 1)
+                #expect(try await directory.user(ada).email == "new\(rest.count)@example.com")
+            }
+        }
+    }
+
     // MARK: - Removing
 
     @Test("What is removed is gone, and what a person can't be without can't be removed")
@@ -371,8 +421,10 @@ struct SCIMConformanceTests {
 
     /// The processor compares versions before the handler starts, so only the check
     /// under the lock can see the second change.
-    @Test("Of two changes to the same version, one is refused", arguments: ["Users", "Groups"])
-    func simultaneousChanges(endpoint: String) async throws {
+    @Test(
+        "Of two changes to the same version, one is refused", arguments: ["Users", "Groups"],
+        ["displayName", "externalId"])
+    func simultaneousChanges(endpoint: String, attribute: String) async throws {
         try await withTestApp { app in
             let directory = try await Directory(app, name: "acme")
             let resource =
@@ -387,7 +439,7 @@ struct SCIMConformanceTests {
                     group.addTask {
                         try await directory.patch(
                             "\(endpoint)/\(resource.id)",
-                            #"{"op":"replace","path":"displayName","value":"\#(name)"}"#,
+                            #"{"op":"replace","path":"\#(attribute)","value":"\#(name)"}"#,
                             headers: ["If-Match": version]
                         ).status.code
                     }

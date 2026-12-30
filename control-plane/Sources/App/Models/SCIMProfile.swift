@@ -5,10 +5,13 @@ import SwiftSCIM
 struct SCIMProfile: Codable, Equatable, Sendable {
     /// PostgreSQL can hold more, but nobody's name needs it.
     static let maximumLength = 256
+    /// What a provider reads if it never sent a type.
+    static let defaultEmailType = "work"
 
     var name: UserName?
-    /// False if Strato made the display name from the parts of the name or the username.
-    var hasDisplayName: Bool
+    /// The display name that Strato made from the parts of the name or the username, if
+    /// the provider sent none.
+    var derivedDisplayName: String?
     var emailType: String?
 
     /// Compared here, because `UserName` belongs to another module.

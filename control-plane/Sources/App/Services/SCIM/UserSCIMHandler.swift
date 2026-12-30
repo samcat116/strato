@@ -1,4 +1,5 @@
 import Fluent
+import SQLKit
 import Vapor
 import SwiftSCIM
 
@@ -34,31 +35,24 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
             scimOrganizationID: organizationID,
             scimActive: resource.active ?? true
         )
-        user.scimProfile = try profile(of: resource, emailType: address?.type)
+        user.scimProfile = try profile(of: resource, displayName: user.displayName, emailType: address?.type)
 
         // Together, because an account outside of the organization is out of the
         // directory's reach, and its username stays taken.
-        let userID = try await db.transaction { transaction in
+        return try await db.transaction { transaction in
+            try await SCIMExternalID.lock(organizationID: organizationID, on: transaction)
             try await SystemAdmins.lock(on: transaction)
             try await freeIdentity(username: user.username, email: user.email, for: nil, on: transaction)
             try await save(user, on: transaction)
             let userID = try user.requireID()
             try await UserOrganization(userID: userID, organizationID: organizationID).save(on: transaction)
-            return userID
+            if let externalID = resource.externalId {
+                try await SCIMExternalID.upsert(
+                    organizationID: organizationID, resourceType: .user, externalId: externalID,
+                    internalId: userID, on: transaction)
+            }
+            return try await userToSCIMUser(user, context: context, on: transaction)
         }
-
-        // Store external ID mapping if provided
-        if let externalId = resource.externalId {
-            try await SCIMExternalID.upsert(
-                organizationID: organizationID,
-                resourceType: .user,
-                externalId: externalId,
-                internalId: userID,
-                on: db
-            )
-        }
-
-        return try await userToSCIMUser(user, context: context, on: db)
     }
 
     /// Makes sure that nobody else has this username or email address.
@@ -214,32 +208,24 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
         id: String, removesMissingExternalID: Bool = false, context: SCIMRequestContext,
         _ change: @escaping @Sendable (SCIMUser) throws -> SCIMUser
     ) async throws -> SCIMUser {
-        let (user, externalID) = try await db.transaction { transaction in
+        try await db.transaction { transaction in
+            try await SCIMExternalID.lock(organizationID: organizationID, on: transaction)
             let user = try await ownedMembership(id: id, on: transaction).user
             let current = try await userToSCIMUser(user, context: context, on: transaction)
             try context.requireMatch(version: current.meta?.version)
             let resource = try change(current)
             try await apply(resource, to: user, on: transaction)
-            if removesMissingExternalID, resource.externalId == nil, current.externalId != nil {
+            if let externalID = resource.externalId {
+                try await SCIMExternalID.upsert(
+                    organizationID: organizationID, resourceType: .user, externalId: externalID,
+                    internalId: user.requireID(), on: transaction)
+            } else if removesMissingExternalID, current.externalId != nil {
                 try await SCIMExternalID.deleteMapping(
                     internalId: user.requireID(), resourceType: .user, organizationID: organizationID,
                     on: transaction)
             }
-            return (user, resource.externalId)
+            return try await userToSCIMUser(user, context: context, on: transaction)
         }
-
-        // Outside of the transaction: it recovers from another request that stores
-        // the same mapping, which it can't do inside of one.
-        if let externalID {
-            try await SCIMExternalID.upsert(
-                organizationID: organizationID,
-                resourceType: .user,
-                externalId: externalID,
-                internalId: user.requireID(),
-                on: db
-            )
-        }
-        return try await userToSCIMUser(user, context: context, on: db)
     }
 
     private func apply(_ resource: SCIMUser, to user: User, on transaction: any Database) async throws {
@@ -272,7 +258,8 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
         if user.displayName != displayName { user.displayName = displayName }
         if user.email != email { user.email = email }
         let profile = try profile(
-            of: resource, emailType: address == nil ? user.scimProfile?.emailType : address?.type)
+            of: resource, displayName: displayName,
+            emailType: address == nil ? user.scimProfile?.emailType : address?.type)
         if user.scimProfile != profile { user.scimProfile = profile }
 
         // Whoever leaves `active` out, or removes it, doesn't switch anyone on.
@@ -386,9 +373,10 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
         resource.emails?.first { $0.primary == true } ?? resource.emails?.first
     }
 
-    private func profile(of resource: SCIMUser, emailType: String?) throws -> SCIMProfile {
+    private func profile(of resource: SCIMUser, displayName: String, emailType: String?) throws -> SCIMProfile {
         let profile = SCIMProfile(
-            name: resource.name, hasDisplayName: resource.displayName != nil, emailType: emailType)
+            name: resource.name, derivedDisplayName: resource.displayName == nil ? displayName : nil,
+            emailType: emailType)
         guard profile.isWithinLimits else {
             throw SCIMServerError.badRequest(
                 detail: "The parts of a name can have up to \(SCIMProfile.maximumLength) characters each",
@@ -419,22 +407,19 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
         // track group membership through the Groups endpoint, not the Users endpoint.
 
         let profile = user.scimProfile
-        // Only a name that Strato put together itself is left out.
-        let isDerived =
-            profile?.hasDisplayName == false
-            && user.displayName == SCIMProfile.derivedDisplayName(name: profile?.name, username: user.username)
-
         var resource = SCIMUser(
             id: userID.uuidString,
             externalId: externalId,
             userName: user.username,
             name: profile?.name,
-            displayName: isDerived ? nil : user.displayName,
+            // Only a name that Strato put together itself is left out. `sentDisplayName`
+            // is the same in SQL.
+            displayName: user.displayName == profile?.derivedDisplayName ? nil : user.displayName,
             active: user.scimActive,
             emails: [
                 SCIMMultiValuedAttribute(
                     value: user.email,
-                    type: profile?.emailType ?? "work",
+                    type: profile?.emailType ?? SCIMProfile.defaultEmailType,
                     primary: true
                 )
             ]
@@ -449,12 +434,33 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
         return resource
     }
 
+    /// The display name that the directory sees, or null.
+    private static var sentDisplayName: SQLQueryString {
+        "NULLIF(users.display_name, users.scim_profile->>'derivedDisplayName')"
+    }
+
+    /// The type in `emails[type eq "work"].value`, in lower case like the whole path.
+    private static func emailType(in attribute: String) -> String? {
+        let prefix = "emails[type eq \"", suffix = "\"].value"
+        guard attribute.hasPrefix(prefix), attribute.hasSuffix(suffix),
+            attribute.count >= prefix.count + suffix.count
+        else { return nil }
+        let type = String(attribute.dropFirst(prefix.count).dropLast(suffix.count))
+        return type.contains("\"") ? nil : type
+    }
+
+    private static func hasEmail(ofType type: String) -> SQLQueryString {
+        """
+        LOWER(COALESCE(users.scim_profile->>'emailType', \(bind: SCIMProfile.defaultEmailType))) = \(bind: type)
+        """
+    }
+
     private func applySort(_ query: SCIMServerQuery, to users: QueryBuilder<User>) throws -> QueryBuilder<User> {
         try SCIMQueryFilter.sort(users, by: query, schema: Self.schemaURI) { attribute in
             switch attribute {
             case "id": "users.id"
             case "username": "LOWER(users.username)"
-            case "displayname": "LOWER(users.display_name)"
+            case "displayname": "LOWER(\(Self.sentDisplayName))"
             case "emails", "emails.value": "LOWER(users.email)"
             case "active": "users.scim_active"
             case "externalid": SCIMQueryFilter.externalIDColumn(of: .user, schema: User.schema, in: organizationID)
@@ -476,15 +482,21 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
                 try applyAttributeFilter(path: path, op: op, value: value, to: query)
             },
             present: { path, query in
-                switch SCIMQueryFilter.attributeName(path, schema: Self.schemaURI) {
-                case "id", "username", "displayname", "emails", "emails.value", "active":
+                let attribute = SCIMQueryFilter.attributeName(path, schema: Self.schemaURI)
+                switch attribute {
+                case "id", "username", "emails", "emails.value", "active":
                     // Every account has them.
                     return query
+                case "displayname":
+                    return query.filter(.custom("\(Self.sentDisplayName) IS NOT NULL" as SQLQueryString))
                 case "externalid":
                     return try SCIMQueryFilter.externalID(
                         op: .present, value: nil, of: .user, in: organizationID, to: query)
                 default:
-                    throw SCIMQueryFilter.unsupported(attribute: path)
+                    guard let type = Self.emailType(in: attribute) else {
+                        throw SCIMQueryFilter.unsupported(attribute: path)
+                    }
+                    return query.filter(.custom(Self.hasEmail(ofType: type)))
                 }
             })
     }
@@ -496,8 +508,10 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
         to query: QueryBuilder<User>
     ) throws -> QueryBuilder<User> {
         let text = try value.requireText(path: path)
+        let attribute = SCIMQueryFilter.attributeName(path, schema: Self.schemaURI)
 
-        switch SCIMQueryFilter.attributeName(path, schema: Self.schemaURI) {
+        // Whoever has no such value isn't equal to any, so `ne` finds them too.
+        switch attribute {
         case "id":
             return try SCIMQueryFilter.id(op: op, value: text, to: query)
 
@@ -506,10 +520,15 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
                 keyPath: \User.$username, column: "username", op: op, value: text, to: query)
 
         case "displayname":
+            let name = Self.sentDisplayName
+            if op == .notEqual {
+                return query.filter(.custom("\(name) IS DISTINCT FROM \(bind: text)" as SQLQueryString))
+            }
             return try SCIMQueryFilter.string(
-                keyPath: \User.$displayName, column: "display_name", op: op, value: text, to: query)
+                keyPath: \User.$displayName, column: "display_name", op: op, value: text,
+                to: query.filter(.custom("\(name) IS NOT NULL" as SQLQueryString)))
 
-        case "emails", "emails.value", "emails[type eq \"work\"].value":
+        case "emails", "emails.value":
             return try SCIMQueryFilter.string(
                 keyPath: \User.$email, column: "email", op: op, value: text, to: query)
 
@@ -528,7 +547,16 @@ struct UserSCIMHandler: SCIMResourceHandler, Sendable {
                 op: op, value: text, of: .user, in: organizationID, to: query)
 
         default:
-            throw SCIMQueryFilter.unsupported(attribute: path)
+            guard let type = Self.emailType(in: attribute) else {
+                throw SCIMQueryFilter.unsupported(attribute: path)
+            }
+            let hasType = Self.hasEmail(ofType: type)
+            if op == .notEqual {
+                return query.filter(
+                    .custom("NOT (\(hasType) AND users.email = \(bind: text))" as SQLQueryString))
+            }
+            return try SCIMQueryFilter.string(
+                keyPath: \User.$email, column: "email", op: op, value: text, to: query.filter(.custom(hasType)))
         }
     }
 

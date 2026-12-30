@@ -92,10 +92,18 @@ extension SCIMExternalID {
         return mapping?.externalId
     }
 
+    /// Has other changes to the external IDs of an organization wait until the
+    /// transaction ends. A transaction that may change one takes this lock first,
+    /// before it locks system admins or any row.
+    static func lock(organizationID: UUID, on transaction: any Database) async throws {
+        try await AdvisoryLock.acquireTransactionLock(
+            .object(.scimExternalID, id: organizationID), on: transaction)
+    }
+
     /// Create or update an external ID mapping. A resource has one external ID, so
     /// the one it had before stops finding it: OIDC sign-in goes by it too.
     ///
-    /// Uses retry logic to handle race conditions where two requests try to create the same mapping concurrently.
+    /// Part of the caller's transaction, if there is one.
     static func upsert(
         organizationID: UUID,
         resourceType: ResourceType,
@@ -103,54 +111,25 @@ extension SCIMExternalID {
         internalId: UUID,
         on db: Database
     ) async throws {
-        // Only an autocommit INSERT race can be recovered here. A failed
-        // INSERT inside an outer transaction aborts it; its owner must decide
-        // whether the complete transaction is safe to replay.
-        for attempt in 1...3 {
-            if let existing = try await SCIMExternalID.query(on: db)
+        try await db.transaction { transaction in
+            try await lock(organizationID: organizationID, on: transaction)
+            let mappings = SCIMExternalID.query(on: transaction)
                 .filter(\.$organization.$id == organizationID)
                 .filter(\.$resourceType == resourceType.rawValue)
-                .filter(\.$externalId == externalId)
-                .first()
-            {
-                existing.internalId = internalId
-                try await existing.save(on: db)
-                break
-            }
-
-            let mapping = SCIMExternalID(
-                organizationID: organizationID, resourceType: resourceType.rawValue,
-                externalId: externalId, internalId: internalId
-            )
-            do {
-                try await mapping.save(on: db)
-                break
-            } catch {
-                guard !db.inTransaction, attempt < 3,
-                    DatabaseTransactionFailure.uniqueConstraint(error)
-                        == "uq:scim_external_ids.organization_id+scim_external_ids.resource"
-                else { throw error }
-                // Reread the winner on the next attempt. Lookup/update errors
-                // are outside this catch and propagate without replay.
-            }
-        }
-
-        // Two requests can get here with a new mapping each. Under the lock the
-        // second one finds that its own is gone, and leaves the first one's.
-        try await db.transaction { tx in
-            try await AdvisoryLock.acquireTransactionLock(.object(.scimExternalID, id: internalId), on: tx)
-            let current = try await SCIMExternalID.query(on: tx)
-                .filter(\.$organization.$id == organizationID)
-                .filter(\.$resourceType == resourceType.rawValue)
-                .filter(\.$internalId == internalId)
-                .all(\.$externalId)
-            guard current.contains(externalId) else { return }
-            try await SCIMExternalID.query(on: tx)
-                .filter(\.$organization.$id == organizationID)
-                .filter(\.$resourceType == resourceType.rawValue)
+            try await mappings.copy()
                 .filter(\.$internalId == internalId)
                 .filter(\.$externalId != externalId)
                 .delete()
+            if let existing = try await mappings.copy().filter(\.$externalId == externalId).first() {
+                guard existing.internalId != internalId else { return }
+                existing.internalId = internalId
+                try await existing.save(on: transaction)
+            } else {
+                try await SCIMExternalID(
+                    organizationID: organizationID, resourceType: resourceType.rawValue,
+                    externalId: externalId, internalId: internalId
+                ).save(on: transaction)
+            }
         }
     }
 
