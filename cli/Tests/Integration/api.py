@@ -3,6 +3,7 @@
 Exercise `strato api` against a server on loopback: what reaches the wire, what
 comes back, and what happens to the login.
 """
+import base64
 import email.parser
 import http.server
 import json
@@ -62,7 +63,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/oauth/token":
             return self.refresh(urllib.parse.parse_qs(body.decode())["refresh_token"][0])
         self.server.seen = (self.command, self.path, self.headers, body)
-        if self.headers["Authorization"] != f"Bearer {self.server.access_token}":
+        if self.headers["Authorization"] == f"DPoP {self.server.access_token}":
+            proof = self.headers["DPoP"]
+            self.server.proofs.append(proof)
+            if len(self.server.proofs) == 1:
+                return self.reply(401, b'{"error":true,"reason":"too old"}',
+                                  ("WWW-Authenticate", 'DPoP algs="ES256", error="invalid_dpop_proof"'))
+        elif self.headers["Authorization"] != f"Bearer {self.server.access_token}":
             return self.reply(401, b'{"error":true,"reason":"expired"}')
         if path == "/redirect":
             return self.reply(302, b"moved", ("Location", "/elsewhere"))
@@ -161,13 +168,26 @@ def exercise(binary, server, root):
         print("PASS: a header sent twice shows twice")
 
     server.seen = None
-    for args in (["http://example.com/x"], ["//example.com/x"], ["/x", "-H", "Authorization: Bearer x"],
+    for args in (["http://example.com/x"], ["//example.com/x"], ["/x", "-H", "Authorization: Bearer x"], ["/x", "-H", "DPoP: x"],
                  ["/x", "-F", "a"]):
         api(*args, status=1)
     for args in (["/x", "--status"], ["/x", "--server", origin], ["/x", "-d", "1", "-F", "a=b"]):
         api(*args, status=64)
     assert server.seen is None
     print("PASS: refused before sending")
+
+    server.access_token = "st_bound"
+    login.write_text(json.dumps({"fixture": {
+        "accessToken": "st_bound", "refreshToken": "rt_bound",
+        "deviceKey": {"storage": "file", "data": base64.b64encode(b"\1" * 32).decode()}}}))
+    refreshes = server.refreshes
+    result = api("/x?a=b", "-F", f"file=@{disk}")
+    assert result.stdout == b'{"ok":true}' and server.seen[3].count(BLOB) == 1
+    assert len(set(server.proofs)) == 2 and server.refreshes == refreshes
+    claims = server.proofs[1].split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))
+    assert (claims["htm"], claims["htu"]) == ("POST", f"{origin}/x"), claims
+    print("PASS: a login with a key signs each request, and again after a refused signature")
 
     revoked = json.dumps({"fixture": {"accessToken": "st_revoked", "refreshToken": "rt_revoked"}})
     login.write_text(revoked)
@@ -192,6 +212,7 @@ if __name__ == "__main__":
         fixture.access_token, fixture.refresh_token = "st_0", "rt_0"
         fixture.refreshes = fixture.replays = 0
         fixture.seen = None
+        fixture.proofs = []
         threading.Thread(target=fixture.serve_forever, daemon=True).start()
         try:
             exercise(sys.argv[1], fixture, pathlib.Path(home))

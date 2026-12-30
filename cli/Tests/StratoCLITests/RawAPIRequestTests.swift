@@ -31,7 +31,9 @@ struct RawAPIRequestTests {
 
     @Test(
         "Malformed headers and a caller's own login are refused",
-        arguments: ["Authorization: Bearer x", "authorization:x", "Range", "Bad Name: x", "X-A: a\r\nX-B: b"])
+        arguments: [
+            "Authorization: Bearer x", "authorization:x", "DPoP: x", "Range", "Bad Name: x", "X-A: a\r\nX-B: b",
+        ])
     func refusesHeaders(line: String) {
         #expect(throws: CLIError.self) { try RawAPIRequest(path: "/x", headers: [line]) }
     }
@@ -65,7 +67,7 @@ struct SharedLoginTests {
         let server = try #require(URL(string: "https://strato.example.com"))
         return CredentialSession(
             contextName: "test", store: store,
-            tokenEndpoint: StratoClient.publicEndpoints(serverURL: server, transport: transport))
+            tokenEndpoint: { StratoClient.publicEndpoints(serverURL: server, signer: $0, transport: transport) })
     }
 
     private static let rotated = MockTransport.ScriptedResponse(
@@ -80,7 +82,7 @@ struct SharedLoginTests {
             let transport = MockTransport(responses: [Self.rotated])
             let sessions = try (0..<8).map { _ in try session(store, transport) }
             let tokens = try await withThrowingTaskGroup(of: String.self) { group in
-                for session in sessions { group.addTask { try await session.accessToken() } }
+                for session in sessions { group.addTask { try await session.authorization().accessToken } }
                 return try await group.reduce(into: []) { $0.append($1) }
             }
             #expect(tokens == Array(repeating: "st_new", count: 8))
@@ -97,10 +99,11 @@ struct SharedLoginTests {
             try store.store(first, for: "test")
             let transport = MockTransport(responses: [])
             let session = try session(store, transport)
-            #expect(try await session.accessToken() == "st_1")
+            let refused = try await session.authorization()
+            #expect(refused.accessToken == "st_1")
 
             try store.store(second, for: "test")
-            #expect(try await session.refreshedAccessToken(replacing: "st_1") == "st_2")
+            #expect(try await session.renewedAuthorization(replacing: refused).accessToken == "st_2")
             #expect(transport.recordedRequests.isEmpty)
         }
     }
@@ -113,10 +116,10 @@ struct SharedLoginTests {
                 StoredCredentials(accessToken: "st_1", refreshToken: "rt_1", expiresAt: .distantFuture), for: "test")
             let transport = MockTransport(responses: [Self.rotated])
             let session = try session(store, transport)
-            _ = try await session.accessToken()
+            let refused = try await session.authorization()
 
             _ = try expiredLogin(in: directory)
-            #expect(try await session.refreshedAccessToken(replacing: "st_1") == "st_new")
+            #expect(try await session.renewedAuthorization(replacing: refused).accessToken == "st_new")
             #expect(transport.recordedRequests.first?.bodyText.contains("rt_old") == true)
         }
     }

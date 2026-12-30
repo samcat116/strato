@@ -1031,6 +1031,15 @@ request. A user whose client lost its key can end the login in the web UI.
   the `Date` header of the refusal and sign again.
 - Clients that show no key get bearer tokens, and such a login stays that way.
 
+`strato login` makes such a key. Logins from CLI versions that didn't stay bearer
+tokens until the next `strato login`. After a refusal the CLI signs again once,
+with the control plane's time.
+
+On Macs its key is in the Secure Enclave, so a copied `credentials.json` is of no
+use on another computer. Programs that run as the same user can still sign with
+it. Elsewhere, and in virtual machines, the key is a part of `credentials.json`:
+that protects a token that leaks alone, but not a copy of the file.
+
 ### Credential restrictions
 
 A credential is issued on behalf of a principal and may carry a

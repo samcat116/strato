@@ -70,7 +70,7 @@ public struct RawAPIRequest: Sendable {
                 throw CLIError.config("Expected a header as 'Name: value', not '\(line)'.")
             }
             let value = parts[1].trimmingCharacters(in: .whitespaces)
-            guard name != .authorization else {
+            guard name != .authorization, name != .dpop else {
                 throw CLIError.config("'strato api' signs the request with your login, so it can't take this header.")
             }
             guard HTTPField.isValidValue(value) else { throw CLIError.config("Invalid value for header '\(name)'.") }
@@ -154,37 +154,37 @@ public struct RawAPIClient: Sendable {
         onResponse: @escaping @Sendable (RawAPIResponse) throws -> Void,
         onBody: @escaping @Sendable (Data) throws -> Void
     ) async throws -> RawAPIResponse {
-        let token = try await credentials.accessToken()
-        let first = RawTransfer(ignoring: 401, onResponse: onResponse, onBody: onBody)
-        var response = try await first.run(Self.signed(request, with: token), form: form)
-        guard response.status == 401 else { return response }
+        var attempts = try await AuthorizationAttempts(session: credentials)
+        while true {
+            var signed = request
+            try signed.authorize(with: attempts.current)
+            let transfer = RawTransfer(ignoring: 401, onResponse: onResponse, onBody: onBody)
+            var response = try await transfer.run(signed, form: form)
+            guard response.status == 401 else { return response }
 
-        let fresh: String
-        do {
-            fresh = try await credentials.refreshedAccessToken(replacing: token)
-        } catch {
-            try Task.checkCancellation()
-            // Without a new login, the refusal is the answer.
+            do {
+                let headers = response.headers
+                if try await attempts.shouldRepeat(
+                    status: response.status,
+                    header: { name in headers.first { $0.key.lowercased() == name.lowercased() }?.value })
+                {
+                    continue
+                }
+            } catch {
+                try Task.checkCancellation()
+                response.renewalFailure = error
+            }
+            // Without another attempt, the refusal is the answer.
             try onResponse(response)
-            try onBody(first.ignoredBody)
-            response.renewalFailure = error
+            try onBody(transfer.ignoredBody)
             return response
         }
-        let second = RawTransfer(ignoring: nil, onResponse: onResponse, onBody: onBody)
-        return try await second.run(Self.signed(request, with: fresh), form: form)
-    }
-
-    /// The only place where this file touches the login.
-    private static func signed(_ request: URLRequest, with token: String) -> URLRequest {
-        var signed = request
-        signed.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        return signed
     }
 }
 
 /// One exchange. All delegate callbacks run on URLSession's serial queue.
 private final class RawTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    private let ignoredStatus: Int?
+    private let ignoredStatus: Int
     private let onResponse: @Sendable (RawAPIResponse) throws -> Void
     private let onBody: @Sendable (Data) throws -> Void
     private var response: RawAPIResponse?
@@ -193,10 +193,10 @@ private final class RawTransfer: NSObject, URLSessionDataDelegate, @unchecked Se
     private var failure: (any Error)?
     private var completion: (@Sendable (Result<RawAPIResponse, any Error>) -> Void)?
 
-    /// - Parameter ignoring: A status whose answer the caller retries, so
-    ///   it is kept in `ignoredBody` instead of being passed on.
+    /// - Parameter ignoring: A status that the caller may answer with another
+    ///   attempt, so it is kept in `ignoredBody` instead of being passed on.
     init(
-        ignoring: Int?, onResponse: @escaping @Sendable (RawAPIResponse) throws -> Void,
+        ignoring: Int, onResponse: @escaping @Sendable (RawAPIResponse) throws -> Void,
         onBody: @escaping @Sendable (Data) throws -> Void
     ) {
         ignoredStatus = ignoring

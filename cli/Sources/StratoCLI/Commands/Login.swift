@@ -52,7 +52,8 @@ struct Login: AsyncParsableCommand {
             }
 
             let clientName = "strato CLI on \(hostname())"
-            let flow = DeviceFlow(serverURL: serverURL)
+            let key = DeviceKey.create()
+            let flow = DeviceFlow(serverURL: serverURL, signer: try ProofSigner(key))
             let authorization = try await flow.start(
                 clientName: clientName, restriction: try requestedRestriction())
 
@@ -70,7 +71,9 @@ struct Login: AsyncParsableCommand {
                 StoredCredentials(
                     accessToken: token.accessToken,
                     refreshToken: token.refreshToken,
-                    expiresAt: Date().addingTimeInterval(TimeInterval(token.expiresIn))
+                    expiresAt: Date().addingTimeInterval(TimeInterval(token.expiresIn)),
+                    // Older control planes ignore the key.
+                    deviceKey: token.tokenType.lowercased() == "dpop" ? key : nil
                 ),
                 for: contextName
             )
@@ -152,7 +155,8 @@ struct Logout: AsyncParsableCommand {
             if let contextConfig = config.contexts[contextName],
                 let serverURL = URL(string: contextConfig.server)
             {
-                let flow = DeviceFlow(serverURL: serverURL)
+                let flow = DeviceFlow(
+                    serverURL: serverURL, signer: try? credentials.deviceKey.map { try ProofSigner($0) })
                 try? await flow.revoke(token: credentials.refreshToken)
             }
             try credentialStore.delete(for: contextName)

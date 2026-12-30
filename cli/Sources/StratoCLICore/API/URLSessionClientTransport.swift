@@ -82,3 +82,13 @@ public struct URLSessionClientTransport: ClientTransport {
     }
 
 }
+
+extension URLRequest {
+    /// Authorizes one attempt at this request.
+    mutating func authorize(with authorization: RequestAuthorization) throws {
+        guard let url else { throw CLIError.network("The request has no address.") }
+        for (name, value) in try authorization.headers(method: httpMethod ?? "GET", url: url) {
+            setValue(value, forHTTPHeaderField: name)
+        }
+    }
+}
