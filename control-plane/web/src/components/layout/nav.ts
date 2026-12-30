@@ -91,13 +91,17 @@ export const navTree: NavItem[] = [
     ],
   },
   {
+    label: "Organization",
+    icon: Building2,
+    children: [{ label: "Members", href: "/access/members", icon: UserCog }],
+  },
+  {
     label: "Access",
     icon: Shield,
     children: [
       { label: "Projects", href: "/projects", alsoAt: "/folders", icon: FolderKanban },
       { label: "Quotas", href: "/quotas", icon: Gauge },
       { label: "Users", href: "/admin/users", icon: Users, adminOnly: true },
-      { label: "Members", href: "/access/members", icon: UserCog },
       { label: "Groups", href: "/access/groups", icon: UsersRound },
       { label: "Policies", href: "/access/policies", icon: Scale },
       { label: "API Keys", href: "/settings/api-keys", icon: Key },
