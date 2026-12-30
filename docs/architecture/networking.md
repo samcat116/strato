@@ -217,8 +217,9 @@ re-designated.
   is no NAT64. If the site's uplink settings have no IPv6 gateway, or a range of
   uplink addresses has no IPv6 part, the network reports `uplinkWarning`.
 - **IPv4-only features are refused.** Load balancers and floating IPs need an IPv4
-  subnet. `privateObjectStorage` can be set, but does nothing until there is one,
-  and the network reports `privateObjectStorageWarning`.
+  subnet. `privateObjectStorage` can be set, but does nothing until there is one
+  and every NIC on the network has an IPv4 address. Until then the network
+  reports `privateObjectStorageWarning`.
 - **Adding IPv4** with `PUT /api/networks/{id}` works while NICs are attached.
   They keep their addresses, and new NICs get one of each family. IPv4 can't be
   removed again.

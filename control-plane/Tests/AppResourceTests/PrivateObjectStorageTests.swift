@@ -82,8 +82,25 @@ struct PrivateObjectStorageTests {
                     .POST, "/api/networks",
                     #"{"name":"six","projectId":"\#(project)","siteId":"\#(site)","privateObjectStorage":true}"#))
             #expect(network.privateObjectStorageWarning?.contains("IPv4") == true)
-            try await attach([try #require(network.id)], in: space)
+            let networkID = try #require(network.id)
+            try await attach([networkID], in: space)
             #expect(try await desired(space) == nil)
+
+            // Guests from before the IPv4 subnet would lose the gateway's own
+            // IPv6 address, so it waits until all have an IPv4 address.
+            let dual = try decoded(
+                try await space.send(.PUT, "/api/networks/\(networkID)", #"{"subnet":"10.77.0.0/24"}"#))
+            #expect(dual.privateObjectStorageWarning?.contains("no IPv4 address") == true)
+            #expect(try await desired(space) == nil)
+
+            let db = space.fixture.app.db
+            let nic = try #require(
+                try await VMNetworkInterface.query(on: db).filter(\.$logicalNetwork.$id == networkID).first())
+            try await VMInterfaceAddress(
+                interfaceID: nic.requireID(), logicalNetworkID: networkID, family: .ipv4, address: "10.77.0.10",
+                prefixLength: 24, gateway: "10.77.0.1"
+            ).save(on: db)
+            #expect(try await desired(space)?.networkIds.values == [networkID.uuidString])
         }
     }
 

@@ -372,6 +372,8 @@ This needs:
 
 - An `endpoint` with a DNS name, not an IP address.
 - The network's built-in resolver, and guests that use it.
+- An IPv4 address on every guest of the network. Guests from before the network had an IPv4 subnet have none:
+  detach and attach the network on such VMs, and recreate such sandboxes.
 - CoreDNS and nftables on each host, which the agent's installer sets up, and a route from each host to
   the `endpoint`.
 - An outgoing rule for the endpoint's TCP port to `169.254.0.0/16`, if a guest's security groups restrict
