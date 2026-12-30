@@ -902,7 +902,12 @@ extension Agent {
     /// this report say nothing about volumes. The read goes on, and if it
     /// succeeds and nothing converged meanwhile, its result gets a report of its
     /// own. Until it ends, further reports don't ask again.
+    ///
+    /// Before the first sync there is nothing to say either: Ceph volumes are
+    /// looked up by the ids in it, so a list without them would claim that they
+    /// are gone.
     private func readVolumesForReport(_ reconciler: Reconciler) async -> VolumeReportReads.Finished? {
+        guard hasReceivedDesiredVolumes else { return nil }
         guard let number = volumeReportReads.begin() else { return nil }
         let appliedRevision = await reconciler.appliedRevision
         let read = Task { await observedVolumePresence() }

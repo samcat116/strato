@@ -441,6 +441,10 @@ actor Agent {
     /// rather than `VMSpec.diskBytes`, which is a scheduler reservation and can
     /// lag an independent managed boot-volume resize (STR-242).
     var desiredVolumeStates: [String: DesiredVolumeState] = [:]
+    /// Whether a sync has filled `desiredVolumeStates` since this process started.
+    /// Until then the agent doesn't know which Ceph volumes to look for, so it
+    /// can't list the volumes of this host.
+    var hasReceivedDesiredVolumes = false
     /// The authoritative per-VM volume sequence from the latest VMSpec. Its
     /// `bootOrder` integers are informational; attachment reconciliation uses
     /// this sequence instead of sorting them again (STR-308).

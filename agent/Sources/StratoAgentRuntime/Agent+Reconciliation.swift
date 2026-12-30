@@ -615,6 +615,7 @@ extension Agent: ReconcileActuator {
         desiredVolumeStates = Dictionary(
             desiredVolumes.map { (validatedProtocolUUID($0.volumeID).uuidString, $0) },
             uniquingKeysWith: { first, _ in first })
+        hasReceivedDesiredVolumes = true
         desiredVMVolumeSpecs = Dictionary(
             desiredVMs.map { (validatedProtocolUUID($0.vmID).uuidString, $0.spec.volumes.values) },
             uniquingKeysWith: { first, _ in first })

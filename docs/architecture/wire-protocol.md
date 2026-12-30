@@ -295,7 +295,9 @@ volume's actual `sizeBytes`, the VM attachment, and the usual convergence
 fields. The control plane persists the disk attachment without interpreting it
 and projects it into `VMSpec.volumes`. An agent that cannot enumerate its volume
 store omits `volumes` from the report instead of claiming an empty inventory,
-and the control plane then does nothing for that family.
+and the control plane then does nothing for that family. So does an agent that
+just started and has no desired state yet: it finds Ceph volumes by the ids in
+it, and a list without them would claim that they are gone.
 
 ### Desired snapshot artifacts
 
