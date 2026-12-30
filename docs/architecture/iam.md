@@ -1180,6 +1180,36 @@ workloads), and role permits are `is`-guarded per principal type. The
 membership-shaped platform policies (`platform-system-admin`,
 `org-membership`) are scoped to `principal is User`.
 
+### Outside OIDC issuers for service accounts
+
+A project policy writer can add or remove a trust at
+`/api/service-accounts/{serviceAccountID}/oidc-trusts`. Both actions require
+`iam:setPolicy` on the project and leave an audit event. Listing trusts requires
+`serviceaccount:read` on the account. Each account can have up to 20 trusts.
+To change a trust, delete it and create another. Deleting the account removes
+all its trusts.
+
+Each trust names one HTTPS issuer, one audience (by default the public origin
+of the control plane), one subject and up to 16 additional string claims.
+All comparisons are exact. GitHub Actions subjects must include both numeric
+IDs, as in `repo:owner@123/repo@456:ref:refs/heads/main`, or the trust must
+require a numeric `repository_id` string. This keeps a new owner of a reused
+repository name from matching the old trust.
+
+`ExternalOIDCVerifier` looks up the requested account's trusts before it
+contacts an issuer. It uses the SSO discovery allowlist and guarded HTTP
+client. The discovery document must name the exact issuer. The verifier
+checks the signature, requires `exp`, `nbf` and `iat` with 30 seconds of clock
+tolerance, and checks all conditions against a single trust.
+
+Each replica caches signing keys per issuer. It refreshes them on demand
+after five minutes or when it sees an unknown key ID. Concurrent requests
+share the fetch. An unknown key or a failed refresh starts a ten-second
+cooldown. During an outage, cached keys expire 15 minutes after retrieval.
+
+The verifier returns a matching trust ID. Token exchange is a separate step
+and is not available yet. An outside token alone cannot authenticate an API request.
+
 ### JWT-SVIDs as programmatic credentials
 
 Registered workloads can present a **JWT-SVID** as a bearer token on the HTTP

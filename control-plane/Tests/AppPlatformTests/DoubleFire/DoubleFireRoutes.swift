@@ -675,6 +675,11 @@ extension DoubleFireRequest {
             #"{"spiffeId":"spiffe://strato.local/workload/fresh"}"#),
         .init("DELETE /api/service-accounts/{serviceAccount}/registrations/{accountRegistration}"),
         .init(
+            "POST /api/service-accounts/{serviceAccount}/oidc-trusts",
+            #"{"name":"fresh","issuer":"https://ci.example.com","subject":"project_path:org/fresh:ref_type:branch:ref:main"}"#
+        ),
+        .init("DELETE /api/service-accounts/{serviceAccount}/oidc-trusts/{oidcTrust}"),
+        .init(
             "POST /api/workload-registrations",
             #"{"spiffeId":"spiffe://strato.local/workload/fresh","organizationId":"{org}"}"#),
         .init("DELETE /api/workload-registrations/{registration}"),

@@ -1,0 +1,249 @@
+import AppTestSupport
+import Crypto
+import Fluent
+import Foundation
+import JWT
+import NIOConcurrencyHelpers
+import NIOSSL
+import Testing
+import Vapor
+
+@testable import App
+
+@Suite("Outside OIDC issuers", .postgresFixture)
+struct ExternalOIDCVerifierTests {
+    private struct Token: JWTPayload {
+        var iss: String
+        var sub = "repo:org/repo:environment:prod"
+        var aud: OIDCAudienceClaim = .init(values: ["other", "strato"])
+        var exp: Double? = 5000
+        var iat: Double? = 900
+        var nbf: Double? = 900
+        var repository_id: String? = "123"
+        var ref: String? = "main"
+        func verify(using algorithm: some JWTAlgorithm) async throws {}
+    }
+
+    private struct Signer: Sendable {
+        let id: String
+        let key = P256.Signing.PrivateKey()
+
+        func jwks() throws -> Data {
+            try #require(JWTAuthorityJWK.makeJWKS(authorities: [(id, key.publicKey.derRepresentation)]))
+        }
+
+        func sign(_ claims: Token) async throws -> String {
+            let keys = JWTKeyCollection()
+            let kid = JWKIdentifier(string: id)
+            try await keys.add(ecdsa: ECDSA.PrivateKey<P256>(pem: key.pemRepresentation), kid: kid)
+            return try await keys.sign(claims, kid: kid)
+        }
+    }
+
+    private struct State {
+        var time = 1000.0
+        var issuer = ""
+        var discoveryHits = 0
+        var keyHits = 0
+        var offlineHits = 0
+        var mismatch = false
+        var down = false
+        var jwks: Data
+    }
+
+    private struct Fixture {
+        let app: Application
+        let state: NIOLockedValueBox<State>
+        let verifier: ExternalOIDCVerifier
+        let signer: Signer
+        let accountID: UUID
+        let trustID: UUID
+
+        var token: Token { Token(iss: state.withLockedValue { $0.issuer }) }
+
+        func verify(_ jwt: String, for account: UUID? = nil) async -> UUID? {
+            await verifier.verify(token: jwt, accountID: account ?? accountID, on: app.db, logger: app.logger)
+        }
+    }
+
+    /// Exercise discovery and key retrieval through the production guarded
+    /// client. Only the test CA and the pinned loopback address are local.
+    private func withIssuer(_ test: (Fixture) async throws -> Void) async throws {
+        let signer = Signer(id: "one")
+        let state = NIOLockedValueBox(State(jwks: try signer.jwks()))
+        let certificate = try TestCertificate(for: ["localhost"])
+        let origin = try await Application.make(.testing)
+        origin.http.server.configuration.tlsConfiguration = .makeServerConfiguration(
+            certificateChain: try NIOSSLCertificate.fromPEMBytes(Array(certificate.chain.utf8)).map {
+                .certificate($0)
+            },
+            privateKey: .privateKey(try NIOSSLPrivateKey(bytes: Array(certificate.privateKey.utf8), format: .pem)))
+        origin.get("ci", ".well-known", "openid-configuration") { _ -> [String: String] in
+            try state.withLockedValue { value in
+                value.discoveryHits += 1
+                if value.down { throw Abort(.serviceUnavailable) }
+                return [
+                    "issuer": value.issuer + (value.mismatch ? "/" : ""),
+                    "jwks_uri": value.issuer + "/keys",
+                ]
+            }
+        }
+        origin.get("offline", ".well-known", "openid-configuration") { _ -> HTTPStatus in
+            state.withLockedValue { $0.offlineHits += 1 }
+            return .serviceUnavailable
+        }
+        origin.get("ci", "keys") { _ -> Response in
+            state.withLockedValue { value in
+                value.keyHits += 1
+                return Response(status: .ok, body: .init(data: value.jwks))
+            }
+        }
+        do {
+            try await origin.server.start(address: .hostname("127.0.0.1", port: 0))
+            let port = try #require(origin.http.server.shared.localAddress?.port)
+            let issuer = "https://localhost:\(port)/ci"
+            state.withLockedValue { $0.issuer = issuer }
+            try await withProjectApp(prefix: "outside") { app, _, fixture in
+                let config = try await ControlPlaneConfiguration.load(
+                    environmentVariables: ["OIDC_DISCOVERY_ALLOWED_HOSTS": "localhost"], for: .testing)
+                var tls = TLSConfiguration.makeClientConfiguration()
+                tls.trustRoots = .certificates([
+                    try NIOSSLCertificate(bytes: Array(certificate.authority.utf8), format: .pem)
+                ])
+                let client = GuardedHTTPClient(app: app, validator: { _ in ["127.0.0.1"] }, tlsConfiguration: tls)
+                let verifier = ExternalOIDCVerifier(
+                    client: client, configuration: config,
+                    now: { Date(timeIntervalSince1970: state.withLockedValue { $0.time }) })
+                let account = ServiceAccount(name: "ci", projectID: try fixture.project.requireID())
+                try await account.save(on: app.db)
+                let id = try account.requireID()
+                let body = ServiceAccountController.CreateOIDCTrustRequest(
+                    name: "prod", issuer: issuer, subject: Token(iss: issuer).sub,
+                    audience: "strato", claims: ["repository_id": "123", "ref": "main"])
+                let trust = try body.trust(
+                    accountID: id, creator: .user(fixture.user.requireID()), configuration: config)
+                try await trust.create(on: app.db)
+                try await test(
+                    Fixture(
+                        app: app, state: state, verifier: verifier, signer: signer,
+                        accountID: id, trustID: trust.requireID()))
+            }
+        } catch {
+            await origin.server.shutdown()
+            try await origin.asyncShutdown()
+            throw error
+        }
+        await origin.server.shutdown()
+        try await origin.asyncShutdown()
+    }
+
+    @Test("Only an allowed algorithm and an issuer trusted by the requested account can cause a fetch")
+    func issuerSelection() async throws {
+        try await withIssuer { f in
+            let good = try await f.signer.sign(f.token)
+            #expect(await f.verify(good, for: UUID()) == nil)
+            var other = f.token
+            other.iss += "/"
+            #expect(await f.verify(try await f.signer.sign(other)) == nil)
+            for alg in ["none", "HS256"] {
+                let unsigned = TestTokens.unsigned(header: ["alg": alg], claims: ["iss": f.token.iss])
+                #expect(await f.verify(unsigned) == nil)
+            }
+            #expect(f.state.withLockedValue { $0.discoveryHits } == 0)
+            f.state.withLockedValue { $0.mismatch = true }
+            #expect(await f.verify(good) == nil)
+            #expect(f.state.withLockedValue { $0.discoveryHits } == 1)
+            #expect(f.state.withLockedValue { $0.keyHits } == 0)
+        }
+    }
+
+    @Test("Every identity and time condition must match the signed token")
+    func exactClaims() async throws {
+        try await withIssuer { f in
+            let good = try await f.signer.sign(f.token)
+            #expect(await f.verify(good) == f.trustID)
+            let wrongKey = try await Signer(id: "one").sign(f.token)
+            #expect(await f.verify(wrongKey) == nil)
+            let changes: [(inout Token) -> Void] = [
+                { $0.sub += "2" }, { $0.aud = "other" }, { $0.ref = "Main" }, { $0.ref = nil },
+                { $0.repository_id = "124" }, { $0.repository_id = nil },
+                { $0.exp = 969 }, { $0.nbf = 1031 }, { $0.iat = 1031 },
+                { $0.exp = nil }, { $0.nbf = nil }, { $0.iat = nil },
+            ]
+            for change in changes {
+                var bad = f.token
+                change(&bad)
+                let signed = try await f.signer.sign(bad)
+                #expect(await f.verify(signed) == nil)
+            }
+            var skew = f.token
+            skew.aud = "strato"
+            skew.nbf = 1029
+            #expect(await f.verify(try await f.signer.sign(skew)) == f.trustID)
+            #expect(f.state.withLockedValue { $0.keyHits } == 1)
+            try await ServiceAccountOIDCTrust.query(on: f.app.db).filter(\.$id == f.trustID).delete()
+            #expect(await f.verify(good) == nil)
+        }
+    }
+
+    @Test("Concurrent requests share discovery and an unavailable issuer cannot reuse another issuer's keys")
+    func isolation() async throws {
+        try await withIssuer { f in
+            let good = try await f.signer.sign(f.token)
+            await withTaskGroup(of: UUID?.self) { group in
+                for _ in 0..<6 {
+                    group.addTask { await f.verify(good) }
+                }
+                for await match in group { #expect(match == f.trustID) }
+            }
+            #expect(f.state.withLockedValue { $0.discoveryHits } == 1)
+            #expect(f.state.withLockedValue { $0.keyHits } == 1)
+
+            var other = f.token
+            other.iss = other.iss.replacingOccurrences(of: "/ci", with: "/offline")
+            let config = try await ControlPlaneConfiguration.load(
+                environmentVariables: ["OIDC_DISCOVERY_ALLOWED_HOSTS": "localhost"], for: .testing)
+            let body = ServiceAccountController.CreateOIDCTrustRequest(
+                name: "other", issuer: other.iss, subject: other.sub, audience: "strato")
+            let trust = try body.trust(accountID: f.accountID, creator: .user(UUID()), configuration: config)
+            try await trust.create(on: f.app.db)
+            let unavailable = try await f.signer.sign(other)
+            #expect(await f.verify(unavailable) == nil)
+            #expect(await f.verify(unavailable) == nil)
+            #expect(f.state.withLockedValue { $0.offlineHits } == 1)
+            #expect(await f.verify(good) == f.trustID)
+            #expect(f.state.withLockedValue { $0.discoveryHits } == 1)
+        }
+    }
+
+    @Test("Rotation refreshes once, unknown keys are throttled and stale keys have a bounded lifetime")
+    func rotation() async throws {
+        try await withIssuer { f in
+            let original = try await f.signer.sign(f.token)
+            #expect(await f.verify(original) == f.trustID)
+            let rotated = Signer(id: "two")
+            let fresh = try await rotated.sign(f.token)
+            try f.state.withLockedValue { $0.jwks = try rotated.jwks() }
+            #expect(await f.verify(fresh) == f.trustID)
+            #expect(await f.verify(original) == nil)
+            for index in 1...3 {
+                let unknown = try await Signer(id: "other-\(index)").sign(f.token)
+                #expect(await f.verify(unknown) == nil)
+            }
+            #expect(f.state.withLockedValue { $0.keyHits } == 2)
+            f.state.withLockedValue { $0.time += 301 }
+            #expect(await f.verify(fresh) == f.trustID)
+            #expect(f.state.withLockedValue { $0.keyHits } == 3)
+            f.state.withLockedValue {
+                $0.time += 301; $0.down = true
+            }
+            #expect(await f.verify(fresh) == f.trustID)
+            #expect(await f.verify(fresh) == f.trustID)
+            #expect(f.state.withLockedValue { $0.discoveryHits } == 4)
+            f.state.withLockedValue { $0.time += 600 }
+            #expect(await f.verify(fresh) == nil)
+            #expect(await f.verify(fresh) == nil)
+            #expect(f.state.withLockedValue { $0.discoveryHits } == 5)
+        }
+    }
+}

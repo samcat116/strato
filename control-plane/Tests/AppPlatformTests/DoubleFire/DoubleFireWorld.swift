@@ -553,6 +553,10 @@ final class DoubleFireWorldBuilder {
             .POST, "/api/service-accounts/{serviceAccount}/registrations",
             #"{"spiffeId":"spiffe://strato.local/workload/robot"}"#, as: "accountRegistration")
         try await api(
+            .POST, "/api/service-accounts/{serviceAccount}/oidc-trusts",
+            #"{"name":"ci","issuer":"https://ci.example.com","subject":"project_path:org/ci:ref_type:branch:ref:main"}"#,
+            as: "oidcTrust")
+        try await api(
             .POST, "/api/workload-registrations",
             #"{"spiffeId":"spiffe://strato.local/workload/job","organizationId":"{org}"}"#, as: "registration")
         try await api(

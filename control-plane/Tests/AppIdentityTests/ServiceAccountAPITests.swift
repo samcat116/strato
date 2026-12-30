@@ -14,7 +14,11 @@ final class ServiceAccountAPITests {
     private func withApp(_ test: (Application) async throws -> Void) async throws {
         let app = try await Application.makeForTesting()
         do {
-            try await configure(app)
+            // Other suites set process-wide discovery overrides for their fake IdPs.
+            var environment = ProcessInfo.processInfo.environment
+            environment.removeValue(forKey: "OIDC_DISCOVERY_ALLOWED_HOSTS")
+            environment.removeValue(forKey: "OIDC_DISCOVERY_ALLOWED_SUFFIXES")
+            try await configure(app, environmentVariables: environment)
             try await test(app)
         } catch {
             try await app.shutdownForTesting()
@@ -223,6 +227,179 @@ final class ServiceAccountAPITests {
                 try await RoleBindingService.activeBindings(
                     principalType: .serviceAccount, principalID: accountID, on: app.db
                 ).isEmpty)
+        }
+    }
+
+    // MARK: - Outside identities
+
+    private typealias TrustBody = ServiceAccountController.CreateOIDCTrustRequest
+    private typealias Trust = ServiceAccountController.OIDCTrustResponse
+
+    @Test("Operator overrides replace built-ins, allow named suffixes and set the default audience")
+    func trustConfiguration() async throws {
+        let config = try await ControlPlaneConfiguration.load(
+            environmentVariables: [
+                "OIDC_DISCOVERY_ALLOWED_HOSTS": "ci.example.com",
+                "OIDC_DISCOVERY_ALLOWED_SUFFIXES": ".example.org",
+                "STRATO_PUBLIC_URL": "https://strato.example.com/",
+            ], for: .testing)
+        func trust(_ issuer: String) throws -> ServiceAccountOIDCTrust {
+            try TrustBody(name: "ci", issuer: issuer, subject: "repo:org@1/repo@2:environment:prod")
+                .trust(accountID: UUID(), creator: .serviceAccount(UUID()), configuration: config)
+        }
+        #expect(try trust("https://ci.example.com").audience == "https://strato.example.com")
+        #expect(try trust("https://jobs.example.org/tenant/").issuer == "https://jobs.example.org/tenant/")
+        #expect(throws: Abort.self) { try trust("https://token.actions.githubusercontent.com") }
+        #expect(throws: Abort.self) { try trust("https://otherexample.org") }
+    }
+
+    @Test("Only a project policy writer can attach or remove a trust, and both changes are audited")
+    func oidcTrusts() async throws {
+        try await withApp { app in
+            let env = try await makeEnv(app, prefix: "trust")
+            let projectID = try env.project.requireID()
+            let account = ServiceAccount(name: "ci", projectID: projectID)
+            let other = ServiceAccount(name: "other", projectID: projectID)
+            try await account.save(on: app.db)
+            try await other.save(on: app.db)
+            let id = try account.requireID()
+            let path = "/api/service-accounts/\(id)/oidc-trusts"
+            let builder = TestDataBuilder(db: app.db)
+            let editor = try await builder.createUser(username: "editor", email: "editor@example.com")
+            try await builder.addUserToOrganization(user: editor, organization: env.org, role: "member")
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: editor.requireID(), role: .editor,
+                nodeType: .project, nodeID: projectID, createdBy: nil, on: app.db)
+            let editorToken = try await editor.generateAPIKey(on: app.db)
+            let body = TrustBody(
+                name: "release", issuer: "https://token.actions.githubusercontent.com",
+                subject: "repo:org/repo:environment:production", claims: ["repository_id": "123"])
+            var created: Trust?
+            for (token, expected) in [
+                (editorToken, HTTPStatus.forbidden), (env.adminToken, .created),
+                (env.adminToken, .conflict),
+            ] {
+                try await app.test(.POST, path) { req in
+                    req.headers.bearerAuthorization = .init(token: token)
+                    try req.content.encode(body)
+                } afterResponse: { res in
+                    #expect(res.status == expected)
+                    if expected == .created { created = try res.content.decode(Trust.self) }
+                }
+            }
+            let trust = try #require(created)
+            #expect(trust.serviceAccountId == id)
+            #expect(trust.name == body.name)
+            #expect(trust.subject == body.subject)
+            #expect(trust.issuer == body.issuer)
+            #expect(trust.claims == body.claims)
+            #expect(trust.audience == OAuthController.publicOrigin(configuration: app.controlPlaneConfiguration))
+            #expect(trust.createdAt != nil)
+            #expect(trust.lastUsedAt == nil)
+            try await app.test(.GET, path) { req in
+                req.headers.bearerAuthorization = .init(token: editorToken)
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+                let list = try res.content.decode([Trust].self)
+                #expect(list.map(\.id) == [trust.id])
+                #expect(list.first?.claims == body.claims)
+            }
+            try await app.test(.GET, path) { req in
+                req.headers.bearerAuthorization = .init(token: env.memberToken)
+            } afterResponse: { res in
+                #expect(res.status == .forbidden)
+            }
+            for (accountID, token, expected) in [
+                (id, editorToken, HTTPStatus.forbidden), (try other.requireID(), env.adminToken, .notFound),
+                (id, env.adminToken, .noContent),
+            ] {
+                try await app.test(.DELETE, "/api/service-accounts/\(accountID)/oidc-trusts/\(trust.id)") { req in
+                    req.headers.bearerAuthorization = .init(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == expected)
+                }
+            }
+            #expect(try await ServiceAccountOIDCTrust.find(trust.id, on: app.db) == nil)
+            let events = try await AuditEvent.query(on: app.db).filter(\.$resourceID == trust.id.uuidString).all()
+            #expect(
+                Set(events.map(\.eventType)) == [
+                    AuditEventType.oidcTrustCreated.rawValue, AuditEventType.oidcTrustDeleted.rawValue,
+                ])
+            #expect(events.count == 2)
+            #expect(events.allSatisfy { $0.userID?.uuidString == trust.createdBy })
+        }
+    }
+
+    @Test("A trust requires a precise identity and an operator-approved HTTPS issuer")
+    func invalidTrusts() async throws {
+        try await withApp { app in
+            let env = try await makeEnv(app, prefix: "invalid-trust")
+            let account = ServiceAccount(name: "ci", projectID: try env.project.requireID())
+            try await account.save(on: app.db)
+            let github = "https://token.actions.githubusercontent.com"
+            let legacy = "repo:org/repo:ref:refs/heads/main"
+            let cases: [(TrustBody, String)] = [
+                (.init(name: "ci", issuer: github, subject: nil), "subject"),
+                (.init(name: "ci", issuer: github, subject: " "), "subject"),
+                (.init(name: "ci", issuer: github, subject: legacy), "repository_id"),
+                (.init(name: "ci", issuer: github, subject: "repo:org/repo@42:environment:prod"), "owner"),
+                (.init(name: "ci", issuer: github, subject: legacy + "@1/foo@2"), "repository_id"),
+                (.init(name: "ci", issuer: github, subject: legacy, claims: ["repository_id": "abc"]), "numeric"),
+                (.init(name: "ci", issuer: github, subject: "repo:org@1/repo@2:ref:*"), "Wildcard"),
+                (.init(name: "ci", issuer: "https://gitlab.com", subject: "ci", audience: "?"), "Wildcard"),
+                (.init(name: "ci", issuer: "https://gitlab.com", subject: "ci", claims: ["ref": "*"]), "Wildcard"),
+                (.init(name: "ci", issuer: "http://gitlab.com", subject: "ci"), "HTTPS"),
+                (.init(name: "ci", issuer: "https://example.invalid", subject: "ci"), "allowed"),
+                (.init(name: "ci", issuer: "https://gitlab.com/#part", subject: "ci"), "fragment"),
+            ]
+            for (body, reason) in cases {
+                try await app.test(.POST, "/api/service-accounts/\(try account.requireID())/oidc-trusts") { req in
+                    req.headers.bearerAuthorization = .init(token: env.adminToken)
+                    try req.content.encode(body)
+                } afterResponse: { res in
+                    #expect(res.status == .badRequest)
+                    #expect(res.body.string.contains(reason))
+                }
+            }
+            #expect(try await ServiceAccountOIDCTrust.query(on: app.db).count() == 0)
+        }
+    }
+
+    @Test("Trust names are account scoped, the count is bounded and deletion cascades")
+    func trustLimitAndCascade() async throws {
+        try await withApp { app in
+            let env = try await makeEnv(app, prefix: "trust-limit")
+            let projectID = try env.project.requireID()
+            for name in ["build", "deploy"] {
+                let account = ServiceAccount(name: name, projectID: projectID)
+                try await account.save(on: app.db)
+                let path = "/api/service-accounts/\(try account.requireID())/oidc-trusts"
+                for i in 0...(name == "build" ? ServiceAccountOIDCTrust.limit : 0) {
+                    try await app.test(.POST, path) { req in
+                        req.headers.bearerAuthorization = .init(token: env.adminToken)
+                        try req.content.encode(
+                            TrustBody(
+                                name: "ci-\(i)", issuer: "https://token.actions.githubusercontent.com",
+                                subject: "repo:org@123/repo@456:environment:env-\(i)", audience: "custom"))
+                    } afterResponse: { res in
+                        if i == ServiceAccountOIDCTrust.limit {
+                            #expect(res.status == .conflict)
+                        } else {
+                            #expect(res.status == .created)
+                            let trust = try res.content.decode(Trust.self)
+                            #expect(trust.audience == "custom")
+                        }
+                    }
+                }
+            }
+            #expect(try await ServiceAccountOIDCTrust.query(on: app.db).count() == ServiceAccountOIDCTrust.limit + 1)
+            let build = try #require(try await ServiceAccount.query(on: app.db).filter(\.$name == "build").first())
+            try await app.test(.DELETE, "/api/service-accounts/\(try build.requireID())") { req in
+                req.headers.bearerAuthorization = .init(token: env.adminToken)
+            } afterResponse: { res in
+                #expect(res.status == .noContent)
+            }
+            #expect(try await ServiceAccountOIDCTrust.query(on: app.db).count() == 1)
         }
     }
 
