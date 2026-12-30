@@ -1,113 +1,138 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Plus, Search, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { QueryErrorNotice } from "@/components/ui/query-error-notice";
-import { MetadataFilterBar } from "@/components/metadata/metadata-filter-bar";
-import { useMetadataFilters } from "@/components/ui/resource-list-controls";
-import { PageHeader, PageShell } from "@/components/ui/page-header";
-import { PageMessage } from "@/components/ui/page-states";
+import { FolderPlus, Plus } from "lucide-react";
+
 import {
-  ProjectsTable,
+  FolderFormDialog,
+  MoveFolderDialog,
+  flattenFolders,
+} from "@/components/folders";
+import {
   ProjectFormDialog,
+  ProjectTreeTable,
   TransferProjectDialog,
+  buildProjectTree,
+  projectTreeSearchText,
+  type ProjectTreeDialog,
+  type ProjectTreeRow,
 } from "@/components/projects";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
+import { NoOrganizationSelected } from "@/components/ui/page-states";
+import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import {
-  buildProjectFolderOptions,
-  buildProjectTableRows,
-} from "@/components/projects/project-table-model";
+  ResourceListControls,
+  useLabeledResourceList,
+} from "@/components/ui/resource-list-controls";
 import {
   useHierarchy,
   usePermissions,
   useProjectsForOrganization,
 } from "@/lib/hooks";
-import { useOrganization } from "@/providers";
 import type { Project } from "@/lib/api/projects";
+import { useOrganization } from "@/providers";
+import type { ActionCheckItem } from "@/types/api";
 
 const NO_PROJECTS: Project[] = [];
+
+const FOLDER_ACTIONS = ["project:create", "folder:create", "folder:update", "folder:delete"];
+const PROJECT_ACTIONS = ["project:update", "project:transfer", "project:delete"];
+const ORGANIZATION_ACTIONS = ["project:create", "folder:create", "folder:update", "org:update"];
+
+const checks = (
+  type: ActionCheckItem["node"]["type"],
+  id: string,
+  actions: string[]
+): ActionCheckItem[] =>
+  actions.map((action) => ({ key: `${action}@${id}`, action, node: { type, id } }));
 
 export default function ProjectsPage() {
   const { currentOrg } = useOrganization();
   const orgId = currentOrg?.id;
-
   const projectsQuery = useProjectsForOrganization(orgId);
-  const { data: projects = NO_PROJECTS, isLoading: projectsLoading } = projectsQuery;
-  const { matching, bar: filterBar } = useMetadataFilters(projects);
   const hierarchyQuery = useHierarchy(orgId);
-  const { permissions } = usePermissions([
-    ...(orgId
-      ? [
-          {
-            key: "create",
-            action: "project:create",
-            node: { type: "organization" as const, id: orgId },
-          },
-          {
-            key: "update_organization",
-            action: "org:update",
-            node: { type: "organization" as const, id: orgId },
-          },
-        ]
-      : []),
-    ...projects.flatMap((project) => [
-      {
-        key: `update:${project.id}`,
-        action: "project:update",
-        node: { type: "project" as const, id: project.id },
-      },
-      {
-        key: `transfer:${project.id}`,
-        action: "project:transfer",
-        node: { type: "project" as const, id: project.id },
-      },
-      {
-        key: `delete:${project.id}`,
-        action: "project:delete",
-        node: { type: "project" as const, id: project.id },
-      },
-    ]),
-  ]);
-  const canCreate = permissions.create;
-
-  const [query, setQuery] = useState("");
-  const [createOpen, setCreateOpen] = useState(false);
-  const [editProject, setEditProject] = useState<Project | null>(null);
-  const [transferProject, setTransferProject] = useState<Project | null>(null);
-
-  const organizationHierarchy = hierarchyQuery.data?.organization;
+  const projects = projectsQuery.data ?? NO_PROJECTS;
+  const organization = hierarchyQuery.data?.organization;
   const rows = useMemo(
-    () => buildProjectTableRows(matching, organizationHierarchy, query),
-    [matching, organizationHierarchy, query]
+    () => buildProjectTree(projects, organization),
+    [projects, organization]
   );
-  const folderOptions = useMemo(
-    () => buildProjectFolderOptions(organizationHierarchy),
-    [organizationHierarchy]
+  const folders = useMemo(() => flattenFolders(organization), [organization]);
+  const list = useLabeledResourceList(rows, projectTreeSearchText);
+  const [dialog, setDialog] = useState<ProjectTreeDialog | null>(null);
+  const close = () => setDialog(null);
+
+  // A role on a folder is enough to change it. Taking it out of the place it
+  // is in changes that place too, so a move also needs the parent.
+  const folderIds = new Set(
+    list.pageItems.flatMap((row) =>
+      row.kind === "folder" ? [row.folder.id, row.ancestors.at(-1)?.id ?? []].flat() : []
+    )
   );
+  const { permissions } = usePermissions(
+    orgId
+      ? [
+          ...checks("organization", orgId, ORGANIZATION_ACTIONS),
+          ...[...folderIds].flatMap((id) =>
+            checks("organizational_unit", id, FOLDER_ACTIONS)
+          ),
+          ...list.pageItems.flatMap((row) =>
+            row.kind === "project" ? checks("project", row.project.id, PROJECT_ACTIONS) : []
+          ),
+        ]
+      : []
+  );
+  const can = (action: string, id = orgId) => !!permissions[`${action}@${id}`];
 
-  if (!currentOrg) {
-    return (
-      <PageMessage>
-        Select an organization to manage its projects.
-      </PageMessage>
-    );
-  }
+  const permissionsFor = (row: ProjectTreeRow) => {
+    if (row.kind === "project") {
+      const { id } = row.project;
+      return {
+        canUpdate: can("project:update", id),
+        canMove: can("project:transfer", id),
+        canDelete: can("project:delete", id),
+      };
+    }
+    const { id, depth } = row.folder;
+    return {
+      canCreateProject: can("project:create", id),
+      canCreateFolder: can("folder:create", id),
+      canUpdate: can("folder:update", id),
+      canMove:
+        can("folder:update", id) &&
+        // A parent the viewer can't read is missing from the tree.
+        row.ancestors.length >= depth &&
+        can("folder:update", row.ancestors.at(-1)?.id),
+      canDelete: can("folder:delete", id),
+    };
+  };
 
-  const isSearching = query.trim().length > 0;
+  if (!currentOrg) return <NoOrganizationSelected />;
+
+  const place = { organizationId: currentOrg.id, organizationName: currentOrg.name };
 
   return (
     <PageShell>
       <PageHeader
         title="Projects"
-        info={`All projects in ${currentOrg.name}, organized by their place in the hierarchy`}
+        info={`The projects in ${currentOrg.name}, and the folders that group them. Access to a folder covers everything in it.`}
         actions={
-          canCreate && (
-            <Button onClick={() => setCreateOpen(true)}>
-              <Plus />
-              Create Project
-            </Button>
-          )
+          <>
+            {can("folder:create") && (
+              <Button variant="outline" onClick={() => setDialog({ kind: "create-folder" })}>
+                <FolderPlus />
+                Create Folder
+              </Button>
+            )}
+            {can("project:create") && (
+              <Button onClick={() => setDialog({ kind: "create-project" })}>
+                <Plus />
+                Create Project
+              </Button>
+            )}
+          </>
         }
       />
 
@@ -118,95 +143,63 @@ export default function ProjectsPage() {
         onRetry={() => void projectsQuery.refetch()}
       />
       <QueryErrorNotice
-        resource="project hierarchy"
+        resource="folders"
         error={hierarchyQuery.error}
         hasData={hierarchyQuery.data !== undefined}
         onRetry={() => void hierarchyQuery.refetch()}
       />
 
-      <div className="overflow-hidden rounded-lg border border-border bg-card">
-        <div className="flex flex-col gap-3 border-b border-border px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative w-full sm:w-80">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search projects or locations..."
-              className="bg-background border-border text-foreground pl-9 pr-9"
-            />
-            {isSearching && (
-              <button
-                type="button"
-                onClick={() => setQuery("")}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                aria-label="Clear search"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-          <div className="text-sm text-muted-foreground sm:text-right">
-            <p aria-live="polite">
-              {rows.length} of {projects.length}
-            </p>
-            {!canCreate && (
-              <p className="text-xs">
-                You do not have permission to create projects.
-              </p>
-            )}
-          </div>
-        </div>
+      <Card>
+        <CardContent>
+          <ResourceListControls label="projects and folders" {...list.controls} />
+          <ProjectTreeTable
+            organizationId={currentOrg.id}
+            rows={list.pageItems}
+            allRows={list.filteredItems}
+            isLoading={projectsQuery.isLoading || hierarchyQuery.isLoading}
+            isFiltered={
+              list.controls.query.trim().length > 0 ||
+              list.controls.metadataFilter.filters.length > 0
+            }
+            permissionsFor={permissionsFor}
+            onOpen={setDialog}
+          />
+        </CardContent>
+      </Card>
 
-        <div className="border-b border-border px-4 py-3">
-          <MetadataFilterBar {...filterBar} />
-        </div>
-
-        <ProjectsTable
-          rows={rows}
-          organizationName={currentOrg.name}
-          isLoading={projectsLoading || hierarchyQuery.isLoading}
-          actionsFor={(project) => ({
-            canUpdate: permissions[`update:${project.id}`],
-            canTransfer: permissions[`transfer:${project.id}`],
-            canDelete: permissions[`delete:${project.id}`],
-          })}
-          onEdit={setEditProject}
-          onTransfer={setTransferProject}
-          emptyMessage={
-            isSearching || filterBar.filters.length > 0
-              ? "No projects match the search and filters."
-              : "No projects yet. Create one to organize your VMs and images."
-          }
+      {(dialog?.kind === "create-folder" || dialog?.kind === "edit-folder") && (
+        <FolderFormDialog
+          {...place}
+          folder={dialog.kind === "edit-folder" ? dialog.folder : undefined}
+          parents={folders}
+          initialParentId={dialog.kind === "create-folder" ? dialog.parentId : undefined}
+          onClose={close}
         />
-      </div>
-
-      <ProjectFormDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        organizationId={currentOrg.id}
-        organizationName={currentOrg.name}
-        folderOptions={folderOptions}
-      />
-
-      <ProjectFormDialog
-        open={!!editProject}
-        onOpenChange={(open) => !open && setEditProject(null)}
-        organizationId={currentOrg.id}
-        organizationName={currentOrg.name}
-        folderOptions={folderOptions}
-        project={editProject}
-        canChangeLocation={
-          !!editProject &&
-          permissions[`transfer:${editProject.id}`] &&
-          permissions.update_organization
-        }
-      />
-
-      <TransferProjectDialog
-        open={!!transferProject}
-        onOpenChange={(open) => !open && setTransferProject(null)}
-        project={transferProject}
-      />
+      )}
+      {dialog?.kind === "move-folder" && (
+        <MoveFolderDialog {...place} row={dialog.row} rows={folders} onClose={close} />
+      )}
+      {(dialog?.kind === "create-project" || dialog?.kind === "edit-project") && (
+        <ProjectFormDialog
+          {...place}
+          folders={folders}
+          project={dialog.kind === "edit-project" ? dialog.project : undefined}
+          initialFolderId={dialog.kind === "create-project" ? dialog.parentId : undefined}
+          canChangeLocation={
+            dialog.kind === "edit-project" &&
+            can("project:transfer", dialog.project.id) &&
+            can("org:update")
+          }
+          onClose={close}
+        />
+      )}
+      {dialog?.kind === "transfer-project" && (
+        <TransferProjectDialog
+          open
+          onOpenChange={(open) => !open && close()}
+          project={dialog.project}
+        />
+      )}
     </PageShell>
   );
 }

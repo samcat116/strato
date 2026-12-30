@@ -10,7 +10,6 @@ import {
   Database,
   Fingerprint,
   FolderKanban,
-  FolderTree,
   Gauge,
   Globe,
   Globe2,
@@ -39,6 +38,8 @@ export interface NavItem {
   label: string;
   /** Omit for pure grouping toplines (e.g. Storage) that only expand children. */
   href?: string;
+  /** Another route prefix that belongs to this item, besides `href`. */
+  alsoAt?: string;
   icon: LucideIcon;
   adminOnly?: boolean;
   children?: NavItem[];
@@ -93,8 +94,7 @@ export const navTree: NavItem[] = [
     label: "Access",
     icon: Shield,
     children: [
-      { label: "Projects", href: "/projects", icon: FolderKanban },
-      { label: "Folders", href: "/folders", icon: FolderTree },
+      { label: "Projects", href: "/projects", alsoAt: "/folders", icon: FolderKanban },
       { label: "Quotas", href: "/quotas", icon: Gauge },
       { label: "Users", href: "/admin/users", icon: Users, adminOnly: true },
       { label: "Members", href: "/access/members", icon: UserCog },
@@ -136,13 +136,15 @@ export const navTree: NavItem[] = [
 ];
 
 /** Matches the item's route and any nested route (e.g. /vms/detail highlights Virtual Machines). */
-export function isNavActive(pathname: string, href: string): boolean {
-  return pathname === href || pathname.startsWith(`${href}/`);
+export function isNavActive(pathname: string, { href, alsoAt }: NavItem): boolean {
+  return [href, alsoAt].some(
+    (prefix) => prefix && (pathname === prefix || pathname.startsWith(`${prefix}/`))
+  );
 }
 
 /** True if this node's own route or any descendant route matches the current path. */
 export function isSectionActive(pathname: string, item: NavItem): boolean {
-  if (item.href && isNavActive(pathname, item.href)) return true;
+  if (isNavActive(pathname, item)) return true;
   return item.children?.some((child) => isSectionActive(pathname, child)) ?? false;
 }
 
@@ -157,7 +159,7 @@ export function flattenNav(nodes: NavItem[] = navTree): NavItem[] {
 export function pageTitle(pathname: string): string {
   // Prefer the longest matching href so /storage/volumes wins over a shorter prefix.
   const match = flattenNav()
-    .filter((item) => item.href && isNavActive(pathname, item.href))
+    .filter((item) => isNavActive(pathname, item))
     .sort((a, b) => (b.href!.length ?? 0) - (a.href!.length ?? 0))[0];
   return match?.label ?? "Strato";
 }
