@@ -974,6 +974,26 @@ actor CoordinationService {
         }
     }
 
+    // MARK: DPoP proofs
+
+    /// Whether this is the first use of a proof. Fails open on store errors: a
+    /// proof fits one method, path and token, and only for a few minutes.
+    func claimDPoPProof(_ proof: DPoPProof) async -> Bool {
+        // For as long as the proof could still be accepted.
+        let lifetime = Int(DPoPProof.maximumAge + DPoPProof.clockTolerance) + 1
+        do {
+            return try await storeCall {
+                try await self.store.acquireLock(
+                    "dpop:\(proof.binding.keyThumbprint):\(SecureToken.sha256Hex(proof.identifier))",
+                    ttlSeconds: lifetime)
+            }
+        } catch {
+            logger.warning(
+                "Could not check whether a DPoP proof was used before", metadata: ["error": .string("\(error)")])
+            return true
+        }
+    }
+
     // MARK: Placement reservations
 
     nonisolated static func reservationKey(agentId: String) -> String {

@@ -124,6 +124,23 @@ done
 
 echo 'docker-compose.yml: the server, the installer and the chart pin the same SPIRE version'
 
+# update.sh takes older servers through these, one minor version at a time.
+step_before=
+for step in $(sed -n 's/^SPIRE_STEPS="\(.*\)"/\1/p' "$repo_root/deploy/compose/update.sh"); do
+  minor="$(cut -d. -f2 <<<"$step")"
+  if [[ -n "$step_before" && "$minor" -ne $((step_before + 1)) ]]; then
+    printf 'not ok: SPIRE_STEPS in update.sh skips a version before %s\n' "$step" >&2
+    exit 1
+  fi
+  step_before="$minor"
+done
+if [[ "${step:-}" != "$spire_version" ]]; then
+  printf 'not ok: SPIRE_STEPS in update.sh ends with "%s", expected "%s"\n' "${step:-}" "$spire_version" >&2
+  exit 1
+fi
+
+echo 'update.sh: takes SPIRE to the pinned version without skipping one'
+
 # SPIRE writes the issuer into tokens, and the control plane serves the keys there.
 issuers="$(jq -r '.services["spire-server", "control-plane"].environment.SPIFFE_JWT_ISSUER' <<<"$config" | sort -u)"
 if [[ "$issuers" != "https://strato.example.test/api/public/identity" ]]; then

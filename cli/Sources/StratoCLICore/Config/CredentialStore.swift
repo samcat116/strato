@@ -1,23 +1,37 @@
 import Foundation
 
-/// The token pair stored for one context.
+/// The token pair stored for one context, and the key that it is bound to.
 public struct StoredCredentials: Codable, Sendable, Equatable {
     public var accessToken: String
     public var refreshToken: String
     /// When the access token expires; used to refresh proactively.
     public var expiresAt: Date?
+    /// Without it these tokens are worth nothing. `nil` for bearer tokens.
+    public var deviceKey: DeviceKey?
 
-    public init(accessToken: String, refreshToken: String, expiresAt: Date? = nil) {
+    public init(
+        accessToken: String, refreshToken: String, expiresAt: Date? = nil, deviceKey: DeviceKey? = nil
+    ) {
         self.accessToken = accessToken
         self.refreshToken = refreshToken
         self.expiresAt = expiresAt
+        self.deviceKey = deviceKey
+    }
+
+    /// The same login with a new token pair.
+    public func renewed(accessToken: String, refreshToken: String, expiresAt: Date?) -> StoredCredentials {
+        var renewed = self
+        renewed.accessToken = accessToken
+        renewed.refreshToken = refreshToken
+        renewed.expiresAt = expiresAt
+        return renewed
     }
 }
 
 /// Persists tokens in `credentials.json` next to the config file, keyed by
 /// context name. File mode 0600 (directory 0700) — tokens are secrets.
-/// Keychain integration can come later; a file works everywhere including
-/// headless hosts.
+/// A file works everywhere, including headless hosts, and since the tokens are
+/// bound to a `DeviceKey`, a copy of a Mac's file is of no use elsewhere.
 public struct CredentialStore: Sendable {
     public let directory: URL
 

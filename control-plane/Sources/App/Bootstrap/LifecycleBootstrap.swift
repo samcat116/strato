@@ -54,8 +54,8 @@ extension Application {
     }
 
     private func registerCommands() {
-        // `App bootstrap`: seed a first admin + org + project and print an API key
-        // once, for deployments that must be driven without a browser (CI, e2e).
+        // `App bootstrap`: seed the first admin + org + project and print the link
+        // where that person registers a passkey.
         // Registered unconditionally; the command itself refuses if any user exists.
         asyncCommands.use(BootstrapCommand(), as: "bootstrap")
 

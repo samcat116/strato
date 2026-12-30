@@ -39,7 +39,7 @@ public enum StratoClient {
         let session = CredentialSession(
             contextName: contextName,
             store: credentialStore,
-            tokenEndpoint: publicEndpoints(serverURL: serverURL, transport: transport),
+            tokenEndpoint: { publicEndpoints(serverURL: serverURL, signer: $0, transport: transport) },
             onInterruptedRefresh: onInterruptedRefresh
         )
         let client = StratoAPIClient.Client(
@@ -60,11 +60,15 @@ public enum StratoClient {
 
     /// A client for the endpoints that declare `security: []` — the `/oauth/*`
     /// device flow and token rotation. No error mapping: those callers
-    /// dispatch on the machine-readable OAuth code in a 400 body.
+    /// dispatch on the machine-readable OAuth code in a 400 body. With a
+    /// `signer`, the tokens they get are bound to its key.
     public static func publicEndpoints(
         serverURL: URL,
+        signer: ProofSigner? = nil,
         transport: any ClientTransport = URLSessionClientTransport()
     ) -> StratoAPIClient.Client {
-        StratoAPIClient.Client(serverURL: serverURL, transport: transport)
+        StratoAPIClient.Client(
+            serverURL: serverURL, transport: transport,
+            middlewares: signer.map { [TokenProofMiddleware(signer: $0)] } ?? [])
     }
 }

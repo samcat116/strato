@@ -17,12 +17,14 @@ Use `./setup.sh --hostname strato.example.com` for a real hostname. The setup
 script creates `.env` once with strong random credentials and never overwrites
 it.
 
-For a scripted fresh deployment, `docker compose run --rm bootstrap` creates
-a headless administrator, an organization, a project, and an API key; the guide
-covers seeding an administrator for a person. To update an existing stack, use
-`./redeploy.sh`.
+To set up a fresh deployment from a terminal, run
+`docker compose run --rm bootstrap bootstrap --admin-email you@example.com --env production`.
+It makes you the administrator and prints a link for registering your passkey.
 
-Run `./smoke-test.sh --api-key sk_...` after deployment to verify the assembled
+`./update.sh` updates the stack to the newest version. It checks the agents and
+backs up first, and says how to go back if something fails.
+
+Run `strato login`, then `./smoke-test.sh` after deployment to verify the assembled
 proxy, API, image download, and agent-mTLS paths.
 
 To build from a working tree, create an untracked

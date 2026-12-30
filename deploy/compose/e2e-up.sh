@@ -2,8 +2,8 @@
 #
 # e2e-up.sh — stand up a full Strato stack ready for end-to-end testing.
 #
-# Brings the deploy/compose stack up (optionally built from source), seeds an
-# admin API key, enrolls this host as a hypervisor node, stages the node-side
+# Brings the deploy/compose stack up (optionally built from source), signs the
+# strato CLI in through your browser, enrolls this host as a hypervisor node, stages the node-side
 # SPIRE config, and — once you have started the agent — wires the site's network
 # controller and seeds a network + guest image. Idempotent: re-running it
 # re-uses what already exists rather than duplicating it.
@@ -23,23 +23,24 @@
 #   ./e2e-up.sh                      # build from source, full setup
 #   ./e2e-up.sh --no-build           # use whatever images are present
 #   ./e2e-up.sh --fresh              # DESTRUCTIVE: down -v first, then set up
-#   ./e2e-up.sh --api-key sk_...     # use an existing key (DB already seeded)
 #   ./e2e-up.sh --stage stack        # stop after the stack is healthy
 #   ./e2e-up.sh --down               # stop the stack, keep volumes
 #   ./e2e-up.sh --yes                # skip the prompt --fresh would otherwise ask
-#   ./e2e-up.sh --admin-email you@x  # also seed YOU as admin, with a claim link
+#   ./e2e-up.sh --admin-email you@x  # first setup: make YOU the admin
 #
-# Stages, in order: stack -> key -> enroll -> agent -> fixtures -> smoke.
+# A new database needs --admin-email. The script then prints a claim link, where
+# you register your passkey, and a sign-in link for the CLI. Both open in any
+# browser that reaches ORIGIN. Later runs reuse the login.
+#
+# Stages, in order: stack -> login -> enroll -> agent -> fixtures -> smoke.
 # --stage <name> stops after that stage.
-#
-# Prefer STRATO_API_KEY over --api-key: an argv key is visible in `ps` output
-# and lands in shell history.
 #
 # Environment overrides:
 #   ORIGIN            control-plane origin           (default http://localhost)
 #   AGENT_NAME        node name to enroll            (default $(hostname -s))
 #   RUN_DIR           node-side launch files         (default $XDG_STATE_HOME/strato-e2e)
-#   STATE_DIR         where the API key is cached    (default $RUN_DIR)
+#   STRATO_CONTEXT    same as --context: CLI context for the login (default strato-e2e)
+#   STRATO_CLI        strato CLI to use              (default cli/.build/debug/strato, then PATH)
 #   GUEST_IMAGE       qcow2 seeded as a guest image  (default: none)
 #   SUBNET            seeded network subnet          (default 10.42.0.0/24)
 #   TRUST_DOMAIN      SPIFFE trust domain            (default strato.local)
@@ -61,30 +62,28 @@ AGENT_NAME="${AGENT_NAME:-$(hostname -s)}"
 RUN_DIR="${RUN_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/strato-e2e}"
 SUBNET="${SUBNET:-10.42.0.0/24}"
 GUEST_IMAGE="${GUEST_IMAGE:-}"
-STATE_DIR="${STATE_DIR:-$RUN_DIR}"
+export STRATO_CONTEXT="${STRATO_CONTEXT:-strato-e2e}"
 # deploy/compose/spiffe/spire-server.conf pins this; deploy/agent/install.sh
 # takes it as a flag. Override together if you change one.
 TRUST_DOMAIN="${TRUST_DOMAIN:-strato.local}"
-KEY_FILE="$STATE_DIR/e2e-api-key"
 
 BUILD=1
 FRESH=0
 STOP_AFTER="smoke"
-API_KEY="${STRATO_API_KEY:-}"
 DOWN=0
 ASSUME_YES=0
 ADMIN_EMAIL="${ADMIN_EMAIL:-}"
-STAGES="stack key enroll agent fixtures smoke"
+STAGES="stack login enroll agent fixtures smoke"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-build) BUILD=0; shift ;;
     --fresh) FRESH=1; shift ;;
-    --api-key) API_KEY="$2"; shift 2 ;;
     --stage) STOP_AFTER="$2"; shift 2 ;;
     --down) DOWN=1; shift ;;
     --yes|-y) ASSUME_YES=1; shift ;;
     --admin-email) ADMIN_EMAIL="$2"; shift 2 ;;
+    --context) export STRATO_CONTEXT="$2"; shift 2 ;;
     # Derived, not a fixed line range — see the note in e2e-agent.sh.
     -h|--help) awk 'NR>1 && /^#/ {sub(/^# ?/,""); print; next} NR>1 {exit}' "$SELF"; exit 0 ;;
     *) echo "Unknown argument: $1 (see --help)" >&2; exit 1 ;;
@@ -107,18 +106,13 @@ confirm() {
   [[ "$reply" == [yY] || "$reply" == [yY][eE][sS] ]]
 }
 
-# --fail-with-body: curl exits 0 on 4xx/5xx by default, which would silently
-# defeat every `|| die` below. This makes the exit code honest while still
-# printing the error body so the caller can show it.
+# shellcheck source=lib/api.sh
+. lib/api.sh
+
+# Exits nonzero for a refused request and still prints the answer, so every
+# `|| die` below can show why.
 api() { # api <method> <path> [json-body]
-  local method="$1" path="$2" body="${3:-}"
-  if [[ -n "$body" ]]; then
-    curl -sS --fail-with-body -X "$method" -H "Authorization: Bearer $API_KEY" \
-      -H 'Content-Type: application/json' -d "$body" "${ORIGIN}${path}"
-  else
-    curl -sS --fail-with-body -X "$method" -H "Authorization: Bearer $API_KEY" \
-      "${ORIGIN}${path}"
-  fi
+  strato_api "$2" --method "$1" ${3:+--data "$3"}
 }
 
 jget() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)" 2>/dev/null; }
@@ -339,6 +333,18 @@ if [[ "$BUILD" == 1 ]]; then
   say "source-build override present"
 fi
 
+# Signing in replaces what a context holds, so never do that to one for another
+# server. Checked here before anything is built or wiped, and again after the
+# build, which leaves time for another login.
+check_context() {
+  CONTEXT_SERVER="$(context_server 2>/dev/null)"
+  CONTEXT_SERVER="${CONTEXT_SERVER%/}"
+  [[ -z "$CONTEXT_SERVER" || "$CONTEXT_SERVER" == "${ORIGIN%/}" ]] \
+    || die "the strato context '$STRATO_CONTEXT' is for $CONTEXT_SERVER, not $ORIGIN.
+       Pass --context with another name."
+}
+[[ "$STOP_AFTER" == stack ]] || check_context
+
 # --- 1. Stack ------------------------------------------------------------------
 if [[ "$FRESH" == 1 ]]; then
   bold "Tearing down (--fresh)"
@@ -377,69 +383,59 @@ ensure_control_plane_spire_identity
 
 should_stop stack && { bold "Stopped after: stack"; exit 0; }
 
-# --- 2. Admin API key ----------------------------------------------------------
-bold "Admin API key"
-if [[ -z "$API_KEY" && -r "$KEY_FILE" ]]; then
-  API_KEY="$(cat "$KEY_FILE")"
-  say "reusing key from $KEY_FILE"
-fi
+# --- 2. Login ------------------------------------------------------------------
+bold "Login"
+command -v "$STRATO_CLI" >/dev/null 2>&1 \
+  || die "strato CLI not found. Build it: swiftly run +6.4.0 swift build --package-path cli"
+check_context
 
-key_works() {
-  [[ -n "$API_KEY" ]] || return 1
-  local code
-  code="$(curl -sS -o /dev/null -w '%{http_code}' \
-    -H "Authorization: Bearer $API_KEY" "${ORIGIN}/api/projects" 2>/dev/null)"
-  [[ "$code" == "200" ]]
+signed_in() {
+  [[ -n "$CONTEXT_SERVER" ]] && strato_api /api/projects --file /dev/null 2>/dev/null
 }
 
-if key_works; then
-  say "existing key works"
-else
-  # `bootstrap` refuses once ANY user exists, so this only works on an empty DB.
-  say "no working key — trying bootstrap (only succeeds on an empty database)"
-  # Without --admin-email the seeded admin is a headless account with no passkey,
-  # and the first-user-becomes-admin slot is spent — so a passkey registered in
-  # the browser afterwards gets nothing (STR-178). Passing it mints a claim link
-  # so the operator administers the deployment as themselves.
-  if [[ -n "$ADMIN_EMAIL" ]]; then
-    out="$(docker compose run --rm bootstrap bootstrap --env production --admin-email "$ADMIN_EMAIL" 2>&1)"
-  else
-    out="$(docker compose run --rm bootstrap 2>&1)"
+# Makes ADMIN_EMAIL the first administrator. An existing deployment refuses,
+# which only means that its people can sign in already.
+seed_first_admin() {
+  local out claim_url
+  out="$(docker compose run --rm bootstrap bootstrap --env production \
+    ${ADMIN_EMAIL:+--admin-email "$ADMIN_EMAIL"} 2>&1)"
+  if grep -q 'users already exist' <<<"$out"; then
+    say "this deployment already has users"
+    return
   fi
-  API_KEY="$(grep -oE 'sk_[A-Za-z0-9_]+' <<<"$out" | head -1)"
   # UserController.claimURL builds "<WEBAUTHN_RELYING_PARTY_ORIGIN>/claim?token=..."
-  CLAIM_URL="$(grep -oE 'https?://[^ ]*/claim\?token=[^ ]+' <<<"$out" | head -1)"
-  if [[ -z "$API_KEY" ]]; then
-    echo "$out" | grep -iE 'refus|already exist' | head -3
-    die "bootstrap did not yield a key. The database already has users.
-       Either export STRATO_API_KEY=sk_... (mint one in the UI under
-       Access -> API Keys), or re-run with --fresh to wipe the deployment."
+  claim_url="$(grep -oE 'https?://[^ ]*/claim\?token=[^ ]+' <<<"$out" | head -1)"
+  if [[ -z "$claim_url" ]]; then
+    grep -q 'pass --admin-email' <<<"$out" \
+      && die "this database has no users yet. Re-run with --admin-email you@example.com"
+    tail -5 <<<"$out" >&2
+    die "could not create the first administrator"
   fi
-  mkdir -p "$STATE_DIR" || die "cannot create $STATE_DIR"
-  (umask 077; printf '%s' "$API_KEY" > "$KEY_FILE") && say "saved to $KEY_FILE (mode 600)"
-  if [[ -n "$CLAIM_URL" ]]; then
-    echo
-    say "Claim link for $ADMIN_EMAIL — open it in a browser to enroll a passkey."
-    say "Single use, and it is not shown again:"
-    say "  $CLAIM_URL"
-    echo
-  elif [[ -z "$ADMIN_EMAIL" ]]; then
-    say "NOTE: the seeded admin is headless and cannot log in to the UI. A passkey"
-    say "      registered in the browser gets no privileges. Re-run with"
-    say "      --admin-email you@example.com on a fresh deployment, or promote an"
-    say "      existing account: docker compose run --rm bootstrap grant-platform-admin --email you@example.com --claim"
-  fi
+  say "First open this link in a browser and register your passkey."
+  say "It works once and is not shown again:"
+  say "  $claim_url"
+  echo
+}
+
+if signed_in; then
+  say "already signed in (context '$STRATO_CONTEXT')"
+else
+  seed_first_admin
+  "$STRATO_CLI" login --server "$ORIGIN" --context "$STRATO_CONTEXT" \
+    || die "sign-in did not finish. Re-run this script for a new link.
+       If the claim link expired or was lost, get another one with:
+       docker compose run --rm bootstrap grant-platform-admin --email you@example.com --claim"
 fi
 
 ORG_ID="$(api GET /api/organizations | jget "(d['items'] if isinstance(d,dict) else d)[0]['id']")"
 PROJECT_ID="$(api GET /api/projects | jget "(d['items'] if isinstance(d,dict) else d)[0]['id']")"
 SITE_ID="$(api GET /api/sites | jget "d['items'][0]['id']")"
-[[ -n "$ORG_ID" && -n "$PROJECT_ID" && -n "$SITE_ID" ]] || die "could not resolve org/project/site with this key"
+[[ -n "$ORG_ID" && -n "$PROJECT_ID" && -n "$SITE_ID" ]] || die "could not resolve org/project/site with this login"
 say "org=$ORG_ID"
 say "project=$PROJECT_ID"
 say "site=$SITE_ID"
 
-should_stop key && { bold "Stopped after: key"; exit 0; }
+should_stop login && { bold "Stopped after: login"; exit 0; }
 
 # --- 3. Enroll this node -------------------------------------------------------
 bold "Enrolling node '$AGENT_NAME'"
@@ -597,9 +593,8 @@ else
         | jget "d['id']")"
       [[ -n "$IMAGE_ID" ]] || die "image shell creation failed"
     fi
-    curl -sS --fail-with-body -X POST -H "Authorization: Bearer $API_KEY" \
-      -F "kind=disk-image" -F "file=@${GUEST_IMAGE};filename=$(basename "$GUEST_IMAGE")" \
-      "${ORIGIN}/api/projects/$PROJECT_ID/images/$IMAGE_ID/artifacts" >/dev/null \
+    strato_api "/api/projects/$PROJECT_ID/images/$IMAGE_ID/artifacts" \
+      -F kind=disk-image -F "file=@$GUEST_IMAGE" >/dev/null \
       || die "artifact upload failed (image $IMAGE_ID now has no artifact; rerun to retry)"
     say "uploaded $GUEST_IMAGE as $img_name: $IMAGE_ID"
   fi
@@ -609,14 +604,14 @@ should_stop fixtures && { bold "Stopped after: fixtures"; exit 0; }
 
 # --- 6. Smoke ------------------------------------------------------------------
 bold "Smoke test"
-./smoke-test.sh --origin "$ORIGIN" --api-key "$API_KEY" || die "smoke test failed"
+./smoke-test.sh || die "smoke test failed"
 
 # --- Summary -------------------------------------------------------------------
 echo
 bold "Ready for E2E"
 cat <<EOF
   ORIGIN      $ORIGIN
-  API key     $KEY_FILE
+  CLI context $STRATO_CONTEXT
   org         $ORG_ID
   project     $PROJECT_ID
   site        $SITE_ID
@@ -627,11 +622,10 @@ cat <<EOF
   Create a VM (202 + {resource, targetGeneration, mutationId}; VMs start
   Created and need an explicit start):
 
-    KEY=\$(cat $KEY_FILE)
-    curl -sS -X POST -H "Authorization: Bearer \$KEY" -H 'Content-Type: application/json' \\
+    $STRATO_CLI api /api/vms --context $STRATO_CONTEXT \\
       -d '{"name":"e2e-1","imageId":"${IMAGE_ID:-<image>}","projectId":"$PROJECT_ID",
            "networkId":"$NET_ID","cpu":1,"memory":268435456,"disk":1073741824,
-           "environment":"development"}' $ORIGIN/api/vms
+           "environment":"development"}'
 
   Then POST /api/vms/<id>/start. Lifecycle mutations are level-triggered, so
   wait by refetching GET /api/vms/<id> until conditions.converged is at or past

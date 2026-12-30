@@ -461,6 +461,8 @@ enum IAMRoleRegistry {
         "platform:readOrganizations", "platform:readWorkloadIdentities",
         // The policies that make people system admins (`SystemAdmins`).
         "platform:readSystemAdmins",
+        // Which version runs and whether there is a newer one.
+        "platform:readRelease",
     ]
 
     /// Every action on the deployment itself (STR-410). These surfaces used to

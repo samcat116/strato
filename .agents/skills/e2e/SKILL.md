@@ -22,8 +22,9 @@ host, VM sections for lifecycle checks, and traps when diagnosing failures.
 - Run the printed agent command with its exact `RUN_DIR`. If root access needs
   an interactive password, relay the command and wait for that step; otherwise
   use available authorized root access and continue through registration.
-- If UI access is part of the request, supply `--admin-email` at bootstrap;
-  see the runbook's headless-admin recovery for an existing deployment.
+- A new database needs `--admin-email`, and a person has to open the two links
+  the script prints (passkey, then CLI sign-in). Relay both and wait. For a
+  deployment that already has users, only the sign-in link appears.
 - Partial SPIRE resets self-heal: the script regenerates a stale
   control-plane-side identity and reissues SPIRE credentials for an offline
   host agent whose saved bundle has no CA in common with the server. It keeps

@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OIDCProvider } from "@/types/api";
 import { OIDCProvidersSection } from "./oidc-providers-section";
 
@@ -19,13 +19,14 @@ const mapped = {
 } as OIDCProvider;
 
 const permissions = vi.hoisted(() => ({ set_policy: true }));
+const listed = vi.hoisted(() => ({ providers: [] as OIDCProvider[] }));
 vi.mock("@/lib/hooks/use-permissions", () => ({
   usePermissions: () => ({ permissions }),
 }));
 vi.mock("@/lib/hooks/use-oidc-providers", () => {
   const mutation = () => ({ mutateAsync: vi.fn(), isPending: false });
   return {
-    useOIDCProviders: () => ({ data: [plain, mapped], isLoading: false }),
+    useOIDCProviders: () => ({ data: listed.providers, isLoading: false }),
     useCreateOIDCProvider: mutation,
     useUpdateOIDCProvider: mutation,
     useDeleteOIDCProvider: mutation,
@@ -44,6 +45,9 @@ const disabled = (name: string) =>
   (screen.getByRole("button", { name }) as HTMLButtonElement).disabled;
 
 describe("OIDCProvidersSection", () => {
+  beforeEach(() => {
+    listed.providers = [plain, mapped];
+  });
   afterEach(cleanup);
 
   it("locks a provider that gives access for people who can't manage access", () => {
@@ -66,5 +70,21 @@ describe("OIDCProvidersSection", () => {
 
     expect(disabled("Edit Mapped")).toBe(false);
     expect(disabled("Disable Mapped")).toBe(false);
+  });
+
+  it("shows a sign-in link with the organization's exact name", () => {
+    render(<OIDCProvidersSection orgId="org" orgName="R&D Lab" canManage={false} />);
+
+    expect(
+      screen.getByText(`${window.location.origin}/login?org=R%26D+Lab`)
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy sign-in link" })).toBeTruthy();
+  });
+
+  it("shows no sign-in link while every provider is disabled", () => {
+    listed.providers = [{ ...plain, enabled: false }];
+    render(<OIDCProvidersSection orgId="org" orgName="R&D Lab" canManage />);
+
+    expect(screen.queryByText("Sign-in link")).toBeNull();
   });
 });

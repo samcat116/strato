@@ -3,7 +3,7 @@
 [`deploy/compose/`](https://github.com/samcat116/strato/tree/main/deploy/compose)
 is the supported way to run Strato on one host without Kubernetes. This page
 covers installing it, seeding and recovering administrators, its services and
-secrets, the `.env` settings, and upgrades.
+secrets, the `.env` settings, and [updates](#updating).
 
 `setup.sh` generates strong random secrets locally, nothing insecure ships in
 the configuration, and authentication is always enforced.
@@ -38,10 +38,9 @@ administrator.
 
 ### Seeding the first administrator from the command line
 
-The `bootstrap` command seeds an admin user, an organization, a project, and an
-admin-scoped API key on an empty deployment. With `--admin-email` the seeded
-account is yours: the command prints a one-time claim link that you open in a
-browser to register your passkey.
+The `bootstrap` command sets up an empty deployment with you as its
+administrator, an organization and a project. It prints a one-time claim link
+that you open in a browser to register your passkey:
 
 ```bash
 docker compose run --rm bootstrap bootstrap \
@@ -49,34 +48,24 @@ docker compose run --rm bootstrap bootstrap \
 ```
 
 Use this instead of browser registration whenever you install from a terminal.
-
-Without `--admin-email`, `bootstrap` seeds a headless account that has no
-passkey and cannot sign in. That is the right shape for CI and IaC, but it also
-takes the first-user-becomes-admin slot: a person who registers in the browser
-afterwards gets no privileges, and the admin surfaces are reachable only
-through the API key.
+Then sign the CLI in, which also goes through your browser:
 
 ```bash
-docker compose run --rm bootstrap        # human-readable
-# key only on stdout, for scripting:
-docker compose run --rm -e LOG_LEVEL=warning bootstrap bootstrap --quiet --env production
+strato login --server https://strato.example.com
+strato api /api/projects
 ```
 
-| Flag | Effect |
-|---|---|
-| `--admin-email <email>` | Seed an account for a person and print a claim link |
-| `--quiet` | Print one secret per line: the API key, then the claim URL if one was minted |
-| `--no-api-key` | Skip the API key. Only with `--admin-email`; without it the seeded admin would have no way in |
+Scripts can use that login with [`strato api`](../guide/cli.md#call-any-api-path).
+`bootstrap` creates no API key.
 
-The command refuses when any user already exists, and prints the key exactly
-once. The claim link is single-use and valid for seven days. Its origin comes
-from `WEBAUTHN_RELYING_PARTY_ORIGIN` and must match the URL you browse to, or
-the passkey ceremony fails.
+The command refuses when any user already exists. The claim link is single-use
+and valid for seven days. Its origin comes from `WEBAUTHN_RELYING_PARTY_ORIGIN`
+and must match the URL you browse to, or the passkey ceremony fails. With
+`--quiet`, the command prints only the link.
 
 ### Recovering a deployment with no reachable administrator
 
-If the admin slot went to a headless account, or an administrator's claim link
-expired, promote an existing account from the control-plane container:
+If the administrator's claim link expired, or nobody can sign in as one, promote an existing account from the control-plane container:
 
 ```bash
 # promote someone who can already sign in
@@ -85,7 +74,7 @@ docker compose run --rm bootstrap grant-platform-admin \
 
 # ...or promote and mint a fresh passkey link for an account that has none
 docker compose run --rm bootstrap grant-platform-admin \
-  --email bootstrap@localhost.invalid --claim --env production
+  --email you@example.com --claim --env production
 ```
 
 `--claim` is refused for an account that already has a passkey, a disabled
@@ -260,6 +249,7 @@ affected tables.
 | `STRATO_VERSION` | `main` | Image tag of the control plane and frontend. See [Version pinning](#version-pinning). |
 | `LOG_LEVEL` | `info` | Control-plane log level. |
 | `DEFAULT_VM_CPU_TYPE` | `x86-64-v3` | [CPU type](../guide/cpu-types.md) of new x86 VMs that name none: `x86-64-v2`, `x86-64-v3`, `x86-64-v4` or `host`. |
+| `RELEASE_CHECK_ENABLED` | `true` | Look for [new releases](./overview.md#new-releases) on GitHub; `false` avoids these requests. |
 | `STRATO_GRAVATAR_ENABLED` | `true` | Gravatar profile pictures in the web UI; `false` avoids third-party requests. |
 | `IMAGE_STORAGE_BACKEND` / `IMAGE_S3_*` | `filesystem` | Keep image bytes in an S3-compatible bucket instead of the `image_storage` volume; see [Storage](../architecture/storage.md). |
 | `DATABASE_TLS` | `disable` | Postgres TLS mode. Set `require` if you point the stack at an external database. |
@@ -393,17 +383,104 @@ STRATO_VERSION=v0.1.5              # a tagged release
 STRATO_VERSION=main-abc123def456   # one main-branch build
 ```
 
+[`./update.sh`](#updating) writes the version it installs here.
+
 To build from source instead, put the `build:` settings in an untracked
 `docker-compose.override.yml`. Do not edit the tracked Compose file.
+
+## Updating
+
+One command takes this deployment to a newer version, with its data:
+
+```bash
+./update.sh            # the newest release
+./update.sh v0.1.7     # this release
+./update.sh main       # the newest build of the main branch
+./update.sh --check    # only look whether an update would work
+```
+
+Without a version, a deployment that runs a build of `main` gets the newest
+build of `main`. Versions up to v0.1.6 came without this command. In the
+directory with their `docker-compose.yml` and `.env`, start it like this:
+
+```bash
+curl -fsSL https://github.com/samcat116/strato/releases/latest/download/update.sh | bash
+```
+
+The command does these things in order:
+
+1. It gets the new files and images, and asks the new version whether every
+   enrolled agent can work with it. If one would be left behind, it names it and
+   stops. Update that agent first, or remove it if its host is gone. See
+   [Upgrade order](../architecture/agent-updates.md#upgrade-order).
+2. It stops the control plane and backs up the database, SPIRE and the key
+   service.
+3. It takes SPIRE through the versions in between, installs the new files, adds
+   new secrets to `.env`, and starts the new version.
+4. It waits until every service is healthy.
+
+Nothing is changed before step 2. The site is then away for about half a minute,
+or a little over a minute if SPIRE is updated too. A large database takes longer.
+VMs and sandboxes keep running.
+
+Afterwards, [update the agents](./agents.md#updating-agents), and
+[`spire-agent` on each node](./agents.md#upgrading-spire-agent) if SPIRE was
+updated.
+
+### Files that you changed
+
+Your `docker-compose.override.yml` and your settings in `.env` stay as they are.
+So does a file such as `nginx.conf` that you changed, if the new version has no
+changes in it. If both have, the command names the file, changes nothing, and
+says how to bring the two together.
+
+In a git checkout, the command moves the checked-out branch forward to the new
+version. It doesn't touch a checkout with commits of your own: merge the new
+version yourself, then run it again. A deployment that builds from source is
+updated with `./redeploy.sh --build all`.
+
+### Going back
+
+Each update keeps its backup in `backups/`, named after its time and the version
+that ran before. If an update fails, the command prints how to look into it and
+the command that goes back, which you can also run later:
+
+```bash
+bash backups/<backup>/update.sh --go-back backups/<backup>
+```
+
+This restores the old version, its files, and the data from before the update.
+What was changed in Strato since then is lost, and Strato no longer knows VMs that
+were created since then. The data it replaces is saved in the backup as
+`database-replaced.dump`. If agents were updated to a new protocol version,
+[they have to go back too](../architecture/agent-updates.md#rollback-order). For
+a node that SPIRE refuses after going back, see
+[Upgrading SPIRE](#upgrading-spire).
+
+::: warning A backup holds every secret of the deployment
+It contains `.env` with the unseal key, and the data of the key service and SPIRE.
+Only your user can read it. Move it to a safe place, or delete it when you no
+longer need it. The command never deletes a backup.
+:::
+
+VM images and disks aren't in the backup, because an update doesn't change them.
+
+### With an external database
+
+The command can't back up or restore a database outside this deployment. Stop the
+control plane and make your own backup, then run
+`./update.sh --database-is-backed-up`. To go back, stop the control plane, restore
+that backup, and add `--database-is-restored`.
 
 ## Operations
 
 ```bash
 docker compose ps                  # status
 docker compose logs -f control-plane
-./redeploy.sh                      # pull + redeploy control-plane
+./update.sh                        # update to the newest version, see above
+./redeploy.sh                      # pull + redeploy control-plane, no backup
 ./redeploy.sh frontend             # just the frontend; `all` for both
-./smoke-test.sh --api-key sk_...   # verify the assembled stack via the proxy
+./smoke-test.sh                    # verify the assembled stack via the proxy
 docker compose down                # stop (data persists)
 docker compose down -v             # stop and WIPE all data
 ```
@@ -416,7 +493,8 @@ redeploys the image that is already present.
 
 `smoke-test.sh` exercises the stack *through* the proxy: health, auth rejection,
 full and ranged image downloads with strict header checks, and the Envoy mTLS
-listener. It needs a write-scoped API key. Run it after every deploy; some
+listener. It uses the login of your current `strato` context (or `--context`), so
+run `strato login` first. Run it after every deploy; some
 faults appear only between the control plane and a strict proxy.
 
 ::: tip Envoy v1.39.0 or newer
@@ -467,6 +545,9 @@ The agent port is published on `control-plane-netns`. A
 :::
 
 ### Upgrading SPIRE
+
+[`./update.sh`](#updating) does steps 1 to 3 of this section. Follow them only if
+you update without it.
 
 `docker-compose.yml` pins the SPIRE version, so pulling a newer copy of this
 directory can bring a newer SPIRE. SPIRE supports upgrading its server one minor

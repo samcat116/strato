@@ -12,9 +12,13 @@ struct CrossOriginRequestMiddleware: AsyncMiddleware {
     let trustedOrigins: Set<String>
 
     init(configuration: ControlPlaneConfiguration) {
-        trustedOrigins = Set(
+        trustedOrigins = Self.trustedOrigins(configuration)
+    }
+
+    static func trustedOrigins(_ configuration: ControlPlaneConfiguration) -> Set<String> {
+        Set(
             [ControlPlaneStringKey.webauthnRelyingPartyOrigin, .baseURL, .stratoPublicURL]
-                .compactMap(configuration.string).map(Self.normalized))
+                .compactMap(configuration.string).map(normalized))
     }
 
     func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
@@ -33,8 +37,8 @@ struct CrossOriginRequestMiddleware: AsyncMiddleware {
 
     private func isAllowed(_ request: Request) -> Bool {
         // Browsers add Basic credentials by themselves, for example for a proxy
-        // in front of Strato. A bearer token only comes from a program.
-        guard request.headers.first(name: .cookie) != nil, request.headers.bearerAuthorization == nil
+        // in front of Strato. A token only comes from a program.
+        guard request.headers.first(name: .cookie) != nil, !request.headers.presentsToken
         else { return true }
         if let site = request.headers.first(name: "Sec-Fetch-Site"), site == "same-origin" || site == "none" {
             return true

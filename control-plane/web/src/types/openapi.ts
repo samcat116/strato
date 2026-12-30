@@ -84,6 +84,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Running version and newest release
+         * @description Says which version of Strato runs here and whether a newer release has been published. System administrators only.
+         *
+         *     The control plane asks GitHub at most every six hours, and only when this is called. If GitHub can't be reached, the answer is still a `200`, with what an earlier check found or without `latestRelease`. The operator can turn the check off with `RELEASE_CHECK_ENABLED=false`.
+         */
+        get: operations["getRelease"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/docs": {
         parameters: {
             query?: never;
@@ -3175,7 +3197,7 @@ export interface paths {
         put?: never;
         /**
          * Start a device authorization (RFC 8628)
-         * @description Public. Issues a device code plus a short user code for the `strato` CLI to display. Requests expire after 15 minutes. Accepts form-encoded or JSON bodies; the response uses OAuth snake_case field names.
+         * @description Public. Issues a device code plus a short user code for the `strato` CLI to display. Requests expire after 15 minutes. Accepts form-encoded or JSON bodies; the response uses OAuth snake_case field names. A client that sends a DPoP proof is the only one that can redeem the code.
          */
         post: operations["oauthDeviceAuthorization"];
         delete?: never;
@@ -3195,7 +3217,7 @@ export interface paths {
         put?: never;
         /**
          * Exchange or refresh a CLI token
-         * @description Public. Supports `grant_type=urn:ietf:params:oauth:grant-type:device_code` (redeem an approved device code, single use) and `grant_type=refresh_token` (rotating refresh; replay of a rotated token revokes the session). While the user has not yet approved, polling returns `400` with `authorization_pending`, or `slow_down` if polled faster than `interval`.
+         * @description Public. Supports `grant_type=urn:ietf:params:oauth:grant-type:device_code` (redeem an approved device code, single use) and `grant_type=refresh_token` (rotating refresh; replay of a rotated token revokes the session). While the user has not yet approved, polling returns `400` with `authorization_pending`, or `slow_down` if polled faster than `interval`. Tokens issued with a DPoP proof have `token_type: DPoP`, and refreshing them takes a proof of the same key.
          */
         post: operations["oauthToken"];
         delete?: never;
@@ -3215,7 +3237,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke a CLI token (RFC 7009)
-         * @description Public. Revokes the CLI session identified by an access or refresh token. Always returns `200`, even for unknown or malformed input, so callers cannot probe which tokens exist.
+         * @description Public. Revokes the CLI session identified by an access or refresh token. Returns `200` even for unknown or malformed input, so callers cannot probe which tokens exist. A token with `token_type: DPoP` takes a proof of its key.
          */
         post: operations["oauthRevoke"];
         delete?: never;
@@ -7104,7 +7126,7 @@ export interface paths {
         };
         /**
          * Complete an OIDC login
-         * @description Unauthenticated redirect target for the identity provider. Validates state, exchanges the code for tokens, verifies the ID token, resolves the user and establishes a session. On success it redirects to `/`; any failure redirects to `/login?error=oidc_failed`.
+         * @description Unauthenticated redirect target for the identity provider. Validates state, exchanges the code for tokens, verifies the ID token, resolves the user and establishes a session. On success it redirects to `/`; any failure redirects to `/login?error=oidc_failed`. A `state` that is not the browser's pending sign-in, such as one that was used before, redirects to `/login?error=oidc_expired`.
          */
         get: operations["completeOIDCLogin"];
         put?: never;
@@ -10226,7 +10248,7 @@ export interface components {
         CreateAPIKeyRequest: {
             name: string;
             restriction?: components["schemas"]["CredentialRestriction"];
-            /** @description Optional lifetime in days (1–365). Omit for a non-expiring key. A key created with an expiring API key never outlives that key. */
+            /** @description Optional lifetime in days (1–365). Omit for a non-expiring key. A key created with an expiring API key never outlives that key, and one created with a CLI login ends when that login would without further use, at most 30 days later. */
             expiresInDays?: number;
         };
         /** @description The created key. `key` is the full secret and is returned only here. */
@@ -10277,6 +10299,7 @@ export interface components {
         /** @description RFC 6749 §5.1 token response. */
         OAuthTokenResponse: {
             access_token: string;
+            /** @description `DPoP` for tokens that are bound to a key, otherwise `Bearer`. */
             token_type: string;
             expires_in: number;
             refresh_token: string;
@@ -10289,7 +10312,7 @@ export interface components {
         /** @description RFC 6749 §5.2 / RFC 8628 §3.5 error body. Distinct from the platform `Error` envelope: the `/oauth/*` endpoints return this shape so the polling CLI can dispatch on the machine-readable `error` code. */
         OAuthErrorResponse: {
             /** @enum {string} */
-            error: "invalid_request" | "invalid_grant" | "invalid_scope" | "unsupported_grant_type" | "authorization_pending" | "slow_down" | "access_denied" | "expired_token";
+            error: "invalid_request" | "invalid_grant" | "invalid_scope" | "unsupported_grant_type" | "authorization_pending" | "slow_down" | "access_denied" | "expired_token" | "invalid_dpop_proof";
             error_description?: string;
         };
         /** @description Optional narrowing applied at approval time. Omit the body entirely to approve exactly what the client requested. */
@@ -13055,6 +13078,33 @@ export interface components {
             /** @description At least this many guests have one of the above. */
             needingAttention: number;
         };
+        /** @description The running version of Strato and the newest release. */
+        ReleaseStatus: {
+            /** @description The version of the control plane: a release such as `v1.2.3`, a build of the main branch such as `main-0123456789ab`, or `dev`. */
+            currentVersion: string;
+            /** @description False when the operator turned the check off, and for a local build, which can't be compared with a release. */
+            checkEnabled: boolean;
+            /**
+             * Format: date-time
+             * @description When GitHub last answered.
+             */
+            checkedAt?: string | null;
+            latestRelease?: components["schemas"]["StratoRelease"];
+            /** @description Whether `latestRelease` is newer than the running version. */
+            updateAvailable: boolean;
+        };
+        /** @description A published release of Strato. */
+        StratoRelease: {
+            /** @description The release tag, such as `v1.2.3`. */
+            version: string;
+            /**
+             * Format: uri
+             * @description The page with the release notes.
+             */
+            url: string;
+            /** Format: date-time */
+            publishedAt?: string | null;
+        };
         /** @description SPIFFE/SPIRE trust-domain state as reported by the SPIRE server. */
         WorkloadIdentityOverview: {
             /** @description Whether SPIRE is configured on this control plane. When false every collection is empty and the UI renders a "not configured" state. */
@@ -15100,6 +15150,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description A proof of the client's key for this one request (RFC 9449), signed with `ES256`. Without one, the tokens are bearer tokens. */
+        DPoPProof: string;
         /** @description Opaque caller-generated token for replay-safe mutation retries on this explicitly participating operation only. Unsupported mutation routes reject this header with `400` before handler side effects. Scoped to the authenticated principal and retained for 24 hours. Reuse with a different method, path, or JSON body is rejected with `422`. */
         IdempotencyKey: string;
         /** @description The virtual machine's id. */
@@ -15407,6 +15459,28 @@ export interface operations {
                     "application/yaml": string;
                 };
             };
+        };
+    };
+    getRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The running version and the newest release that is known. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     apiDocsViewer: {
@@ -21024,7 +21098,10 @@ export interface operations {
     oauthDeviceAuthorization: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A proof of the client's key for this one request (RFC 9449), signed with `ES256`. Without one, the tokens are bearer tokens. */
+                DPoP?: components["parameters"]["DPoPProof"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -21058,7 +21135,10 @@ export interface operations {
     oauthToken: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A proof of the client's key for this one request (RFC 9449), signed with `ES256`. Without one, the tokens are bearer tokens. */
+                DPoP?: components["parameters"]["DPoPProof"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -21078,7 +21158,7 @@ export interface operations {
                     "application/json": components["schemas"]["OAuthTokenResponse"];
                 };
             };
-            /** @description An OAuth error: `invalid_request`, `invalid_grant`, `unsupported_grant_type`, `authorization_pending`, `slow_down`, `access_denied`, or `expired_token`. */
+            /** @description An OAuth error: `invalid_request`, `invalid_grant`, `unsupported_grant_type`, `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, or `invalid_dpop_proof`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -21092,7 +21172,10 @@ export interface operations {
     oauthRevoke: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A proof of the client's key for this one request (RFC 9449), signed with `ES256`. Without one, the tokens are bearer tokens. */
+                DPoP?: components["parameters"]["DPoPProof"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -21109,6 +21192,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The token takes a DPoP proof (`invalid_dpop_proof`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthErrorResponse"];
+                };
             };
         };
     };
@@ -27833,11 +27925,13 @@ export interface operations {
     };
     completeOIDCLogin: {
         parameters: {
-            query: {
+            query?: {
                 /** @description The authorization code issued by the provider. */
-                code: string;
+                code?: string;
+                /** @description Why the provider refused the sign-in, sent instead of a code. */
+                error?: string;
                 /** @description The opaque state value minted at authorize time. */
-                state: string;
+                state?: string;
             };
             header?: never;
             path: {
@@ -27850,7 +27944,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Redirect to `/` on success or `/login?error=oidc_failed` on failure. */
+            /** @description Redirect to `/` on success, or to `/login` with an `error` on failure. */
             303: {
                 headers: {
                     /** @description The post-login redirect target. */

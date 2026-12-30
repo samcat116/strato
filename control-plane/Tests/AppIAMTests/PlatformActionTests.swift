@@ -115,6 +115,7 @@ struct PlatformActionTests {
                 ("/api/organizations/all", "platform:readOrganizations"),
                 ("/api/workload-registrations", "platform:readWorkloadIdentities"),
                 ("/api/workload-identity", "platform:readWorkloadIdentities"),
+                ("/api/release", "platform:readRelease"),
             ]
             for (caller, status, verdict) in [
                 (admin, HTTPStatus.ok, "allow"), (user, HTTPStatus.forbidden, "deny"),

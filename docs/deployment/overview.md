@@ -126,6 +126,26 @@ offering account creation and `POST /api/users/register` is refused.
 - The setting gates account creation only. Sign-in, invitations, SCIM
   provisioning, and SSO are unaffected.
 
+## New releases
+
+The web UI tells system administrators when a newer Strato release is out, above
+the version number at the bottom of the sidebar, with a link to its release
+notes. It only informs: nothing is updated by itself.
+
+- **What is sent:** the control plane asks `api.github.com` for the latest
+  release, at most every six hours and only while a system administrator has the
+  web UI open. If a build of the main branch runs, it also sends that build's
+  commit, to learn whether the release is newer. Nothing else about the
+  installation is sent, and browsers don't contact GitHub until someone opens the
+  release notes.
+- **Without internet access** nothing is shown and everything else works as
+  before. The control plane logs the failed check, at most once an hour.
+- **To turn it off,** set `RELEASE_CHECK_ENABLED=false` (Helm:
+  `strato.releaseCheckEnabled: false`).
+
+A release is shown once hosts can download its agent, which is up to an hour
+after it is published.
+
 ## WebAuthn hostname requirements
 
 Strato signs users in only with WebAuthn passkeys, which browsers gate behind

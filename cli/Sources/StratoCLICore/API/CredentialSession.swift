@@ -12,16 +12,20 @@ public actor CredentialSession {
     private let contextName: String
     private let store: CredentialStore
     /// Unauthenticated client for `/oauth/token`; the refresh must not run
-    /// back through the authentication middleware that calls into here.
-    private let tokenEndpoint: any APIProtocol
+    /// back through the authentication middleware that calls into here. It
+    /// signs with the key of the login that it refreshes.
+    private let tokenEndpoint: @Sendable (ProofSigner?) -> any APIProtocol
 
     private let onInterruptedRefresh: @Sendable () -> Void
     private var cached: StoredCredentials?
+    /// Kept as long as the key stays the same, because it knows the time.
+    private var signer: (key: DeviceKey, signer: ProofSigner)?
     private var rotating = false
     private var waiters: [UUID: CheckedContinuation<StoredCredentials, any Error>] = [:]
 
     public init(
-        contextName: String, store: CredentialStore, tokenEndpoint: any APIProtocol,
+        contextName: String, store: CredentialStore,
+        tokenEndpoint: @escaping @Sendable (ProofSigner?) -> any APIProtocol,
         onInterruptedRefresh: @escaping @Sendable () -> Void = {}
     ) {
         self.onInterruptedRefresh = onInterruptedRefresh
@@ -30,21 +34,33 @@ public actor CredentialSession {
         self.tokenEndpoint = tokenEndpoint
     }
 
-    /// The token to sign the next request with. Refreshes proactively when the
+    /// What to authorize the next request with. Refreshes proactively when the
     /// stored expiry has already passed — cheaper than eating a guaranteed 401
     /// round-trip.
-    public func accessToken() async throws -> String {
+    public func authorization() async throws -> RequestAuthorization {
         let credentials = try current()
         guard let expiresAt = credentials.expiresAt, expiresAt < Date() else {
-            return credentials.accessToken
+            return try authorization(with: credentials)
         }
-        return try await refreshed(replacing: credentials.accessToken).accessToken
+        return try authorization(with: await refreshed(replacing: credentials.accessToken))
     }
 
-    /// The token to retry with after `stale` was rejected. Returns immediately
-    /// when another request already rotated the pair.
-    public func refreshedAccessToken(replacing stale: String) async throws -> String {
-        try await refreshed(replacing: stale).accessToken
+    /// What to retry with after the token of `stale` was rejected. Returns
+    /// immediately when another request already rotated the pair.
+    public func renewedAuthorization(replacing stale: RequestAuthorization) async throws -> RequestAuthorization {
+        try authorization(with: await refreshed(replacing: stale.accessToken))
+    }
+
+    private func authorization(with credentials: StoredCredentials) throws -> RequestAuthorization {
+        RequestAuthorization(accessToken: credentials.accessToken, signer: try signer(for: credentials))
+    }
+
+    private func signer(for credentials: StoredCredentials) throws -> ProofSigner? {
+        guard let key = credentials.deviceKey else { return nil }
+        if let signer, signer.key == key { return signer.signer }
+        let new = try ProofSigner(key)
+        signer = (key, new)
+        return new
     }
 
     private func refreshed(replacing stale: String) async throws -> StoredCredentials {
@@ -92,8 +108,23 @@ public actor CredentialSession {
     }
 
     private func rotate() async throws -> StoredCredentials {
-        let credentials = try current()
-        let output = try await tokenEndpoint.oauthToken(
+        let stale = try current()
+        return try await RefreshLock.withLock(in: store.directory) {
+            guard let stored = try store.credentials(for: contextName) else {
+                cached = nil
+                throw CLIError.notLoggedIn("No credentials for context '\(contextName)'.")
+            }
+            // Another process refreshed the login while this one waited.
+            if stored.accessToken != stale.accessToken, stored.expiresAt.map({ $0 > Date() }) ?? true {
+                cached = stored
+                return stored
+            }
+            return try await rotate(stored)
+        }
+    }
+
+    private func rotate(_ credentials: StoredCredentials) async throws -> StoredCredentials {
+        let output = try await tokenEndpoint(signer(for: credentials)).oauthToken(
             body: .urlEncodedForm(.init(grantType: .refreshToken, refreshToken: credentials.refreshToken)))
 
         let ok: Operations.OauthToken.Output.Ok
@@ -117,7 +148,7 @@ public actor CredentialSession {
         }
 
         let token = try ok.body.json
-        let updated = StoredCredentials(
+        let updated = credentials.renewed(
             accessToken: token.accessToken,
             refreshToken: token.refreshToken,
             expiresAt: Date().addingTimeInterval(TimeInterval(token.expiresIn))

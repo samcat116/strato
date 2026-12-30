@@ -12,15 +12,18 @@ public struct DeviceFlow: Sendable {
     /// Injectable so tests don't actually sleep.
     private let sleeper: @Sendable (_ seconds: Double) async throws -> Void
 
+    /// - Parameter signer: Signs with the key that the login gets bound to, if
+    ///   the control plane knows how.
     public init(
         serverURL: URL,
+        signer: ProofSigner? = nil,
         transport: any ClientTransport = URLSessionClientTransport(),
         sleeper: @escaping @Sendable (_ seconds: Double) async throws -> Void = { seconds in
             try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
         }
     ) {
         self.init(
-            client: StratoClient.publicEndpoints(serverURL: serverURL, transport: transport),
+            client: StratoClient.publicEndpoints(serverURL: serverURL, signer: signer, transport: transport),
             sleeper: sleeper)
     }
 

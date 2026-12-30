@@ -69,6 +69,17 @@ Setting any of the last four, and every later change to a provider that has one,
 takes `iam:setPolicy` on the organization on top of `org:manageSignIn`. The built-in
 `admin` role has both.
 
+### Sign-in link
+
+**Organization > OIDC** shows a link that people can bookmark, such as
+`https://strato.example.com/login?org=Acme+Labs`. With one enabled provider it
+goes straight to the identity provider. With several, people choose one first.
+Add `&next=/vms` to open a certain page after sign-in.
+
+The link carries the organization's name, so renaming the organization breaks
+links that people saved. Use the name as the page shows it, not a shortened form
+such as `acme-labs`.
+
 ### Linking existing accounts
 
 A provider can link an existing account only when all of these hold:
@@ -393,6 +404,7 @@ therefore locks the label keys that it depends on: from then on, only people wit
 
 | Credential | Prefix | Scope |
 |---|---|---|
+| CLI login | `st_`, `rt_` | Acts as the user who approved it; can be [bound to a key](../architecture/iam.md#cli-logins-bound-to-a-key) of the client |
 | API key | `sk_` | Acts as the user who created it |
 | SCIM token | `scim_` | One organization's SCIM provisioning endpoints |
 | JWT-SVID | — | A registered workload or service account |
@@ -402,7 +414,16 @@ restriction. A restriction limits the key to a set of actions (for example
 `vm:read`, `vm:*`, or `read` for every read action) and optionally to one
 project, folder, organization, or resource. See
 [Credential restrictions](../architecture/iam.md#credential-restrictions). A key
-created with an expiring key expires no later than that key.
+created with an expiring key expires no later than that key, and one created with
+a CLI login no later than the login would if it weren't used again (at most 30
+days). Create keys that last longer in the web UI.
+
+**CLI logins.** A client whose login is bound to a key signs every request, and
+the signature holds the time. A proxy that keeps an upload until it is complete before
+passing it on makes the signature too old after 5 minutes. The bundled nginx
+configuration passes uploads on at once. If you use another proxy, turn request
+buffering off for `/api`, for example with
+`nginx.ingress.kubernetes.io/proxy-request-buffering: "off"` for ingress-nginx.
 
 **SCIM tokens.** Listing them needs `scim:read` and managing them
 `scim:manage`; the `admin` role carries both. An identity provider can search
