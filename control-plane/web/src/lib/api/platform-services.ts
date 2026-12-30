@@ -22,6 +22,8 @@ export type RegistryPullSecret = Schema<"RegistryPullSecret">;
 export type CreateRegistryPullSecretRequest = Schema<"CreateRegistryPullSecretRequest">;
 export type UpdateRegistryPullSecretRequest = Schema<"UpdateRegistryPullSecretRequest">;
 export type ServiceAccount = Schema<"ServiceAccount">;
+export type ServiceAccountOIDCTrust = Schema<"ServiceAccountOIDCTrust">;
+export type CreateServiceAccountOIDCTrustRequest = Schema<"CreateServiceAccountOIDCTrustRequest">;
 export type WorkloadRegistration = Schema<"WorkloadRegistration">;
 export type HierarchyValidationReport = Schema<"HierarchyValidationReport">;
 export type HierarchyRepairRequest = Schema<"HierarchyRepairRequest">;
@@ -145,6 +147,12 @@ export const serviceAccountsApi = {
     api.post<WorkloadRegistration>(`/api/service-accounts/${id}/registrations`, { spiffeId }),
   deleteRegistration: (id: string, registrationId: string) =>
     api.delete<void>(`/api/service-accounts/${id}/registrations/${registrationId}`),
+  listOIDCTrusts: (id: string, signal?: AbortSignal) =>
+    api.get<ServiceAccountOIDCTrust[]>(`/api/service-accounts/${id}/oidc-trusts`, undefined, signal),
+  createOIDCTrust: (id: string, data: CreateServiceAccountOIDCTrustRequest) =>
+    api.post<ServiceAccountOIDCTrust>(`/api/service-accounts/${id}/oidc-trusts`, data),
+  deleteOIDCTrust: (id: string, trustId: string) =>
+    api.delete<void>(`/api/service-accounts/${id}/oidc-trusts/${trustId}`),
 };
 
 /** The API says "workload" for a guest too, and tells them apart by whose they are. */

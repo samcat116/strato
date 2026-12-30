@@ -9,6 +9,7 @@ struct ServiceAccountCommand: AsyncParsableCommand {
         subcommands: [
             List.self, Create.self, Get.self, Update.self, Delete.self, Registrations.self,
             Register.self, Unregister.self, LabelsCommand<ServiceAccountMetadataTarget>.self,
+            OIDCTrusts.self, AddOIDCTrust.self, RemoveOIDCTrust.self,
         ])
 
     struct List: APIResultCommand {
@@ -109,6 +110,46 @@ struct ServiceAccountCommand: AsyncParsableCommand {
                 path: .init(serviceAccountID: serviceAccount, registrationID: registration)
             ).noContent
             return ["status": "completed", "serviceAccountID": serviceAccount, "registrationID": registration]
+        }
+    }
+
+    struct OIDCTrusts: APIResultCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "oidc-trusts", abstract: "List an account's outside OIDC identities.")
+        @OptionGroup var global: GlobalOptions
+        @Argument(help: "Service account id.") var serviceAccount: String
+        func request(_ client: any APIProtocol) async throws -> some Encodable {
+            try await client.listServiceAccountOIDCTrusts(path: .init(serviceAccountID: serviceAccount)).ok.body.json
+        }
+    }
+
+    struct AddOIDCTrust: APIResultCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "add-oidc-trust", abstract: "Trust an outside OIDC identity for a service account.")
+        @OptionGroup var global: GlobalOptions
+        @Argument(help: "Service account id.") var serviceAccount: String
+        @Option(
+            name: .long,
+            help: "JSON file with name, issuer, subject, optional audience, and optional claims.")
+        var file: String
+        func request(_ client: any APIProtocol) async throws -> some Encodable {
+            try await client.createServiceAccountOIDCTrust(
+                path: .init(serviceAccountID: serviceAccount), body: .json(requestDocument(file))
+            ).created.body.json
+        }
+    }
+
+    struct RemoveOIDCTrust: APIResultCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "remove-oidc-trust", abstract: "Remove an outside OIDC identity and revoke its tokens.")
+        @OptionGroup var global: GlobalOptions
+        @Argument(help: "Service account id.") var serviceAccount: String
+        @Argument(help: "OIDC trust id.") var trust: String
+        func request(_ client: any APIProtocol) async throws -> some Encodable {
+            _ = try await client.deleteServiceAccountOIDCTrust(
+                path: .init(serviceAccountID: serviceAccount, trustID: trust)
+            ).noContent
+            return ["status": "completed", "serviceAccountID": serviceAccount, "trustID": trust]
         }
     }
 }

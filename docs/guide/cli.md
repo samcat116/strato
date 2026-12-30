@@ -16,6 +16,19 @@ The CLI asks the runner for a fresh outside token, exchanges it for a one-hour S
 
 Outside GitHub Actions, use `--oidc-token-file PATH` or `--oidc-token-env NAME` with `--service-account`. The CLI rereads that source when renewal is needed. The file or environment variable must contain a fresh token at that time. `strato logout` revokes the current Strato token on the server.
 
+Manage a service account's outside identities with `strato service-account oidc-trusts "$SERVICE_ACCOUNT"`, `add-oidc-trust "$SERVICE_ACCOUNT" --file trust.json`, and `remove-oidc-trust "$SERVICE_ACCOUNT" "$TRUST_ID"`. The JSON file uses the API's `name`, `issuer`, `subject`, optional `audience`, and optional `claims` fields. For example, a GitHub Actions trust for one repository branch is:
+
+```json
+{
+  "name": "release-main",
+  "issuer": "https://token.actions.githubusercontent.com",
+  "subject": "repo:owner@123/repo@456:ref:refs/heads/main",
+  "claims": { "repository_owner_id": "123", "repository_id": "456" }
+}
+```
+
+Use the numeric IDs from your repository. Removing a trust immediately revokes Strato tokens issued through it.
+
 ## Find resources and follow changes
 
 ```bash

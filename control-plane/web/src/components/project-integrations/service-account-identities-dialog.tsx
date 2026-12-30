@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -27,30 +28,35 @@ import {
   useServiceAccountRegistrations,
 } from "@/lib/hooks/use-project-integrations";
 import { confirmAction } from "@/providers/confirmation-provider";
+import { ServiceAccountOIDCTrusts } from "./service-account-oidc-trusts";
 
 /** Which SPIFFE IDs may act as a service account. */
 export function ServiceAccountIdentitiesDialog({
   account,
+  canManage,
   onOpenChange,
 }: {
   account: ServiceAccount;
+  canManage: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent size="lg">
+      <DialogContent size="xl" className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle info="Workloads that present one of these SPIFFE IDs act as this account. What it may do is in its policies.">
-            SPIFFE IDs of {account.name}
+          <DialogTitle info="SPIFFE registrations and outside OIDC trusts let workloads act as this service account. Its policies decide what they can do.">
+            Identities of {account.name}
           </DialogTitle>
+          <DialogDescription>Manage the identities that can act as this service account.</DialogDescription>
         </DialogHeader>
-        <Registrations accountId={account.id} />
+        <Registrations accountId={account.id} canManage={canManage} />
+        <ServiceAccountOIDCTrusts accountId={account.id} canManage={canManage} />
       </DialogContent>
     </Dialog>
   );
 }
 
-function Registrations({ accountId }: { accountId: string }) {
+function Registrations({ accountId, canManage }: { accountId: string; canManage: boolean }) {
   const [spiffeId, setSpiffeId] = useState("");
   const query = useServiceAccountRegistrations(accountId);
   const create = useCreateServiceAccountRegistration(accountId);
@@ -85,7 +91,8 @@ function Registrations({ accountId }: { accountId: string }) {
 
   return (
     <div className="space-y-4">
-      <form onSubmit={handleAdd}>
+      <h3 className="font-medium">SPIFFE IDs</h3>
+      {canManage && <form onSubmit={handleAdd}>
         <fieldset
           disabled={create.isPending}
           className="flex min-w-0 items-end gap-2"
@@ -113,7 +120,7 @@ function Registrations({ accountId }: { accountId: string }) {
             Register
           </Button>
         </fieldset>
-      </form>
+      </form>}
       <QueryErrorNotice
         resource="SPIFFE IDs"
         error={query.error}
@@ -125,14 +132,14 @@ function Registrations({ accountId }: { accountId: string }) {
           columns={["SPIFFE ID"]}
           isLoading={query.isLoading}
           isEmpty={registrations.length === 0}
-          emptyMessage="No SPIFFE IDs yet, so nothing can use this account."
+          emptyMessage="No SPIFFE IDs registered."
         >
           {registrations.map((registration) => (
             <TableRow key={registration.id}>
               <TableCell className="font-mono text-sm break-all whitespace-normal">
                 {registration.spiffeId}
               </TableCell>
-              <TableCell className="text-right">
+              {canManage && <TableCell className="text-right">
                 <RowAction
                   icon={Trash2}
                   label={`Remove ${registration.spiffeId}`}
@@ -143,7 +150,7 @@ function Registrations({ accountId }: { accountId: string }) {
                     remove.isPending && remove.variables === registration.id
                   }
                 />
-              </TableCell>
+              </TableCell>}
             </TableRow>
           ))}
         </ResourceTable>
