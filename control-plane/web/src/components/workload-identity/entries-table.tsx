@@ -8,83 +8,69 @@ import type { WorkloadRegistrationEntry } from "@/types/api";
 import { SVIDBadge } from "./svid-badge";
 import { formatRelative, formatTTL } from "./format";
 
-interface EntriesTableProps {
-  entries: WorkloadRegistrationEntry[];
-  isLoading?: boolean;
-  /** Whether any filter is active — changes the empty-state copy. */
-  filtered?: boolean;
+/** One line that is cut off when it doesn't fit, with all of it on hover. */
+function Cut({ children }: { children: string }) {
+  return (
+    <span className="block truncate" title={children}>
+      {children}
+    </span>
+  );
 }
 
-export function EntriesTable({ entries, isLoading, filtered }: EntriesTableProps) {
+export function EntriesTable({ entries }: { entries: WorkloadRegistrationEntry[] }) {
   return (
     <ResourceTable
-      columns={["SPIFFE ID", "Selectors", "SVID", "TTL", "Expires", "Node"]}
-      isLoading={isLoading}
+      columns={["SPIFFE ID", "Selectors", "Host", "SVID", "TTL", "Expires"]}
       isEmpty={entries.length === 0}
-      emptyMessage={
-        filtered
-          ? "No entries match the current filters."
-          : "No registration entries. Workloads appear here once SPIRE issues their identities."
-      }
+      emptyMessage="No registration entries."
+      hasActions={false}
     >
-      {entries.map((entry) => {
-        const trimmedPath = entry.path.replace(/^\//, "");
-        return (
-          <TableRow key={entry.id}>
-            <TableCell className="max-w-[240px]">
-              <div className="flex items-center gap-2">
-                <span className="h-2 w-2 shrink-0 rounded-full bg-success" aria-hidden />
-                <span
-                  className="truncate font-mono text-[13px] font-medium text-foreground"
-                  title={entry.spiffeID}
-                >
-                  <span className="text-muted-foreground/60">…/</span>
-                  {trimmedPath}
-                </span>
-                {entry.admin && (
-                  <Badge
-                    variant="outline"
-                    className="border-warning/40 text-warning text-[10px] px-1.5 py-0"
-                  >
-                    admin
-                  </Badge>
-                )}
-              </div>
-            </TableCell>
-            <TableCell className="max-w-[220px]">
+      {entries.map((entry) => (
+        <TableRow key={entry.id}>
+          <TableCell>
+            <div className="flex items-center gap-1">
               <span
-                className="truncate block font-mono text-xs text-muted-foreground"
-                title={entry.selectors.join(", ")}
+                className="max-w-56 truncate font-mono text-xs font-medium text-foreground"
+                title={entry.spiffeID}
               >
-                {entry.selectors.length > 0 ? entry.selectors.join(", ") : "—"}
+                {entry.path}
               </span>
-            </TableCell>
-            <TableCell>
-              <div className="flex gap-1">
-                {entry.svidTypes.map((type) => (
-                  <SVIDBadge key={type} type={type} />
-                ))}
-              </div>
-            </TableCell>
-            <TableCell className="font-mono text-xs text-foreground/80">
-              {formatTTL(entry.x509TTLSeconds)}
-            </TableCell>
-            <TableCell className="font-mono text-xs text-muted-foreground">
-              {entry.expiresAt ? formatRelative(entry.expiresAt) : "—"}
-            </TableCell>
-            <TableCell className="font-mono text-xs text-foreground/80">
-              {entry.node ?? "—"}
-            </TableCell>
-            <TableCell className="text-right">
               <CopyButton
                 value={entry.spiffeID}
                 label="Copy SPIFFE ID"
                 toastMessage="SPIFFE ID copied"
+                className="-my-2"
               />
-            </TableCell>
-          </TableRow>
-        );
-      })}
+              {entry.admin && (
+                <Badge variant="outline" className="border-warning/40 text-warning">
+                  Admin
+                </Badge>
+              )}
+            </div>
+          </TableCell>
+          <TableCell className="max-w-52 font-mono text-xs text-muted-foreground">
+            {entry.selectors.length > 0
+              ? entry.selectors.map((selector) => <Cut key={selector}>{selector}</Cut>)
+              : "—"}
+          </TableCell>
+          <TableCell className="max-w-36 font-mono text-xs text-muted-foreground">
+            {entry.node ? <Cut>{entry.node}</Cut> : "—"}
+          </TableCell>
+          <TableCell>
+            <div className="flex gap-1">
+              {entry.svidTypes.map((type) => (
+                <SVIDBadge key={type} type={type} />
+              ))}
+            </div>
+          </TableCell>
+          <TableCell className="text-foreground/80">
+            {formatTTL(entry.x509TTLSeconds)}
+          </TableCell>
+          <TableCell className="text-muted-foreground">
+            {entry.expiresAt ? formatRelative(entry.expiresAt) : "—"}
+          </TableCell>
+        </TableRow>
+      ))}
     </ResourceTable>
   );
 }

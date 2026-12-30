@@ -22,7 +22,7 @@ import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { InfoTip } from "@/components/ui/info-tip";
 import { WorkloadResourceClassField } from "@/components/ui/workload-resource-class-field";
 import { Field } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { Input, noAutofill } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { sandboxesApi } from "@/lib/api/sandboxes";
@@ -231,6 +231,7 @@ export function CreateSandboxDialog({
                 <Field id="name" label="Name">
                   <Input
                     id="name"
+                    {...noAutofill}
                     autoFocus
                     placeholder="my-sandbox"
                     value={formData.name}

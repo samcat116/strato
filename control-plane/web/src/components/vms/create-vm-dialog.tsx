@@ -19,7 +19,7 @@ import {
   type EnvironmentChoice,
 } from "@/components/projects/environment-field";
 import { WorkloadResourceClassField } from "@/components/ui/workload-resource-class-field";
-import { Input } from "@/components/ui/input";
+import { Input, noAutofill } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
@@ -530,6 +530,7 @@ export function CreateVMDialog({
                 <Field id="name" label="Name">
                   <Input
                     id="name"
+                    {...noAutofill}
                     placeholder="my-vm"
                     value={formData.name}
                     onChange={(e) =>
@@ -541,6 +542,7 @@ export function CreateVMDialog({
                 <Field id="hostname" label="Hostname (optional)" hint="Leave blank to generate a unique DNS label from the VM name.">
                   <Input
                     id="hostname"
+                    {...noAutofill}
                     value={formData.hostname}
                     onChange={(e) => setFormData({ ...formData, hostname: e.target.value })}
                   />
@@ -548,6 +550,7 @@ export function CreateVMDialog({
                 <Field id="description" label="Description (optional)">
                   <Input
                     id="description"
+                    {...noAutofill}
                     placeholder="Production web server"
                     value={formData.description}
                     onChange={(e) =>

@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CopyButton } from "@/components/ui/copy-button";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -38,7 +39,7 @@ export function Issuers({
   const hosts = useWorkloadIdentityHosts(isSystemAdmin);
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <QueryErrorNotice
         resource="SPIRE's state"
         error={overview.error}
@@ -74,14 +75,16 @@ export function Issuers({
       {hosts.data && hosts.data.length > 0 && <Hosts hosts={hosts.data} />}
 
       {!!overview.data?.entries.length && (
-        <details className="text-sm">
-          <summary className="cursor-pointer font-semibold text-foreground">
-            SPIRE registration entries ({overview.data.entries.length})
-          </summary>
-          <div className="mt-3">
+        <Card>
+          <CardHeader>
+            <CardTitle info="What SPIRE gives a SPIFFE ID to: whatever matches all of an entry's selectors on its host.">
+              SPIRE Registration Entries
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
             <EntriesTable entries={overview.data.entries} />
-          </div>
-        </details>
+          </CardContent>
+        </Card>
       )}
     </div>
   );
@@ -107,7 +110,7 @@ function Issuer({
   warning?: ReactNode;
 }) {
   return (
-    <section className="rounded-lg border-2 border-foreground p-5 text-sm">
+    <section className="rounded-xl border bg-card p-6 text-sm shadow-sm">
       <div className="flex justify-between gap-3">
         <h2 className="min-w-0 font-semibold text-foreground">{title}</h2>
         <span
@@ -259,30 +262,34 @@ const MAX_SQUARES = 120;
 
 function Hosts({ hosts }: { hosts: WorkloadIdentityHost[] }) {
   return (
-    <section>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-foreground pb-2 text-sm">
-        <h2 className="font-semibold text-foreground">Hosts and their guests</h2>
-        <ul className="flex flex-wrap gap-4 text-xs text-muted-foreground">
-          <li className="flex items-center gap-1.5">
-            <Square kind="certificate" />
-            Certificate on
-          </li>
-          <li className="flex items-center gap-1.5">
-            <Square kind="attention" />
-            Needs a look
-          </li>
-          <li className="flex items-center gap-1.5">
-            <Square kind="name" />
-            Name only
-          </li>
+    <Card>
+      <CardHeader>
+        <CardTitle>Hosts and Their Guests</CardTitle>
+        <CardAction>
+          <ul className="flex flex-wrap gap-4 text-xs text-muted-foreground">
+            <li className="flex items-center gap-1.5">
+              <Square kind="certificate" />
+              Certificate on
+            </li>
+            <li className="flex items-center gap-1.5">
+              <Square kind="attention" />
+              Needs a look
+            </li>
+            <li className="flex items-center gap-1.5">
+              <Square kind="name" />
+              Name only
+            </li>
+          </ul>
+        </CardAction>
+      </CardHeader>
+      <CardContent>
+        <ul>
+          {hosts.map((host) => (
+            <HostRow key={host.id} host={host} />
+          ))}
         </ul>
-      </div>
-      <ul>
-        {hosts.map((host) => (
-          <HostRow key={host.id} host={host} />
-        ))}
-      </ul>
-    </section>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -299,7 +306,7 @@ function HostRow({ host }: { host: WorkloadIdentityHost }) {
       index < attention ? "attention" : index < host.certificates ? "certificate" : "name"
   );
   return (
-    <li className="grid items-center gap-x-4 gap-y-2 border-b border-border py-4 text-sm sm:grid-cols-[140px_minmax(0,1fr)_260px]">
+    <li className="grid items-center gap-x-4 gap-y-2 border-t border-border px-2 py-3 text-sm last:pb-0 sm:grid-cols-[140px_minmax(0,1fr)_260px]">
       <Link href={`/agents/${host.id}`} className="truncate font-medium hover:text-info">
         {host.name}
       </Link>

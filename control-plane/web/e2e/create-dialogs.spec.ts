@@ -201,7 +201,7 @@ test("a VM's maximum size can't be below the size it starts with", async ({ page
   const { writes } = await fixture(page);
   const dialog = await openDialog(page, "/vms", "Create VM");
   await dialog.getByLabel("Name", { exact: true }).fill("web-1");
-  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-1");
+  await dialog.getByLabel("Image", { exact: true }).selectOption("image-1");
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
   await dialog.getByLabel("Maximum CPU (optional)", { exact: true }).fill("8");
@@ -225,7 +225,7 @@ test("a VM is created in the chosen environment", async ({ page }) => {
   await dialog.getByLabel("Environment", { exact: true }).selectOption("production");
   await dialog.getByLabel("Name", { exact: true }).fill("web-1");
   await dialog.getByLabel("Hostname (optional)", { exact: true }).fill("web-prod");
-  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-1");
+  await dialog.getByLabel("Image", { exact: true }).selectOption("image-1");
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
   await expect(dialog.getByLabel("Kernel command line (optional)", { exact: true })).toHaveCount(0);
@@ -240,7 +240,7 @@ test("a VM names a CPU type only when one is chosen", async ({ page }) => {
   await fixture(page);
   const dialog = await openDialog(page, "/vms", "Create VM");
   await dialog.getByLabel("Name", { exact: true }).fill("web-1");
-  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-1");
+  await dialog.getByLabel("Image", { exact: true }).selectOption("image-1");
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
   const cpuType = dialog.getByLabel("CPU type", { exact: true });
@@ -260,7 +260,7 @@ test("a VM is created with the identity daemon only when asked", async ({ page }
   await fixture(page);
   const dialog = await openDialog(page, "/vms", "Create VM");
   await dialog.getByLabel("Name", { exact: true }).fill("web-1");
-  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-1");
+  await dialog.getByLabel("Image", { exact: true }).selectOption("image-1");
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("tab", { name: "Guest Setup" }).click();
   const daemon = dialog.getByLabel(/^Install Strato identity daemon/);
@@ -276,7 +276,7 @@ test("a Firecracker VM can replace its image's kernel command line", async ({ pa
   await fixture(page);
   const dialog = await openDialog(page, "/vms", "Create VM");
   await dialog.getByLabel("Name", { exact: true }).fill("micro-1");
-  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-2");
+  await dialog.getByLabel("Image", { exact: true }).selectOption("image-2");
   await expect(dialog.getByLabel("Memory (GiB)", { exact: true })).toHaveValue("2");
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
@@ -292,7 +292,7 @@ test("a VM is created as burstable at a site that can enforce it", async ({ page
   await fixture(page);
   const dialog = await openDialog(page, "/vms", "Create VM");
   await dialog.getByLabel("Name", { exact: true }).fill("dev-1");
-  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-1");
+  await dialog.getByLabel("Image", { exact: true }).selectOption("image-1");
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
   const resourceClass = dialog.getByLabel("Resource class", { exact: true });
@@ -312,12 +312,12 @@ test("a VM is created as burstable at a site that can enforce it", async ({ page
 test("a Firecracker VM can't be burstable", async ({ page }) => {
   await fixture(page);
   const dialog = await openDialog(page, "/vms", "Create VM");
-  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-1");
+  await dialog.getByLabel("Image", { exact: true }).selectOption("image-1");
   await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
   await dialog.getByLabel("Resource class", { exact: true }).click();
   await page.getByRole("option", { name: "Burstable · east" }).click();
   await dialog.getByRole("tab", { name: "General" }).click();
-  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-2");
+  await dialog.getByLabel("Image", { exact: true }).selectOption("image-2");
   await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
   await expect(dialog.getByText("Burstable needs a QEMU VM")).toBeVisible();
   await dialog.getByLabel("Resource class", { exact: true }).click();
@@ -371,7 +371,7 @@ test("Create VM locks its fields while the request is in flight", async ({ page 
   const dialog = await openDialog(page, "/vms", "Create VM");
   const name = dialog.getByLabel("Name", { exact: true });
   await name.fill("web-1");
-  await dialog.getByLabel("Disk Image", { exact: true }).selectOption("image-1");
+  await dialog.getByLabel("Image", { exact: true }).selectOption("image-1");
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("button", { name: "Create VM" }).click();
 
@@ -396,4 +396,21 @@ test("a short window scrolls the fields and keeps the buttons in view", async ({
   await expect(dialog.getByRole("heading", { name: "Create Network" })).toBeInViewport({ ratio: 1 });
   await expect(dialog.getByRole("button", { name: "Create Network" })).toBeInViewport({ ratio: 1 });
   expect(await scrolledParts(dialog)).toHaveLength(1);
+});
+
+test("password managers leave a VM's name alone but may fill its SSH key", async ({ page }) => {
+  await fixture(page);
+  const dialog = await openDialog(page, "/vms", "Create VM");
+  await expect(dialog.getByLabel("Name", { exact: true })).toHaveAttribute("data-1p-ignore");
+  await expect(dialog.getByLabel("Name", { exact: true })).toHaveAttribute("autocomplete", "off");
+  await expect(dialog.getByRole("textbox", { name: "SSH Public Key (optional)" })).not.toHaveAttribute("data-1p-ignore");
+});
+
+test("the label filter is on the search box's line", async ({ page }) => {
+  await fixture(page);
+  await page.goto("/vms");
+  const search = (await page.getByPlaceholder(/^Search virtual machines/).boundingBox())!;
+  const filter = (await page.getByRole("button", { name: "Filter by Label" }).boundingBox())!;
+  expect(filter.y).toBe(search.y);
+  expect(filter.x).toBeGreaterThan(search.x + search.width - 1);
 });

@@ -156,6 +156,34 @@ struct StorageDeviceInventoryReconcilerTests {
         }
     }
 
+    @Test("virtual kernel devices are left out, and their old rows go away")
+    func virtualDevicesAreIgnored() async throws {
+        try await withStorageSchema { database, agent in
+            let agentID = try agent.requireID()
+            let disk = device(agentID: agentID, identityValue: "5000cca1")
+            try await disk.save(on: database)
+            for (path, present) in [("/dev/nbd0", true), ("/dev/nbd7", false)] {
+                let old = device(agentID: agentID, identityValue: path, path: path)
+                old.identityKind = nil
+                old.identityValue = nil
+                old.present = present
+                try await old.save(on: database)
+            }
+
+            try await StorageDeviceInventoryReconciler(database: database).apply(
+                [observation(wwn: "0x5000CCA1", serial: "SERIAL-1", path: "/dev/sdb")]
+                    + ["/dev/nbd0", "/dev/nbd15", "/dev/rbd0", "/dev/zram0", "/dev/ram3"].map {
+                        observation(wwn: nil, serial: nil, path: $0, sizeBytes: 0, state: .faulted)
+                    },
+                for: agent,
+                receivedAt: Date())
+
+            let rows = try await StorageDevice.query(on: database).all()
+            #expect(rows.map(\.id) == [disk.id])
+            #expect(rows.first?.present == true)
+        }
+    }
+
     @Test("one agent's snapshot never changes another agent's rows")
     func agentsAreIsolated() async throws {
         try await withStorageSchema { database, agent in

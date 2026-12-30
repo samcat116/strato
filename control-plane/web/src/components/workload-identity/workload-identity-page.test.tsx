@@ -186,6 +186,17 @@ describe("the Workload Identity page", () => {
     expect(await screen.findByRole("button", { name: /plain/ })).toBeInTheDocument();
   });
 
+  it("says whether a guest has a certificate, and nothing for identities that aren't guests", async () => {
+    state.identities = [
+      ...state.identities,
+      identity("deployer", { kind: "service_account", roles: [viewer] }),
+    ];
+    renderPage();
+    expect(await screen.findByRole("button", { name: /^db-1.*Certificate\s*On$/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^runner.*Certificate\s*Off$/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^deployer/ })).not.toHaveAccessibleName(/Certificate|Off/);
+  });
+
   it("keeps the details open when a change moves the identity off the list", async () => {
     api.setCertificate.mockImplementation(async () => {
       state.identities = [identity("db-1", { group: "idle" })];

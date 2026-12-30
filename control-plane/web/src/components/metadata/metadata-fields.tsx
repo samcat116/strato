@@ -24,14 +24,12 @@ const KINDS = {
   labels: {
     title: "Labels",
     noun: "label",
-    purpose: "For deciding who gets access",
     info: "Labels are for policies, so changing one takes its own permission and every change is recorded. Nothing is inherited: a project's labels don't apply to what is in it.",
     example: { key: "team", value: "web" },
   },
   annotations: {
     title: "Annotations",
     noun: "annotation",
-    purpose: "For your own notes",
     info: "Whoever can edit this can change its annotations. They never affect access. Values may span more than one line.",
     example: { key: "owner", value: "Kim" },
   },
@@ -47,16 +45,15 @@ export function MetadataHeading({
   note?: string;
   action?: ReactNode;
 }) {
-  const { title, purpose, info } = KINDS[kind];
+  const { title, info } = KINDS[kind];
   return (
     <div className="flex min-h-8 items-center justify-between gap-2">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
+      <div className="flex min-w-0 items-center gap-1.5">
         <span className="text-sm leading-none font-medium text-foreground">{title}</span>
         <InfoTip label={title}>
           {info}
           {note && ` ${note}`}
         </InfoTip>
-        <span className="text-xs text-muted-foreground">{purpose}</span>
       </div>
       {action}
     </div>

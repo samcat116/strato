@@ -5,7 +5,6 @@ import { CheckboxField } from "@/components/ui/checkbox-field";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -18,7 +17,6 @@ import { networksApi } from "@/lib/api/networks";
 import { changedFields } from "@/lib/changed-fields";
 import type { Network } from "@/types/api";
 import { toast } from "sonner";
-import { ExternalAccessField } from "./external-access-field";
 import {
   NetworkServicesFields,
   parseDhcpForm,
@@ -56,7 +54,7 @@ export function EditNetworkDialog({
 }: EditNetworkDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="xl">
+      <DialogContent size="xl" aria-describedby={undefined}>
         {network && (
           // Keyed on the network id so switching targets remounts the form with
           // fresh initial state — no effect needed to re-seed.
@@ -136,9 +134,6 @@ function EditNetworkForm({
     <>
       <DialogHeader>
         <DialogTitle>Edit {network.name}</DialogTitle>
-        <DialogDescription>
-          Subnet {network.subnet} can&apos;t be changed.
-        </DialogDescription>
       </DialogHeader>
       <DialogForm
         onSubmit={handleSubmit}
@@ -153,6 +148,14 @@ function EditNetworkForm({
         }
       >
         <div className="grid gap-4 sm:grid-cols-3">
+          <Field id="editSubnet" label="Subnet" hint="Can't be changed.">
+            <Input
+              id="editSubnet"
+              value={network.subnet}
+              className="font-mono"
+              disabled
+            />
+          </Field>
           <Field
             id="editGateway"
             label="Gateway"
@@ -164,37 +167,53 @@ function EditNetworkForm({
               value={gateway}
               onChange={(e) => setGateway(e.target.value)}
               className="font-mono"
+              autoFocus
             />
           </Field>
           {network.subnet6 ? (
-            <div className="space-y-2">
-              <p className="text-sm leading-none font-medium">IPv6 subnet</p>
-              <p className="flex min-h-9 items-center font-mono text-sm break-all text-muted-foreground">
-                {network.subnet6}
-                {network.gateway6 ? ` (gateway ${network.gateway6})` : ""}
-              </p>
-            </div>
+            <Field
+              id="editSubnet6"
+              label="IPv6 subnet"
+              hint={
+                network.gateway6 && (
+                  <>
+                    Gateway{" "}
+                    <span className="font-mono text-foreground">{network.gateway6}</span>
+                  </>
+                )
+              }
+            >
+              <Input
+                id="editSubnet6"
+                value={network.subnet6}
+                className="font-mono"
+                disabled
+              />
+            </Field>
           ) : (
             <div className="space-y-2">
-              <p className="text-sm leading-none font-medium">IPv6</p>
               <CheckboxField
                 id="editEnableIpv6"
-                label="Enable IPv6 (generate a unique local /64)"
+                label="IPv6 (dual-stack)"
+                info="Generates a unique local /64 for this network."
                 checked={enableIpv6}
                 onCheckedChange={setEnableIpv6}
-                className="min-h-9 items-center"
+                className="h-3.5 items-center"
+              />
+              <Input
+                aria-label="IPv6 subnet"
+                value=""
+                placeholder={enableIpv6 ? "Generated when you save" : "Off"}
+                className="font-mono"
+                disabled
               />
             </div>
           )}
-          <ExternalAccessField
-            checked={externalAccess}
-            onCheckedChange={setExternalAccess}
-          />
-          {externalAccess && network.uplinkWarning && (
-            <p className="text-xs text-warning text-pretty">{network.uplinkWarning}</p>
-          )}
         </div>
         <NetworkServicesFields
+          externalAccess={externalAccess}
+          onExternalAccessChange={setExternalAccess}
+          uplinkWarning={network.uplinkWarning}
           dhcp={dhcp}
           onDhcpChange={setDhcp}
           resolverEnabled={resolverEnabled}
