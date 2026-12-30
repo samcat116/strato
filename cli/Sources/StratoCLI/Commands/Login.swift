@@ -153,7 +153,8 @@ struct Logout: AsyncParsableCommand {
             if let contextConfig = config.contexts[contextName],
                 let serverURL = URL(string: contextConfig.server)
             {
-                let flow = DeviceFlow(serverURL: serverURL)
+                let flow = DeviceFlow(
+                    serverURL: serverURL, signer: try? credentials.deviceKey.map { try ProofSigner($0) })
                 try? await flow.revoke(token: credentials.refreshToken)
             }
             try credentialStore.delete(for: contextName)

@@ -189,7 +189,7 @@ struct DeviceKeyTests {
         }
     }
 
-    @Test("Signing in shows the key with every request, and other errors still arrive")
+    @Test("Signing in and out shows the key with every request, and other errors still arrive")
     func login() async throws {
         let codes = """
             {"device_code": "dc_1", "user_code": "BCDF-GHJK", "verification_uri": "https://strato.example.com",
@@ -197,19 +197,21 @@ struct DeviceKeyTests {
             """
         let server = Server([
             .init(json: codes), .init(status: 400, json: #"{"error": "authorization_pending"}"#),
-            .init(json: Self.tokens),
+            .init(json: Self.tokens), .init(json: ""),
         ])
         let flow = DeviceFlow(
             serverURL: Self.server, signer: try ProofSigner(.create()), transport: server, sleeper: { _ in })
         let token = try await flow.pollForToken(flow.start(clientName: "test"))
         #expect(token.tokenType == "DPoP")
+        try await flow.revoke(token: token.refreshToken)
         let proofs = try server.sent.map { try Proof($0.headerFields[.dpop]) }
         #expect(
             proofs.map(\.htu) == [
                 "https://strato.example.com/base/oauth/device_authorization",
                 "https://strato.example.com/base/oauth/token", "https://strato.example.com/base/oauth/token",
+                "https://strato.example.com/base/oauth/revoke",
             ])
-        #expect(Set(proofs.map(\.jti)).count == 3)
+        #expect(Set(proofs.map(\.jti)).count == 4)
     }
 
     @Test("Logins from before there were keys are read as they are")
