@@ -196,6 +196,21 @@ struct TokenResponse: Content {
     }
 }
 
+/// RFC 8693 response for an outside token; there is no refresh credential.
+struct OutsideTokenExchangeResponse: Content {
+    let accessToken: String
+    let issuedTokenType: String
+    let tokenType: String
+    let expiresIn: Int
+
+    enum CodingKeys: String, CodingKey {
+        case accessToken = "access_token"
+        case issuedTokenType = "issued_token_type"
+        case tokenType = "token_type"
+        case expiresIn = "expires_in"
+    }
+}
+
 /// RFC 6749 §5.2 / RFC 8628 §3.5 error response (HTTP 400).
 struct OAuthErrorResponse: Content {
     let error: String

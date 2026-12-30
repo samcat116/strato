@@ -5237,7 +5237,7 @@ paths:
   /oauth/token:
     post:
       operationId: oauthToken
-      summary: Exchange or refresh a CLI token
+      summary: Issue or refresh an access token
       description: >-
         Public. Supports `grant_type=urn:ietf:params:oauth:grant-type:device_code`
         (redeem an approved device code, single use) and `grant_type=refresh_token`
@@ -5245,7 +5245,10 @@ paths:
         the user has not yet approved, polling returns `400` with
         `authorization_pending`, or `slow_down` if polled faster than `interval`.
         Tokens issued with a DPoP proof have `token_type: DPoP`, and refreshing
-        them takes a proof of the same key.
+        them takes a proof of the same key. RFC 8693 token exchange accepts a
+        verified outside JWT or ID token for one service account and returns a
+        short-lived Strato access token without a refresh token. A DPoP proof
+        binds that token to the caller's key.
       tags: [Authentication]
       security: []
       parameters:
@@ -5261,11 +5264,13 @@ paths:
               $ref: "#/components/schemas/OAuthTokenRequest"
       responses:
         "200":
-          description: A newly minted access/refresh token pair.
+          description: A CLI token pair or a service account access token.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/OAuthTokenResponse"
+                oneOf:
+                  - $ref: "#/components/schemas/OAuthTokenResponse"
+                  - $ref: "#/components/schemas/OAuthTokenExchangeResponse"
         "400":
           description: >-
             An OAuth error: `invalid_request`, `invalid_grant`,
@@ -5277,6 +5282,16 @@ paths:
                 $ref: "#/components/schemas/OAuthErrorResponse"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          description: Too many token exchange attempts from this address and account.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                  $ref: "#/components/schemas/OAuthErrorResponse"
   /oauth/revoke:
     post:
       operationId: oauthRevoke
@@ -17645,18 +17660,33 @@ components:
 
     OAuthTokenRequest:
       type: object
-      description: RFC 6749 §4 / RFC 8628 §3.4 token request.
+      description: RFC 6749 §4 / RFC 8628 §3.4 / RFC 8693 token request.
       required: [grant_type]
       properties:
         grant_type:
           type: string
-          enum: ["urn:ietf:params:oauth:grant-type:device_code", refresh_token]
+          enum: ["urn:ietf:params:oauth:grant-type:device_code", refresh_token, "urn:ietf:params:oauth:grant-type:token-exchange"]
         device_code:
           type: string
           description: Required for the device-code grant.
         refresh_token:
           type: string
           description: Required for the refresh-token grant.
+        service_account_id:
+          type: string
+          format: uuid
+          description: Required for token exchange.
+        subject_token:
+          type: string
+          description: Outside issuer token to exchange.
+        subject_token_type:
+          type: string
+          enum: ["urn:ietf:params:oauth:token-type:jwt", "urn:ietf:params:oauth:token-type:id_token"]
+          description: Required for token exchange.
+        requested_token_type:
+          type: string
+          enum: ["urn:ietf:params:oauth:token-type:access_token"]
+          description: Optional for token exchange; only access tokens can be requested.
 
     OAuthTokenResponse:
       type: object
@@ -17672,6 +17702,22 @@ components:
           type: integer
         refresh_token:
           type: string
+
+    OAuthTokenExchangeResponse:
+      type: object
+      description: RFC 8693 token exchange response; no refresh token is issued.
+      required: [access_token, issued_token_type, token_type, expires_in]
+      properties:
+        access_token:
+          type: string
+        issued_token_type:
+          type: string
+          enum: ["urn:ietf:params:oauth:token-type:access_token"]
+        token_type:
+          type: string
+          enum: [Bearer, DPoP]
+        expires_in:
+          type: integer
 
     OAuthRevokeRequest:
       type: object

@@ -14,6 +14,12 @@ import Tracing
 ///
 /// See `docs/deployment/observability.md` for the alert runbook built on these.
 enum Telemetry {
+    static func outsideOIDCExchangeRefused(reason: String, factory: (any MetricsFactory)? = nil) {
+        incrementCounter(
+            label: "strato_outside_oidc_exchange_refusals_total",
+            dimensions: [("reason", reason)], count: 1, factory: factory)
+    }
+
     static func coordinationStoreUnavailable(_ unavailable: Bool, factory: (any MetricsFactory)? = nil) {
         recordGauge(label: "strato_coordination_store_unavailable", value: unavailable ? 1 : 0, factory: factory)
     }

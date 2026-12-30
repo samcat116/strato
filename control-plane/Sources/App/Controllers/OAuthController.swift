@@ -3,9 +3,8 @@ import Foundation
 import SQLKit
 import Vapor
 
-/// OAuth 2.0 Device Authorization Grant (RFC 8628) provider endpoints for the
-/// `strato` CLI, plus the session-authenticated approval and session
-/// management API used by the web frontend.
+/// OAuth device authorization (RFC 8628) and outside issuer token exchange
+/// (RFC 8693) endpoints, plus session management for the web frontend.
 ///
 /// The `/oauth/*` routes are public (the polling client has no credentials
 /// yet) and speak the standard OAuth wire format: form-encoded requests,
@@ -175,17 +174,37 @@ struct OAuthController: RouteCollection {
         let grantType: String
         let deviceCode: String?
         let refreshToken: String?
+        let subjectToken: String?
+        let subjectTokenType: String?
+        let serviceAccountID: UUID?
+        let actorToken: String?
+        let actorTokenType: String?
+        let scope: String?
+        let resource: String?
+        let audience: String?
+        let requestedTokenType: String?
 
         enum CodingKeys: String, CodingKey {
             case grantType = "grant_type"
             case deviceCode = "device_code"
             case refreshToken = "refresh_token"
+            case subjectToken = "subject_token"
+            case subjectTokenType = "subject_token_type"
+            case serviceAccountID = "service_account_id"
+            case actorToken = "actor_token"
+            case actorTokenType = "actor_token_type"
+            case scope, resource, audience
+            case requestedTokenType = "requested_token_type"
         }
     }
 
     static let deviceCodeGrantType = "urn:ietf:params:oauth:grant-type:device_code"
+    static let tokenExchangeGrantType = "urn:ietf:params:oauth:grant-type:token-exchange"
+    static let jwtTokenType = "urn:ietf:params:oauth:token-type:jwt"
+    static let idTokenType = "urn:ietf:params:oauth:token-type:id_token"
+    static let accessTokenType = "urn:ietf:params:oauth:token-type:access_token"
 
-    func token(req: Request) async throws -> TokenResponse {
+    func token(req: Request) async throws -> Response {
         guard let request = try? req.content.decode(TokenRequest.self) else {
             throw OAuthError.invalidRequest("Malformed token request")
         }
@@ -197,15 +216,95 @@ struct OAuthController: RouteCollection {
             guard let deviceCode = request.deviceCode else {
                 throw OAuthError.invalidRequest("device_code is required")
             }
-            return try await redeemDeviceCode(deviceCode, proof: proof, req: req)
+            return try await redeemDeviceCode(deviceCode, proof: proof, req: req).encodeResponse(for: req)
         case "refresh_token":
             guard let refreshToken = request.refreshToken else {
                 throw OAuthError.invalidRequest("refresh_token is required")
             }
-            return try await refreshSession(refreshToken, proof: proof, req: req)
+            return try await refreshSession(refreshToken, proof: proof, req: req).encodeResponse(for: req)
+        case Self.tokenExchangeGrantType:
+            return try await exchangeOutsideToken(request, proof: proof, req: req).encodeResponse(for: req)
         default:
             throw OAuthError.unsupportedGrantType
         }
+    }
+
+    private func exchangeOutsideToken(
+        _ request: TokenRequest, proof: DPoPProof?, req: Request
+    ) async throws -> OutsideTokenExchangeResponse {
+        guard request.actorToken == nil, request.actorTokenType == nil,
+            request.scope == nil, request.resource == nil, request.audience == nil,
+            request.requestedTokenType == nil || request.requestedTokenType == Self.accessTokenType
+        else {
+            throw OAuthError.invalidRequest("Unsupported token exchange parameter")
+        }
+        guard let accountID = request.serviceAccountID, let outsideToken = request.subjectToken,
+            !outsideToken.isEmpty, [Self.jwtTokenType, Self.idTokenType].contains(request.subjectTokenType)
+        else {
+            throw OAuthError.invalidRequest(
+                "service_account_id, subject_token, and a supported subject_token_type are required")
+        }
+
+        if let limit = await req.application.outsideOIDCExchangeRateLimiter?.hit(
+            accountID: accountID, address: req.trustedClientIP ?? "unknown", request: req), limit.exceeded
+        {
+            Telemetry.outsideOIDCExchangeRefused(reason: "rate_limit")
+            throw OAuthError.rateLimited(limit.resetAfter)
+        }
+
+        let verification = try await req.application.externalOIDCVerifier.verifyWithReason(
+            token: outsideToken, accountID: accountID, on: req.db, logger: req.logger)
+        guard let trustID = verification.trustID
+        else {
+            Telemetry.outsideOIDCExchangeRefused(reason: verification.reason ?? "verification")
+            throw OAuthError.invalidGrant("Outside token was not accepted")
+        }
+
+        let token = ServiceAccountAccessToken.generate()
+        let now = Date()
+        let trust: ServiceAccountOIDCTrust
+        do {
+            trust = try await req.db.transaction { db in
+                let sql = try db.requireSQL()
+                let rows = try await sql.raw(
+                    """
+                    SELECT id FROM \(ident: ServiceAccountOIDCTrust.schema)
+                    WHERE id = \(bind: trustID) AND service_account_id = \(bind: accountID)
+                    FOR UPDATE
+                    """
+                ).all()
+                guard !rows.isEmpty,
+                    let row = try await ServiceAccountOIDCTrust.find(trustID, on: db)
+                else { throw OAuthError.invalidGrant("Outside token was not accepted") }
+                try await ServiceAccountAccessToken(
+                    serviceAccountID: accountID, trustID: trustID,
+                    tokenHash: ServiceAccountAccessToken.hash(token),
+                    expiresAt: now.addingTimeInterval(ServiceAccountAccessToken.lifetime),
+                    dpopBinding: proof?.binding
+                ).save(on: db)
+                row.lastUsedAt = now
+                try await row.save(on: db)
+                return row
+            }
+        } catch let error as OAuthError {
+            Telemetry.outsideOIDCExchangeRefused(reason: "trust_removed")
+            throw error
+        }
+        await req.audit.record(
+            AuditRecord(
+                eventType: AuditEventType.oidcServiceAccountSignIn.rawValue,
+                username: "service_account:\(accountID.uuidString)",
+                method: req.method.rawValue, path: req.url.path,
+                resourceType: "service-accounts", resourceID: accountID.uuidString,
+                sourceIP: req.auditClientIP,
+                metadata: [
+                    "serviceAccountId": accountID.uuidString, "trustId": trustID.uuidString,
+                    "issuer": trust.issuer, "subject": trust.subject,
+                ]))
+        return OutsideTokenExchangeResponse(
+            accessToken: token, issuedTokenType: Self.accessTokenType,
+            tokenType: proof == nil ? "Bearer" : "DPoP",
+            expiresIn: Int(ServiceAccountAccessToken.lifetime))
     }
 
     /// Whether the client that sent `proof` is the one that `binding` names.
@@ -615,8 +714,12 @@ enum OAuthError: Error, AsyncResponseEncodable {
     case accessDenied
     case expiredToken
     case invalidDPoPProof(String)
+    case rateLimited(Int)
 
-    var status: HTTPResponseStatus { .badRequest }
+    var status: HTTPResponseStatus {
+        if case .rateLimited = self { return .tooManyRequests }
+        return .badRequest
+    }
 
     var code: String {
         switch self {
@@ -629,6 +732,7 @@ enum OAuthError: Error, AsyncResponseEncodable {
         case .accessDenied: return "access_denied"
         case .expiredToken: return "expired_token"
         case .invalidDPoPProof: return DPoPProof.errorCode
+        case .rateLimited: return "temporarily_unavailable"
         }
     }
 
@@ -647,6 +751,8 @@ enum OAuthError: Error, AsyncResponseEncodable {
             return "The user denied the request"
         case .expiredToken:
             return "The device code has expired"
+        case .rateLimited:
+            return "Too many token exchange attempts"
         }
     }
 
@@ -654,6 +760,9 @@ enum OAuthError: Error, AsyncResponseEncodable {
         let body = OAuthErrorResponse(error: code, errorDescription: reason)
         let response = Response(status: status)
         try response.content.encode(body, as: .json)
+        if case .rateLimited(let seconds) = self {
+            response.headers.replaceOrAdd(name: "Retry-After", value: String(seconds))
+        }
         return response
     }
 }

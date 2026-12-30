@@ -20,13 +20,21 @@ struct ExternalOIDCVerifier: Sendable {
     /// The exchange must still reference this trust in its insert transaction.
     /// A trust may have been removed while the issuer was answering.
     func verify(token: String, accountID: UUID, on db: any Database, logger: Logger) async -> UUID? {
+        (try? await verifyWithReason(token: token, accountID: accountID, on: db, logger: logger))?.trustID
+    }
+
+    /// Only stable, bounded categories leave the verifier; token data never does.
+    func verifyWithReason(
+        token: String, accountID: UUID, on db: any Database, logger: Logger
+    ) async throws -> (trustID: UUID?, reason: String?) {
         do {
-            return try await match(token, accountID: accountID, on: db)
+            return (try await match(token, accountID: accountID, on: db), nil)
         } catch {
             // JWT and HTTP library errors can include input. Log only our own categories.
             let reason = (error as? Refusal)?.rawValue ?? (error is any DatabaseError ? "database" : "malformed")
             logger.notice("Outside OIDC token refused", metadata: ["reason": .string(reason)])
-            return nil
+            if error is any DatabaseError { throw error }
+            return (nil, reason)
         }
     }
 
@@ -243,8 +251,11 @@ extension Application {
     }
 
     var externalOIDCVerifier: ExternalOIDCVerifier {
-        lazyService(ExternalOIDCKey.self) {
-            ExternalOIDCVerifier(client: guardedHTTPClient, configuration: controlPlaneConfiguration)
+        get {
+            lazyService(ExternalOIDCKey.self) {
+                ExternalOIDCVerifier(client: guardedHTTPClient, configuration: controlPlaneConfiguration)
+            }
         }
+        set { setService(ExternalOIDCKey.self, to: newValue) }
     }
 }

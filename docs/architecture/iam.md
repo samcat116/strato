@@ -976,8 +976,15 @@ the service account's ordinary Cedar principal, and audit records name its
 trust, issuer and subject. Open sessions recheck the token row, while preview
 passes cannot outlast its expiry. Maintenance removes expired rows.
 
-Token exchange is a separate step and is not available yet. Tests insert
-`sat_` rows directly; an outside token alone cannot authenticate an API request.
+`POST /oauth/token` accepts RFC 8693 token exchange with a `service_account_id`,
+an outside `subject_token`, and a JWT or ID-token `subject_token_type`. The
+verifier searches only that account's trusts. A match issues a Strato `sat_`
+access token for one hour, without a refresh token; a DPoP proof binds it to
+the caller's key. The response includes `issued_token_type: access_token`.
+Actor tokens, scopes, and resources are unsupported. An unknown account, no
+trust, and a nonmatching token all receive the same OAuth `invalid_grant` error.
+The trust's last-use time and a sign-in audit event record successful exchanges.
+An outside token can be exchanged again until it expires at its issuer.
 
 ### JWT-SVIDs as programmatic credentials
 
