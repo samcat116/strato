@@ -1,0 +1,100 @@
+@font-face { font-family: Geist; src: url(./fonts/Geist-Variable.woff2) format('woff2'); font-weight: 100 900; font-display: swap; }
+/* The full JetBrains Mono, not a Latin subset: the diagrams need its box-drawing characters. */
+@font-face { font-family: 'JetBrains Mono'; src: url(./fonts/JetBrainsMono-Regular.woff2) format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'JetBrains Mono'; src: url(./fonts/JetBrainsMono-Medium.woff2) format('woff2'); font-weight: 500 600; font-display: swap; }
+@font-face { font-family: 'JetBrains Mono'; src: url(./fonts/JetBrainsMono-Bold.woff2) format('woff2'); font-weight: 700; font-display: swap; }
+
+:root {
+  --vp-font-family-base: Geist, ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --vp-font-family-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --page: #fafafa; --ink: #171717; --quiet: #6b6b6b; --line: #e6e6e6; --blue: #155dfc; --ok: #008236;
+  --used: #404040; --hover: #f0f0f0;
+
+  --vp-c-bg: var(--page); --vp-c-bg-alt: #fff; --vp-c-bg-elv: #fff; --vp-c-bg-soft: #f2f2f2;
+  --vp-c-text-1: var(--ink); --vp-c-text-2: var(--quiet); --vp-c-text-3: #767676;
+  --vp-c-divider: var(--line); --vp-c-gutter: var(--line); --vp-c-border: #d4d4d4;
+  --vp-c-brand-1: var(--blue); --vp-c-brand-2: #1447e6; --vp-c-brand-3: #155dfc; --vp-c-brand-soft: rgb(21 93 252 / .12);
+  --vp-sidebar-bg-color: #fff; --vp-nav-bg-color: var(--page); --vp-local-nav-bg-color: var(--page);
+  --vp-code-block-bg: #fff; --vp-code-color: var(--ink); --vp-code-bg: #efefef; --vp-code-font-size: .86em;
+  --vp-code-line-height: 1.65; --vp-code-block-color: #333;
+  --vp-custom-block-code-bg: var(--vp-code-bg);
+  --vp-button-brand-bg: var(--ink); --vp-button-brand-hover-bg: #333; --vp-button-brand-active-bg: #333;
+  --vp-layout-max-width: 1480px;
+}
+.dark {
+  --page: #0a0a0a; --ink: #fafafa; --quiet: #a3a3a3; --line: #262626; --blue: #6ea8ff; --ok: #05df72;
+  --used: #bdbdbd; --hover: #1c1c1c;
+  --vp-c-bg-alt: #111; --vp-c-bg-elv: #171717; --vp-c-bg-soft: #1a1a1a;
+  --vp-c-text-3: #7d7d7d; --vp-c-border: #3a3a3a;
+  --vp-c-brand-2: #93c0ff; --vp-c-brand-3: #155dfc; --vp-c-brand-soft: rgb(110 168 255 / .16);
+  --vp-sidebar-bg-color: #0f0f0f; --vp-code-block-bg: #0f0f0f; --vp-code-bg: #222; --vp-code-block-color: #ddd;
+}
+
+/* Chrome */
+.VPNavBarTitle .title { font: 700 15px var(--vp-font-family-mono); letter-spacing: -.02em; gap: 8px; }
+.VPNavBarTitle .title .mark { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; background: var(--ink); color: var(--page); font-size: 13px; }
+.VPNavBar.has-sidebar .divider, .VPNavBar .divider { background: none; }
+.VPNavBar:not(.home), .VPNavBar.home { border-bottom: 1px solid var(--line); background: var(--page); }
+.VPNavBar .divider-line { background: none !important; }
+.VPNavBarMenuLink { font-size: 14px !important; color: var(--quiet) !important; font-weight: 500; }
+.VPNavBarMenuLink.active, .VPNavBarMenuLink:hover { color: var(--ink) !important; }
+.VPNavBarMenuLink.active { box-shadow: inset 0 -2px var(--ink); }
+.DocSearch-Button { border: 1px solid var(--line) !important; background: var(--vp-c-bg-alt) !important; border-radius: 8px !important; height: 34px !important; }
+.VPSidebar { border-right: 1px solid var(--line); }
+.VPSidebar .curtain { background: transparent !important; }
+.VPSidebarItem.level-0 { padding-bottom: 14px !important; }
+.group + .group { border-top: 0 !important; padding-top: 0 !important; }
+.VPSidebar .VPSidebarItem.level-0 > .item > .text, .VPSidebar .VPSidebarItem.level-0.has-active > .item > .text { font-size: 13px; font-weight: 500; color: var(--quiet); }
+.VPSidebarItem.level-1 .item { margin-inline: -10px; border-radius: 7px; }
+.VPSidebarItem.level-1 .link { padding: 0 10px; border-radius: 7px; }
+.VPSidebarItem.level-1 .text { font-size: 14px !important; line-height: 22px !important; padding: 4px 0 !important; color: var(--ink) !important; font-weight: 400; }
+.VPSidebarItem.level-1 .link:hover { background: var(--hover); }
+.VPSidebarItem.level-1.is-active .link { background: var(--hover); }
+.VPSidebarItem.level-1.is-active .text { font-weight: 550; }
+
+/* Reading */
+.vp-doc { font-size: 16px; }
+.vp-doc p, .vp-doc li { line-height: 1.65; color: color-mix(in srgb, var(--ink) 88%, var(--page)); }
+.vp-doc h1 { font-size: 36px; line-height: 1.1; letter-spacing: -.03em; font-weight: 600; margin-bottom: 20px; }
+.vp-doc h2 { border-top: 0; margin: 52px 0 14px; padding-top: 0; font-size: 24px; line-height: 1.25; letter-spacing: -.02em; font-weight: 600; }
+.vp-doc h2 .header-anchor { top: 0; }
+.vp-doc h3 { font-size: 18px; margin: 34px 0 8px; letter-spacing: -.01em; }
+.vp-doc a:not(.header-anchor) { font-weight: 450; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); }
+.vp-doc a:hover { text-decoration-color: currentColor; }
+.vp-doc strong { font-weight: 600; }
+.vp-doc table { border-collapse: collapse; font-size: 14.5px; line-height: 1.5; }
+.vp-doc tr, .vp-doc tr:nth-child(2n) { background: none; border-top: 1px solid var(--line); }
+.vp-doc thead tr { border-top: 0; }
+.vp-doc tbody tr:last-child { border-bottom: 1px solid var(--line); }
+.vp-doc th, .vp-doc td { border: 0; padding: 9px 20px 9px 0; vertical-align: top; }
+.vp-doc td:last-child, .vp-doc th:last-child { padding-right: 0; }
+.vp-doc th { background: none; font-weight: 500; font-size: 13.5px; color: var(--quiet); }
+.vp-doc :not(pre) > code { border-radius: 5px; padding: 2px 5px; }
+.vp-doc a > code { color: inherit !important; }
+.vp-doc div[class*='language-'] { border: 1px solid var(--line); border-radius: 8px; }
+.vp-doc div[class*='language-'] pre { padding: 16px 0; }
+.vp-doc div[class*='language-'] code { font-size: 13px; padding: 0 18px; }
+.vp-doc [class*='language-'] > span.lang { font: 12px var(--vp-font-family-base); }
+.custom-block { border: 0 !important; border-block: 1px solid var(--line) !important; border-radius: 0 !important; background: none !important; padding: 14px 0 !important; font-size: 15px !important; color: inherit !important; }
+.custom-block .custom-block-title { font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.custom-block .custom-block-title::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--vp-c-text-3); }
+.custom-block.tip .custom-block-title::before, .custom-block.info .custom-block-title::before { background: var(--blue); }
+.custom-block.warning .custom-block-title::before { background: #e17100; }
+.custom-block.danger .custom-block-title::before { background: #e7000b; }
+.VPDocOutlineItem.root .outline-link, .VPDocAsideOutline .outline-link { font-size: 13.5px; line-height: 28px; }
+.VPDocAsideOutline .content { border-left: 0 !important; padding-left: 0 !important; }
+.VPDocAsideOutline .outline-marker { display: none; }
+.VPDocAsideOutline .outline-link.active { color: var(--ink); font-weight: 550; }
+.VPDocFooter .pager-link { border-radius: 8px; }
+.VPFooter { border-top-color: var(--line) !important; background: none !important; }
+@media (max-width: 640px) { .vp-doc h1 { font-size: 30px; } .vp-doc div[class*='language-'] { border-radius: 0; border-inline: 0; } }
+@media (min-width: 960px) { .VPNavBar:not(.home) .content-body { border-bottom: 1px solid var(--line); } .VPNavBar.has-sidebar { border-bottom: 0 !important; } .VPNavBar.has-sidebar .title { border-bottom: 1px solid var(--line); height: var(--vp-nav-height); } }
+.VPHome { padding-bottom: 40px !important; }
+.VPHomeContent .vp-doc.container, .VPHome .vp-doc.container { max-width: 1200px; }
+.VPHome .vp-doc.container { padding-inline: 24px; }
+/* Comments in github-dark are too faint on this background. */
+.dark .vp-code span[style*='--shiki-dark:#6A737D'] { color: #8f98a3 !important; }
+/* Ligatures would turn ">-" and "://" in commands into other shapes. */
+code, pre, kbd { font-variant-ligatures: none; }
+.vp-doc .custom-block :not(pre) > code { color: var(--ink) !important; background: var(--vp-code-bg) !important; }
+.vp-doc .custom-block a > code { color: inherit !important; }
