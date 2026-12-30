@@ -61,9 +61,9 @@ extension Request {
         guard auth.get(User.self) == nil, let principal = actingPrincipal else { return [:] }
         var metadata = await MachinePrincipalNames.auditMetadata(for: principal, on: db)
         if let token = serviceAccountToken {
-            metadata["trustId"] = token.$trust.id.uuidString
-            metadata["issuer"] = token.trust.issuer
-            metadata["subject"] = token.trust.subject
+            metadata["actorTrustId"] = token.$trust.id.uuidString
+            metadata["actorIssuer"] = token.trust.issuer
+            metadata["actorSubject"] = token.trust.subject
         }
         return metadata
     }

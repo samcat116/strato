@@ -193,11 +193,34 @@ struct MachineAPIAccessTests {
             #expect(metadata["actorType"] == "service_account")
             #expect(metadata["actorId"] == machine.id.uuidString)
             #expect(metadata["actorName"] == "audited")
-            #expect(metadata["issuer"] == "https://issuer.example")
-            #expect(metadata["subject"] == "repo:example/audited:ref:refs/heads/main")
-            #expect(metadata["username"] == metadata["subject"])
-            #expect(metadata["trustId"] != nil)
+            #expect(metadata["actorIssuer"] == "https://issuer.example")
+            #expect(metadata["actorSubject"] == "repo:example/audited:ref:refs/heads/main")
+            #expect(metadata["username"] == metadata["actorSubject"])
+            #expect(metadata["actorTrustId"] != nil)
             #expect(metadata["hasSignIn"] == "true")
+        }
+    }
+
+    @Test("Changing a trust keeps the target and the outside actor distinct in audit")
+    func outsideTokenTrustAudit() async throws {
+        try await withFixture { fixture in
+            let machine = try await fixture.machine("policy-writer", role: .admin, outsideToken: true)
+            let response = try await fixture.send(
+                .POST, "/api/service-accounts/\(machine.id)/oidc-trusts", as: machine,
+                json: """
+                    {"name":"target","issuer":"https://token.actions.githubusercontent.com",\
+                    "subject":"repo:owner@1/repo@2:ref:refs/heads/main",\
+                    "claims":{"repository_id":"2"}}
+                    """)
+            #expect(response.status == .created)
+            let event = try #require(
+                try await AuditEvent.query(on: fixture.app.db)
+                    .filter(\.$eventType == AuditEventType.oidcTrustCreated.rawValue).first())
+            #expect(event.metadata?["issuer"] == "https://token.actions.githubusercontent.com")
+            #expect(event.metadata?["subject"] == "repo:owner@1/repo@2:ref:refs/heads/main")
+            #expect(event.metadata?["actorIssuer"] == "https://issuer.example")
+            #expect(event.metadata?["actorSubject"] == "repo:example/policy-writer:ref:refs/heads/main")
+            #expect(event.metadata?["actorTrustId"] != nil)
         }
     }
 

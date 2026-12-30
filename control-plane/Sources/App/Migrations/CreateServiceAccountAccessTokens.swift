@@ -37,10 +37,20 @@ struct CreateServiceAccountAccessTokens: AsyncMigration {
         try await sql.raw(
             "CREATE INDEX service_account_access_tokens_expires_at_idx ON service_account_access_tokens (expires_at)"
         ).run()
+        try await database.schema(VMCommandExecution.schema)
+            .field("actor_trust_id", .uuid)
+            .field("actor_issuer", .string)
+            .field("actor_subject", .string)
+            .update()
     }
 
     func revert(on database: any Database) async throws {
         let sql = try database.requireSQL()
+        try await database.schema(VMCommandExecution.schema)
+            .deleteField("actor_subject")
+            .deleteField("actor_issuer")
+            .deleteField("actor_trust_id")
+            .update()
         try await sql.raw("DROP TABLE service_account_access_tokens").run()
         try await sql.raw(
             "ALTER TABLE service_account_oidc_trusts DROP CONSTRAINT service_account_oidc_trusts_account_key"
