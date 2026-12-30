@@ -91,7 +91,11 @@ public struct HostSetupInstaller: Sendable {
         guard let planner = try await HostSetupPlanner.planner(for: host, architecture: architecture) else {
             throw Failure.notSetUp
         }
-        return await planner.report()
+        var report = await planner.report()
+        // The control plane previews an update with this plan, and has to know who
+        // will make the changes.
+        report.makesChanges = Self.canChangeThisHost
+        return report
     }
 
     /// Gets apt's current lists, without which it can't find newer packages.

@@ -41,6 +41,7 @@ struct HostSetupInstallerTests {
         let plan = try await installer(setup).plan()
         #expect(plan.changes.isEmpty)
         #expect(plan.appliedVersion == "v0.1.8")
+        #expect(plan.makesChanges == HostSetupInstaller.canChangeThisHost)
         #expect(plan.recentChanges.map(\.id) == done.map(\.id))
         #expect(plan.recentChanges.allSatisfy { !$0.automatic && $0.version == "v0.1.8" })
         let unit = try setup.text(HostSetupPaths.unit("strato-agent.service"))
@@ -306,7 +307,9 @@ struct HostSetupInstallerTests {
         let setup = try HostSetupTestHost()
         defer { setup.remove() }
         try setup.write("mode = external\n", to: HostSetupOptions.path)
-        #expect(try await installer(setup).plan() == HostSetupReport(mode: "external"))
+        #expect(
+            try await installer(setup).plan()
+                == HostSetupReport(mode: "external", makesChanges: HostSetupInstaller.canChangeThisHost))
         await #expect(throws: HostSetupInstaller.Failure.external) { try await installer(setup).run(.everything) }
         try setup.delete(HostSetupOptions.path)
         try setup.delete(HostSetupPaths.agentConfig)
