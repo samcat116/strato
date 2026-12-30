@@ -1,5 +1,5 @@
 {
-  "originHash" : "481f1e546fd8a1ca0cd3d6d3c43a366784f7c45ad8c09f8fde8cf998638a9e44",
+  "originHash" : "4db13bb36f0c6e8a634e44b093d05058b63712f4a8f08899363506cc093982d0",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -402,8 +402,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/swift-server/swift-openapi-vapor.git",
       "state" : {
-        "revision" : "307560c9a94ba69dc4eb43b1e00534bc86aed440",
-        "version" : "1.1.0"
+        "revision" : "109ba8c03cbffb1b78cd74ea3dbbc0d91f476d82",
+        "version" : "1.2.0"
       }
     },
     {
