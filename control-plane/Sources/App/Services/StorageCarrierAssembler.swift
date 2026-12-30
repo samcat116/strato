@@ -456,6 +456,22 @@ extension DesiredStateAssembler {
             )
         }
 
+        return await releaseUpdate(of: agent, to: assigned, assignedAtMs: agent.updateAssignedAtMs)
+    }
+
+    /// The update that somebody wants to know the effects of (#2136), until the
+    /// agent has answered or had its time.
+    func previewedAgentUpdateForSync(agent: Agent, on db: any Database) async throws -> DesiredAgentUpdate? {
+        guard let preview = agent.updatePreview, preview.answeredAt == nil,
+            AgentVersionTarget.updateAvailable(agentVersion: agent.version, target: preview.version),
+            preview.isOpen(at: try await ClusterClock.read(on: db))
+        else { return nil }
+        return await releaseUpdate(of: agent, to: preview.version, assignedAtMs: preview.requestedAtMs)
+    }
+
+    private func releaseUpdate(
+        of agent: Agent, to assigned: String, assignedAtMs: Int64?
+    ) async -> DesiredAgentUpdate? {
         guard let operatingSystem = agent.hostOperatingSystem,
             let architecture = agent.cpuArchitecture
         else { return nil }
@@ -469,7 +485,7 @@ extension DesiredStateAssembler {
                 sha256: artifact.sha256,
                 artifactKind: artifact.kind,
                 tarballMember: artifact.kind == .tarball ? artifact.tarballMember : nil,
-                assignedAtMs: agent.updateAssignedAtMs
+                assignedAtMs: assignedAtMs
             )
         } catch {
             app.logger.warning(

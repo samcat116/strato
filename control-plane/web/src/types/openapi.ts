@@ -106,6 +106,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/release/hosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What an update does to each host
+         * @description Lists every agent with what its host said about an update to the newest release. If the control plane already runs that, it is about the version that agents are updated to. System administrators only.
+         *
+         *     A host is asked with `POST /api/release/actions/check-hosts`, and only then says something.
+         */
+        get: operations["listReleaseHosts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/release/actions/check-hosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the hosts what an update would change
+         * @description Has every connected agent that runs another version download the version in `GET /api/release/hosts`, ask it what it would change on its host, and remove it again. Nothing on the host changes. An agent that is already looking into that version goes on. The answers appear in `GET /api/release/hosts`; an agent has ten minutes. System administrators only.
+         */
+        post: operations["checkReleaseHosts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/docs": {
         parameters: {
             query?: never;
@@ -13161,6 +13203,45 @@ export interface components {
             /** Format: date-time */
             publishedAt?: string | null;
         };
+        /** @description What an update to a version does to each host. */
+        ReleaseHosts: {
+            /** @description The newest release, or the version that agents are updated to. Absent when there is neither, as on a local build. */
+            version?: string | null;
+            hosts: components["schemas"]["ReleaseHost"][];
+        };
+        /** @description What an update does to one host. */
+        ReleaseHost: {
+            /**
+             * Format: uuid
+             * @description The agent.
+             */
+            id: string;
+            name: string;
+            /** @description The version that the agent runs. */
+            version: string;
+            /**
+             * @description `current` runs the version already. `unsupported` has an agent that is too old to find out. `failed` could not find out, and `failure` says why.
+             * @enum {string}
+             */
+            state: "current" | "unchecked" | "offline" | "unsupported" | "checking" | "checked" | "failed";
+            /** @description Whether Strato updates this agent by itself, and then also makes the changes in `hostSetup` that do not need an operator. */
+            autoUpdate: boolean;
+            operatingSystem?: string | null;
+            runningVMs: number;
+            sandboxes: number;
+            /** Format: date-time */
+            checkedAt?: string | null;
+            hostSetup?: components["schemas"]["HostSetupReport"];
+            /** @description What would stop the update and leave the current version in place. */
+            obstacles: components["schemas"]["AgentUpdateObstacle"][];
+            failure?: string | null;
+        };
+        /** @description Something that a version needs from a host and does not find there. */
+        AgentUpdateObstacle: {
+            summary: string;
+            /** @description The change in `hostSetup` that brings it. If Strato makes that change by itself, nothing is in the way of the update. */
+            changeId?: string | null;
+        };
         /** @description SPIFFE/SPIRE trust-domain state as reported by the SPIRE server. */
         WorkloadIdentityOverview: {
             /** @description Whether SPIRE is configured on this control plane. When false every collection is empty and the UI renders a "not configured" state. */
@@ -15537,6 +15618,68 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    listReleaseHosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version and the hosts, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseHosts"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    checkReleaseHosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hosts, of which those that were asked are `checking`. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseHosts"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description There is no version to update to. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The version has no agent that the hosts could download. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     apiDocsViewer: {

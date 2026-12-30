@@ -348,6 +348,29 @@ doesn't run as root.
 `DesiredStateMessage.desiredAgentUpdate` being absent means "no opinion", never
 "downgrade".
 
+### Preview
+
+Only the new version knows what it changes on a host, so each host asks it
+(#2136). Nothing is stored in the release for this, and the control plane keeps
+no list of its own.
+
+1. `POST /api/release/actions/check-hosts` (`platform:checkRelease`) writes a
+   question to `agents.update_preview` for every online host that is behind and
+   offers `host/update-preview-v1`. It is about the new release if there is one,
+   and otherwise about the version that agents should run.
+2. The question goes out as `DesiredStateMessage.previewed_agent_update`. It is a
+   `DesiredAgentUpdate`, but nothing is installed for it, and
+   `assigned_at_ms` names the question.
+3. The agent downloads and verifies that build as for an update, runs
+   `host setup --dry-run --json` and `check-host` from it, and removes it.
+4. The answer comes in each heartbeat as `update_preview`. The control plane
+   stores it if it fits the question, and then stops asking. After 10 minutes
+   without an answer the check counts as failed.
+
+`GET /api/release/hosts` (`platform:readRelease`) puts the answers together with
+what the restart itself stops, and asks nobody. An answer about another version
+isn't shown. An agent makes one attempt for each question.
+
 ### Return to the previous agent
 
 A new agent that doesn't start, doesn't connect or fails its health check is

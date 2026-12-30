@@ -429,6 +429,7 @@ extension DoubleFireRequest {
         .init("POST /api/agents/{idleHost}/actions/renew-credentials"),
         .init("POST /api/agents/{idleHost}/actions/update", #"{"targetVersion":"9.9.9"}"#),
         .init("DELETE /api/agents/{idleHost}/actions/update"),
+        .init("POST /api/release/actions/check-hosts"),
         .init("POST /api/agents/{idleHost}/actions/adopt-workloads", #"{"fromAgentId":"{deadHost}"}"#),
         .init("PUT /api/quotas/{quota}", #"{"maxVMs":60}"#),
         .init(

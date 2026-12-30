@@ -115,3 +115,46 @@ extension Agent {
         await sendObservedStateReport()
     }
 }
+
+/// Finds out what an update would do to this host, before anybody starts it (#2136).
+extension Agent {
+    /// - Parameter updater: Replaced by tests.
+    func handlePreviewedAgentUpdate(_ update: DesiredAgentUpdate?, updater: AgentUpdater? = nil) {
+        guard let update else {
+            // The control plane has the answer, or stopped waiting for it.
+            if updatePreviewTask == nil { updatePreview = nil }
+            return
+        }
+        guard updatePreviewTask == nil, !updateRestartPending, !shutdownRequested,
+            updatePreviewAttempt.map({ $0 < update.assignedAtMs }) ?? true
+        else { return }
+        updatePreviewAttempt = update.assignedAtMs
+        updatePreview = nil
+        let updater =
+            updater
+            ?? AgentUpdater(logger: logger, download: makeUpdateArtifactDownload(), hostCheck: .forThisProcess())
+        // On its own, because the download can take minutes and VMs go on meanwhile.
+        updatePreviewTask = Task { await self.previewUpdate(update, with: updater) }
+    }
+
+    private func previewUpdate(_ update: DesiredAgentUpdate, with updater: AgentUpdater) async {
+        // A host in the middle of a change says little about what is left to do.
+        await hostSetupTask?.value
+        var preview = AgentUpdatePreview(targetVersion: update.targetVersion, requestedAtMs: update.assignedAtMs)
+        do {
+            let result = try await updater.preview(
+                artifactURL: update.artifactURL, sha256: update.sha256, artifactKind: update.artifactKind,
+                tarballMember: update.optionalTarballMember)
+            preview.obstacles = result.obstacles
+            if let hostSetup = result.hostSetup { preview.hostSetup = hostSetup }
+        } catch {
+            preview.failure = "\(error)"
+            logger.warning(
+                "Could not find out what an agent update would change on this host",
+                metadata: ["targetVersion": .string(update.targetVersion), "error": .string("\(error)")])
+        }
+        updatePreview = preview
+        updatePreviewTask = nil
+        await sendHeartbeat()
+    }
+}

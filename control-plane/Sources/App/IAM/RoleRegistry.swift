@@ -461,7 +461,8 @@ enum IAMRoleRegistry {
         "platform:readOrganizations", "platform:readWorkloadIdentities",
         // The policies that make people system admins (`SystemAdmins`).
         "platform:readSystemAdmins",
-        // Which version runs and whether there is a newer one.
+        // Which version runs, whether there is a newer one, and what that would
+        // do to the hosts.
         "platform:readRelease",
     ]
 
@@ -476,6 +477,8 @@ enum IAMRoleRegistry {
     /// protected and be neither. A credential restriction can name them.
     static let platformActions: Set<String> = platformReadActions.union([
         "platform:inviteUser", "platform:manageWorkloadIdentities", "platform:repairHierarchy",
+        // Has every host download the new version and ask it what it would change.
+        "platform:checkRelease",
         // A floating IP pool with no owning organization. Pools have no
         // actions of their own: a scoped one is managed through its owner's
         // `org:update` or `folder:update`, which a scopeless one cannot be.

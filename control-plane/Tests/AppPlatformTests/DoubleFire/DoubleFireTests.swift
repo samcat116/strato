@@ -128,7 +128,7 @@ enum DoubleFireDiff {
         pattern: "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
     private static let time = try! NSRegularExpression(
         pattern: #"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?([+-]\d\d:\d\d|Z)?"#)
-    private static let checked = try! NSRegularExpression(pattern: #""[a-zA-Z]+At": [\d.]+"#)
+    private static let checked = try! NSRegularExpression(pattern: #""[a-zA-Z]+At(Ms)?": [\d.]+"#)
     /// Networks without an IPv6 range get a random one.
     private static let privateRange = try! NSRegularExpression(pattern: #""fd[0-9a-f]*:[0-9a-f:]*(/64)?""#)
     /// Accounts on an S3 gateway.

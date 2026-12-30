@@ -705,7 +705,8 @@ curl -X DELETE https://strato.example.com/api/agents/<agent-id>/actions/update \
 (or **Cancel** on the agent's auto-update card). This works while the agent is
 offline, which re-issuing the update does not.
 
-What an update does to the host:
+To see what an update does to each host before you start it, use
+[**System > Updates**](./overview.md#new-releases). In general:
 
 - The agent disconnects briefly and registers again on restart.
 - Running VMs keep running and are adopted again: libvirtd owns QEMU domains and

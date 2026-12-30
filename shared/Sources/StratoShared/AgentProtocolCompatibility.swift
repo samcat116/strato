@@ -17,7 +17,7 @@ public enum AgentProtocolCompatibility {
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
             bgpSite, vmGuestIdentity, sandboxStreams, sandboxFiles, cephImageBase, cephLiveClone, volumeRestore,
             volumeSnapshotExport, cephCluster, cephObserver, sandboxDiskSize, companionDependencies, requestTraces,
-            objectStorage, privateObjectStorage, cephObjectGateway, ipv6OnlyNetworks,
+            objectStorage, privateObjectStorage, cephObjectGateway, ipv6OnlyNetworks, updatePreview,
         ]
         return offer
     }
@@ -134,6 +134,10 @@ public enum AgentProtocolCompatibility {
     /// `DesiredCephController.object_gateway` (#1679). One without this capability
     /// ignores it.
     public static let cephObjectGateway = "storage/ceph-object-gateway-v1"
+
+    /// The agent answers `DesiredStateMessage.previewed_agent_update` (#2136). One
+    /// without this capability ignores it, and the control plane doesn't ask.
+    public static let updatePreview = "host/update-preview-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.

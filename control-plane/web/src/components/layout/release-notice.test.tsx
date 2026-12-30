@@ -39,11 +39,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("links a new release to its release notes", async () => {
+it("leads to what a new release changes, and to its release notes", async () => {
   show(async () => newer);
   const link = await screen.findByRole("link", { name: /v0\.1\.7 is out/ });
-  expect(link).toHaveAttribute("href", newer.latestRelease!.url);
+  expect(link).toHaveAttribute("href", "/admin/updates");
   expect(link).toHaveAttribute("title", "Running v0.1.6");
+  expect(screen.getByRole("link", { name: "Release notes" })).toHaveAttribute(
+    "href",
+    newer.latestRelease!.url
+  );
 });
 
 it.each([

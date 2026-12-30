@@ -122,6 +122,61 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
             if let newValue { hostSetup = newValue } else { clearHostSetup() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalUpdatePreview: Strato_Agent_V1_AgentUpdatePreview? {
+        get { hasUpdatePreview ? updatePreview : nil }
+        set {
+            if let newValue { updatePreview = newValue } else { clearUpdatePreview() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_AgentUpdatePreview {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalTargetVersion: String? {
+        get { hasTargetVersion ? targetVersion : nil }
+        set {
+            if let newValue { targetVersion = newValue } else { clearTargetVersion() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRequestedAtMs: Int64? {
+        get { hasRequestedAtMs ? requestedAtMs : nil }
+        set {
+            if let newValue { requestedAtMs = newValue } else { clearRequestedAtMs() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalHostSetup: Strato_Agent_V1_HostSetupReport? {
+        get { hasHostSetup ? hostSetup : nil }
+        set {
+            if let newValue { hostSetup = newValue } else { clearHostSetup() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalFailure: String? {
+        get { hasFailure ? failure : nil }
+        set {
+            if let newValue { failure = newValue } else { clearFailure() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_AgentUpdateObstacle {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSummary: String? {
+        get { hasSummary ? summary : nil }
+        set {
+            if let newValue { summary = newValue } else { clearSummary() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalChangeID: String? {
+        get { hasChangeID ? changeID : nil }
+        set {
+            if let newValue { changeID = newValue } else { clearChangeID() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_HostSetupReport {
@@ -2149,6 +2204,13 @@ extension Strato_Agent_V1_DesiredStateMessage {
         get { hasHostSetupPermission ? hostSetupPermission : nil }
         set {
             if let newValue { hostSetupPermission = newValue } else { clearHostSetupPermission() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalPreviewedAgentUpdate: Strato_Agent_V1_DesiredAgentUpdate? {
+        get { hasPreviewedAgentUpdate ? previewedAgentUpdate : nil }
+        set {
+            if let newValue { previewedAgentUpdate = newValue } else { clearPreviewedAgentUpdate() }
         }
     }
 }

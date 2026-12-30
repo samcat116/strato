@@ -193,6 +193,66 @@ public struct AgentUpdater: Sendable {
         artifactKind: AgentUpdateArtifactKind,
         tarballMember: String?
     ) async throws -> AgentUpdateOutcome {
+        try await withStagedBinary(
+            artifactURL: artifactURL, sha256: sha256, artifactKind: artifactKind, tarballMember: tarballMember
+        ) { stagedBinary, binaryPath in
+            var contract = AgentUpdateContract.none
+            if hostCheck != nil || rollback != nil || willSetUpHost != nil {
+                contract = try await self.contract(of: stagedBinary)
+            }
+            // Before the check, which can be about something that this installs.
+            if let willSetUpHost, contract.setsUpHost {
+                await willSetUpHost()
+                try await setUpHost(with: stagedBinary)
+            }
+            if let hostCheck {
+                if contract.checksHost {
+                    let problems = try await newProblems(hostCheck, with: stagedBinary)
+                    guard problems.isEmpty else { throw AgentUpdateError.hostNotReady(problems) }
+                } else {
+                    logger.notice("The new version is too old to check this host before it takes over")
+                }
+            }
+            return try await install(stagedBinary, sha256: sha256, at: binaryPath, contract: contract)
+        }
+    }
+
+    /// What an update would change on this host and what would stop it (#2136),
+    /// in the words of the new version. Installs and changes nothing.
+    public func preview(
+        artifactURL: String,
+        sha256: String,
+        artifactKind: AgentUpdateArtifactKind,
+        tarballMember: String?
+    ) async throws -> (hostSetup: HostSetupReport?, obstacles: [AgentUpdateObstacle]) {
+        try await withStagedBinary(
+            artifactURL: artifactURL, sha256: sha256, artifactKind: artifactKind, tarballMember: tarballMember
+        ) { stagedBinary, _ in
+            let contract = try await self.contract(of: stagedBinary)
+            let hostSetup = contract.setsUpHost ? try await planHostSetup(with: stagedBinary) : nil
+            guard let hostCheck, contract.checksHost else { return (hostSetup, []) }
+            let steps = Set(hostSetup?.changes.map(\.id) ?? [])
+            let obstacles = try await newProblems(hostCheck, with: stagedBinary).map { problem in
+                // Both are named after the entry in the list of host software.
+                let software = String(problem.id.prefix { $0 != "/" })
+                return AgentUpdateObstacle(
+                    summary: problem.message, changeId: steps.contains(software) ? software : nil)
+            }
+            return (hostSetup, obstacles)
+        }
+    }
+
+    /// Downloads and verifies a build, and has `body` use it before it is removed
+    /// again.
+    ///
+    /// - Parameter body: Gets the path of the new build and that of the running one.
+    private func withStagedBinary<Result>(
+        artifactURL: String,
+        sha256: String,
+        artifactKind: AgentUpdateArtifactKind,
+        tarballMember: String?,
+        _ body: (_ stagedBinary: String, _ binaryPath: String) async throws -> Result
+    ) async throws -> Result {
         if case .container(let marker) = installMode {
             throw AgentUpdateError.managedExternally(marker: marker)
         }
@@ -275,7 +335,6 @@ public struct AgentUpdater: Sendable {
         // not that the file is a working binary for this host — a wrong-arch
         // or truncated artifact would otherwise crash-loop under the
         // supervisor. Require the staged binary to actually execute.
-        var contract = AgentUpdateContract.none
         do {
             if let probe {
                 try await probe(stagedBinary)
@@ -286,26 +345,17 @@ public struct AgentUpdater: Sendable {
                         "--version exited \(result.terminationStatus): \(result.combinedOutput)")
                 }
             }
-            if hostCheck != nil || rollback != nil || willSetUpHost != nil {
-                contract = try await self.contract(of: stagedBinary)
-            }
-            // Before the check, which can be about something that this installs.
-            if let willSetUpHost, contract.setsUpHost {
-                await willSetUpHost()
-                try await setUpHost(with: stagedBinary)
-            }
-            if let hostCheck {
-                if contract.checksHost {
-                    try await check(hostCheck, with: stagedBinary)
-                } else {
-                    logger.notice("The new version is too old to check this host before it takes over")
-                }
-            }
+            return try await body(stagedBinary, binaryPath)
         } catch {
             retainWorkspace = SubprocessBudget.preserveStaging(after: error)
             throw error
         }
+    }
 
+    /// Puts the new build in the place of the running one.
+    private func install(
+        _ stagedBinary: String, sha256: String, at binaryPath: String, contract: AgentUpdateContract
+    ) async throws -> AgentUpdateOutcome {
         // The rename below can reach the disk before the bytes it names. A
         // power loss in between would leave an empty binary that no supervisor
         // can start, so flush the new build first.
@@ -428,8 +478,25 @@ public struct AgentUpdater: Sendable {
             metadata: ["changes": .array(result.done.map { .string($0.summary) })])
     }
 
+    /// What the staged agent would change on this host. Changes nothing.
+    private func planHostSetup(with binary: String) async throws -> HostSetupReport? {
+        let output = try await runStaged(binary, ["host", "setup", "--dry-run", "--json"], budget: .hostPlan)
+        guard let result = try? JSONDecoder().decode(HostSetupResult.self, from: output.standardOutput) else {
+            throw AgentUpdateError.probeFailed(
+                "host setup exited \(output.terminationStatus): \(output.combinedOutput)")
+        }
+        // Such as a host that Strato's installer didn't set up. The rest of the
+        // preview still counts there.
+        guard let problem = result.error else { return result.host }
+        return HostSetupReport(mode: HostSetupOptions.Mode.managed.rawValue, problem: problem)
+    }
+
     /// Lets the staged agent compare its own list with this host (#2131).
-    private func check(_ hostCheck: AgentUpdateHostCheck, with binary: String) async throws {
+    ///
+    /// - Returns: What it misses and the running agent doesn't.
+    private func newProblems(
+        _ hostCheck: AgentUpdateHostCheck, with binary: String
+    ) async throws -> [HostRequirementReport.Problem] {
         var newProblems: [HostRequirementReport.Problem] = []
         // Twice, so that a service that is just restarting doesn't stop a rollout.
         for attempt in 1...2 {
@@ -441,11 +508,11 @@ public struct AgentUpdater: Sendable {
                 throw AgentUpdateError.probeFailed(
                     "check-host exited \(result.terminationStatus): \(result.combinedOutput)")
             }
-            if report.problems.isEmpty { return }
+            if report.problems.isEmpty { return [] }
             newProblems = report.problems(notIn: await hostCheck.currentReport())
-            if newProblems.isEmpty { return }
+            if newProblems.isEmpty { return [] }
         }
-        throw AgentUpdateError.hostNotReady(newProblems)
+        return newProblems
     }
 
     // MARK: - Helpers

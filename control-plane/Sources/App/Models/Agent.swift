@@ -234,6 +234,11 @@ final class Agent: Model, Content, @unchecked Sendable {
     @OptionalField(key: "host_setup")
     var hostSetup: HostSetupReport?
 
+    /// What an update would do to the host, if somebody asked. Written only by
+    /// `HostUpdatePreview`.
+    @OptionalField(key: "update_preview")
+    var updatePreview: HostUpdatePreview?
+
     /// How the certificates of the host's guests are doing. Nil while the agent
     /// has nothing to say about them.
     @OptionalField(key: "guest_certificate_health")

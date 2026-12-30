@@ -125,6 +125,16 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
             }
         }
     }
+    var _jsonUpdatePreview: Strato_Agent_V1_AgentUpdatePreview? {
+        get { hasUpdatePreview ? (updatePreview) : nil }
+        set {
+            if let value = newValue {
+                self.updatePreview = value
+            } else {
+                clearUpdatePreview()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_AgentRegisterMessage {
@@ -2037,6 +2047,16 @@ extension Strato_Agent_V1_DesiredStateMessage {
                 self.hostSetupPermission = value
             } else {
                 clearHostSetupPermission()
+            }
+        }
+    }
+    var _jsonPreviewedAgentUpdate: Strato_Agent_V1_DesiredAgentUpdate? {
+        get { hasPreviewedAgentUpdate ? (previewedAgentUpdate) : nil }
+        set {
+            if let value = newValue {
+                self.previewedAgentUpdate = value
+            } else {
+                clearPreviewedAgentUpdate()
             }
         }
     }

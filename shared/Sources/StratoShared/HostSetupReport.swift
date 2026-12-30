@@ -136,3 +136,29 @@ extension Strato_Agent_V1_HostSetupPermission {
         self.assignedAtMs = assignedAtMs
     }
 }
+
+/// What an update would do to a host, found out without updating anything.
+public typealias AgentUpdatePreview = Strato_Agent_V1_AgentUpdatePreview
+extension Strato_Agent_V1_AgentUpdatePreview {
+    public init(
+        targetVersion: String, requestedAtMs: Int64, hostSetup: HostSetupReport? = nil,
+        obstacles: [AgentUpdateObstacle] = [],
+        failure: String? = nil
+    ) {
+        self.init()
+        self.targetVersion = targetVersion
+        self.requestedAtMs = requestedAtMs
+        if let hostSetup { self.hostSetup = hostSetup }
+        self.obstacles = obstacles
+        optionalFailure = failure
+    }
+}
+
+public typealias AgentUpdateObstacle = Strato_Agent_V1_AgentUpdateObstacle
+extension Strato_Agent_V1_AgentUpdateObstacle {
+    public init(summary: String, changeId: String? = nil) {
+        self.init()
+        self.summary = summary
+        optionalChangeID = changeId
+    }
+}
