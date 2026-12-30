@@ -16,8 +16,6 @@ deployment operators use.
   and protocol validation generation
 - **Bun** — for the frontend in `control-plane/web/` (not npm)
 - **Docker** — only needed to run the full stack
-- **cvc5** — optional locally, needed to run the IAM symbolic-analysis suites
-  (see below)
 
 Platform notes for running VMs:
 
@@ -111,25 +109,6 @@ race only after a clean rerun.
 A fresh checkout starts from an empty `.build` and can take 10+ minutes to
 compile. Give builds a generous timeout rather than assuming they hung.
 :::
-
-### The IAM symbolic-analysis suites
-
-The write-time guardrail report and conditioned-policy implication checks
-(`docs/architecture/iam.md`) drive an SMT solver, and their suites skip
-themselves when there is none. The rest of the suite is unaffected — the test
-harness installs a permissive analyzer, so writing a binding in an unrelated
-test needs no solver.
-
-```bash
-./scripts/ci/install-cvc5.sh ~/.local/bin
-IAM_SYMCC_SOLVER_PATH=~/.local/bin/cvc5 swift test --package-path control-plane
-```
-
-The script downloads the pinned, checksum-verified cvc5 1.3.1 build for your
-platform; `cvc5` anywhere on `PATH` works too. Without it those suites skip
-themselves silently, so if you don't install it nothing covers them — CI won't
-catch it for you automatically (see [validation scope](#validation-scope)).
-The shipped control-plane image includes the solver.
 
 ## Frontend
 

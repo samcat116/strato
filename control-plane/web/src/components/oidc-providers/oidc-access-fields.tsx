@@ -7,9 +7,9 @@ import { InfoTip } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import { permissionLabel, SHORTCUTS } from "@/components/policies/policy-model";
 import { useGroups } from "@/lib/hooks/use-groups";
-import { useBindableRoles } from "@/lib/hooks/use-iam";
-import type { OIDCProvider } from "@/types/api";
+import type { IAMRole, OIDCProvider } from "@/types/api";
 
 interface ClaimMapping {
   claimValue: string;
@@ -17,11 +17,17 @@ interface ClaimMapping {
   targetID: string;
 }
 
+/** The built-in roles, in the form of a list that was loaded. */
+const ROLES = {
+  data: SHORTCUTS.map((role) => ({ id: role, name: permissionLabel(role) })),
+  isError: false,
+};
+
 /** What people get when they sign in, as typed. */
 export interface OIDCAccessDraft {
   groupsClaim: string;
   /** Empty for membership alone. */
-  defaultRoleID: string;
+  defaultRole: string;
   /** One value per line: a value may contain commas or spaces. */
   adminClaimValues: string;
   roleMappings: ClaimMapping[];
@@ -33,10 +39,10 @@ export function oidcAccessDraft(
 ): OIDCAccessDraft {
   return {
     groupsClaim: provider?.groupsClaim ?? "",
-    defaultRoleID: provider?.defaultRoleID ?? "",
+    defaultRole: provider?.defaultRole ?? "",
     adminClaimValues: (provider?.adminClaimValues ?? []).join("\n"),
     roleMappings: (provider?.roleMappings ?? []).map(
-      ({ claimValue, roleID }) => ({ claimValue, targetID: roleID })
+      ({ claimValue, role }) => ({ claimValue, targetID: role })
     ),
     groupMappings: (provider?.groupMappings ?? []).map(
       ({ claimValue, groupID }) => ({ claimValue, targetID: groupID })
@@ -47,7 +53,7 @@ export function oidcAccessDraft(
 /** Whether signing in with the provider gives anyone a role or a group. */
 export function oidcGivesAccess(provider: OIDCProvider): boolean {
   return Boolean(
-    provider.defaultRoleID ||
+    provider.defaultRole ||
       provider.adminClaimValues?.length ||
       provider.roleMappings?.length ||
       provider.groupMappings?.length
@@ -69,12 +75,12 @@ export function oidcAccessValues(draft: OIDCAccessDraft) {
   return {
     groupsClaim: draft.groupsClaim.trim(),
     // Null, unlike leaving it out, takes an existing default role away.
-    defaultRoleID: draft.defaultRoleID || null,
+    defaultRole: (draft.defaultRole || null) as IAMRole | null,
     adminClaimValues: draft.adminClaimValues
       .split("\n")
       .filter((value) => !isBlank(value)),
     roleMappings: filledRows(draft.roleMappings).map(
-      ({ claimValue, targetID }) => ({ claimValue, roleID: targetID })
+      ({ claimValue, targetID }) => ({ claimValue, role: targetID as IAMRole })
     ),
     groupMappings: filledRows(draft.groupMappings).map(
       ({ claimValue, targetID }) => ({ claimValue, groupID: targetID })
@@ -104,7 +110,6 @@ export function OIDCAccessFields({
   value: OIDCAccessDraft;
   onChange: (value: OIDCAccessDraft) => void;
 }) {
-  const roles = useBindableRoles("organization", orgId);
   const groups = useGroups(orgId);
   const set = (changes: Partial<OIDCAccessDraft>) =>
     onChange({ ...value, ...changes });
@@ -149,14 +154,14 @@ export function OIDCAccessFields({
         >
           <NativeSelect
             id="oidcDefaultRole"
-            value={value.defaultRoleID}
-            onChange={(event) => set({ defaultRoleID: event.target.value })}
+            value={value.defaultRole}
+            onChange={(event) => set({ defaultRole: event.target.value })}
           >
             <option value="">None (membership only)</option>
             <TargetOptions
               kind="role"
-              query={roles}
-              selected={value.defaultRoleID}
+              query={ROLES}
+              selected={value.defaultRole}
             />
           </NativeSelect>
         </Field>
@@ -174,7 +179,7 @@ export function OIDCAccessFields({
         <MappingRows
           kind="role"
           info="Sets the organization role at each sign-in. Administrator values come first, then the first match here."
-          query={roles}
+          query={ROLES}
           mappings={value.roleMappings}
           onChange={(roleMappings) => set({ roleMappings })}
         />

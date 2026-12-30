@@ -9,8 +9,7 @@ import AppTestSupport
 
 /// The deployment's own surfaces are ordinary decisions on the platform node
 /// (STR-410). Only the tier-1 `platform-system-admin` policy reaches it, and
-/// nothing can be attached to it, so no role, guardrail, or authored policy may
-/// look as if it did.
+/// nothing else can be attached to it, so no other policy may look as if it did.
 @Suite("Platform Action Tests", .serialized, .postgresFixture)
 struct PlatformActionTests {
 
@@ -39,59 +38,21 @@ struct PlatformActionTests {
         }
     }
 
-    @Test("Roles, guardrails and authored policies cannot name what they cannot reach")
-    func unreachablePolicyIsRefused() async throws {
-        #expect(throws: CedarRoleTextError.platformAction) {
-            try RoleStore.prepare(
-                id: UUID(), actions: ["vm:read", "platform:readAuditEvents"], cedarText: nil,
-                existingRoles: RoleDescriptor.seededDefaults(), engine: SwiftCedarEngine())
-        }
-
+    @Test("A policy of an organization gives nothing on the platform, whatever it names")
+    func unreachableFromAnOrganization() async throws {
         try await withTestApp { app in
-            let organization = try await TestDataBuilder(db: app.db).createOrganization(name: "Platform Org")
-            let organizationID = try organization.requireID()
-            let node = IAMNode(type: .organization, id: organizationID)
-
-            for pattern in ["platform:*", "platform:readAuditEvents"] {
-                await #expect(throws: GuardrailError.platformAction) {
-                    try await GuardrailStore.create(
-                        name: "ceiling", description: nil, effect: nil, node: node,
-                        actions: [pattern], principalMatch: .any, resourceMatch: .any,
-                        createdBy: nil, on: app.db)
-                }
-            }
-
-            func author(_ actions: String, on resource: String) async throws {
-                _ = try await GuardrailStore.createAuthored(
-                    name: "authored", description: nil, node: node,
-                    cedarText: "forbid (principal, action in [\(actions)], resource \(resource));",
-                    createdBy: nil, engine: SwiftCedarEngine(), on: app.db)
-            }
-            let inside = "in \(node.cedarUID.cedarLiteral)"
-
-            // Beside an action that does apply there, Cedar itself accepts the
-            // text, so the store has to refuse the part that never fires.
-            let mixed = #"Action::"vm:read", Action::"platform:readAuditEvents""#
-            await #expect(throws: GuardrailError.platformAction) { try await author(mixed, on: inside) }
-            await #expect(throws: GuardrailError.unknownAction("vm:list")) {
-                try await author(#"Action::"vm:read", Action::"vm:list""#, on: inside)
-            }
-            await #expect(throws: PolicyError.platformAction) {
-                try await PolicyStore.prepare(
-                    id: UUID(), cedarText: "permit (principal, action in [\(mixed)], resource \(inside));",
-                    ownerType: .organization, ownerID: organizationID,
-                    engine: SwiftCedarEngine(), on: app.db)
-            }
-
-            // Text that pins the platform itself is outside every owner's
-            // subtree.
-            let platform = IAMNode.platform
-            await #expect(
-                throws: GuardrailError.authoredOutOfScope(
-                    attach: "organization/\(organizationID)",
-                    resource: "\(platform.cedarUID.type)/\(platform.id)")
-            ) {
-                try await author(#"Action::"agent:read""#, on: "== \(platform.cedarUID.cedarLiteral)")
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Platform Org")
+            let user = try await builder.createUser(username: "platform-reach", email: "reach@example.com")
+            // The API refuses to save this one.
+            try await saveAllow(
+                Array(IAMRoleRegistry.platformActions), to: .user(user.requireID()),
+                at: IAMNode(type: .organization, id: organization.requireID()), on: app.db)
+            for action in IAMRoleRegistry.platformActions {
+                let allowed = try await WhoCanService.can(
+                    principalType: .user, principalID: user.requireID(), action: action, node: .platform, app: app,
+                    on: app.db)
+                #expect(!allowed, "\(action)")
             }
         }
     }

@@ -8,9 +8,8 @@ const FOLDER = "aaaaaaaa-0000-0000-0000-000000000002";
 const PROJECT = "aaaaaaaa-0000-0000-0000-000000000003";
 const USER = "aaaaaaaa-0000-0000-0000-000000000004";
 const GROUP = "aaaaaaaa-0000-0000-0000-000000000005";
-const ROLE = "aaaaaaaa-0000-0000-0000-000000000006";
 const STRANGER = "aaaaaaaa-0000-0000-0000-000000000007";
-const GUARDRAIL = "aaaaaaaa-0000-0000-0000-000000000008";
+const BLOCK = "aaaaaaaa-0000-0000-0000-000000000008";
 const ACCOUNT = "aaaaaaaa-0000-0000-0000-000000000009";
 const WORKLOAD = "aaaaaaaa-0000-0000-0000-00000000000a";
 
@@ -54,7 +53,6 @@ vi.mock("@/lib/hooks", () => ({
   }),
   useGroups: () => ({ data: [{ id: GROUP, name: "Operators" }] }),
   useHierarchy: () => ({ data: { organization } }),
-  useBindableRoles: () => ({ data: [{ id: ROLE, name: "Editor" }] }),
 }));
 vi.mock("@/providers", () => ({
   useAuth: () => ({ user: { isSystemAdmin: true } }),
@@ -77,12 +75,9 @@ const answer = {
   node: { type: "project", id: PROJECT },
   ancestors: [],
   openToAllAuthenticatedUsers: false,
-  authoredPolicies: [],
-  authoredPolicyCaveat: false,
   ceilings: [
     {
-      kind: "guardrail",
-      id: GUARDRAIL,
+      id: BLOCK,
       name: "no-reads",
       node: { type: "organization", id: ORG },
     },
@@ -92,13 +87,14 @@ const answer = {
       // The control plane writes ids in upper case.
       principal: { type: "user", id: USER.toUpperCase() },
       source: "binding",
-      role: ROLE.toUpperCase(),
+      role: "editor",
+      policyName: "platform-editors",
       grantedOn: { type: "organizational_unit", id: FOLDER.toUpperCase() },
       via: { type: "group", id: GROUP.toUpperCase() },
       principalDisabled: false,
       principalExternalToOrg: false,
       ceilinged: true,
-      ceilingPolicyIDs: [`guardrail-${GUARDRAIL}`],
+      ceilingPolicyIDs: [`policy-${BLOCK}`],
     },
     {
       principal: { type: "user", id: STRANGER },
@@ -134,7 +130,7 @@ describe("WhoCanSection", () => {
       action: "vm:read",
       node: { type: "project", id: PROJECT },
     });
-    expect(within(ada).getByText("Editor role")).toBeTruthy();
+    expect(within(ada).getByText("Policy platform-editors")).toBeTruthy();
     expect(within(ada).getByText("Through group Operators")).toBeTruthy();
     expect(within(ada).getByText("Folder Platform")).toBeTruthy();
     expect(within(ada).getByText("Blocked by no-reads")).toBeTruthy();
@@ -158,7 +154,7 @@ describe("WhoCanSection", () => {
   it("tells machine identities from people, and claims nothing for a group", async () => {
     const grant = {
       source: "binding",
-      role: ROLE,
+      role: "editor",
       grantedOn: { type: "project", id: PROJECT },
       principalDisabled: false,
       principalExternalToOrg: false,

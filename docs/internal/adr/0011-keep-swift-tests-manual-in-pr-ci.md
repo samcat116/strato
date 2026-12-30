@@ -55,7 +55,7 @@ What runs automatically before merge. The first five are
 What does not run automatically:
 
 - Swift test targets outside `agent-protocol`: not compiled, not run.
-- Control-plane tests that need PostgreSQL and cvc5.
+- Control-plane tests that need PostgreSQL.
 - Real VM, guest, OVN or end-to-end validation. The mocked browser tests do not
   cover a real control plane or guests.
 

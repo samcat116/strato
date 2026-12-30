@@ -90,9 +90,10 @@ extension OrgCommand {
         )
         var file: String
         func request(_ client: any APIProtocol) async throws -> some Encodable {
-            try await client.addOrganizationMember(
+            _ = try await client.addOrganizationMember(
                 path: .init(organizationID: org), body: .json(requestDocument(file))
-            ).created.body.json
+            ).created
+            return ["status": "invited", "organizationID": org]
         }
     }
 

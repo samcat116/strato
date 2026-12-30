@@ -24,6 +24,11 @@ mismatch burn-down as the gate on cutover. SpiceDB is deleted (#483). One
 **upgrade constraint** survives it: a deployment must pass through the
 phase-5 cutover release before upgrading past #483 (see phase 6 below).
 
+**Later change (#2011):** guardrails, custom roles and custom policies in Cedar are
+gone. [Policies](../../architecture/iam.md#policies) replaced all three, and the
+symbolic analysis with its solver went with them. What this ADR says about them is
+history.
+
 ## Why we replaced SpiceDB
 
 Strato's authorization model is **hierarchical and attribute-hungry, not
@@ -50,8 +55,7 @@ resource), so neither bug is expressible.
 Cedar additionally gives us what SpiceDB structurally cannot:
 
 - **Decidable, statically analyzable policies.** The guardrail mechanism
-  ([Guardrails](../../architecture/iam.md#guardrails-tier-2) in the architecture
-  doc) depends on answering "does policy set A permit anything policy set B
+  (removed since, see above) depends on answering "does policy set A permit anything policy set B
   forbids?" offline. The open-source
   [`cedar-policy-symcc`](https://crates.io/crates/cedar-policy-symcc) crate
   compiles policy sets to SMT and decides subsumption/equivalence, with the
@@ -85,9 +89,7 @@ Phases; each landed independently:
    `owner`/`viewer`/`editor` tuples existed **only** in SpiceDB and had to
    be exported before any cutover. Shipped `who-can` and `expires_at` early.
 2. **Guardrail store + policy versioning.** Forbid-only by construction;
-   versioned policy sets. **Shipped** — see
-   ["The store"](../../architecture/iam.md#the-guardrail-store) under Guardrails
-   and "Versioning" under
+   versioned policy sets. **Shipped** — see "Versioning" under
    ["Architecture: the evaluator is in-process"](../../architecture/iam.md#architecture-the-evaluator-is-in-process).
    Guardrails are stored and evaluable but not yet on the enforcement path,
    which arrives with the evaluator.
@@ -130,8 +132,8 @@ Phases; each landed independently:
    SpiceDB export, so skipping the cutover release would silently drop
    resource-level grants that existed only in SpiceDB.
 7. **Payoff features.** The symcc write-time guardrail analysis **shipped** —
-   every grant comes back naming the ceilings that narrow it; see
-   ["The write-time ceiling report"](../../architecture/iam.md#the-write-time-ceiling-report).
+   every grant came back naming the ceilings that narrow it — and was removed with
+   guardrails (#2011).
    Still ahead: policy simulator, workload registry/principals, service
    accounts.
 

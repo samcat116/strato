@@ -53,49 +53,6 @@ final class IAMRoleBindingTests {
         #expect(admin.contains("iam:setPolicy") && !editor.contains("iam:setPolicy"))
     }
 
-    @Test("Registry sync seeds the managed rows and is idempotent")
-    func registrySyncIdempotent() async throws {
-        try await withApp { app in
-            // configure() already ran the sync once; run it again.
-            try await RoleRegistrySync.sync(on: app.db, logger: app.logger)
-
-            // Every managed row matches its seeded descriptor exactly:
-            // fixed id, name, expanded action set, canonical Cedar text.
-            let managed = try await IAMRoleDefinition.query(on: app.db)
-                .filter(\.$managed == true)
-                .all()
-            #expect(managed.count == IAMRole.allCases.count)
-            for desired in RoleDescriptor.seededDefaults() {
-                let row = managed.first { $0.id == desired.id }
-                #expect(row?.name == desired.name)
-                #expect(row?.actions == desired.actions)
-                #expect(row?.cedarText == desired.cedarText)
-                #expect(row?.ownerType == IAMRoleOwnerType.platform.rawValue)
-                #expect(row?.ownerID == IAMRoleDefinition.platformOwnerID)
-            }
-        }
-    }
-
-    @Test("Registry sync never touches user-created rows")
-    func registrySyncLeavesUserRolesAlone() async throws {
-        try await withApp { app in
-            let userRole = IAMRoleDefinition(
-                name: "auditor",
-                ownerType: .organization,
-                ownerID: UUID(),
-                cedarText: "// user-authored",
-                actions: ["vm:read"]
-            )
-            try await userRole.create(on: app.db)
-
-            try await RoleRegistrySync.sync(on: app.db, logger: app.logger)
-
-            let survived = try await IAMRoleDefinition.find(userRole.id, on: app.db)
-            #expect(survived?.cedarText == "// user-authored")
-            #expect(survived?.actions == ["vm:read"])
-        }
-    }
-
     // MARK: - Binding service
 
     @Test("Grant is an idempotent upsert, and what has expired no longer counts")
@@ -140,31 +97,6 @@ final class IAMRoleBindingTests {
 
             try await RoleBindingService.revokeAll(nodeType: .project, nodeID: node, on: app.db)
             rows = try await bindings(on: app.db, nodeType: .project, nodeID: node)
-            #expect(rows.isEmpty)
-        }
-    }
-
-    // MARK: - Conditions (STR-108)
-
-    @Test("A conditioned binding is refused at write time, not silently accepted")
-    func conditionedBindingRefusedAtWrite() async throws {
-        try await withApp { app in
-            let refused = try await conditionedRoleBindingsAreRefused(on: app.db)
-            #expect(refused)
-
-            // Conditions are not compiled, so the evaluator skips a conditioned
-            // row and it grants nothing. A row that looks like a live grant in
-            // every listing and confers no access is the hazard; the schema
-            // says no rather than letting one be written.
-            let binding = RoleBinding(
-                principalType: .user, principalID: UUID(), role: .editor,
-                nodeType: .project, nodeID: UUID())
-            binding.condition = #"{"mfa": true}"#
-            await #expect(throws: (any Error).self) {
-                try await binding.save(on: app.db)
-            }
-
-            let rows = try await RoleBinding.query(on: app.db).all()
             #expect(rows.isEmpty)
         }
     }

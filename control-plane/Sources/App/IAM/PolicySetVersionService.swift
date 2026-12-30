@@ -4,8 +4,7 @@ import Vapor
 
 /// Allocates and reads policy-set versions (issue #479).
 ///
-/// See `PolicySetVersion` for what counts as a policy-set change and why
-/// bindings are not one.
+/// See `PolicySetVersion` for what counts as a policy-set change.
 enum PolicySetVersionService {
     /// How many times to retry a policy write whose version allocation
     /// collided. A handful covers far more concurrency than policy writes ever
@@ -46,7 +45,7 @@ enum PolicySetVersionService {
     /// Run a policy-set change and its version bump as one transaction,
     /// retrying the whole thing if the version allocation collided.
     ///
-    /// Every policy write goes through here. Two properties come from it:
+    /// Every write of a policy with a condition goes through here. Two properties come from it:
     ///
     /// - **Atomicity.** The change and its version commit together, so a crash
     ///   can't leave a changed policy set that no replica will ever recompile
@@ -57,8 +56,8 @@ enum PolicySetVersionService {
     ///   version now includes the winner's row.
     ///
     /// Only uniqueness collisions retry. Errors the work itself raises — a
-    /// duplicate guardrail name, a malformed ceiling — are already translated
-    /// out of `DatabaseError` by the store, so they surface on the first
+    /// duplicate policy name, say — are already translated out of
+    /// `DatabaseError` by the store, so they surface on the first
     /// attempt rather than being retried four more times.
     static func withPolicySetChange<T: Sendable>(
         on db: any Database,

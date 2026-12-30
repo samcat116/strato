@@ -3,7 +3,6 @@ import Foundation
 import SQLKit
 import Vapor
 
-/// Ownership is checked when writing Cedar, but compiled policies run globally.
 /// Refuse a cross-org move until its IAM dependencies have been removed by an
 /// administrator. A transfer must neither silently revoke grants nor carry them
 /// across a boundary without the destination's grant checks.
@@ -99,33 +98,13 @@ enum ProjectTransferIAM {
         if let block = try await namedPlaces.first() {
             throw namedBy(try block.joined(AccessPolicy.self).name)
         }
-        // Include disabled rows. A future enable must not revive a source grant.
-        if try await IAMPolicy.query(on: db)
-            .filter(\.$ownerType == IAMRoleOwnerType.project.rawValue)
-            .filter(\.$ownerID == id).first() != nil
-        {
-            throw conflict("project policies")
-        }
-        if try await IAMRoleDefinition.query(on: db)
-            .filter(\.$ownerType == IAMRoleOwnerType.project.rawValue)
-            .filter(\.$ownerID == id).first() != nil
-        {
-            throw conflict("project roles")
-        }
-        if try await Guardrail.query(on: db)
-            .filter(\.$nodeType == IAMNodeType.project.rawValue)
-            .filter(\.$nodeID == id).first() != nil
-        {
-            throw conflict("project guardrails")
-        }
-
-        // An inherited rule scoped to its organization will naturally stop
-        // matching. Only concrete references to the moving subtree need review.
+        // A policy set above the project stops applying to it by itself. Only a
+        // condition that names something in it needs a look.
         let node = IAMNode(type: .project, id: id)
-        let references = try await sourceReferences(organizationID: source, on: db)
-        let resolved = try await IAMResourceTree.resolve(Array(references), on: db)
-        if resolved.values.contains(where: { $0.chain.contains(node) }) {
-            throw conflict("source organization policies, roles or guardrails referencing the project or its resources")
+        let references = try await references(inConditionsOf: source, on: db)
+        let resolved = try await IAMResourceTree.resolve(Array(references.keys), on: db)
+        if let inside = resolved.first(where: { $0.value.chain.contains(node) }), let policy = references[inside.key] {
+            throw namedBy(policy, where: "the condition of the policy")
         }
 
         // What is left has ended and gives nothing. It belongs to the old
@@ -158,8 +137,8 @@ enum ProjectTransferIAM {
             """
     }
 
-    private static func namedBy(_ policy: String) -> Abort {
-        conflict("the project and its resources from the policy '\(policy)'")
+    private static func namedBy(_ policy: String, where part: String = "the policy") -> Abort {
+        conflict("the project and its resources from \(part) '\(policy)'")
     }
 
     private static func conflict(_ reason: String) -> Abort {
@@ -194,45 +173,26 @@ enum ProjectTransferIAM {
         try await sql.raw("SELECT id FROM projects WHERE id = \(bind: id) \(lock)").run()
     }
 
-    private static func sourceReferences(organizationID: UUID, on db: any Database) async throws -> Set<IAMNode> {
-        let policies = try await PolicyStore.owned(by: .organization, ownerID: organizationID, on: db)
-        let roles = try await RoleStore.owned(by: .organization, ownerID: organizationID, on: db)
-        // Include folders the project may have left in an earlier same-org move.
-        let guardrails = try await Guardrail.query(on: db)
-            .filter(\.$authored == true)
-            .filter(
-                .sql(
-                    embed: """
-                        ((node_type = 'organization' AND node_id = \(bind: organizationID))
-                        OR (node_type = 'organizational_unit' AND node_id IN (
-                            SELECT id FROM organizational_units WHERE organization_id = \(bind: organizationID))))
-                        """)
-            )
-            .all()
-        var references = Set<IAMNode>()
-        func collect(_ text: String, id: String) throws {
-            do {
-                references.formUnion(try CedarAuthoredPolicyInspector.referencedNodes(cedarText: text, policyID: id))
-            } catch {
-                throw Abort(
-                    .conflict, reason: "Cannot verify the scope of \(id). Correct its Cedar before transferring.")
-            }
-        }
-        for policy in policies {
-            try collect(policy.cedarText, id: PolicyDescriptor.policyID(policy.requireID()))
-        }
-        for role in roles {
-            try collect(role.cedarText, id: RoleDescriptor.policyID(role.requireID()))
-        }
-        for guardrail in guardrails {
-            try collect(guardrail.cedarText ?? "", id: GuardrailRendering.policyID(guardrail.requireID()))
-        }
+    /// The resources that conditions of the organization's policies name, each with
+    /// a policy that does.
+    private static func references(
+        inConditionsOf organizationID: UUID, on db: any Database
+    ) async throws -> [IAMNode: String] {
+        var references: [IAMNode: String] = [:]
         for policy in try await AccessPolicy.query(on: db)
             .filter(\.$organizationID == organizationID).filter(\.$condition != nil).all()
         {
             guard let condition = policy.condition else { continue }
-            try collect(
-                "permit (principal, action, resource) when {\n\(condition)\n};", id: "the policy '\(policy.name)'")
+            do {
+                for node in try CedarConditionInspector.referencedNodes(in: condition) {
+                    references[node] = policy.name
+                }
+            } catch {
+                throw Abort(
+                    .conflict,
+                    reason:
+                        "The condition of the policy '\(policy.name)' can't be read. Correct it before transferring.")
+            }
         }
         return references
     }

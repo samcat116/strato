@@ -6,7 +6,6 @@ import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
-import { warnAboutGrantCeilings } from "@/lib/grant-ceilings";
 import { ApiError } from "@/lib/api/client";
 import { errorMessage } from "@/lib/errors";
 import { useAddOrganizationMember, useInvitableAccount } from "@/lib/hooks";
@@ -47,15 +46,12 @@ export function AddOrganizationMemberDialog({
       disabled={!account}
       onSubmit={async () => {
         if (!account) return;
-        const result = await add.mutateAsync({
+        await add.mutateAsync({
           userEmail,
           username: account.username,
           accountID: account.accountID,
           access: access || undefined,
         });
-        if (access) {
-          warnAboutGrantCeilings(result, `${account.username}'s ${access} access`);
-        }
       }}
       successMessage={`Invited ${account?.username} (${userEmail})`}
       errorFallback="Failed to invite member"

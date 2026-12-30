@@ -107,16 +107,13 @@ final class OrganizationDeleteAuthorizationTests {
         }
     }
 
-    @Test("A guardrail forbidding org:delete stops an admin who may still update")
+    @Test("A block of org:delete stops an admin who may still update")
     func deleteForbidIsHonored() async throws {
         try await withApp { app in
             let fx = try await fixture(app, prefix: "guarded")
             let token = try await fx.admin.generateAPIKey(on: app.db)
-            _ = try await GuardrailStore.create(
-                name: "no-org-delete", description: nil, effect: nil,
-                node: IAMNode(type: .organization, id: try fx.organization.requireID()),
-                actions: ["org:delete"], principalMatch: .any, resourceMatch: .any,
-                createdBy: nil, on: app.db)
+            try await saveBlock(
+                ["org:delete"], at: IAMNode(type: .organization, id: try fx.organization.requireID()), on: app.db)
             try await rebuildPolicySet(app)
 
             #expect(try await delete(app, fx.organization, token: token) == .forbidden)

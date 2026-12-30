@@ -11,16 +11,17 @@ final class OrganizationInvitation: Model, @unchecked Sendable {
     @Parent(key: "user_id") var user: User
     @Parent(key: "organization_id") var organization: Organization
     @Field(key: "invited_by") var invitedBy: UUID
-    @OptionalField(key: "role_id") var roleID: UUID?
+    /// What the invitee gets a policy for when they accept.
+    @OptionalField(key: "role") var role: IAMRole?
     @Field(key: "expires_at") var expiresAt: Date
 
     init() {}
 
-    init(userID: UUID, organizationID: UUID, invitedBy: UUID, roleID: UUID?) {
+    init(userID: UUID, organizationID: UUID, invitedBy: UUID, role: IAMRole?) {
         self.$user.id = userID
         self.$organization.id = organizationID
         self.invitedBy = invitedBy
-        self.roleID = roleID
+        self.role = role
         self.expiresAt = Date().addingTimeInterval(7 * 24 * 60 * 60)
     }
 }
@@ -37,6 +38,6 @@ struct OrganizationInvitationResponse: Content {
     let organizationName: String
     let username: String
     let userEmail: String
-    let roleDisplayName: String?
+    let role: IAMRole?
     let expiresAt: Date
 }

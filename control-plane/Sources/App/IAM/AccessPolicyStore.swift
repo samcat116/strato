@@ -9,24 +9,22 @@ enum AccessPolicyStore {
     static let maximumNameLength = 63
 
     /// Adds the policy that a role on one node is: one principal, one place, and
-    /// a built-in role's set or a custom role.
+    /// the role's set.
     ///
     /// Nil when the node is under no organization, where a policy has nobody to
     /// belong to.
     static func insertRolePolicy(
-        principal: IAMPrincipal, roleID: UUID, node: IAMNode, endsAt: Date?, origin: AccessPolicyOrigin,
+        principal: IAMPrincipal, role: IAMRole, node: IAMNode, endsAt: Date?, origin: AccessPolicyOrigin,
         originRef: String? = nil, createdBy: UUID?, on db: any Database
     ) async throws -> UUID? {
         guard let organizationID = try await CrossOrgBindingGate.rootOrganizationID(of: node, on: db) else {
             return nil
         }
-        let role = IAMRole(seededID: roleID)
         let policy = AccessPolicy(
             organizationID: organizationID,
-            name: try await roleName(roleID, principal: principal, node: node, on: db),
+            name: try await roleName(role, principal: principal, node: node, on: db),
             effect: .allow,
-            permissions: role.map { [$0.rawValue] } ?? [],
-            customRoleID: role == nil ? roleID : nil,
+            permissions: [role.rawValue],
             endsAt: endsAt, origin: origin, originRef: originRef, createdBy: createdBy)
         try await insertWithFreeName(policy, on: db)
         return try policy.requireID()
@@ -136,9 +134,9 @@ enum AccessPolicyStore {
 
     /// Whether an allow gives everyone in it access at all of its places.
     ///
-    /// A server from before policies revokes one row, so a policy of several
-    /// people and places can lack a pair. Its names don't show that, and saving
-    /// them would give the access back.
+    /// A server from before policies revoked one row, so a policy of several
+    /// people and places that was made while one still ran can lack a pair. Its
+    /// names don't show that, and saving them would give the access back.
     static func isWhole(_ policy: AccessPolicy, _ names: Names, on db: any Database) async throws -> Bool {
         guard policy.effect == .allow else { return true }
         let rows = try await RoleBinding.query(on: db).filter(\.$policyID == policy.requireID()).all()
@@ -197,18 +195,14 @@ enum AccessPolicyStore {
         if !gone.isEmpty { try await RoleBinding.query(on: db).filter(\.$id ~~ gone).delete() }
     }
 
-    /// Makes the rows of an allow say what a server from before policies needs to
-    /// know about it now, without a change to who or where.
-    static func refreshRows(of policy: AccessPolicy, on db: any Database) async throws {
-        let role = policy.roleForOlderServers
+    /// Makes the rows of an allow repeat what the policy says now, without a change
+    /// to who or where.
+    private static func refreshRows(of policy: AccessPolicy, on db: any Database) async throws {
         try await RoleBinding.query(on: db).filter(\.$policyID == policy.requireID())
-            .set(\.$roleID, to: role ?? RoleBinding.noRoleID)
-            .set(\.$condition, to: role == nil ? skippedByOlderServers : nil)
+            .set(\.$roleID, to: policy.wholeRole?.seededID ?? RoleBinding.noRoleID)
             .set(\.$expiresAt, to: policy.endsAt)
             .update()
     }
-
-    private static let skippedByOlderServers = "see the policy"
 
     /// Who each policy names, and where. A kind of name or place that this build
     /// doesn't know is left out.
@@ -304,20 +298,15 @@ enum AccessPolicyStore {
     }
 
     /// The rows of an allow: a binding for each pair of who and where.
-    ///
-    /// A server from before policies reads those too. It gets the role when the
-    /// policy is exactly one, and otherwise a row that it skips.
     private static func bindings(for policy: AccessPolicy, _ names: Names) throws -> [RoleBinding] {
         let id = try policy.requireID()
-        let role = policy.roleForOlderServers
+        let roleID = policy.wholeRole?.seededID ?? RoleBinding.noRoleID
         return names.who.flatMap { principal in
             names.places.map { place in
-                let binding = RoleBinding(
-                    principalType: principal.type, principalID: principal.id, roleID: role ?? RoleBinding.noRoleID,
+                RoleBinding(
+                    principalType: principal.type, principalID: principal.id, roleID: roleID,
                     nodeType: place.type, nodeID: place.id, expiresAt: policy.endsAt, createdBy: policy.createdBy,
                     policyID: id)
-                if role == nil { binding.condition = skippedByOlderServers }
-                return binding
             }
         }
     }
@@ -335,7 +324,7 @@ enum AccessPolicyStore {
     /// Such an endpoint must not change any other policy: it would alter access
     /// that its caller never saw.
     static func isOneRole(_ policy: AccessPolicy, on db: any Database) async throws -> Bool {
-        guard policy.roleForOlderServers != nil, policy.origin != .files else { return false }
+        guard policy.wholeRole != nil, policy.origin != .files else { return false }
         return try await RoleBinding.query(on: db).filter(\.$policyID == policy.requireID()).count() == 1
     }
 
@@ -354,17 +343,11 @@ enum AccessPolicyStore {
 
     /// `alice-editor-billing`, from what the role binding says.
     private static func roleName(
-        _ roleID: UUID, principal: IAMPrincipal, node: IAMNode, on db: any Database
+        _ role: IAMRole, principal: IAMPrincipal, node: IAMNode, on db: any Database
     ) async throws -> String {
-        let role: String
-        if let seeded = IAMRole(seededID: roleID) {
-            role = seeded.rawValue
-        } else {
-            role = try await IAMRoleDefinition.find(roleID, on: db)?.name ?? "role"
-        }
         let holder = try await IAMPrincipalNames.names(of: [principal], on: db)[principal] ?? principal.type.rawValue
         let place = try await IAMNodeNames.names(of: [node], on: db)[node] ?? node.type.rawValue
-        return [slug(holder, limit: 22), slug(role, limit: 12), slug(place, limit: 18)]
+        return [slug(holder, limit: 22), role.rawValue, slug(place, limit: 18)]
             .filter { !$0.isEmpty }.joined(separator: "-")
     }
 
@@ -393,10 +376,10 @@ enum AccessPolicyStore {
             let inserted = try await sql.raw(
                 """
                 INSERT INTO policies
-                    (id, organization_id, name, effect, permissions, custom_role_id, ends_at, origin, origin_ref,
+                    (id, organization_id, name, effect, permissions, ends_at, origin, origin_ref,
                      created_by, created_at, updated_at)
                 VALUES (\(bind: policy.requireID()), \(bind: policy.organizationID), \(bind: policy.name),
-                    \(bind: policy.effect.rawValue), \(bind: policy.permissions), \(bind: policy.customRoleID),
+                    \(bind: policy.effect.rawValue), \(bind: policy.permissions),
                     \(bind: policy.endsAt), \(bind: policy.origin.rawValue), \(bind: policy.originRef),
                     \(bind: policy.createdBy), \(bind: now), \(bind: now))
                 ON CONFLICT DO NOTHING RETURNING id
@@ -446,12 +429,12 @@ enum PolicyLinker {
         ).all()
         guard !locked.isEmpty, let binding = try await RoleBinding.find(bindingID, on: db),
             let principalType = IAMPrincipalType(rawValue: binding.principalType),
-            let nodeType = IAMNodeType(rawValue: binding.nodeType)
+            let nodeType = IAMNodeType(rawValue: binding.nodeType), let role = IAMRole(seededID: binding.roleID)
         else { return false }
         let provider = try await SignInPolicies.provider(of: binding, on: db)
         guard
             let policyID = try await AccessPolicyStore.insertRolePolicy(
-                principal: IAMPrincipal(type: principalType, id: binding.principalID), roleID: binding.roleID,
+                principal: IAMPrincipal(type: principalType, id: binding.principalID), role: role,
                 node: IAMNode(type: nodeType, id: binding.nodeID), endsAt: binding.expiresAt,
                 origin: provider == nil ? .manual : .signIn, originRef: provider?.uuidString,
                 createdBy: binding.createdBy, on: db)

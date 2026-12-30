@@ -228,28 +228,6 @@ final class InputSizeBoundTests {
     func administrativeNameDTOCeilings() throws {
         let id = UUID()
         try expectBoundary(Validate.nameLength) {
-            PolicyController.CreatePolicyRequest(
-                name: $0, description: nil, ownerType: .organization, ownerId: id,
-                cedarText: "forbid(principal, action, resource);", enabled: nil, id: nil)
-        }
-        try expectBoundary(Validate.nameLength) {
-            PolicyController.UpdatePolicyRequest(name: $0, description: nil, cedarText: nil, enabled: nil)
-        }
-        try expectBoundary(Validate.nameLength) {
-            RoleController.CreateRoleRequest(
-                name: $0, description: nil, ownerType: .organization, ownerId: id,
-                actions: ["vm:read"], cedarText: nil, id: nil)
-        }
-        try expectBoundary(Validate.nameLength) {
-            RoleController.UpdateRoleRequest(name: $0, description: nil, actions: nil, cedarText: nil)
-        }
-        try expectBoundary(Validate.nameLength) {
-            GuardrailController.CreateGuardrailRequest(
-                name: $0, description: nil, effect: nil, nodeType: "organization",
-                nodeId: id.uuidString, actions: [], principalMatch: nil, resourceMatch: nil,
-                cedarText: nil, enabled: nil)
-        }
-        try expectBoundary(Validate.nameLength) {
             CreateSCIMTokenRequest(name: $0, expiresInDays: nil)
         }
         try expectBoundary(Validate.nameLength) {
@@ -316,33 +294,6 @@ final class InputSizeBoundTests {
     @Test("Administrative free-text DTOs share the 4096-character boundary")
     func administrativeTextDTOCeilings() throws {
         let id = UUID()
-        try expectBoundary(Validate.textLength) {
-            PolicyController.CreatePolicyRequest(
-                name: "policy", description: $0, ownerType: .organization, ownerId: id,
-                cedarText: "forbid(principal, action, resource);", enabled: nil, id: nil)
-        }
-        try expectBoundary(Validate.textLength) {
-            PolicyController.UpdatePolicyRequest(name: nil, description: $0, cedarText: nil, enabled: nil)
-        }
-        try expectBoundary(Validate.textLength) {
-            RoleController.CreateRoleRequest(
-                name: "role", description: $0, ownerType: .organization, ownerId: id,
-                actions: ["vm:read"], cedarText: nil, id: nil)
-        }
-        try expectBoundary(Validate.textLength) {
-            RoleController.UpdateRoleRequest(name: nil, description: $0, actions: nil, cedarText: nil)
-        }
-        try expectBoundary(Validate.textLength) {
-            GuardrailController.CreateGuardrailRequest(
-                name: "guardrail", description: $0, effect: nil, nodeType: "organization",
-                nodeId: id.uuidString, actions: [], principalMatch: nil, resourceMatch: nil,
-                cedarText: nil, enabled: nil)
-        }
-        try expectBoundary(Validate.textLength) {
-            GuardrailController.UpdateGuardrailRequest(
-                description: $0, actions: nil, principalMatch: nil, resourceMatch: nil,
-                cedarText: nil, enabled: nil)
-        }
         try expectBoundary(Validate.textLength) {
             CreateSSFStreamRequest(
                 name: "stream", description: $0, transmitterURL: "https://example.com",
@@ -428,17 +379,7 @@ final class InputSizeBoundTests {
     @Test("IAM writes reject empty and oversized names before PostgreSQL")
     func iamWriteBoundaries() async throws {
         try await withApp { app, _, org, _, _, token in
-            app.acceptsOlderRules = true
-            app.guardrailAnalyzer = PermissiveGuardrailAnalyzer()
             let orgID = try org.requireID()
-            let cedarText =
-                """
-                forbid (
-                    principal,
-                    action == Action::"vm:delete",
-                    resource in Organization::"\(orgID.uuidString.lowercased())"
-                );
-                """
 
             func post<Body: Content>(_ path: String, _ body: Body) async throws -> HTTPStatus {
                 var status = HTTPStatus.internalServerError
@@ -451,94 +392,32 @@ final class InputSizeBoundTests {
                 return status
             }
 
-            func policy(_ name: String, description: String? = nil) -> PolicyController.CreatePolicyRequest {
-                PolicyController.CreatePolicyRequest(
-                    name: name, description: description, ownerType: .organization,
-                    ownerId: orgID, cedarText: cedarText, enabled: nil, id: nil)
+            struct Place: Content {
+                let type: String
+                let id: UUID
             }
-            func role(_ name: String, description: String? = nil) -> RoleController.CreateRoleRequest {
-                RoleController.CreateRoleRequest(
-                    name: name, description: description, ownerType: .organization,
-                    ownerId: orgID, actions: ["vm:read"], cedarText: nil, id: nil)
+            struct Policy: Content {
+                let name: String
+                let description: String?
+                let effect: String
+                let permissions: [String]
+                let everyone: Bool
+                let `where`: [Place]
             }
-            func guardrail(
-                _ name: String, description: String? = nil
-            ) -> GuardrailController.CreateGuardrailRequest {
-                GuardrailController.CreateGuardrailRequest(
-                    name: name, description: description, effect: nil,
-                    nodeType: "organization", nodeId: orgID.uuidString,
-                    actions: ["vm:delete"], principalMatch: nil, resourceMatch: nil,
-                    cedarText: nil, enabled: nil)
+            func save(_ name: String, description: String? = nil) async throws -> HTTPStatus {
+                try await post(
+                    "/api/policies",
+                    Policy(
+                        name: name, description: description, effect: "block", permissions: ["vm:delete"],
+                        everyone: true, where: [Place(type: "organization", id: orgID)]))
             }
 
-            #expect(
-                try await post(
-                    "/api/iam/policies", policy(self.string(Validate.nameLength)))
-                    == .created)
-            #expect(
-                try await post(
-                    "/api/iam/policies", policy(self.string(Validate.nameLength + 1)))
-                    == .badRequest)
-            #expect(try await post("/api/iam/policies", policy("   ")) == .badRequest)
-            #expect(
-                try await post("/api/iam/policies", policy(self.string(4_000)))
-                    == .badRequest)
-            #expect(
-                try await post(
-                    "/api/iam/policies",
-                    policy("policy-description-at-limit", description: self.string(Validate.textLength)))
-                    == .created)
-            #expect(
-                try await post(
-                    "/api/iam/policies",
-                    policy("policy-description-over-limit", description: self.string(Validate.textLength + 1)))
-                    == .badRequest)
-
-            #expect(
-                try await post(
-                    "/api/iam/roles", role(self.string(Validate.nameLength)))
-                    == .created)
-            #expect(
-                try await post(
-                    "/api/iam/roles", role(self.string(Validate.nameLength + 1)))
-                    == .badRequest)
-            #expect(try await post("/api/iam/roles", role("")) == .badRequest)
-            #expect(
-                try await post(
-                    "/api/iam/roles",
-                    role("role-description-at-limit", description: self.string(Validate.textLength)))
-                    == .created)
-            #expect(
-                try await post(
-                    "/api/iam/roles",
-                    role("role-description-over-limit", description: self.string(Validate.textLength + 1)))
-                    == .badRequest)
-
-            #expect(
-                try await post(
-                    "/api/iam/guardrails", guardrail(self.string(Validate.nameLength)))
-                    == .created)
-            #expect(
-                try await post(
-                    "/api/iam/guardrails", guardrail(self.string(Validate.nameLength + 1)))
-                    == .badRequest)
-            #expect(try await post("/api/iam/guardrails", guardrail("   ")) == .badRequest)
-            #expect(
-                try await post(
-                    "/api/iam/guardrails",
-                    guardrail("guardrail-description-at-limit", description: self.string(Validate.textLength)))
-                    == .created)
-            #expect(
-                try await post(
-                    "/api/iam/guardrails",
-                    guardrail(
-                        "guardrail-description-over-limit",
-                        description: self.string(Validate.textLength + 1)))
-                    == .badRequest)
-
-            #expect(try await IAMPolicy.query(on: app.db).count() == 2)
-            #expect(try await IAMRoleDefinition.query(on: app.db).filter(\.$managed == false).count() == 2)
-            #expect(try await Guardrail.query(on: app.db).count() == 2)
+            #expect(try await save(self.string(Validate.nameLength + 1)) == .badRequest)
+            #expect(try await save("   ") == .badRequest)
+            #expect(try await save(self.string(4_000)) == .badRequest)
+            #expect(try await save("at-limit", description: self.string(Validate.textLength)) == .created)
+            #expect(try await save("over-limit", description: self.string(Validate.textLength + 1)) == .badRequest)
+            #expect(try await AccessPolicy.query(on: app.db).filter(\.$effect == .block).count() == 1)
         }
     }
 

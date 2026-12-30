@@ -122,21 +122,7 @@ final class OrganizationMemberAuthzTests {
             let builder = TestDataBuilder(db: app.db)
             let member = try await builder.createUser(username: "authzmember", email: "authzmember@example.com")
             try await builder.addUserToOrganization(user: member, organization: org, role: "viewer")
-            let roleID = UUID()
-            let actions = ["org:read", "org:update"]
-            try await IAMRoleDefinition(
-                id: roleID, name: "Front office", ownerType: .organization, ownerID: organizationID,
-                cedarText: RoleDescriptor.canonicalPermitText(id: roleID, actions: actions),
-                actions: actions, managed: false
-            ).save(on: app.db)
-            _ = try await RoleBindingService.grant(
-                principalType: .user, principalID: caller.requireID(), roleID: roleID,
-                nodeType: .organization, nodeID: organizationID, createdBy: nil, on: app.db)
-            let version = try await PolicySetVersionService.withPolicySetChange(on: app.db) { db in
-                try await PolicySetVersionService.bump(reason: "test role", on: db)
-                return try await PolicySetVersionService.current(on: db)
-            }
-            await app.cedarPolicySet.rebuild(version: version, on: app.db)
+            try await saveAllow(["org:read", "org:update"], to: .user(caller.requireID()), at: node, on: app.db)
 
             func send(_ method: HTTPMethod, _ path: String, _ body: (some Content)? = String?.none) async throws
                 -> HTTPStatus

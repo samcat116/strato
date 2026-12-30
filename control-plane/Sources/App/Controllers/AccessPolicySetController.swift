@@ -97,8 +97,6 @@ extension AccessPolicyController {
             let reason: String? =
                 if policy.origin == .signIn {
                     "Sign-in makes it and keeps it up to date"
-                } else if policy.customRoleID != nil {
-                    "It takes its permissions from a custom role. List its permissions first"
                 } else if !own.places.isSubset(of: readable) {
                     "It also applies to places that you can't see"
                 } else if policy.endsAt.map({ $0 <= Date() }) == true {

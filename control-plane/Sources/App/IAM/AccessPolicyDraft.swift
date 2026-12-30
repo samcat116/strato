@@ -7,9 +7,6 @@ struct AccessPolicyDraft: Sendable {
     var description: String?
     let effect: AccessPolicyEffect
     var permissions: [String]
-    /// Only on a policy made from a binding of a custom role. Giving the policy
-    /// permissions of its own drops it.
-    var customRoleID: UUID?
     var everyone: Bool
     var names: AccessPolicyStore.Names
     var condition: String?
@@ -24,16 +21,14 @@ struct AccessPolicyDraft: Sendable {
 
     /// Checks everything that needs no database, and puts the rest in its stored
     /// form.
-    func validated(nameChanged: Bool, permissionsChanged: Bool) throws -> AccessPolicyDraft {
+    func validated(nameChanged: Bool) throws -> AccessPolicyDraft {
         var draft = self
         if nameChanged { try Self.requireName(name) }
         if isForInstallation || names.places.contains(.platform) {
             try requireSystemAdminShape()
             return draft
         }
-        if permissionsChanged || customRoleID == nil {
-            draft.permissions = try Self.permissions(permissions, effect: effect)
-        }
+        draft.permissions = try Self.permissions(permissions, effect: effect)
         draft.condition = condition?.trimmingCharacters(in: .whitespacesAndNewlines)
         if draft.condition?.isEmpty == true { draft.condition = nil }
 
@@ -206,12 +201,12 @@ struct AccessPolicyDraft: Sendable {
         guard effect == .block || IAMRoleRegistry.systemAdminOnlyActions.contains(where: entries.covers) else {
             return []
         }
-        let read = condition.flatMap { try? CedarAuthoredPolicyInspector.labelKeys(condition: $0) } ?? []
+        let read = condition.flatMap { try? CedarConditionInspector.labelKeys(in: $0) } ?? []
         return names.narrowing.places[place, default: []].reduce(into: read) { $0.formUnion($1.keys) }
     }
 
-    /// Whether saving it changes the compiled policy set of any server.
-    var isCompiled: Bool { effect == .block || condition != nil }
+    /// Whether saving it changes the compiled policy set.
+    var isCompiled: Bool { condition != nil }
 }
 
 extension PolicyPermission {
@@ -226,7 +221,7 @@ extension AccessPolicyDraft {
     init(_ policy: AccessPolicy, names: AccessPolicyStore.Names) {
         self.init(
             name: policy.name, description: policy.description, effect: policy.effect,
-            permissions: policy.permissions, customRoleID: policy.customRoleID, everyone: policy.everyone,
-            names: names, condition: policy.condition, endsAt: policy.endsAt)
+            permissions: policy.permissions, everyone: policy.everyone, names: names,
+            condition: policy.condition, endsAt: policy.endsAt)
     }
 }

@@ -40,7 +40,7 @@ const invite = {
   organizationName: "Example Team",
   username: "alice",
   userEmail: "alice@example.com",
-  roleDisplayName: "viewer",
+  role: "viewer" as const,
   expiresAt: "2030-05-20T00:00:00Z",
 };
 
@@ -87,7 +87,7 @@ describe("OrganizationMembersSection", () => {
   });
 
   it("invites a user without adding them to the member list and lets the admin withdraw", async () => {
-    const send = vi.spyOn(organizationsApi, "addMember").mockResolvedValue({ ceilings: [] });
+    const send = vi.spyOn(organizationsApi, "addMember").mockResolvedValue(undefined);
     const cancel = vi.spyOn(organizationsApi, "cancelInvitation").mockResolvedValue(undefined);
     vi.spyOn(organizationsApi, "invitableAccount").mockResolvedValue({
       accountID: "alice-id",

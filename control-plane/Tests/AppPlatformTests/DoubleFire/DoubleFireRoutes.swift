@@ -110,11 +110,8 @@ extension DoubleFireRequest {
                 "every key is shown once, so a retry has to make another",
             "POST /api/api-keys": "every key is shown once, so a retry has to make another",
             "POST /oauth/device_authorization": "each device code is its own sign-in",
-            "PATCH /api/iam/roles/{role}": update,
-            "PATCH /api/iam/guardrails/{guardrail}": update,
             "POST /oauth/token (refresh)": "a refresh token that is used twice ends the session",
             "POST /auth/login/begin": begin,
-            "PATCH /api/iam/policies/{policy}": update,
             "POST /auth/claim/begin": begin,
             "POST /api/users/me/passkeys/begin": begin,
             "POST /auth/register/begin": begin,
@@ -130,8 +127,6 @@ extension DoubleFireRequest {
         "POST /api/policies/preview": "a read that takes a body",
         "POST /api/policies/lookup": "a read that takes a body",
         "POST /api/policies/plan": "a read that takes a body",
-        "POST /api/iam/policies/validate": "a read that takes a body",
-        "POST /api/iam/roles/validate": "a read that takes a body",
         "POST /agent/sandboxes/:sandboxID/idle-admission": "a read that takes a body",
         "POST /api/vms/:vmID/console/vnc": "needs the host's own socket on the replica; the ticket is kept in memory",
         "POST /api/sandboxes/:sandboxID/exec/run": "needs a guest that answers; it stores nothing exec does not",
@@ -672,31 +667,9 @@ extension DoubleFireRequest {
             #"{"registry":"quay.io","username":"u","secret":"s"}"#),
         .init("PUT /api/projects/{project}/registry-credentials/{registryCredential}", #"{"username":"changed"}"#),
         .init("DELETE /api/projects/{project}/registry-credentials/{registryCredential}"),
-        .init(
-            "POST /api/iam/roles",
-            #"{"name":"fresh","ownerType":"organization","ownerId":"{org}","actions":["vm:read"]}"#),
-        .init(
-            "POST /api/iam/policies",
-            """
-            {"name":"fresh","ownerType":"organization","ownerId":"{org}",
-             "cedarText":"forbid (principal, action == Action::\\"vm:stop\\",\
-             resource in Organization::\\"{lowerOrg}\\");"}
-            """),
-        .init("PATCH /api/iam/policies/{policy}", #"{"description":"changed"}"#),
-        .init("DELETE /api/iam/policies/{policy}"),
-        .init("PATCH /api/iam/roles/{role}", #"{"description":"changed"}"#),
-        .init("DELETE /api/iam/roles/{role}"),
-        .init(
-            "POST /api/iam/guardrails",
-            """
-            {"name":"fresh","effect":"forbid","nodeType":"organization","nodeId":"{org}","actions":["vm:stop"],
-             "principalMatch":{"kind":"group","id":"{spareGroup}"},"resourceMatch":{"kind":"any"}}
-            """),
         .init("POST /api/organizations/{org}/label-locks", #"{"key":"fresh"}"#),
         .init("POST /api/organizations/{org}/label-locks", #"{"key":"fresh","folderId":"{folder}"}"#, note: "folder"),
         .init("DELETE /api/organizations/{org}/label-locks/{labelLock}"),
-        .init("PATCH /api/iam/guardrails/{guardrail}", #"{"description":"changed"}"#),
-        .init("DELETE /api/iam/guardrails/{guardrail}"),
         .init(
             "POST /api/policies",
             """

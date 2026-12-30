@@ -8,11 +8,6 @@ struct IAMCommand: AsyncParsableCommand {
         commandName: "iam", abstract: "Check actions and inspect authorization decisions.",
         subcommands: [Check.self, WhoCan.self, Actions.self, Version.self, Decisions.self, Summary.self])
 
-    static var nodeTypeHelp: ArgumentHelp {
-        let names = Components.Schemas.IAMNodeType.allCases.map(\.rawValue).joined(separator: ", ")
-        return ArgumentHelp("Node type: \(names).")
-    }
-
     struct Check: APIResultCommand {
         static let configuration = CommandConfiguration(
             commandName: "check", abstract: "Check a batch of canonical actions.")

@@ -12,7 +12,7 @@ import AppTestSupport
 /// of their own (STR-410), not `org:read`, `org:update`, or `iam:setPolicy`.
 ///
 /// Each surface answers the same questions, so the tests run over all four:
-/// who reads, who mutates, and whether a guardrail or credential naming the
+/// who reads, who mutates, and whether a block or credential naming the
 /// surface's action (or only the borrowed one) does what it says.
 @Suite("Integration Authorization", .serialized, .postgresFixture)
 final class IntegrationAuthorizationTests {
@@ -235,16 +235,14 @@ final class IntegrationAuthorizationTests {
         }
     }
 
-    @Test("A guardrail on the manage action stops an admin who may still read", arguments: surfaces)
-    func guardrailIsHonored(_ surface: Surface) async throws {
+    @Test("A block on the manage action stops an admin who may still read", arguments: surfaces)
+    func blockIsHonored(_ surface: Surface) async throws {
         try await withApp { app in
             let fixture = try await makeFixture(app, surface)
             let token = try await fixture.admin.generateAPIKey(on: app.db)
-            _ = try await GuardrailStore.create(
-                name: "integrations-are-frozen", description: nil, effect: nil,
-                node: IAMNode(type: .organization, id: try fixture.organization.requireID()),
-                actions: [surface.manage], principalMatch: .any, resourceMatch: .any,
-                createdBy: nil, on: app.db)
+            try await saveBlock(
+                [surface.manage], at: IAMNode(type: .organization, id: try fixture.organization.requireID()), on: app.db
+            )
             let version = try await PolicySetVersionService.current(on: app.db)
             await app.cedarPolicySet.rebuild(version: version, on: app.db)
 

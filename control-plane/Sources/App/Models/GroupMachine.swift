@@ -128,7 +128,7 @@ enum GroupMembers {
             }
     }
 
-    /// Every name under which a policy, a role or a guardrail can mean a
+    /// Every name under which a policy can mean a
     /// principal: its own, its groups' and the labels it carries.
     static func identities(of principal: IAMPrincipal, on db: any Database) async throws -> Set<IAMPrincipal> {
         Set(identities(of: principal, in: try await groups(of: [principal], on: db)[principal] ?? []))

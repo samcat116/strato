@@ -77,7 +77,7 @@ struct QuotaManageAuthorizationTests {
         }
     }
 
-    @Test("A guardrail on a folder's quotas counts, and a folder admin can't raise the folder's limit")
+    @Test("A block on a folder's quotas counts, and a folder admin can't raise the folder's limit")
     func folderIsAskedToo() async throws {
         try await withFixture { fixture in
             let folder = IAMNode(type: .organizationalUnit, id: try fixture.folder.requireID())
@@ -92,9 +92,7 @@ struct QuotaManageAuthorizationTests {
             let delegateToken = try await delegate.generateAPIKey(on: fixture.app.db)
             #expect(try await fixture.send(.POST, paths[1], token: delegateToken, name: "mine").status == .forbidden)
 
-            _ = try await GuardrailStore.create(
-                name: "fixed-limits", description: nil, effect: nil, node: folder, actions: ["quota:manage"],
-                principalMatch: .any, resourceMatch: .any, createdBy: nil, on: fixture.app.db)
+            try await saveBlock(["quota:manage"], at: folder, on: fixture.app.db)
             let version = try await PolicySetVersionService.current(on: fixture.app.db)
             await fixture.app.cedarPolicySet.rebuild(version: version, on: fixture.app.db)
             let token = try await fixture.admin.generateAPIKey(on: fixture.app.db)

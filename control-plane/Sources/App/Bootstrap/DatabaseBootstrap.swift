@@ -403,5 +403,7 @@ extension Application {
         migrations.add(CreateServiceAccountOIDCTrusts())
         // #2141: what servers from before policies read.
         migrations.add(DropColumnsOfOlderAccess())
+        // #2011: custom roles, guardrails and custom policies.
+        migrations.add(DropOlderRules())
     }
 }

@@ -94,7 +94,7 @@ final class IAMWhoCanTests {
 
             let match = entries.first { $0.principal.id == user.id! }
             #expect(match?.source == .binding)
-            #expect(match?.role == IAMRole.operator.seededID)
+            #expect(match?.role == .operator)
             #expect(match?.grantedOn == IAMNode(type: .organizationalUnit, id: tree.ou.id!))
             #expect(match?.via == nil)
         }
@@ -114,7 +114,7 @@ final class IAMWhoCanTests {
             // vm:read is a viewer action; admin ⊃ editor ⊃ operator ⊃ viewer.
             let entries = try await WhoCanService.whoCan(action: "vm:read", node: tree.vmNode, app: app, on: app.db)
                 .principals
-            #expect(entries.contains { $0.principal.id == user.id! && $0.role == IAMRole.admin.seededID })
+            #expect(entries.contains { $0.principal.id == user.id! && $0.role == .admin })
         }
     }
 
@@ -183,7 +183,7 @@ final class IAMWhoCanTests {
             // ...and the human it reaches, attributed to the group.
             let userEntry = entries.first { $0.principal == WhoCanPrincipalRef(type: .user, id: member.id!) }
             #expect(userEntry?.via == WhoCanPrincipalRef(type: .group, id: group.id!))
-            #expect(userEntry?.role == IAMRole.editor.seededID)
+            #expect(userEntry?.role == .editor)
         }
     }
 
@@ -383,7 +383,7 @@ final class IAMWhoCanTests {
             // audit — but is marked so it isn't read as live access.
             let goneEntry = entries.first { $0.principal.id == disabled.id! }
             #expect(goneEntry?.principalDisabled == true)
-            #expect(goneEntry?.role == IAMRole.editor.seededID)
+            #expect(goneEntry?.role == .editor)
             let hereEntry = entries.first { $0.principal.id == active.id! }
             #expect(hereEntry?.principalDisabled == false)
         }

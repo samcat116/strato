@@ -34,9 +34,6 @@ vi.mock("@/lib/hooks/use-oidc-providers", () => {
     oidcProviderErrorMessage: (error: Error) => error.message,
   };
 });
-vi.mock("@/lib/hooks/use-iam", () => ({
-  useBindableRoles: () => ({ data: [], isError: false }),
-}));
 vi.mock("@/lib/hooks/use-groups", () => ({
   useGroups: () => ({ data: [], isError: false }),
 }));

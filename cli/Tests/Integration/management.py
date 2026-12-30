@@ -113,7 +113,7 @@ def check(binary, server, home):
     for bad in [{"access": "owner"}, {"role": ROLE}]:
         run(invite, body=dict(userEmail="sam@example.invalid", **bad), invalid=True)
     for access in [{}, {"access": "editor"}]:
-        run(invite, {"ceilings": []}, 201, body=dict(userEmail="sam@example.invalid", **access))
+        run(invite, status=201, body=dict(userEmail="sam@example.invalid", **access))
     move = ["folder", "move", ORG, USER]
     folder = dict(name="child", description="", organizationId=ORG, path="/child", depth=0)
     for bad in [{}, {"newParentOuID": None}, {"newParentOuId": None, "other": None}]:
@@ -154,20 +154,6 @@ def check(binary, server, home):
     run(pool, response, body=gateway)
     run(pool + ["--clear-gateway"], response, body=dict(siteId=SITE))
     print("PASS: full dual-stack replacements and explicit removal of ranges, uplinks and gateways")
-
-    for command in ["custom-policy", "role"]:
-        run([command, "list", "--owner-type", "platform", "--owner", ORG], invalid=True)
-        for owner in ["organization", "project"]:
-            reply = {"roles" if command == "role" else "policies": []}
-            run([command, "list", "--owner-type", owner, "--owner", ORG], reply)
-            assert server.calls[0][2] == dict(ownerType=owner, ownerId=ORG)
-    for kind in ["project", "vm_snapshot", "user"]:
-        args = ["--node-type", kind, "--node", ORG]
-        node = dict(type=kind, id=ORG)
-        run(["guardrail", "list", *args, "--effective"], dict(node=node, guardrails=[]))
-        assert server.calls[0][2] == dict(nodeType=kind, nodeId=ORG, effective="true")
-        run(["role", "bindable", *args], dict(node=node, ancestors=[], roles=[]))
-        assert server.calls[0][2] == dict(nodeType=kind, nodeId=ORG)
 
     # Policies take names. A mistake in the options is found before any request.
     create = ["policy", "create", "p", "--org", ORG, "--where", "project/billing"]
@@ -235,10 +221,10 @@ def check(binary, server, home):
     for principal in principals:
         body = dict(checks=[dict(question, key="can_read")], principal=principal)
         assert run(["iam", "check"], {"results": {"can_read": True}}, body=body)["results"]["can_read"]
-    entries = [dict(principal=p, source="binding", role=ROLE, principalDisabled=False, principalExternalToOrg=False)
+    entries = [dict(principal=p, source="binding", role="viewer", principalDisabled=False, principalExternalToOrg=False)
                for p in principals]
     report = dict(question, ancestors=[question["node"]], principals=entries, openToAllAuthenticatedUsers=False,
-                  authoredPolicies=[], authoredPolicyCaveat=False, ceilings=[])
+                  ceilings=[])
     assert run(["iam", "who-can"], report, body=question) == report
     print("PASS: IAM service account and workload principals in checks and reverse lookups")
     for verb in ["attach", "detach"]:
@@ -247,24 +233,8 @@ def check(binary, server, home):
         run(args, body=dict(vmId=USER, sandboxId=SITE), invalid=True)
         for target in ["vmId", "sandboxId"]:
             run(args, status=204, body={target: USER})
-    print("PASS: supported owners, inherited guardrails and security group attachment targets")
+    print("PASS: security group attachment targets")
 
-    node = dict(type="project", id=ORG)
-    owner = dict(ownerType="project", ownerId=ORG, cedarText="hidden")
-    scope = ["--owner-type", "project", "--owner", ORG]
-    for command, key, args, fields in [
-        ("role", "roles", scope, dict(owner, actions=[], managed=False)),
-        ("custom-policy", "policies", scope, dict(owner, effect="permit", enabled=True)),
-        ("guardrail", "guardrails", ["--node-type", "project", "--node", ORG],
-         dict(node=node, effect="forbid", actions=[], principalMatch=dict(kind="any"),
-              resourceMatch=dict(kind="any"), shape="all", authored=False, enabled=True)),
-    ]:
-        reply = {key: [dict(fields, id=ROLE, name="alpha"), dict(fields, id=USER, name="beta")]}
-        if command == "guardrail":
-            reply["node"] = node
-        table = run([command, "list", *args], reply, table=True)
-        assert "cedarText" not in table and "{" not in table, table
-        assert len([line for line in table.splitlines() if "alpha" in line or "beta" in line]) == 2, table
     EVENTS[0].update(userID=USER, resourceID=ROLE, method="GET", path="/test", status=200, username="alice")
     fraction = "2025-02-28T09:12:15.789123Z"
     for args in [["audit", "list"], ["audit", "org", ORG]]:

@@ -65,7 +65,7 @@ struct DNSController: RouteCollection {
         // Project scoping runs for every caller, admins included: their
         // fleet-wide view comes from the tier-1 `platform-system-admin` policy
         // answering each `view_project` check, so it lands in the decision log
-        // and a tier-2 guardrail can narrow it.
+        // and a policy that blocks can narrow it.
         var visibility: ProjectVisibility?
         if let requestedProjectID {
             try await req.authorize(

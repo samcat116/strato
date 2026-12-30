@@ -43,7 +43,7 @@ describe("identityProblem", () => {
 
 describe("roleText", () => {
   it("doesn't hide a role on something the viewer can't see", () => {
-    expect(roleText({ nodeType: "project", roleId: "r", roleName: "editor" })).toBe(
+    expect(roleText({ nodeType: "project", roleName: "editor" })).toBe(
       "Editor on something you can't see"
     );
   });

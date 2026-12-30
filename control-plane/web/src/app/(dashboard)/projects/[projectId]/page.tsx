@@ -9,8 +9,7 @@ import { MetadataCard, metadataTargets } from "@/components/metadata";
 import { PlaceAccess } from "@/components/policies";
 import { ProjectObjectStorageCard } from "@/components/projects/project-object-storage-card";
 import { ProjectUsageCard } from "@/components/projects/project-usage-card";
-import { RolesSection, PoliciesSection } from "@/components/iam";
-import { useProject, usePermissions } from "@/lib/hooks";
+import { useProject } from "@/lib/hooks";
 
 export default function ProjectDetailPage() {
   const params = useParams();
@@ -22,19 +21,6 @@ export default function ProjectDetailPage() {
     error: projectError,
     refetch: refetchProject,
   } = useProject(projectId);
-
-  const {
-    permissions,
-    error: permissionsError,
-    refetch: refetchPermissions,
-  } = usePermissions([
-    {
-      key: "set_policy",
-      action: "iam:setPolicy",
-      node: { type: "project", id: projectId },
-    },
-  ]);
-  const canManage = permissions.set_policy;
 
   return (
     <DetailPageShell>
@@ -53,11 +39,9 @@ export default function ProjectDetailPage() {
 
       <QueryErrorNotice
         resource="project"
-        error={projectError ?? permissionsError}
+        error={projectError}
         hasData={project !== undefined}
-        onRetry={() => {
-          void Promise.all([refetchProject(), refetchPermissions()]);
-        }}
+        onRetry={() => void refetchProject()}
       />
 
       {isLoading ? (
@@ -72,18 +56,6 @@ export default function ProjectDetailPage() {
           <ProjectObjectStorageCard projectId={projectId} />
           <MetadataCard target={metadataTargets.project(project)} />
           <PlaceAccess type="project" id={projectId} />
-          <RolesSection
-            ownerType="project"
-            ownerId={projectId}
-            canManage={canManage}
-            embedded
-          />
-          <PoliciesSection
-            ownerType="project"
-            ownerId={projectId}
-            canManage={canManage}
-            embedded
-          />
         </>
       ) : null}
     </DetailPageShell>

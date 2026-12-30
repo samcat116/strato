@@ -46,7 +46,6 @@ extension OAuthDeviceFlowTests {
         let app = try await Application.makeForTesting(maxConnectionsPerEventLoop: 4)
         do {
             try await configure(app)
-            app.guardrailAnalyzer = PermissiveGuardrailAnalyzer()
             try await test(app)
         } catch {
             try? await app.shutdownForTesting()

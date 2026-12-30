@@ -81,12 +81,12 @@ final class OIDCProvider: Model, @unchecked Sendable {
     var adminClaimValues: String  // JSON array of claim values granting the org "admin" role
 
     @Field(key: "role_mappings")
-    var roleMappings: String  // JSON array of OIDCRoleMapping (claim value → org role id)
+    var roleMappings: String  // JSON array of OIDCRoleMapping (claim value → role)
 
-    /// Canonical org role for JIT-provisioned users when no claim matches.
+    /// The role a signed-in user gets when no claim matches.
     /// Nil means bare organization membership.
-    @OptionalField(key: "default_role_id")
-    var defaultRoleID: UUID?
+    @OptionalField(key: "default_role")
+    var defaultRole: IAMRole?
 
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
@@ -120,7 +120,7 @@ final class OIDCProvider: Model, @unchecked Sendable {
         groupMappings: [OIDCGroupMapping] = [],
         adminClaimValues: [String] = [],
         roleMappings: [OIDCRoleMapping] = [],
-        defaultRoleID: UUID? = nil
+        defaultRole: IAMRole? = nil
     ) {
         self.id = id
         self.$organization.id = organizationID
@@ -142,7 +142,7 @@ final class OIDCProvider: Model, @unchecked Sendable {
         self.groupMappings = Self.encodeJSON(groupMappings, fallback: "[]")
         self.adminClaimValues = Self.encodeJSON(adminClaimValues, fallback: "[]")
         self.roleMappings = Self.encodeJSON(roleMappings, fallback: "[]")
-        self.defaultRoleID = defaultRoleID
+        self.defaultRole = defaultRole
     }
 }
 
@@ -157,17 +157,13 @@ struct OIDCGroupMapping: Content, Equatable {
     let groupID: UUID
 }
 
-/// Maps a value of the provider's groups claim to a Strato role bound on the
-/// organization node (issue #611). When a login token carries the claim value,
-/// the user's org membership is reconciled to this role — the claim-driven
-/// analog of the org member endpoints accepting scoped role ids (#608). The
-/// role must be bindable at the org: platform-owned, or owned by the provider's
-/// organization or one of its ancestors.
+/// Maps a value of the provider's groups claim to a role on the organization
+/// (issue #611). When a login token carries the claim value, sign-in gives the
+/// user a policy with this role (`SignInPolicies`).
 struct OIDCRoleMapping: Content, Equatable {
     /// The claim value as sent by the IdP.
     let claimValue: String
-    /// The role to bind on the org node.
-    let roleID: UUID
+    let role: IAMRole
 }
 
 extension OIDCProvider: Content {}
@@ -384,7 +380,7 @@ struct CreateOIDCProviderRequest: Content {
     let groupMappings: [OIDCGroupMapping]?
     let adminClaimValues: [String]?
     let roleMappings: [OIDCRoleMapping]?
-    let defaultRoleID: UUID?
+    let defaultRole: IAMRole?
 
     init(
         name: String,
@@ -403,7 +399,7 @@ struct CreateOIDCProviderRequest: Content {
         groupMappings: [OIDCGroupMapping]? = nil,
         adminClaimValues: [String]? = nil,
         roleMappings: [OIDCRoleMapping]? = nil,
-        defaultRoleID: UUID? = nil
+        defaultRole: IAMRole? = nil
     ) {
         self.name = name
         self.clientID = clientID
@@ -421,7 +417,7 @@ struct CreateOIDCProviderRequest: Content {
         self.groupMappings = groupMappings
         self.adminClaimValues = adminClaimValues
         self.roleMappings = roleMappings
-        self.defaultRoleID = defaultRoleID
+        self.defaultRole = defaultRole
     }
 }
 
@@ -442,16 +438,16 @@ struct UpdateOIDCProviderRequest: Content {
     let groupMappings: [OIDCGroupMapping]?
     let adminClaimValues: [String]?
     let roleMappings: [OIDCRoleMapping]?
-    let defaultRoleID: UUID?
+    let defaultRole: IAMRole?
     /// `nil` is a meaningful update (bare membership), so decoding must retain
     /// whether the key was omitted or explicitly sent as JSON null.
-    let updatesDefaultRoleID: Bool
+    let updatesDefaultRole: Bool
 
     enum CodingKeys: String, CodingKey {
         case name, clientID, clientSecret, discoveryURL, authorizationEndpoint
         case tokenEndpoint, userinfoEndpoint, jwksURI, endSessionEndpoint
         case scopes, enabled, useNonce, groupsClaim, groupMappings
-        case adminClaimValues, roleMappings, defaultRoleID
+        case adminClaimValues, roleMappings, defaultRole
     }
 
     init(
@@ -471,8 +467,8 @@ struct UpdateOIDCProviderRequest: Content {
         groupMappings: [OIDCGroupMapping]? = nil,
         adminClaimValues: [String]? = nil,
         roleMappings: [OIDCRoleMapping]? = nil,
-        defaultRoleID: UUID? = nil,
-        clearDefaultRoleID: Bool = false
+        defaultRole: IAMRole? = nil,
+        clearDefaultRole: Bool = false
     ) {
         self.name = name
         self.clientID = clientID
@@ -490,8 +486,8 @@ struct UpdateOIDCProviderRequest: Content {
         self.groupMappings = groupMappings
         self.adminClaimValues = adminClaimValues
         self.roleMappings = roleMappings
-        self.defaultRoleID = defaultRoleID
-        self.updatesDefaultRoleID = defaultRoleID != nil || clearDefaultRoleID
+        self.defaultRole = defaultRole
+        self.updatesDefaultRole = defaultRole != nil || clearDefaultRole
     }
 
     init(from decoder: any Decoder) throws {
@@ -512,8 +508,8 @@ struct UpdateOIDCProviderRequest: Content {
         groupMappings = try values.decodeIfPresent([OIDCGroupMapping].self, forKey: .groupMappings)
         adminClaimValues = try values.decodeIfPresent([String].self, forKey: .adminClaimValues)
         roleMappings = try values.decodeIfPresent([OIDCRoleMapping].self, forKey: .roleMappings)
-        defaultRoleID = try values.decodeIfPresent(UUID.self, forKey: .defaultRoleID)
-        updatesDefaultRoleID = values.contains(.defaultRoleID)
+        defaultRole = try values.decodeIfPresent(IAMRole.self, forKey: .defaultRole)
+        updatesDefaultRole = values.contains(.defaultRole)
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -534,8 +530,8 @@ struct UpdateOIDCProviderRequest: Content {
         try values.encodeIfPresent(groupMappings, forKey: .groupMappings)
         try values.encodeIfPresent(adminClaimValues, forKey: .adminClaimValues)
         try values.encodeIfPresent(roleMappings, forKey: .roleMappings)
-        if updatesDefaultRoleID {
-            try values.encode(defaultRoleID, forKey: .defaultRoleID)
+        if updatesDefaultRole {
+            try values.encode(defaultRole, forKey: .defaultRole)
         }
     }
 }
@@ -558,7 +554,7 @@ struct OIDCProviderResponse: Content {
     let groupMappings: [OIDCGroupMapping]?
     let adminClaimValues: [String]?
     let roleMappings: [OIDCRoleMapping]?
-    let defaultRoleID: UUID?
+    let defaultRole: IAMRole?
     let createdAt: Date?
     let updatedAt: Date?
 
@@ -585,7 +581,7 @@ struct OIDCProviderResponse: Content {
         self.groupMappings = includeClaimMappings ? provider.groupMappingsArray : nil
         self.adminClaimValues = includeClaimMappings ? provider.adminClaimValuesArray : nil
         self.roleMappings = includeClaimMappings ? provider.roleMappingsArray : nil
-        self.defaultRoleID = includeClaimMappings ? provider.defaultRoleID : nil
+        self.defaultRole = includeClaimMappings ? provider.defaultRole : nil
         self.createdAt = provider.createdAt
         self.updatedAt = provider.updatedAt
     }

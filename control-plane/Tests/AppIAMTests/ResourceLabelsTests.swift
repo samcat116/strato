@@ -55,7 +55,7 @@ final class ResourceLabelsTests {
 
         /// A caller who may update this type but not its labels. The built-in
         /// editor updates projects and VMs; organizations and folders are for
-        /// admins, so there it takes a custom role.
+        /// admins, so there a policy has to name it.
         func labelless(_ kind: Kind) -> String {
             switch kind {
             case .organization, .folder: updater
@@ -104,22 +104,16 @@ final class ResourceLabelsTests {
             let vm = try await builder.createVM(name: "web-1", project: project)
 
             var tokens: [String] = []
-            let updaterID = UUID()
-            let updates = ["org:read", "org:update", "folder:read", "folder:update"]
-            try await IAMRoleDefinition(
-                id: updaterID, name: "container-updater", ownerType: .organization,
-                ownerID: try organization.requireID(),
-                cedarText: RoleDescriptor.canonicalPermitText(id: updaterID, actions: updates),
-                actions: updates, managed: false
-            ).save(on: app.db)
-            try await PolicySetVersionService.bump(reason: "test container updater", on: app.db)
-            await app.announcePolicySetChange()
-
-            for (name, role) in [("admin", "admin"), ("editor", "editor"), ("updater", updaterID.uuidString)] {
+            for (name, role) in [("admin", "admin"), ("editor", "editor"), ("updater", "member")] {
                 let user = try await builder.createUser(username: "labels-\(name)", email: "labels-\(name)@example.com")
                 try await builder.addUserToOrganization(user: user, organization: organization, role: role)
                 user.currentOrganizationId = try organization.requireID()
                 try await user.save(on: app.db)
+                if name == "updater" {
+                    try await saveAllow(
+                        ["org:read", "org:update", "folder:read", "folder:update"], to: .user(user.requireID()),
+                        at: IAMNode(type: .organization, id: organization.requireID()), on: app.db)
+                }
                 tokens.append(try await user.generateAPIKey(on: app.db))
             }
             let fixture = Fixture(

@@ -18,7 +18,7 @@ ADRs, proposals and audits (unpublished): `docs/internal/`.
 ## Build, test, and development
 
 Read [local development](docs/development/local-development.md) for prerequisites,
-fixtures, solver-dependent tests, and full-stack setup.
+fixtures and full-stack setup.
 
 - `swift build --package-path agent`: compile; substitute other package paths.
 - `swift test --package-path shared --filter <SuiteName>`: run focused Swift tests.

@@ -348,6 +348,7 @@ struct SystemAdminPolicyTests {
             let db = fixture.app.db
             _ = try await fixture.add("bob-runs-it", who: fixture.bob)
             let migration = MoveSystemAdminsToPolicies()
+            try await DropOlderRules().revert(on: db)
             try await DropColumnsOfOlderAccess().revert(on: db)
             #expect(try await fixture.flag(fixture.bob))
             try await migration.revert(on: db)
@@ -363,16 +364,12 @@ struct SystemAdminPolicyTests {
             }
             try await migration.prepare(on: db)
             try await DropColumnsOfOlderAccess().prepare(on: db)
+            try await DropOlderRules().prepare(on: db)
             let names = try await AccessPolicy.query(on: db).filter(\.$organizationID == nil).all().map(\.name)
             #expect(names.count == 5)
             #expect(names.contains("root-system-admin"))
             #expect(names.contains("system-admin"))
             #expect(names.count { $0.hasPrefix("bob-system-admin") } == 3, "\(names)")
-            // By this ID an older server looks up who has access to the installation.
-            // It fails on a policy without an organization.
-            let old = try await RoleBinding.query(on: db)
-                .filter(\.$nodeID == IAMRoleDefinition.platformOwnerID).count()
-            #expect(old == 0)
             #expect(try await fixture.isAdmin(fixture.root))
             #expect(try await fixture.isAdmin(fixture.bob))
             #expect(try await !fixture.isAdmin(fixture.olga))

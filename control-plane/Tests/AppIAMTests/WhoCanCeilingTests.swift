@@ -7,13 +7,12 @@ import VaporTesting
 import AppTestSupport
 @testable import App
 
-/// IAM #610: `who-can` and `WhoCanService.can` reflect ceilings exactly.
+/// IAM #610: `who-can` and `WhoCanService.can` reflect blocks exactly.
 ///
-/// A grant is not the last word — a guardrail forbid or an authored forbid
-/// policy can take it back. These drive real trees, grants, and the real engine
-/// to prove the reverse lookup marks a neutralised grant `ceilinged`, names the
-/// ceiling, and agrees with `can` — for matcher guardrails, hand-authored
-/// guardrails, and authored forbid policies alike.
+/// A grant is not the last word, because a policy can block it. These drive real
+/// trees, grants, and the real engine to prove the reverse lookup marks a
+/// neutralised grant `ceilinged`, names the policy that blocks, and agrees with
+/// `can`.
 @Suite("IAM who-can Ceiling Tests", .serialized, .postgresFixture)
 final class WhoCanCeilingTests {
 
@@ -56,31 +55,20 @@ final class WhoCanCeilingTests {
         return Tree(org: org, project: project, vm: vm, user: user)
     }
 
-    /// Recompile the policy set against the current database — the store writes
-    /// here do not bump the version, so drive the rebuild directly.
-    private func rebuild(_ app: Application) async throws {
-        let version = try await PolicySetVersionService.current(on: app.db)
-        await app.cedarPolicySet.rebuild(version: version, on: app.db)
-    }
-
     private func entry(_ result: WhoCanResult, for user: User) -> WhoCanEntry? {
         result.principals.first { $0.principal.type == .user && $0.principal.id == user.id }
     }
 
-    @Test("who-can marks a grant a matcher guardrail forbids, and can() agrees")
-    func matcherCeiling() async throws {
+    @Test("who-can marks a grant that a policy blocks, and can() agrees")
+    func blockedGrant() async throws {
         try await withApp { app in
             let tree = try await buildTree(app, prefix: "MatcherCeil")
-            _ = try await GuardrailStore.create(
-                name: "no-vm-delete", description: nil, effect: nil, node: tree.orgNode,
-                actions: ["vm:delete"], principalMatch: .any, resourceMatch: .any,
-                createdBy: nil, on: app.db)
-            try await rebuild(app)
+            let block = try await saveBlock(["vm:delete"], at: tree.orgNode, on: app.db)
 
             let deleteResult = try await WhoCanService.whoCan(
                 action: "vm:delete", node: tree.vmNode, app: app, on: app.db)
             #expect(entry(deleteResult, for: tree.user)?.ceilinged == true)
-            #expect(deleteResult.ceilings.contains { $0.kind == .guardrail })
+            #expect(deleteResult.ceilings.map(\.id) == [block.id])
             let canDelete = try await WhoCanService.can(
                 principalType: .user, principalID: tree.user.id!, action: "vm:delete",
                 node: tree.vmNode, app: app, on: app.db)
@@ -97,89 +85,11 @@ final class WhoCanCeilingTests {
         }
     }
 
-    @Test("who-can reflects a hand-authored guardrail forbid exactly")
-    func authoredGuardrailCeiling() async throws {
-        try await withApp { app in
-            let tree = try await buildTree(app, prefix: "AuthoredCeil")
-            let text =
-                "forbid(principal, action in [Action::\"vm:delete\"], resource in \(tree.projectNode.cedarUID.cedarLiteral));"
-            _ = try await GuardrailStore.createAuthored(
-                name: "authored-no-delete", description: nil, node: tree.projectNode,
-                cedarText: text, createdBy: nil, engine: app.cedarEngine, on: app.db)
-            try await rebuild(app)
-
-            let result = try await WhoCanService.whoCan(
-                action: "vm:delete", node: tree.vmNode, app: app, on: app.db)
-            #expect(entry(result, for: tree.user)?.ceilinged == true)
-            #expect(result.ceilings.contains { $0.kind == .guardrail })
-            let canDelete = try await WhoCanService.can(
-                principalType: .user, principalID: tree.user.id!, action: "vm:delete",
-                node: tree.vmNode, app: app, on: app.db)
-            #expect(!canDelete)
-        }
-    }
-
-    @Test("who-can reflects an authored forbid policy as a ceiling, not a caveat")
-    func authoredForbidPolicyCeiling() async throws {
-        try await withApp { app in
-            let tree = try await buildTree(app, prefix: "ForbidPolicy")
-            let id = UUID()
-            let text =
-                "forbid(principal, action in [Action::\"vm:delete\"], resource in \(tree.projectNode.cedarUID.cedarLiteral));"
-            let prepared = try await PolicyStore.prepare(
-                id: id, cedarText: text, ownerType: .project, ownerID: tree.project.id!,
-                engine: app.cedarEngine, on: app.db)
-            _ = try await PolicyStore.create(
-                id: id, name: "forbid-delete", description: nil, ownerType: .project,
-                ownerID: tree.project.id!, prepared: prepared, createdBy: nil, enabled: true,
-                on: app.db)
-            try await rebuild(app)
-
-            let result = try await WhoCanService.whoCan(
-                action: "vm:delete", node: tree.vmNode, app: app, on: app.db)
-            #expect(entry(result, for: tree.user)?.ceilinged == true)
-            #expect(result.ceilings.contains { $0.kind == .policy })
-            // A forbid is reflected exactly, so it is not a best-effort caveat.
-            #expect(result.authoredPolicyCaveat == false)
-            let canDelete = try await WhoCanService.can(
-                principalType: .user, principalID: tree.user.id!, action: "vm:delete",
-                node: tree.vmNode, app: app, on: app.db)
-            #expect(!canDelete)
-        }
-    }
-
-    @Test("A guardrail with a null cedar_text (a pre-#610 row) still compiles and enforces")
-    func nullCedarTextFallback() async throws {
-        try await withApp { app in
-            let tree = try await buildTree(app, prefix: "NullText")
-            let guardrail = try await GuardrailStore.create(
-                name: "no-vm-delete", description: nil, effect: nil, node: tree.orgNode,
-                actions: ["vm:delete"], principalMatch: .any, resourceMatch: .any,
-                createdBy: nil, on: app.db)
-            // Simulate a row written before the migration: clear the stored
-            // text so the cache must regenerate it from the matchers.
-            guardrail.cedarText = nil
-            try await guardrail.save(on: app.db)
-            try await rebuild(app)
-
-            let decision = try await IAMAuthorizer.authorize(
-                userID: tree.user.id!, action: "vm:delete", node: tree.vmNode,
-                context: IAMCheckContext(path: "/test", method: "GET", requestID: nil),
-                state: .detached, app: app, db: app.db)
-            #expect(!decision.allowed)
-            #expect(decision.tier == "guardrail")
-        }
-    }
-
-    @Test("who-can and can agree with the authorizer across a matcher ceiling")
+    @Test("who-can and can agree with the authorizer across a block")
     func agreesWithAuthorizer() async throws {
         try await withApp { app in
             let tree = try await buildTree(app, prefix: "Agree")
-            _ = try await GuardrailStore.create(
-                name: "no-vm-delete", description: nil, effect: nil, node: tree.orgNode,
-                actions: ["vm:delete"], principalMatch: .any, resourceMatch: .any,
-                createdBy: nil, on: app.db)
-            try await rebuild(app)
+            try await saveBlock(["vm:delete"], at: tree.orgNode, on: app.db)
 
             for action in ["vm:delete", "vm:start", "vm:read"] {
                 let can = try await WhoCanService.can(

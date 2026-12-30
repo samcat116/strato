@@ -29,15 +29,13 @@ final class CedarPolicySetCacheTests {
     func freshBuild() async throws {
         try await withApp { app in
             let cache = CedarPolicySetCache(logger: app.logger)
-            // Not 0: the boot-time registry sync bumps the version when it
-            // first seeds `iam_roles`, and the build must reflect that.
             let expectedVersion = try await PolicySetVersionService.current(on: app.db)
             await cache.reconcile(version: expectedVersion, on: app.db)
 
             let built = await cache.current
             #expect(built != nil)
             #expect(built?.version == expectedVersion)
-            #expect(built?.guardrailCount == 0)
+            #expect(built?.conditionalPolicies.isEmpty == true)
             #expect(built?.policyText.contains("@id(\"platform-system-admin\")") == true)
             #expect(built?.schemaText.contains("entity Folder") == true)
             // The default engine is the real one: the artifact holds parsed,
@@ -52,111 +50,28 @@ final class CedarPolicySetCacheTests {
         }
     }
 
-    @Test("Role rows compile into the set and Built carries their ids")
-    func roleRowsCompile() async throws {
+    @Test("Only a policy with a condition is compiled, and one that doesn't compile is left out alone")
+    func conditionsCompile() async throws {
         try await withApp { app in
-            // Boot seeded the four defaults; add a user-created role the way
-            // the role API will (issue #605).
-            let custom = IAMRoleDefinition(
-                name: "auditor",
-                ownerType: .organization,
-                ownerID: UUID(),
-                cedarText: "",
-                actions: ["vm:read"]
-            )
-            custom.id = UUID()
-            custom.cedarText = RoleDescriptor.canonicalPermitText(id: custom.id!, actions: ["vm:read"])
-            try await custom.create(on: app.db)
-
-            let cache = CedarPolicySetCache(logger: app.logger)
-            await cache.rebuild(version: 1, on: app.db)
-
-            let built = await cache.current
-            #expect(built?.roleIDs == Set(IAMRole.allCases.map(\.seededID) + [custom.id!]))
-            #expect(built?.skippedRolePolicies.isEmpty == true)
-            #expect(built?.policyText.contains(RoleDescriptor.policyID(custom.id!)) == true)
-            #expect(built?.schemaText.contains(RoleDescriptor.grantsUsersField(custom.id!)) == true)
-        }
-    }
-
-    @Test("A role row with broken Cedar is skipped alone; the rest of the set still compiles")
-    func brokenRoleRowSkipped() async throws {
-        try await withApp { app in
-            let broken = IAMRoleDefinition(
-                name: "broken",
-                ownerType: .organization,
-                ownerID: UUID(),
-                // An action the registry (and so the schema) does not know:
-                // the shape an upgrade that drops an action leaves behind.
-                cedarText: #"permit (principal, action == Action::"no:such-action", resource);"#,
-                actions: ["no:such-action"]
-            )
-            try await broken.create(on: app.db)
-
-            let cache = CedarPolicySetCache(logger: app.logger)
-            await cache.rebuild(version: 1, on: app.db)
-
-            let built = await cache.current
-            #expect(built != nil, "one bad row must not fail the whole build")
-            #expect(built?.skippedRolePolicies.map(\.id) == [broken.id!])
-            // Its grants fields stay declared (the row exists; it grants
-            // nothing), and the seeded roles still compiled.
-            #expect(built?.roleIDs.contains(broken.id!) == true)
-            #expect(built?.policyText.contains(RoleDescriptor.policyID(broken.id!)) == false)
-            #expect(built?.policyText.contains(RoleDescriptor.policyID(IAMRole.admin.seededID)) == true)
-        }
-    }
-
-    @Test("Enabled guardrails compile into the set; disabled ones stay out")
-    func guardrailsCompile() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let org = try await builder.createOrganization(name: "Cache Org")
+            let org = try await TestDataBuilder(db: app.db).createOrganization(name: "Cache Org")
             let node = IAMNode(type: .organization, id: org.id!)
-
-            let enabled = try await GuardrailStore.create(
-                name: "no-vm-writes", description: nil, effect: nil, node: node,
-                actions: ["vm:*"], principalMatch: .any, resourceMatch: .any,
-                createdBy: nil, on: app.db)
-            let disabled = try await GuardrailStore.create(
-                name: "switched-off", description: nil, effect: nil, node: node,
-                actions: ["volume:*"], principalMatch: .any, resourceMatch: .any,
-                enabled: false, createdBy: nil, on: app.db)
+            let plain = try await saveBlock(["volume:*"], at: node, on: app.db)
+            let conditional = try await saveBlock(
+                ["vm:*"], at: node, when: "context has mfa && context.mfa", on: app.db)
+            // What an upgrade that drops an action leaves behind.
+            let broken = try await saveBlock(
+                ["vm:*"], at: node, when: #"action == Action::"no:such-action""#, on: app.db)
 
             let cache = CedarPolicySetCache(logger: app.logger)
             await cache.rebuild(version: 1, on: app.db)
 
-            let built = await cache.current
-            #expect(built?.version == 1)
-            #expect(built?.guardrailCount == 1)
-            #expect(built?.policyText.contains("guardrail-\(enabled.id!.uuidString.lowercased())") == true)
-            #expect(built?.policyText.contains("guardrail-\(disabled.id!.uuidString.lowercased())") == false)
-            #expect(built?.policyText.contains("action in [Action::\"svc:vm\"]") == true)
-        }
-    }
-
-    @Test("An external-principal guardrail resolves its attach node's org into the forbid")
-    func externalGuardrailOrgResolution() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let org = try await builder.createOrganization(name: "External Org")
-            let ou = try await builder.createOU(name: "External OU", description: "d", organization: org)
-            let node = IAMNode(type: .organizationalUnit, id: ou.id!)
-
-            _ = try await GuardrailStore.create(
-                name: "no-external", description: nil, effect: nil, node: node,
-                actions: [], principalMatch: .externalToOrganization, resourceMatch: .any,
-                createdBy: nil, on: app.db)
-
-            let cache = CedarPolicySetCache(logger: app.logger)
-            await cache.rebuild(version: 1, on: app.db)
-
-            let built = await cache.current
-            #expect(built?.guardrailCount == 1)
-            #expect(built?.skippedGuardrails.isEmpty == true)
-            let expectedCondition =
-                "!(principal is User && principal.memberOfOrgs.contains(Organization::\"\(org.id!.uuidString.lowercased())\"))"
-            #expect(built?.policyText.contains(expectedCondition) == true)
+            let built = try #require(await cache.current)
+            #expect(built.version == 1)
+            #expect(Set(built.conditionalPolicies.keys) == [conditional.id!])
+            #expect(built.policyText.contains(AccessPolicy.decisionID(conditional.id!)))
+            for left in [plain, broken] {
+                #expect(!built.policyText.contains(AccessPolicy.decisionID(left.id!)))
+            }
         }
     }
 
@@ -171,18 +86,13 @@ final class CedarPolicySetCacheTests {
             let initialVersion = try await PolicySetVersionService.current(on: app.db)
             let before = await app.cedarPolicySet.current
             #expect(before?.version == initialVersion)
-            #expect(before?.guardrailCount == 0)
+            #expect(before?.conditionalPolicies.isEmpty == true)
 
             let builder = TestDataBuilder(db: app.db)
             let org = try await builder.createOrganization(name: "Watch Org")
             let node = IAMNode(type: .organization, id: org.id!)
-            let guardrail = try await PolicySetVersionService.withPolicySetChange(on: app.db) { transaction in
-                let guardrail = try await GuardrailStore.create(
-                    name: "watched", description: nil, effect: nil, node: node,
-                    actions: ["sandbox:*"], principalMatch: .any, resourceMatch: .any,
-                    createdBy: nil, on: transaction)
-                try await PolicySetVersionService.bump(reason: "test guardrail", on: transaction)
-                return guardrail
+            let policy = try await PolicySetVersionService.withPolicySetChange(on: app.db) { transaction in
+                try await saveBlock(["sandbox:*"], at: node, when: "context has mfa", on: transaction)
             }
 
             // The refresh is what the Valkey nudge and the periodic re-read
@@ -191,8 +101,7 @@ final class CedarPolicySetCacheTests {
 
             let after = await app.cedarPolicySet.current
             #expect(after?.version == initialVersion + 1)
-            #expect(after?.guardrailCount == 1)
-            #expect(after?.policyText.contains("guardrail-\(guardrail.id!.uuidString.lowercased())") == true)
+            #expect(after?.conditionalPolicies.keys.contains(policy.id!) == true)
         }
     }
 

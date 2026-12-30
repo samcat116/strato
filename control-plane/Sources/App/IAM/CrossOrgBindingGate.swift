@@ -9,7 +9,7 @@ import Vapor
 // (docs/architecture/iam.md, "Cross-org access"). The controls live here
 // instead: writing a binding whose principal is outside the resource's
 // organization requires `iam:grantExternal` on the resource side — evaluated
-// like every other action, guardrails included, so an org can ceiling it away
+// like every other action, blocks included, so an org can take it away
 // — and the write is loud: a distinct audit event type, plus the `external`
 // markers the members and who-can APIs carry.
 

@@ -16,11 +16,6 @@ extension Application {
         // its operator remediates it.
         try await NetworkServiceSpaceAudit.warnAboutCollidingNetworks(on: db, logger: logger)
 
-        // Reconcile the iam_roles/iam_role_actions tables with the code-side
-        // curated registry. Runs every startup so registry changes land with the
-        // deploy that carries them.
-        try await RoleRegistrySync.sync(on: db, logger: logger)
-
         // Every role binding belongs to a policy (#2002). Tests that need it call
         // it themselves.
         if environment != .testing {
@@ -41,9 +36,8 @@ extension Application {
     }
 
     private func reconcileCedarPolicySet() async throws {
-        // IAM phase 2: track the policy-set version. Runs after the registry sync
-        // so this replica starts from the version that sync may have just written,
-        // and before anything can change policy. Under `.testing` the periodic
+        // IAM phase 2: track the policy-set version, before anything can change
+        // policy. Under `.testing` the periodic
         // re-read would outlive the test's application, and the tests that care
         // drive the cache directly.
         //
@@ -58,15 +52,7 @@ extension Application {
         // endpoint tests then exercise the same synchronous local rebuild that
         // policy writes announce in production, while no periodic task outlives
         // the test application.
-        //
-        // IAM #610: densify `iam_guardrails.cedar_text` before the set is built, so
-        // the compiled set uses the stored text rather than the cache's
-        // matcher-regeneration fallback. Idempotent, only touches NULL rows, and
-        // needs no version bump (regeneration is byte-identical). Skipped in
-        // `.testing`, where the fallback covers any null row and suites that need a
-        // dense column write it explicitly.
         if environment != .testing {
-            try await GuardrailStore.backfillCedarText(on: db, logger: logger)
             await startCedarPolicySetCache()
             await startPolicySetVersionWatch()
         } else {

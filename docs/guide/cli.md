@@ -218,12 +218,6 @@ where:
 
 In a file, a day in `until` counts in full in UTC, so that it means the same on every computer.
 
-### Custom policies
-
-Policies written in Cedar are under `strato custom-policy`. Before this release that command was `strato policy`, so update scripts that call `strato policy validate`.
-
-You can read, change and delete the ones you have, and also guardrails and custom roles, but not add any. Use a policy instead, with `--when` for a condition in Cedar. An administrator can [turn the old ones into policies](../deployment/iam.md#after-updating-turn-older-rules-into-policies).
-
 ## Call any API path
 
 `strato api` sends a request to any path of the [API](../api-reference.md) with your login. Use it in scripts, and for anything that has no command of its own.
@@ -264,7 +258,6 @@ Use the following commands to find the relevant scope and inspect existing setti
 | Tenant resources | `strato org projects "$ORG"`, `strato folder list "$ORG"`, `strato group list "$ORG"`, `strato group machines "$ORG" "$GROUP"`, `strato org members "$ORG"` |
 | Quotas | `strato quota project-list "$PROJECT"`, `strato quota usage "$QUOTA"` |
 | Access | `strato policy list --where project/billing --inherited`, `strato policy list --who user/bob@example.com`, `strato policy list --unused 90d`, `strato iam actions` |
-| Rules from before policies | `strato role list --owner-type project --owner "$PROJECT"`, `strato guardrail list --node-type project --node "$PROJECT"` |
 | Identities and events | `strato service-account list "$PROJECT"`, `strato audit org "$ORG" --limit 20`, `strato webhook list "$ORG"` |
 | Infrastructure | `strato agent enrollments`, `strato site uplink "$SITE"`, `strato storage-device list --site "$SITE"`, `strato ceph get "$SITE"` |
 
