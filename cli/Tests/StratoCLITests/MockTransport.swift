@@ -13,11 +13,13 @@ final class MockTransport: ClientTransport, Sendable {
         let statusCode: Int
         let body: Data
         let contentType: String
+        let headers: HTTPFields
 
-        init(statusCode: Int, json: String) {
+        init(statusCode: Int, json: String, headers: HTTPFields = [:]) {
             self.statusCode = statusCode
             self.body = Data(json.utf8)
             self.contentType = "application/json"
+            self.headers = headers
         }
 
         /// A body-less response, as `204 No Content` endpoints return.
@@ -63,7 +65,7 @@ final class MockTransport: ClientTransport, Sendable {
         if let body { collected = try await Data(collecting: body, upTo: 1024 * 1024) }
         let next = try respond(to: RecordedRequest(request: request, body: collected))
 
-        var headerFields = HTTPFields()
+        var headerFields = next.headers
         if !next.body.isEmpty {
             headerFields[.contentType] = next.contentType
         }

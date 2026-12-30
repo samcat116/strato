@@ -11,21 +11,9 @@ struct IdentityTokenIssuerTests {
     private static let issuer = "https://strato.example.com/api/public/identity"
     private static let discoveryPath = "/api/public/identity/.well-known/openid-configuration"
 
-    private func withApp(_ test: (Application) async throws -> Void) async throws {
-        let app = try await Application.makeForTesting()
-        do {
-            try await configure(app)
-            try await test(app)
-        } catch {
-            try await app.shutdownForTesting()
-            throw error
-        }
-        try await app.shutdownForTesting()
-    }
-
     @Test("Anyone can follow the issuer to its keys")
     func discovery() async throws {
-        try await withApp { app in
+        try await withTestApp { app in
             try await app.test(.GET, Self.discoveryPath) { #expect($0.status == .notFound) }
             try await app.test(.GET, "/api/public/identity/keys") { #expect($0.status == .notFound) }
 
