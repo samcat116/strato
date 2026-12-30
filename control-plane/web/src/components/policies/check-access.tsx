@@ -57,7 +57,8 @@ export function CheckAccess({ type, id }: { type: IAMNodeType; id: string }) {
 
 function CheckFields({ type, id }: { type: IAMNodeType; id: string }) {
   const { currentOrg } = useOrganization();
-  const organizationId = currentOrg?.id ?? "";
+  // An organization's own page can show another one than the current.
+  const organizationId = type === "organization" ? id : (currentOrg?.id ?? "");
   // A group never makes a request, only its members do. The same goes for a label.
   const people = useNameOptions(organizationId).principals.filter(
     ({ item }) => item.type !== "group" && item.type !== "label"

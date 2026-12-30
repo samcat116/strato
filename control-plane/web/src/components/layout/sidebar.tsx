@@ -33,7 +33,7 @@ import {
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { CreateOrganizationDialog } from "./create-organization-dialog";
 import { ProjectSwitcher } from "./project-switcher";
-import { isNavActive, isSectionActive, navTree, type NavItem } from "./nav";
+import { isNavActive, isSectionActive, visibleNav, type NavItem } from "./nav";
 import { versionLabel, versionTitle } from "@/lib/version";
 
 function SidebarLink({
@@ -46,7 +46,7 @@ function SidebarLink({
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
-  const active = item.href ? isNavActive(pathname, item.href) : false;
+  const active = isNavActive(pathname, item);
   const Icon = item.icon;
 
   return (
@@ -80,7 +80,6 @@ export function SidebarSection({
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
-  const { user } = useAuth();
   const sectionActive = isSectionActive(pathname, item);
   const Icon = item.icon;
 
@@ -99,10 +98,6 @@ export function SidebarSection({
   const open =
     override?.pathname === pathname ? override.open : sectionActive;
   const toggle = () => setOverride({ pathname, open: !open });
-
-  const children = (item.children ?? []).filter(
-    (child) => !child.adminOnly || user?.isSystemAdmin
-  );
 
   return (
     <div>
@@ -125,7 +120,7 @@ export function SidebarSection({
       </button>
       {open && (
         <div className="mt-0.5 space-y-0.5">
-          {children.map((child) => (
+          {item.children?.map((child) => (
             <SidebarLink
               key={child.href ?? child.label}
               item={child}
@@ -279,6 +274,8 @@ export function Sidebar({
   className?: string;
   onNavigate?: () => void;
 }) {
+  const { user } = useAuth();
+
   return (
     <aside
       className={cn(
@@ -299,7 +296,7 @@ export function Sidebar({
 
       <nav className="flex flex-1 flex-col">
         <div className="space-y-0.5">
-          {navTree.map((item) =>
+          {visibleNav(!!user?.isSystemAdmin).map((item) =>
             item.children?.length ? (
               <SidebarSection
                 key={item.label}

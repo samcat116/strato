@@ -9229,6 +9229,14 @@ paths:
             `sandboxId`), `false` only registrations with no sandbox behind them.
           schema:
             type: boolean
+        - name: search
+          in: query
+          required: false
+          description: >-
+            Only registrations whose SPIFFE ID, label, agent name, or VM or
+            sandbox name contains this text, in any case.
+          schema:
+            type: string
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
       responses:
@@ -20000,6 +20008,8 @@ components:
           description: >-
             For `workload` registrations, the organization the registration
             is scoped to (administrative scoping only — it grants nothing).
+            The registry list gives the organization that a VM, a sandbox or a
+            service account belongs to now.
         vmId:
           type: string
           format: uuid

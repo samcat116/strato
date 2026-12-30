@@ -10,6 +10,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useProjectsForOrganization } from "@/lib/hooks/use-projects";
+import { useSettled } from "@/lib/hooks/use-settled";
 import {
   useWorkloadIdentities,
   useWorkloadIdentityById,
@@ -42,16 +43,6 @@ const kinds: { value: WorkloadIdentityKind; label: string }[] = [
 /** The columns of the headings and of every row. */
 const COLUMNS =
   "grid grid-cols-[20px_minmax(0,1fr)_minmax(0,1fr)] items-center gap-3 px-2 sm:grid-cols-[20px_minmax(0,1fr)_minmax(0,1fr)_80px]";
-
-/** The value once it has stopped changing for a moment. */
-function useSettled(value: string, delay = 250): string {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), delay);
-    return () => clearTimeout(timer);
-  }, [value, delay]);
-  return settled;
-}
 
 /** The time, for telling whether what a host last said is still recent. */
 function useNow(): number {

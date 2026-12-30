@@ -119,7 +119,7 @@ function OrganizationSettingsContent() {
     <PageShell>
       <PageHeader
         title="Organization"
-        description="Manage your organization configuration"
+        description={org ? `Configuration of ${org.name}` : undefined}
       />
 
       {/* Tabs */}

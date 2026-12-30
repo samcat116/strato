@@ -10,11 +10,14 @@ import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { RowAction } from "@/components/ui/row-action";
 import { TableCell, TableRow } from "@/components/ui/table";
+import { ApiError } from "@/lib/api/client";
 import { errorMessage } from "@/lib/errors";
 import {
   useDeleteGuardrail,
   useProjectGuardrails,
 } from "@/lib/hooks/use-governance";
+import { usePermissions } from "@/lib/hooks/use-permissions";
+import { useAuth } from "@/providers";
 import { confirmAction } from "@/providers/confirmation-provider";
 import { EditGuardrailDialog } from "./edit-guardrail-dialog";
 import type { Guardrail } from "./guardrail-match-fields";
@@ -37,7 +40,20 @@ export function GuardrailsSection({
   const [editing, setEditing] = useState<Guardrail | null>(null);
   const query = useProjectGuardrails(projectId);
   const remove = useDeleteGuardrail();
-  const guardrails = query.data ?? [];
+  const { user } = useAuth();
+  const { places = [], guardrails = [] } = query.data ?? {};
+  const { permissions } = usePermissions(
+    guardrails.length > 0
+      ? places.map((node) => ({ key: node.id, action: "iam:setPolicy", node }))
+      : []
+  );
+  // As on the server: a guardrail that blocks changing policies at its own
+  // place can still be undone from above, and by system administrators.
+  const canChange = ({ node }: Guardrail) => {
+    if (user?.isSystemAdmin) return true;
+    const own = places.findIndex(({ id }) => id === node.id);
+    return own >= 0 && places.slice(own).some(({ id }) => permissions[id]);
+  };
 
   const handleDelete = async (guardrail: Guardrail) => {
     const inherited = guardrail.node.type !== "project";
@@ -59,8 +75,10 @@ export function GuardrailsSection({
     }
   };
 
-  // Nothing new can be added here, so an empty list has nothing to say.
-  if (query.data && guardrails.length === 0) return null;
+  // Nothing new can be added here, so an empty list has nothing to say, and
+  // neither does one that the viewer may not read.
+  const isForbidden = query.error instanceof ApiError && query.error.status === 403;
+  if (query.isLoading || isForbidden || (query.data && guardrails.length === 0)) return null;
 
   return (
     <Card>
@@ -83,7 +101,6 @@ export function GuardrailsSection({
         {(!query.isError || query.data) && (
           <ResourceTable
             columns={["Name", "Forbidden Actions", "Set On", "Applies To", "Status"]}
-            isLoading={query.isLoading}
             isEmpty={false}
             emptyMessage=""
           >
@@ -122,22 +139,26 @@ export function GuardrailsSection({
                   )}
                 </TableCell>
                 <TableCell className="text-right">
-                  <RowAction
-                    icon={Pencil}
-                    label={`Edit ${guardrail.name}`}
-                    title="Edit"
-                    onClick={() => setEditing(guardrail)}
-                  />
-                  <RowAction
-                    icon={Trash2}
-                    label={`Delete ${guardrail.name}`}
-                    title="Delete"
-                    destructive
-                    onClick={() => void handleDelete(guardrail)}
-                    busy={
-                      remove.isPending && remove.variables === guardrail.id
-                    }
-                  />
+                  {canChange(guardrail) && (
+                    <>
+                      <RowAction
+                        icon={Pencil}
+                        label={`Edit ${guardrail.name}`}
+                        title="Edit"
+                        onClick={() => setEditing(guardrail)}
+                      />
+                      <RowAction
+                        icon={Trash2}
+                        label={`Delete ${guardrail.name}`}
+                        title="Delete"
+                        destructive
+                        onClick={() => void handleDelete(guardrail)}
+                        busy={
+                          remove.isPending && remove.variables === guardrail.id
+                        }
+                      />
+                    </>
+                  )}
                 </TableCell>
               </TableRow>
             ))}

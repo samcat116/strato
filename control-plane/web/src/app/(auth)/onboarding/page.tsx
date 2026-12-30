@@ -5,6 +5,7 @@ import { OrganizationInvitations } from "@/components/organization-members/organ
 import { errorMessage } from "@/lib/errors";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Building2, Loader2, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -26,7 +27,7 @@ export default function OnboardingPage() {
   const [orgDescription, setOrgDescription] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isComplete, setIsComplete] = useState(false);
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const { organizations, isLoading: orgsLoading, refresh } = useOrganization();
   const router = useRouter();
 
@@ -152,6 +153,11 @@ export default function OnboardingPage() {
                   "Create Organization"
                 )}
               </Button>
+              {user?.isSystemAdmin && (
+                <Button asChild variant="link" className="w-full">
+                  <Link href="/admin/organizations">Manage this installation instead</Link>
+                </Button>
+              )}
             </form>
           )}
         </CardContent>

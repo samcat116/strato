@@ -90,20 +90,46 @@ struct WorkloadRegistrationController: RouteCollection {
                 ? query.filter(\.$sandbox.$id != nil) : query.filter(\.$sandbox.$id == nil)
         }
 
-        let rows = try await query.sort(\.$spiffeID).all()
-        // Only the requested page's labels are hydrated, so the extra query is
-        // bounded by `limit` rather than by the fleet.
-        let page = paging.page(rows)
-        let names = try await GuestIdentity.guestNames(for: page.items, on: req.db)
+        if let search = req.query[String.self, at: "search"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !search.isEmpty
+        {
+            // A guest's registration stores no name, so its own is searched.
+            query =
+                query
+                .join(VM.self, on: \WorkloadRegistration.$vm.$id == \VM.$id, method: .left)
+                .join(Sandbox.self, on: \WorkloadRegistration.$sandbox.$id == \Sandbox.$id, method: .left)
+                .group(.or) { any in
+                    for column in ["spiffe_id", "display_name", "agent_name"] {
+                        any.filter(
+                            .caseInsensitiveContains(
+                                schema: WorkloadRegistration.schema, column: column, value: search))
+                    }
+                    any.filter(.caseInsensitiveContains(schema: VM.schema, column: "name", value: search))
+                    any.filter(.caseInsensitiveContains(schema: Sandbox.schema, column: "name", value: search))
+                }
+        }
+
+        let total = try await query.copy().count()
+        guard paging.offset < total else {
+            return PagedResponse(items: [], total: total, limit: paging.limit, offset: paging.offset)
+        }
+        let expected = min(paging.limit, total - paging.offset)
+        let rows = try await query.sort(\.$spiffeID)
+            .range(paging.offset..<(paging.offset + expected))
+            .all()
+        let names = try await GuestIdentity.guestNames(for: rows, on: req.db)
+        let organizations = try await WorkloadRegistration.currentOrganizationIDs(of: rows, on: req.db)
 
         return PagedResponse(
-            items: try page.items.map {
-                try ServiceAccountController.WorkloadRegistrationResponse(
-                    $0, displayName: $0.id.flatMap { id in names[id] })
+            items: try rows.map { row in
+                let id = try row.requireID()
+                return try ServiceAccountController.WorkloadRegistrationResponse(
+                    row, displayName: names[id], organizationID: organizations[id])
             },
-            total: page.total,
-            limit: page.limit,
-            offset: page.offset
+            // A short page is the last one: rows were deleted after the count.
+            total: rows.count < expected ? paging.offset + rows.count : total,
+            limit: paging.limit,
+            offset: paging.offset
         )
     }
 

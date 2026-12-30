@@ -144,12 +144,14 @@ both in the policy.
   usage and see VM counts by environment and status. **Organization report**
   shows inventory and quota compliance. Inventory follows your visibility.
   Each quota includes all usage within its scope.
-- On **Roles**, choose **Check permissions** to evaluate up to 50 actions for
-  a principal. You need policy read access on each resource. On **Groups**,
-  check multiple people to add or remove them together.
-- System administrators can use **Register identity** on **Workload Identity**
-  to register a standalone SPIFFE identity. Give it access with a policy.
-  In **Governance**, use **Older** to browse earlier authorization decisions.
+- On **Check Access**, see who can do something, or evaluate up to 50 actions
+  for one principal. You need policy read access on each resource. On
+  **Groups**, check multiple people to add or remove them together.
+- System administrators also have a **System** section for the whole
+  installation: every user and organization, the audit log, and authorization
+  decisions under **Governance**. On **Workload Registrations**, use
+  **Register Workload** to register a standalone SPIFFE identity. Give it access
+  with a policy.
 
 ## What your installation supports
 

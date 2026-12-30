@@ -3,18 +3,14 @@
 import {
   DecisionsSection,
   GovernanceSummary,
-  GuardrailsSection,
   HierarchyIntegritySection,
-  WhoCanSection,
 } from "@/components/governance";
-import { PrincipalChecks } from "@/components/governance/principal-checks";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { PageLoading, SystemAdminRequired } from "@/components/ui/page-states";
-import { useAuth, useProjectContext } from "@/providers";
+import { useAuth } from "@/providers";
 
 export default function GovernancePage() {
   const { user, isLoading } = useAuth();
-  const { currentProject } = useProjectContext();
 
   if (isLoading) return <PageLoading />;
   if (!user?.isSystemAdmin) {
@@ -25,19 +21,10 @@ export default function GovernancePage() {
     <PageShell>
       <PageHeader
         title="Governance"
-        info="Policy health, authorization decisions, guardrails, and hierarchy integrity"
+        info="Authorization decisions across the installation, and whether the folder tree is intact"
       />
       <GovernanceSummary />
       <HierarchyIntegritySection />
-      {currentProject && (
-        <GuardrailsSection
-          key={currentProject.id}
-          projectId={currentProject.id}
-          projectName={currentProject.name}
-        />
-      )}
-      <WhoCanSection />
-      <PrincipalChecks />
       <DecisionsSection />
     </PageShell>
   );

@@ -301,7 +301,7 @@ Two pieces make the control plane a member of its own trust domain:
 - The control-plane container mounts the node's **SPIFFE Workload API socket**
   (`spire.controlPlane.workloadApi`) and uses its own SVID to reach the SPIRE
   server's admin API over mTLS. Agent enrollment (join tokens, entry
-  revocation) and the Workload Identity view depend on it. The plaintext admin
+  revocation) and the Workload Registrations page depend on it. The plaintext admin
   socket never crosses the network.
 
 ::: warning Envoy v1.39.0 or newer

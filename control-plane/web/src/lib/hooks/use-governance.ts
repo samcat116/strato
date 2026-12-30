@@ -3,6 +3,7 @@ import {
   platformOperationsApi,
   type IAMGuardrailUpdateRequest,
 } from "@/lib/api/platform-services";
+import { ApiError } from "@/lib/api/client";
 import { useInvalidatingMutation } from "./use-invalidating-mutation";
 
 // Everything here but the guardrails is for system administrators only, so
@@ -62,7 +63,8 @@ const guardrailInvalidations = () => [
 /**
  * The guardrails set on a project and on everything above it. Disabled ones are
  * included so that they can be enabled again; only the lists for each node
- * itself have those.
+ * itself have those, and a place above that the viewer may not ask about adds
+ * none. `places` is the project and what is above it, from the bottom up.
  */
 export function useProjectGuardrails(projectId: string) {
   return useQuery({
@@ -76,15 +78,24 @@ export function useProjectGuardrails(projectId: string) {
         );
       const attached = await Promise.all(
         ancestors.map(({ type, id }) =>
-          platformOperationsApi.attachedGuardrails(type, id, signal)
+          platformOperationsApi
+            .attachedGuardrails(type, id, signal)
+            .then((list) => list.guardrails)
+            .catch((error) => {
+              if (error instanceof ApiError && error.status === 403) return [];
+              throw error;
+            })
         )
       );
       const disabled = attached
-        .flatMap((list) => list.guardrails)
+        .flat()
         .filter((guardrail) => !guardrail.enabled);
-      return [...guardrails, ...disabled].sort((a, b) =>
-        a.name.localeCompare(b.name)
-      );
+      return {
+        places: ancestors,
+        guardrails: [...guardrails, ...disabled].sort((a, b) =>
+          a.name.localeCompare(b.name)
+        ),
+      };
     },
   });
 }

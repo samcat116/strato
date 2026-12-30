@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ComponentProps } from "react";
+import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,14 +25,58 @@ function initialURLState() {
   };
 }
 
+/** What is searched for and on which page, starting from the page's address. */
+function useListPosition() {
+  const [initial] = useState(() => initialURLState());
+  const [query, setQueryState] = useState(initial.query);
+  const [page, setPage] = useState(initial.page);
+  const setQuery = (value: string) => {
+    setQueryState(value);
+    setPage(1);
+  };
+  return { query, setQuery, page, setPage };
+}
+
+function useListAddress(query: string, page: number) {
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (query.trim()) url.searchParams.set("q", query.trim());
+    else url.searchParams.delete("q");
+    if (page > 1) url.searchParams.set("page", String(page));
+    else url.searchParams.delete("page");
+    window.history.replaceState(window.history.state, "", url);
+  }, [query, page]);
+}
+
+/** For a list that the server searches and pages: ask it for `page` of `query`. */
+export function useServerResourceList(pageSize = DEFAULT_PAGE_SIZE) {
+  const { query, setQuery, page, setPage } = useListPosition();
+  useListAddress(query, page);
+  return {
+    query,
+    page,
+    setPage,
+    pageSize,
+    /** Everything `ResourceListControls` needs besides its label. */
+    controls: (total: number) => ({
+      query,
+      onQueryChange: setQuery,
+      page,
+      onPageChange: setPage,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      filteredCount: total,
+      totalCount: total,
+      pageSize,
+    }),
+  };
+}
+
 export function useResourceList<T>(
   items: T[],
   searchText: (item: T) => string,
   pageSize = DEFAULT_PAGE_SIZE
 ) {
-  const [initial] = useState(() => initialURLState());
-  const [query, setQueryState] = useState(initial.query);
-  const [page, setPage] = useState(initial.page);
+  const { query, setQuery, page, setPage } = useListPosition();
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const filteredItems = useMemo(
     () =>
@@ -50,19 +94,7 @@ export function useResourceList<T>(
     currentPage * pageSize
   );
 
-  useEffect(() => {
-    const url = new URL(window.location.href);
-    if (query.trim()) url.searchParams.set("q", query.trim());
-    else url.searchParams.delete("q");
-    if (currentPage > 1) url.searchParams.set("page", String(currentPage));
-    else url.searchParams.delete("page");
-    window.history.replaceState(window.history.state, "", url);
-  }, [query, currentPage]);
-
-  const setQuery = (value: string) => {
-    setQueryState(value);
-    setPage(1);
-  };
+  useListAddress(query, currentPage);
 
   return {
     /** Everything `ResourceListControls` needs besides its label. */
@@ -157,6 +189,8 @@ interface ResourceListControlsProps {
   pageSize: number;
   /** From `useLabeledResourceList`: finding by label and annotation. */
   metadataFilter?: ComponentProps<typeof MetadataFilterBar>;
+  /** Another filter, beside the search box. */
+  children?: ReactNode;
 }
 
 export function ResourceListControls({
@@ -170,6 +204,7 @@ export function ResourceListControls({
   totalCount,
   pageSize,
   metadataFilter,
+  children,
 }: ResourceListControlsProps) {
   const first = filteredCount === 0 ? 0 : (page - 1) * pageSize + 1;
   const last = Math.min(page * pageSize, filteredCount);
@@ -188,6 +223,7 @@ export function ResourceListControls({
             className="pl-9"
           />
         </div>
+        {children}
         {/* Its parts take their places beside the search box. */}
         {metadataFilter && <MetadataFilterBar {...metadataFilter} className="contents" />}
       </div>

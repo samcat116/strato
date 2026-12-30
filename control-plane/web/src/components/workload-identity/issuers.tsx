@@ -21,11 +21,8 @@ import type {
 import { EntriesTable } from "./entries-table";
 import { hostNote } from "./identity";
 
-/**
- * Who vouches for the machines. SPIRE and the hosts belong to the installation,
- * so only system administrators see those.
- */
-export function Issuers({
+/** Who signs the certificates of one organization's guests. */
+export function OrganizationIssuer({
   organizationId,
   organizationName,
   isSystemAdmin,
@@ -34,9 +31,37 @@ export function Issuers({
   organizationName: string;
   isSystemAdmin: boolean;
 }) {
-  const overview = useWorkloadIdentity(isSystemAdmin);
   const issuer = useCertificateIssuer(organizationId);
-  const hosts = useWorkloadIdentityHosts(isSystemAdmin);
+
+  return (
+    <div className="space-y-8">
+      <QueryErrorNotice
+        resource="certificate issuer"
+        error={issuer.error}
+        hasData={!!issuer.data}
+        onRetry={() => void issuer.refetch()}
+      />
+      <div className="grid gap-6 md:grid-cols-2">
+        {issuer.data && (
+          <CertificateIssuer
+            issuer={issuer.data}
+            organizationName={organizationName}
+            isSystemAdmin={isSystemAdmin}
+          />
+        )}
+        {issuer.isLoading && <Skeleton className="h-44 w-full bg-muted" />}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * SPIRE and the hosts. They belong to the installation, so this is only for
+ * system administrators.
+ */
+export function InstallationIssuer() {
+  const overview = useWorkloadIdentity(true);
+  const hosts = useWorkloadIdentityHosts(true);
 
   return (
     <div className="space-y-6">
@@ -46,24 +71,9 @@ export function Issuers({
         hasData={!!overview.data}
         onRetry={() => void overview.refetch()}
       />
-      <QueryErrorNotice
-        resource="certificate issuer"
-        error={issuer.error}
-        hasData={!!issuer.data}
-        onRetry={() => void issuer.refetch()}
-      />
       <div className="grid gap-6 md:grid-cols-2">
         {overview.data && <SpireIssuer overview={overview.data} />}
-        {issuer.data && (
-          <CertificateIssuer
-            issuer={issuer.data}
-            organizationName={organizationName}
-            isSystemAdmin={isSystemAdmin}
-          />
-        )}
-        {(overview.isLoading || issuer.isLoading) && (
-          <Skeleton className="h-44 w-full bg-muted" />
-        )}
+        {overview.isLoading && <Skeleton className="h-44 w-full bg-muted" />}
       </div>
 
       <QueryErrorNotice

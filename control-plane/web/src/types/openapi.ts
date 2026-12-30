@@ -11160,7 +11160,7 @@ export interface components {
             serviceAccountId?: string;
             /**
              * Format: uuid
-             * @description For `workload` registrations, the organization the registration is scoped to (administrative scoping only — it grants nothing).
+             * @description For `workload` registrations, the organization the registration is scoped to (administrative scoping only — it grants nothing). The registry list gives the organization that a VM, a sandbox or a service account belongs to now.
              */
             organizationId?: string;
             /**
@@ -25734,6 +25734,8 @@ export interface operations {
                 vmOwned?: boolean;
                 /** @description `true` returns only sandbox instance identities (rows with a `sandboxId`), `false` only registrations with no sandbox behind them. */
                 sandboxOwned?: boolean;
+                /** @description Only registrations whose SPIFFE ID, label, agent name, or VM or sandbox name contains this text, in any case. */
+                search?: string;
                 /** @description Maximum number of items to return per page (1–500). */
                 limit?: components["parameters"]["ListLimitQuery"];
                 /** @description Number of items to skip before the page starts. */
