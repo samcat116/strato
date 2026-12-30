@@ -473,6 +473,10 @@ struct AccessPolicyWriter {
             let (before, after) = change
             new.formUnion(after.who.union(after.except).subtracting(before.who.union(before.except)))
         }
+        // Renewing one that ended makes everyone in it system admin again, and must
+        // wait for changes of the service accounts among them.
+        let kept =
+            organizationID == nil ? names.reduce(into: newPrincipals) { $0.formUnion($1.1.who) } : newPrincipals
         let newMembers = Set(changes.flatMap { $0.checked?.newMembers ?? [] })
         let newPlaces = names.reduce(into: Set<IAMNode>()) { $0.formUnion($1.1.places.subtracting($1.0.places)) }
         let labelLocks = changes.reduce(into: [IAMNode: Set<String>]()) {
@@ -497,7 +501,7 @@ struct AccessPolicyWriter {
                 try await FolderTreeService.lockFolderTree(organizationID: organizationID, on: db)
             }
             if organizationID == nil { try await SystemAdmins.lock(on: db) }
-            try await AccessPolicyStore.keep(newPrincipals, on: db)
+            try await AccessPolicyStore.keep(kept, on: db)
             if let organizationID {
                 // Not FOR UPDATE: a role grant elsewhere holds a folder or project and
                 // then refers to the organization, which would be a deadlock.
@@ -555,7 +559,8 @@ struct AccessPolicyWriter {
     private func recordSystemAdmins(_ changes: [Change]) async {
         let actor = await req.auditActorMetadata()
         for change in changes {
-            let before = change.replaced?.names.who ?? []
+            let hadEnded = change.replaced?.policy.endsAt.map { $0 <= Date() } ?? false
+            let before = hadEnded ? [] : change.replaced?.names.who ?? []
             let after = change.checked?.draft.names.who ?? []
             let events =
                 after.subtracting(before).map { ($0, "iam.platform_admin_granted", "grant") }

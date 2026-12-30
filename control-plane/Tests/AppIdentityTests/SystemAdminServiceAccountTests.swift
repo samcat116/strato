@@ -267,6 +267,38 @@ struct SystemAdminServiceAccountTests {
         }
     }
 
+    @Test("Renewing an ended policy waits for a change of the account, and the audit log keeps it")
+    func renewed() async throws {
+        try await withFixture { fixture in
+            let app = fixture.app
+            let policy = try await fixture.makeSystemAdmin()
+            let ended = Date().addingTimeInterval(-60)
+            try await AccessPolicy.query(on: app.db).filter(\.$id == policy.id).set(\.$endsAt, to: ended).update()
+            try await RoleBinding.query(on: app.db).filter(\.$policyID == policy.id)
+                .set(\.$expiresAt, to: ended).update()
+            #expect(try await !fixture.isSystemAdmin())
+
+            // As a change by the project's admin does it, still uncommitted.
+            let accountID = try fixture.account.requireID()
+            let renewal = try await app.db.transaction { db in
+                try await AuthorizedAccountChange.none.confirm([accountID], on: db)
+                let renewal = Task {
+                    try await app.send(
+                        .PATCH, "/api/policies/\(policy.id)",
+                        json: ["revision": policy.revision, "until": NSNull()], token: fixture.root)
+                }
+                try await waitForLockWaiters(1, on: app.db)
+                return renewal
+            }
+            let response = try await renewal.value
+            #expect(response.status == .ok, "\(response.body.string)")
+            #expect(try await fixture.isSystemAdmin())
+            let grants = try await AuditEvent.query(on: app.db)
+                .filter(\.$eventType == "iam.platform_admin_granted").count()
+            #expect(grants == 2)
+        }
+    }
+
     @Test("It doesn't count as the last system admin")
     func neverTheLast() async throws {
         try await withFixture { fixture in
