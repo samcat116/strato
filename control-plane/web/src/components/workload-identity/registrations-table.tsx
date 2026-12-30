@@ -58,8 +58,9 @@ export function RegistrationsTable({ organizations }: { organizations: Organizat
   );
   const entries = query.data?.items ?? [];
   const controls = list.controls(query.data?.total ?? 0);
-  // Revoking the last one of the last page leaves that page empty.
-  if (query.data && !query.isPlaceholderData && list.page > controls.totalPages) {
+  // Revoking the last one of the last page leaves that page empty. An answer
+  // from before a new registration doesn't count.
+  if (query.data && !query.isFetching && list.page > controls.totalPages) {
     list.setPage(controls.totalPages);
   }
 

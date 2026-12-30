@@ -113,8 +113,9 @@ struct WorkloadRegistrationController: RouteCollection {
         guard paging.offset < total else {
             return PagedResponse(items: [], total: total, limit: paging.limit, offset: paging.offset)
         }
+        let expected = min(paging.limit, total - paging.offset)
         let rows = try await query.sort(\.$spiffeID)
-            .range(paging.offset..<(paging.offset + min(paging.limit, total - paging.offset)))
+            .range(paging.offset..<(paging.offset + expected))
             .all()
         let names = try await GuestIdentity.guestNames(for: rows, on: req.db)
         let organizations = try await WorkloadRegistration.currentOrganizationIDs(of: rows, on: req.db)
@@ -125,7 +126,8 @@ struct WorkloadRegistrationController: RouteCollection {
                 return try ServiceAccountController.WorkloadRegistrationResponse(
                     row, displayName: names[id], organizationID: organizations[id])
             },
-            total: total,
+            // A short page is the last one: rows were deleted after the count.
+            total: rows.count < expected ? paging.offset + rows.count : total,
             limit: paging.limit,
             offset: paging.offset
         )
