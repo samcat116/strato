@@ -86,7 +86,7 @@ extension AgentMaintenanceLoop {
             for candidate in candidates where candidate.updateDesiredVersion != nil {
                 let id = try candidate.requireID()
                 let (result, goesBack) = try await db.transaction { transaction -> (UpdateDisposition, Bool) in
-                    guard let sql = transaction as? any SQLDatabase else { throw Abort(.internalServerError) }
+                    let sql = try transaction.requireSQL()
                     try await sql.raw("SELECT id FROM agents WHERE id = \(bind: id) FOR UPDATE").run()
                     // A cancel, retry or manual assignment invalidates the
                     // snapshot even when it names the same target version.
@@ -161,9 +161,7 @@ extension AgentMaintenanceLoop {
             // keep committing. Lock and reload before assigning: fresh time
             // alone cannot make the candidate snapshot current again.
             let assigned = try await db.transaction { transaction -> Agent? in
-                guard let sql = transaction as? any SQLDatabase else {
-                    throw Abort(.internalServerError)
-                }
+                let sql = try transaction.requireSQL()
                 try await sql.raw("SELECT id FROM agents WHERE id = \(bind: nextId) FOR UPDATE").run()
                 guard let current = try await Agent.find(nextId, on: transaction) else { return nil }
                 let assignmentInstant = try await currentInstant(transaction)

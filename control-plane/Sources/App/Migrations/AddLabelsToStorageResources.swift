@@ -10,7 +10,7 @@ struct AddLabelsToStorageResources: AsyncMigration {
     ]
 
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         for table in Self.tables {
             try await AddLabelsAndAnnotations.addColumn("labels", to: table, on: sql)
             try await AddLabelsAndAnnotations.addColumn("annotations", to: table, on: sql)
@@ -18,7 +18,7 @@ struct AddLabelsToStorageResources: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         for table in Self.tables {
             try await sql.raw("ALTER TABLE \(ident: table) DROP COLUMN annotations, DROP COLUMN labels").run()
         }

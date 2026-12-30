@@ -11,17 +11,15 @@ struct CreateVMFleetRuns: AsyncMigration {
             .field("confirmed", .bool, .required)
             .field("deadline", .datetime, .required)
             .field("created_at", .datetime).create()
-        if let sql = database as? any SQLDatabase {
-            try await sql.raw(
-                "CREATE INDEX idx_vm_fleet_runs_queue ON vm_fleet_runs (created_at) WHERE confirmed AND (entries -> 'values') @> '[{\"state\":\"queued\"}]'::jsonb"
-            ).run()
-            try await sql.raw("CREATE INDEX idx_vms_fleet_tags ON vms USING gin (tags jsonb_path_ops)").run()
-        }
+        let sql = try database.requireSQL()
+        try await sql.raw(
+            "CREATE INDEX idx_vm_fleet_runs_queue ON vm_fleet_runs (created_at) WHERE confirmed AND (entries -> 'values') @> '[{\"state\":\"queued\"}]'::jsonb"
+        ).run()
+        try await sql.raw("CREATE INDEX idx_vms_fleet_tags ON vms USING gin (tags jsonb_path_ops)").run()
     }
     func revert(on database: any Database) async throws {
-        if let sql = database as? any SQLDatabase {
-            try await sql.raw("DROP INDEX IF EXISTS idx_vms_fleet_tags").run()
-        }
+        let sql = try database.requireSQL()
+        try await sql.raw("DROP INDEX IF EXISTS idx_vms_fleet_tags").run()
         try await database.schema(VMFleetRun.schema).delete()
     }
 }

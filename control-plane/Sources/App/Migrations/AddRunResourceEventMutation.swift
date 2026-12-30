@@ -13,9 +13,7 @@ struct AddRunResourceEventMutation: AsyncMigration {
     }
 
     private func replaceConstraint(on database: Database, includingRun: Bool) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("AddRunResourceEventMutation requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         let run = includingRun ? "'run', " : ""
         try await sql.raw(
             """

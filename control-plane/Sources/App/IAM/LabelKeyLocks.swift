@@ -53,7 +53,7 @@ enum LabelKeyLocks {
         default:
             throw Abort(.badRequest, reason: "A label key can be locked at an organization or a folder")
         }
-        guard let sql = db as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try db.requireSQL()
         var locked: [String] = []
         for key in Set(keys).sorted() {
             // Two people can lock the same key at once, or one twice.
@@ -81,7 +81,7 @@ enum LabelKeyLocks {
             """
         }
         guard !queries.isEmpty else { return [] }
-        guard let sql = db as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try db.requireSQL()
         return try await sql.raw("\(queries.joined(separator: " UNION ")) ORDER BY key")
             .all(decoding: Row.self).map(\.key)
     }
@@ -113,9 +113,10 @@ enum LabelKeyLocks {
         func container(_ chain: [IAMNode]) -> IAMNode? {
             chain.dropFirst(skipped).first { $0.type == .project || $0.type == .organizationalUnit }
         }
-        guard db.inTransaction, let sql = db as? any SQLDatabase else {
+        guard db.inTransaction else {
             throw Abort(.internalServerError, reason: "Changing labels takes a transaction")
         }
+        let sql = try db.requireSQL()
         guard let place = container(try await IAMResourceTree.ancestors(of: node, on: db)) else {
             return try await IAMResourceTree.ancestors(of: node, on: db)
         }
@@ -129,7 +130,7 @@ enum LabelKeyLocks {
     /// Waits for every label change in a project or folder that is about to move,
     /// and keeps new ones out until the transaction ends.
     fileprivate static func holdSubtree(of node: IAMNode, on db: any Database) async throws {
-        guard let sql = db as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try db.requireSQL()
         guard node.type == .organizationalUnit else {
             return try await sql.raw("SELECT id FROM projects WHERE id = \(bind: node.id) FOR UPDATE").run()
         }
@@ -224,7 +225,7 @@ struct LabeledRows {
             """
         }
         guard !queries.isEmpty else { return [] }
-        guard let sql = db as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try db.requireSQL()
         return try await sql.raw("SELECT * FROM (\(queries.joined(separator: " UNION ALL "))) counts WHERE total > 0")
             .all(decoding: Row.self).compactMap { row in
                 IAMNodeType(rawValue: row.type).map {

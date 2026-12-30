@@ -8,7 +8,7 @@ struct EnforceQuotaNames: AsyncMigration {
 
     func prepare(on database: any Database) async throws {
         try await database.transaction { db in
-            guard let sql = db as? any SQLDatabase else { preconditionFailure("SQL required") }
+            let sql = try db.requireSQL()
             try await sql.raw("LOCK TABLE resource_quotas IN SHARE ROW EXCLUSIVE MODE").run()
             for scope in scopes {
                 // Preserve the oldest name. A generated suffix must also avoid
@@ -55,7 +55,7 @@ struct EnforceQuotaNames: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         for scope in scopes {
             try await sql.raw("DROP INDEX \(ident: "uq_quota_name_" + scope)").run()
         }

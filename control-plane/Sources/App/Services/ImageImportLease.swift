@@ -81,7 +81,7 @@ enum ImageImportLease {
         artifactID: UUID, token: UUID, timing: Timing, on db: any Database
     ) async throws -> Claim? {
         try await db.transaction { db in
-            let sql = try requireSQL(db)
+            let sql = try db.requireSQL()
             guard
                 let row = try await sql.raw(
                     """
@@ -173,7 +173,7 @@ enum ImageImportLease {
         virtualSize: Int64?,
         on db: any Database
     ) async throws -> Bool {
-        let sql = try requireSQL(db)
+        let sql = try db.requireSQL()
         return try await sql.raw(
             """
             UPDATE image_artifacts
@@ -198,7 +198,7 @@ enum ImageImportLease {
 
     /// A terminal failure: the import will not be retried.
     static func fail(_ claim: Claim, message: String, on db: any Database) async throws -> Bool {
-        let sql = try requireSQL(db)
+        let sql = try db.requireSQL()
         return try await sql.raw(
             """
             UPDATE image_artifacts
@@ -219,7 +219,7 @@ enum ImageImportLease {
     /// when this worker stops for reasons that say nothing about the import
     /// itself (shutdown, a lost database connection).
     static func release(_ claim: Claim, on db: any Database) async throws -> Bool {
-        let sql = try requireSQL(db)
+        let sql = try db.requireSQL()
         return try await sql.raw(
             """
             UPDATE image_artifacts
@@ -238,7 +238,7 @@ enum ImageImportLease {
     private static func updateHeld(
         _ claim: Claim, on db: any Database, set assignment: String
     ) async throws -> Bool {
-        let sql = try requireSQL(db)
+        let sql = try db.requireSQL()
         return try await sql.raw(
             """
             UPDATE image_artifacts
@@ -267,7 +267,7 @@ enum ImageImportLease {
     static func recoverAbandoned(app: Application) async -> (resumed: Int, abandoned: Int) {
         guard let db = app.liveDB else { return (0, 0) }
         do {
-            let sql = try requireSQL(db)
+            let sql = try db.requireSQL()
             let exhausted = try await sql.raw(
                 """
                 UPDATE image_artifacts
@@ -331,13 +331,6 @@ enum ImageImportLease {
             app.logger.error("URL image import recovery sweep failed: \(error)")
             return (0, 0)
         }
-    }
-
-    private static func requireSQL(_ db: any Database) throws -> any SQLDatabase {
-        guard let sql = db as? any SQLDatabase else {
-            throw ImageError.storageFailed("Image import leases require an SQL database")
-        }
-        return sql
     }
 }
 

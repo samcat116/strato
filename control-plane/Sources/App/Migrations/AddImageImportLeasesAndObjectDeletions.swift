@@ -17,9 +17,7 @@ import SQLKit
 /// failed or interrupted cleanup is retried rather than forgotten.
 struct AddImageImportLeasesAndObjectDeletions: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("AddImageImportLeasesAndObjectDeletions requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE image_artifacts
@@ -62,9 +60,7 @@ struct AddImageImportLeasesAndObjectDeletions: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("AddImageImportLeasesAndObjectDeletions requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP TABLE IF EXISTS image_object_deletions").run()
         try await sql.raw("DROP INDEX IF EXISTS idx_image_artifacts_unfinished_imports").run()
         try await sql.raw(

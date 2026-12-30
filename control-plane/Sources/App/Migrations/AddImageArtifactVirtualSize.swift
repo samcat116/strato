@@ -6,9 +6,7 @@ import SQLKit
 /// sparse legacy formats remain unknown and fail closed for new volume sources.
 struct AddImageArtifactVirtualSize: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("AddImageArtifactVirtualSize requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE image_artifacts
@@ -25,9 +23,7 @@ struct AddImageArtifactVirtualSize: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("AddImageArtifactVirtualSize requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE image_artifacts

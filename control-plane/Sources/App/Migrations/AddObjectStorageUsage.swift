@@ -11,7 +11,7 @@ struct AddObjectStorageUsage: AsyncMigration {
     ]
 
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         for (table, columns) in Self.columns {
             for column in columns {
                 try await sql.raw("ALTER TABLE \(ident: table) ADD COLUMN \(ident: column) bigint").run()
@@ -24,7 +24,7 @@ struct AddObjectStorageUsage: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE object_storage_accounts DROP COLUMN agent_measured_at").run()
         for (table, columns) in Self.columns {
             for column in columns + ["measured_at"] {

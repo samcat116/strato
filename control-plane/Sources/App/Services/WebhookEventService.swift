@@ -151,7 +151,8 @@ enum WebhookOutbox {
     }
 
     static func lockSubscriptions(_ subscriptionIDs: Set<UUID>, on db: Database) async throws {
-        guard let sql = db as? SQLDatabase, !subscriptionIDs.isEmpty else { return }
+        guard !subscriptionIDs.isEmpty else { return }
+        let sql = try db.requireSQL()
         let orderedIDs = subscriptionIDs.sorted(by: { $0.uuidString < $1.uuidString })
         // One ordered lock statement avoids both N round trips and deadlocks
         // when overlapping events fan out to several subscriptions.
@@ -178,7 +179,7 @@ enum WebhookOutbox {
         on db: Database
     ) async throws -> Set<UUID> {
         precondition(pendingLimit > 0)
-        guard let sql = db as? SQLDatabase else { return [] }
+        let sql = try db.requireSQL()
         var dropped = Set<UUID>()
         for subscriptionID in subscriptionIDs.sorted(by: { $0.uuidString < $1.uuidString }) {
             let hasNoProtectedDelivery = protectedDeliveryID == nil

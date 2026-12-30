@@ -3,7 +3,7 @@ import SQLKit
 
 struct AddSandboxSuspension: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE sandboxes
@@ -21,7 +21,7 @@ struct AddSandboxSuspension: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         // Refuse a downgrade that would lose the only recoverable guest state.
         try await sql.raw(
             """

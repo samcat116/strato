@@ -4,7 +4,7 @@ import Vapor
 
 struct AddAgentAdministrativeOffline: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE agents ADD COLUMN administratively_offline boolean NOT NULL DEFAULT false").run()
     }
 

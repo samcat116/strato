@@ -40,7 +40,7 @@ struct AddSandboxWorkloadRegistrations: AsyncMigration {
     static let singleGuestConstraint = "ck_workload_registrations_single_guest"
 
     func prepare(on database: Database) async throws {
-        guard let sql = database as? SQLDatabase else { return }
+        let sql = try database.requireSQL()
 
         try await sql.raw(
             """
@@ -136,7 +136,7 @@ struct AddSandboxWorkloadRegistrations: AsyncMigration {
     }
 
     func revert(on database: Database) async throws {
-        guard let sql = database as? SQLDatabase else { return }
+        let sql = try database.requireSQL()
 
         // Delete rather than orphan, for the VM backfill's reason: a row that
         // lost `sandbox_id` but kept its `spiffe_id` would lock that sandbox

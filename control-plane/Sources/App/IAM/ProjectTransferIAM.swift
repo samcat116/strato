@@ -131,9 +131,7 @@ enum ProjectTransferIAM {
 
         // What is left has ended and gives nothing. It belongs to the old
         // organization, which must not keep a policy about a place it no longer has.
-        guard let sql = db as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Project IAM writes require a SQL database")
-        }
+        let sql = try db.requireSQL()
         try await sql.raw(
             "DELETE FROM role_bindings WHERE \(places(in: id, typeColumn: "node_type", idColumn: "node_id"))"
         ).run()
@@ -188,9 +186,7 @@ enum ProjectTransferIAM {
     }
 
     private static func lockProject(_ id: UUID, exclusive: Bool, on db: any Database) async throws {
-        guard let sql = db as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Project IAM writes require a SQL database")
-        }
+        let sql = try db.requireSQL()
         let lock: SQLQueryString = exclusive ? "FOR UPDATE" : "FOR SHARE"
         try await sql.raw("SELECT id FROM projects WHERE id = \(bind: id) \(lock)").run()
     }

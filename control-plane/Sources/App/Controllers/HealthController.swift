@@ -90,9 +90,7 @@ struct HealthController: RouteCollection {
         // probe interval on every replica, and counting a table that grows with
         // the fleet turns the probe into a recurring sequential scan.
         do {
-            guard let sql = req.db as? SQLDatabase else {
-                throw Abort(.internalServerError, reason: "database does not support raw SQL")
-            }
+            let sql = try req.db.requireSQL()
             try await sql.raw("SELECT 1").run()
             checks.append(HealthCheck(name: "database", status: "up"))
         } catch {

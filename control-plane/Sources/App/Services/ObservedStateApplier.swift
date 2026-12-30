@@ -667,9 +667,7 @@ struct ObservedStateApplier {
     private func retainsLoadBalancerAuthority(
         _ authority: (siteID: UUID, agentID: UUID), on db: any Database
     ) async throws -> Bool {
-        guard let sql = db as? any SQLDatabase else {
-            throw DesiredStateGenerationWriter.Error.unsupportedDatabase
-        }
+        let sql = try db.requireSQL()
         return try await sql.raw(
             """
             SELECT id FROM sites

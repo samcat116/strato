@@ -6,7 +6,7 @@ import Vapor
 /// confirmed history. This forward migration leaves the frozen baseline fixed.
 struct AddVMFleetPreviewExpiryIndex: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             CREATE INDEX IF NOT EXISTS idx_vm_fleet_runs_preview_deadline
@@ -16,7 +16,7 @@ struct AddVMFleetPreviewExpiryIndex: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP INDEX IF EXISTS idx_vm_fleet_runs_preview_deadline").run()
     }
 }

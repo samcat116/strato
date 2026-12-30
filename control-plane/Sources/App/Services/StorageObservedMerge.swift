@@ -188,7 +188,7 @@ extension ObservedStateApplier {
                     case .applied = try await volume.advanceDesiredStateGeneration(
                         expectedGeneration: expectedGeneration, on: db)
                 else {
-                    throw ConvergenceWriteError.unsupportedDatabase
+                    throw ConvergenceWriteError.volumeGenerationChanged
                 }
                 let acceptedAt = try await ClusterClock.read(on: db)
                 volume.extendConvergenceDeadline(

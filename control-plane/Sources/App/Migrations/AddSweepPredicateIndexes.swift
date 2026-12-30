@@ -74,9 +74,7 @@ struct AddSweepPredicateIndexes: AsyncMigration, UntransactedMigration {
         ]
 
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("AddSweepPredicateIndexes requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         for index in Self.indexes {
             // A cancelled CREATE INDEX CONCURRENTLY leaves an invalid index
             // behind, and IF NOT EXISTS would accept it forever. Remove it so
@@ -95,9 +93,7 @@ struct AddSweepPredicateIndexes: AsyncMigration, UntransactedMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("AddSweepPredicateIndexes requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         for index in Self.indexes.reversed() {
             try await sql.raw("DROP INDEX CONCURRENTLY IF EXISTS \(ident: index.name)").run()
         }

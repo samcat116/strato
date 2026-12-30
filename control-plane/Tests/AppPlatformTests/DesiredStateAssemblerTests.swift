@@ -176,7 +176,7 @@ final class DesiredStateAssemblerTests {
                 app: app, project: project, named: "meta-vm", onAgent: agentId,
                 environment: "production")
             vm.hostname = "web-01"
-            vm.sshPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 operator@example"
+            vm.setSSHAuthorizedKeys(["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 operator@example"])
             vm.userData = "#cloud-config\nruncmd: [echo hi]\n"
             try await vm.save(on: app.db)
 
@@ -225,7 +225,8 @@ final class DesiredStateAssemblerTests {
             // fine one.
             #expect(metadata.region == "dc-meta")
             #expect(metadata.availabilityZone == "meta-agent")
-            #expect(metadata.sshAuthorizedKeys.values == [vm.sshPublicKey!])
+            #expect(metadata.sshAuthorizedKeys.values == vm.sshAuthorizedKeys)
+            #expect(entry.spec.sshAuthorizedKeys.values == vm.sshAuthorizedKeys)
             #expect(metadata.userData == vm.userData)
             #expect(!metadata.hasVendorData)
             #expect(metadata.tags.values.isEmpty)
@@ -321,9 +322,15 @@ final class DesiredStateAssemblerTests {
             let vm = try await self.placeVM(
                 app: app, project: project, named: "bare-vm", onAgent: agentId)
 
-            let sync = try await app.desiredStateAssembler.assemble(agentId: agentId)
-            let metadata = try #require(sync.vms.values.first { $0.vmID == vm.id?.uuidString }?.metadata)
+            // A stale legacy key must never override an empty authorized-key list.
+            vm.sshPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 revoked@example"
+            try await vm.save(on: app.db)
 
+            let sync = try await app.desiredStateAssembler.assemble(agentId: agentId)
+            let entry = try #require(sync.vms.values.first { $0.vmID == vm.id?.uuidString })
+            let metadata = entry.metadata
+
+            #expect(entry.spec.sshAuthorizedKeys.values.isEmpty)
             #expect(metadata.nics.values.isEmpty)
             // Nil, not a slug of `name`: the derivation the stored column
             // exists to avoid, and it would disagree with the VM's DNS zone.

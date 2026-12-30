@@ -3,24 +3,8 @@ import SQLKit
 import StratoShared
 import Vapor
 
-/// Why a convergence write could not be attempted at all — as opposed to
-/// losing a compare-and-swap, which is an ordinary `false` return.
-///
-/// Inherited from the retired `ResourceOperation.completeIfPending`, whose
-/// verdict guard had the same requirement and the same reason for stating it.
-enum ConvergenceWriteError: Error, CustomStringConvertible, Sendable {
-    /// The claims below are conditional `UPDATE`s and a `SELECT ... FOR UPDATE`,
-    /// so they need the SQL interface. Every supported deployment is
-    /// PostgreSQL; this exists so a database that cannot express them fails
-    /// loudly instead of silently letting two writers both win.
-    case unsupportedDatabase
-
-    var description: String {
-        switch self {
-        case .unsupportedDatabase:
-            return "Recording resource convergence requires an SQL database"
-        }
-    }
+enum ConvergenceWriteError: Error {
+    case volumeGenerationChanged
 }
 
 /// How far a resource is from the state the API was last asked to put it in
@@ -400,9 +384,7 @@ extension ConvergingResource {
     /// snapshot — which would otherwise have the façade report a dropped
     /// mutation as succeeded. Returns false when the row is gone.
     func lockAndRefresh(on db: any Database) async throws -> Bool {
-        guard let sql = db as? any SQLDatabase else {
-            throw ConvergenceWriteError.unsupportedDatabase
-        }
+        let sql = try db.requireSQL()
         let id = try requireID()
         let locked = try await sql.raw(
             "SELECT id FROM \(ident: Self.schema) WHERE id = \(bind: id) FOR UPDATE"

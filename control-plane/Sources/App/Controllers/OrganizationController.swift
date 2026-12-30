@@ -426,7 +426,7 @@ struct OrganizationController: RouteCollection {
     /// The projects in an organization and its folders, locked so that none can
     /// move away before the transaction ends. One that was moving is left out.
     private static func lockProjects(ofOrganization id: UUID, on db: any Database) async throws -> [UUID] {
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         return try await sql.raw(
             """
             SELECT id FROM projects

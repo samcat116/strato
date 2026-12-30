@@ -373,7 +373,7 @@ actor AgentMaintenanceLoop {
     /// Marks the agent offline, unless another replica just did or a newer
     /// heartbeat arrived. Returns whether this call did it.
     private static func claimStale(_ agent: Agent, at now: Date, on db: any Database) async throws -> Bool {
-        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try db.requireSQL()
         return try await sql.raw(
             """
             UPDATE agents SET status = 'offline', updated_at = now()
@@ -455,14 +455,11 @@ actor AgentMaintenanceLoop {
         at instant: ClusterInstant
     ) async -> SteadyStateDivergenceCounts {
         guard !isShutDown, !app.didShutdown else { return SteadyStateDivergenceCounts() }
-        guard let sql = app.db as? any SQLDatabase else {
-            app.logger.error("Steady-state divergence sweep requires an SQL database")
-            return SteadyStateDivergenceCounts()
-        }
 
         let now = instant.date
         let cutoff = now.addingTimeInterval(-Self.steadyStateDivergenceGrace)
         do {
+            let sql = try app.db.requireSQL()
             let vms = try await divergentVMRows(before: cutoff, on: sql)
             let sandboxes = try await divergentSandboxRows(before: cutoff, on: sql)
             var counts = SteadyStateDivergenceCounts(vms: vms.count, sandboxes: sandboxes.count)
@@ -684,9 +681,7 @@ actor AgentMaintenanceLoop {
         at instant: ClusterInstant,
         on db: any Database
     ) async throws {
-        guard let sql = db as? any SQLDatabase else {
-            throw ConvergenceWriteError.unsupportedDatabase
-        }
+        let sql = try db.requireSQL()
         struct OverdueRow: Decodable {
             let id: UUID
             let generation: Int64

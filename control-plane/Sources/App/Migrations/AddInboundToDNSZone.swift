@@ -9,14 +9,14 @@ import SQLKit
 /// parent and child names an index cannot compare.
 struct AddInboundToDNSZone: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE dns_zones ADD COLUMN inbound_enabled boolean NOT NULL DEFAULT false").run()
         try await sql.raw("CREATE UNIQUE INDEX uq_dns_zones_inbound_name ON dns_zones (name) WHERE inbound_enabled")
             .run()
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE dns_zones DROP COLUMN inbound_enabled").run()
     }
 }

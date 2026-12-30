@@ -5,9 +5,7 @@ import SQLKit
 /// reported by the owning agent (STR-154).
 struct ReplaceVolumeReplicaDatasetPath: AsyncMigration {
     func prepare(on database: Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("ReplaceVolumeReplicaDatasetPath requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             DO $$
@@ -40,9 +38,7 @@ struct ReplaceVolumeReplicaDatasetPath: AsyncMigration {
     }
 
     func revert(on database: Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("ReplaceVolumeReplicaDatasetPath requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             DO $$

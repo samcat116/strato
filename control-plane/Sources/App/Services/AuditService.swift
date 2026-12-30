@@ -297,11 +297,8 @@ final class DatabaseAuditBackend: AuditBackend, Sendable {
                 ])
             return records
         }
-        guard let sql = db as? any SQLDatabase else {
-            app.logger.error("Audit event idempotency requires a SQL database")
-            return records
-        }
         do {
+            let sql = try db.requireSQL()
             let insert = sql.insert(into: AuditEvent.schema)
                 .columns(
                     "id", "event_type", "user_id", "username", "api_key_id",

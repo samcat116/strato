@@ -381,7 +381,8 @@ struct OIDCController: RouteCollection {
         var organization = try await Organization.query(on: req.db)
             .filter(\.$name == rawName)
             .first()
-        if organization == nil, let sql = req.db as? SQLDatabase {
+        if organization == nil {
+            let sql = try req.db.requireSQL()
             // Case-insensitive fallback done in SQL (LOWER) with LIMIT 2 —
             // enough to detect ambiguity without scanning the org table on a
             // public, unauthenticated endpoint. Ambiguous matches (org names

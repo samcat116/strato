@@ -147,9 +147,7 @@ enum RoleBindingService {
                 reason: "Exclusive membership grants are unsupported on \(node.type.rawValue)")
         }
         return try await db.transaction { transaction in
-            guard let sql = transaction as? any SQLDatabase else {
-                throw Abort(.internalServerError, reason: "Membership grant writes require a SQL database")
-            }
+            let sql = try transaction.requireSQL()
             if let principal { try await keep(principal, on: transaction) }
             let rows = try await sql.raw(
                 "SELECT id FROM \(ident: table) WHERE id = \(bind: node.id) FOR UPDATE"

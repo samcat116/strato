@@ -91,7 +91,7 @@ enum SiteUplinkService {
     private static func hosts(
         of siteID: UUID, type: SiteUplinkKind?, on db: any Database
     ) async throws -> [Host] {
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         return try await sql.raw(
             """
             SELECT id, name, protocol_capabilities::jsonb
@@ -183,7 +183,8 @@ enum SiteUplinkService {
 
     /// Refuses a host whose agent can't exchange routes at a routed site.
     static func assertCanJoin(_ site: Site, agentID: UUID, on db: any Database) async throws {
-        guard let type = site.uplinkType, type.isRouted, let sql = db as? any SQLDatabase else { return }
+        guard let type = site.uplinkType, type.isRouted else { return }
+        let sql = try db.requireSQL()
         let outdated = try await sql.raw(
             """
             SELECT name FROM agents WHERE id = \(bind: agentID) AND NOT protocol_capabilities::jsonb
@@ -373,7 +374,7 @@ enum SiteUplinkService {
     private static func projectGateways(
         at siteID: UUID, on db: any Database
     ) async throws -> [SiteUplinkResponse.ProjectGateway] {
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         // The networks of a project share a router, so any that has been reported
         // answers for all of them.
         return try await sql.raw(

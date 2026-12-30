@@ -11,7 +11,7 @@ final class Agent: Model, Content, @unchecked Sendable {
     /// String placement keys have no foreign key. Take the equivalent lock
     /// until the placement transaction commits, paired with deregistration.
     static func requirePlacementTarget(_ key: String, on db: any Database) async throws {
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         guard let id = UUID(uuidString: key) else { throw Abort(.conflict, reason: "Invalid placement target") }
         // Do not wait for an external SPIRE call. Ordinary row writers, such
         // as health reports, must still be allowed to finish without a refusal.

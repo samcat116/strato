@@ -6,18 +6,14 @@ import SQLKit
 /// harmless for them, because none of their guests had an identity channel.
 struct AddSandboxSnapshotGuestCredentialExpiry: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("AddSandboxSnapshotGuestCredentialExpiry requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         try await sql.raw(
             "ALTER TABLE sandbox_snapshots ADD COLUMN guest_credential_not_after timestamp with time zone"
         ).run()
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("AddSandboxSnapshotGuestCredentialExpiry requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         try await sql.raw(
             "ALTER TABLE sandbox_snapshots DROP COLUMN guest_credential_not_after"
         ).run()

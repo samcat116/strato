@@ -141,7 +141,7 @@ final class ObjectStorageTenant: Model, @unchecked Sendable {
 
     /// The tenant of `organizationID`, made on first use.
     static func name(for organizationID: UUID, on db: any Database) async throws -> String {
-        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try db.requireSQL()
         try await sql.raw(
             """
             INSERT INTO object_storage_tenants (id, organization_id, name, created_at)

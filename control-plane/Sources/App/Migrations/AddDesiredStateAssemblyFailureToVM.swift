@@ -9,9 +9,7 @@ struct AddDesiredStateAssemblyFailureToVM: AsyncMigration {
     var name: String { "App.AddDesiredStateAssemblyFailureToVM" }
 
     func prepare(on database: Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            throw AddDesiredStateAssemblyFailureToVMError.sqlDatabaseRequired
-        }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE vms
@@ -26,8 +24,4 @@ struct AddDesiredStateAssemblyFailureToVM: AsyncMigration {
     /// distinguish that case from an upgraded database, so it leaves the
     /// compatible nullable columns in place.
     func revert(on database: Database) async throws {}
-}
-
-private enum AddDesiredStateAssemblyFailureToVMError: Error {
-    case sqlDatabaseRequired
 }

@@ -20,7 +20,7 @@ struct CreateIdempotencyKeys: AsyncMigration {
             .field("expires_at", .datetime, .required)
             .create()
 
-        guard let sql = database as? any SQLDatabase else { return }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE idempotency_keys

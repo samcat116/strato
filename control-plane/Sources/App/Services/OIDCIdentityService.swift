@@ -223,7 +223,7 @@ struct OIDCIdentityService {
         id: UUID, matchingEmail: String?, subject: String, providerID: UUID, organizationID: UUID
     ) async throws -> User {
         try await db.transaction { transaction in
-            guard let sql = transaction as? any SQLDatabase else { throw Abort(.internalServerError) }
+            let sql = try transaction.requireSQL()
             try await sql.raw(
                 "SELECT id FROM users WHERE id = \(bind: id) FOR UPDATE"
             ).run()

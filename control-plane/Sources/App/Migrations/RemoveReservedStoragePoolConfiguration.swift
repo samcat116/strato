@@ -5,9 +5,7 @@ import SQLKit
 /// any historical unsupported pool eligible for host-local placement.
 struct RemoveReservedStoragePoolConfiguration: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("RemoveReservedStoragePoolConfiguration requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         // The baseline uses text columns with CHECK constraints, not native
         // PostgreSQL enums. One statement keeps validation and DDL atomic even
         // when the migration runner does not wrap prepare in a transaction.
@@ -36,9 +34,7 @@ struct RemoveReservedStoragePoolConfiguration: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("RemoveReservedStoragePoolConfiguration requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             DO $str162$

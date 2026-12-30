@@ -3,7 +3,7 @@ import SQLKit
 
 struct AddSandboxIdleActivity: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE sandboxes ADD COLUMN last_active_at timestamptz").run()
         try await sql.raw("UPDATE sandboxes SET last_active_at = created_at").run()
         // Also fence legacy/stale model writers that do not own activity.
@@ -37,7 +37,7 @@ struct AddSandboxIdleActivity: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP TABLE sandbox_activity_leases").run()
         try await sql.raw("DROP TRIGGER preserve_sandbox_activity ON sandboxes").run()
         try await sql.raw("DROP FUNCTION preserve_sandbox_activity()").run()

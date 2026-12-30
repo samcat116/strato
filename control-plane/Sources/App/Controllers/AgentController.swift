@@ -981,7 +981,7 @@ struct AgentController: RouteCollection {
             try await PinnedTransactionConnection(database).transaction { db in
                 try await AdvisoryLock.acquireTransactionLock(.object(.agentPlacement, id: agentId), on: db)
                 try await Site.lockMembership(agent.$site.id, for: .update, on: db)
-                guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+                let sql = try db.requireSQL()
                 guard
                     let siteID = try await sql.raw("SELECT site_id FROM agents WHERE id = \(bind: agentId) FOR UPDATE")
                         .first(decodingColumn: "site_id", as: UUID.self)

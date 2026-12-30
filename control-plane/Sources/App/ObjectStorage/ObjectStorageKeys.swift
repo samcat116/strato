@@ -146,7 +146,7 @@ enum ObjectStorageKeys {
     /// Before `bucketIDs` are forgotten: their names may be taken again, and
     /// no key must open the next bucket.
     static func close(_ bucketIDs: [UUID], in db: any Database) async throws {
-        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try db.requireSQL()
         let links = ObjectStorageKeyBucket.query(on: db).filter(\.$bucket.$id ~~ bucketIDs)
         let keyIDs = Set(try await links.copy().all(\.$key.$id)).sorted { $0.uuidString < $1.uuidString }
         try await links.delete()

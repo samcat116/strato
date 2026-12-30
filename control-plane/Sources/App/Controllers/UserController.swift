@@ -441,9 +441,7 @@ struct UserController: RouteCollection {
     /// now waits on the user-row lock, and the RESTRICT constraint plus the
     /// caller's `isConstraintFailure` translation backstop it regardless.
     private func requireDeletableCreatorReferences(_ userID: UUID, on db: Database) async throws {
-        guard let sql = db as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "User deletion requires a SQL database")
-        }
+        let sql = try db.requireSQL()
         _ = try await sql.raw(
             "SELECT id FROM \(ident: User.schema) WHERE id = \(bind: userID) FOR UPDATE"
         ).all(decodingColumn: "id", as: UUID.self)
@@ -556,7 +554,7 @@ struct UserController: RouteCollection {
 
         let (credential, user) = try await req.db.transaction { db -> (UserCredential, User) in
             // Serialize concurrent finishes for the same pending enrollment.
-            guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+            let sql = try db.requireSQL()
             try await sql.raw("SELECT id FROM users WHERE id = \(bind: id) FOR UPDATE").run()
             guard let user = try await User.find(id, on: db) else { throw WebAuthnError.challengeNotFound }
             try await authorizeEnrollment(user, req: req, on: db)
@@ -709,9 +707,7 @@ struct UserController: RouteCollection {
         let transports = finishRequest.transports
         let operation = Self.claimChallengeOperation
         let credential = try await req.db.transaction { db -> UserCredential in
-            guard let sql = db as? SQLDatabase else {
-                throw Abort(.internalServerError, reason: "Unsupported database")
-            }
+            let sql = try db.requireSQL()
             let consumed = try await sql.raw(
                 """
                 UPDATE account_claim_tokens SET claimed_at = \(bind: Date())

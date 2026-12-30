@@ -13,7 +13,7 @@ extension Model where IDValue == UUID {
     /// aren't set here, so set `created_at` before the call.
     @discardableResult
     func insertUnlessPresent(on db: any Database) async throws -> Bool {
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         if id == nil { id = UUID() }
         return try await sql.insert(into: Self.schema).fluentModel(self)
             .ignoringConflicts().returning("id").first() != nil
@@ -25,7 +25,7 @@ extension Model where IDValue == UUID {
     /// Call it before a check whose answer must still hold when the write
     /// happens. A model loaded before the call is stale: load it again.
     static func lockRow(_ id: UUID, on db: any Database) async throws -> Bool {
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         return try await sql.raw(
             "SELECT id FROM \(ident: Self.schema) WHERE id = \(bind: id) FOR UPDATE"
         ).first() != nil
@@ -35,7 +35,7 @@ extension Model where IDValue == UUID {
     /// foreign key does while its row is written. Others can still change it.
     /// False when it is gone.
     static func keepRow(_ id: UUID, on db: any Database) async throws -> Bool {
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         return try await sql.raw(
             "SELECT id FROM \(ident: Self.schema) WHERE id = \(bind: id) FOR KEY SHARE"
         ).first() != nil

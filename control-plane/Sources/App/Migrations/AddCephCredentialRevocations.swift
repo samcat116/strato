@@ -8,9 +8,7 @@ struct AddCephCredentialRevocations: AsyncMigration {
     var name: String { "App.AddCephCredentialRevocations" }
 
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            throw AddCephCredentialRevocationsError.sqlDatabaseRequired
-        }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             CREATE TABLE IF NOT EXISTS ceph_credential_revocations (
@@ -37,8 +35,4 @@ struct AddCephCredentialRevocations: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {}
-}
-
-private enum AddCephCredentialRevocationsError: Error {
-    case sqlDatabaseRequired
 }

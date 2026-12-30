@@ -217,9 +217,7 @@ enum VolumeService {
                     return AgentHoldingResolution(
                         agentID: nil, previousAgentID: previous, recordedAgentID: previous)
                 }
-                guard let sql = tx as? any SQLDatabase else {
-                    throw ConvergenceWriteError.unsupportedDatabase
-                }
+                let sql = try tx.requireSQL()
                 try await Agent.requirePlacementTarget(replacement, on: tx)
                 try await sql.raw(
                     """
@@ -258,7 +256,7 @@ enum VolumeService {
                 from: agents, pool: pool, requiresIOLimits: requiresIOLimits, at: instant
             )?.id?.uuidString
         else {
-            guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+            let sql = try db.requireSQL()
             // Explain the wait once per create, without extending the deadline
             // or racing a successful claim, failure or delete.
             try await sql.raw(
@@ -297,9 +295,7 @@ enum VolumeService {
                 // still claim this create within its original deadline.
                 return false
             }
-            guard let sql = tx as? any SQLDatabase else {
-                throw ConvergenceWriteError.unsupportedDatabase
-            }
+            let sql = try tx.requireSQL()
             // The deadline can expire while this placement is waiting on
             // another writer. Check wall time only after acquiring the row.
             try await sql.raw("SELECT id FROM volumes WHERE id = \(bind: volumeID) FOR UPDATE").run()
@@ -509,7 +505,8 @@ enum VolumeService {
 
     /// Whether the agent offered this protocol capability when it registered.
     static func agent(_ agentID: String, offers capability: String, on db: any Database) async throws -> Bool {
-        guard let id = UUID(uuidString: agentID), let sql = db as? any SQLDatabase else { return false }
+        guard let id = UUID(uuidString: agentID) else { return false }
+        let sql = try db.requireSQL()
         return try await sql.raw(
             """
             SELECT id FROM agents WHERE id = \(bind: id)
@@ -520,7 +517,7 @@ enum VolumeService {
 
     /// Every agent that offers this protocol capability.
     static func agents(offering capability: String, on db: any Database) async throws -> Set<UUID> {
-        guard let sql = db as? any SQLDatabase else { return [] }
+        let sql = try db.requireSQL()
         struct Row: Decodable { let id: UUID }
         return Set(
             try await sql.raw(

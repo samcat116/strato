@@ -471,12 +471,9 @@ actor VMCommandExecutionService {
     func sweepStuck(at instant: ClusterInstant) async {
         let now = instant.date
         let expiredCaptures = captures.filter { $0.value.deadline <= now }
-        guard app.db is any SQLDatabase else { return }
         do {
             let (transitions, evictableCaptureIDs) = try await app.db.transaction { db in
-                guard let sql = db as? any SQLDatabase else {
-                    throw Abort(.internalServerError)
-                }
+                let sql = try db.requireSQL()
                 let timedOut = try await sql.raw(
                     """
                     UPDATE vm_command_executions
@@ -575,7 +572,7 @@ actor VMCommandExecutionService {
         try await beforePersistResult?()
         do {
             let persistence = try await app.db.transaction { db in
-                guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+                let sql = try db.requireSQL()
                 guard
                     let candidate = try await sql.raw(
                         """
@@ -664,7 +661,7 @@ actor VMCommandExecutionService {
         }
         try await beforeClassifySnapshot?()
         return try await app.db.transaction { db in
-            guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+            let sql = try db.requireSQL()
             let locked = try await sql.raw(
                 """
                 SELECT id
@@ -741,7 +738,7 @@ actor VMCommandExecutionService {
     private func recordPayload(
         id: UUID, capture: Capture, exitCode: Int?, on db: any Database
     ) async throws -> Bool {
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         guard try await VMCommandPayload.find(id, on: db) != nil else {
             throw Abort(.internalServerError, reason: "VM command payload is missing")
         }
@@ -802,7 +799,7 @@ actor VMCommandExecutionService {
         do {
             let storedReason = Self.boundedStoredReason(reason)
             let persistence = try await app.db.transaction { db in
-                guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+                let sql = try db.requireSQL()
                 guard
                     let candidate = try await sql.raw(
                         """
@@ -984,7 +981,7 @@ actor VMCommandExecutionService {
     private func fail(id: UUID, reason: String) async throws {
         let storedReason = Self.boundedStoredReason(reason)
         let transition: FailedTransition? = try await app.db.transaction { db in
-            guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+            let sql = try db.requireSQL()
             let claimed = try await sql.raw(
                 """
                 UPDATE vm_command_executions

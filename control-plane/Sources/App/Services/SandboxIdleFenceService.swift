@@ -28,7 +28,7 @@ enum SandboxIdleFenceService {
         }
     }
     static func state(id: UUID, on db: any Database) async throws -> State? {
-        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try db.requireSQL()
         return try await sql.raw(
             """
             SELECT activity_revision, agent_key, inventory_session_id, report::text AS report, received_at,
@@ -48,7 +48,7 @@ enum SandboxIdleFenceService {
         -> [UUID: AssemblyState]
     {
         guard !ids.isEmpty else { return [:] }
-        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try db.requireSQL()
         struct Row: Decodable {
             let id: UUID
             let idle: State?
@@ -91,8 +91,8 @@ enum SandboxIdleFenceService {
         var normalized = report
         try normalized?.normalizeProtocolValues()
         let report = normalized
-        guard let sql = db as? any SQLDatabase, let owner = sandbox.hypervisorId, let ownerID = UUID(uuidString: owner)
-        else { return }
+        guard let owner = sandbox.hypervisorId, let ownerID = UUID(uuidString: owner) else { return }
+        let sql = try db.requireSQL()
         let id = try sandbox.requireID()
         let inventory = try? await InventorySessionFence.current(agentID: ownerID, on: db)
         let previous = try await state(id: id, on: db)
@@ -191,7 +191,7 @@ enum SandboxIdleFenceService {
     /// Event ordering must advance even when PostgreSQL wall time is equal or
     /// moves backward; monotonic timestamps alone cannot fence dispatch races.
     static func recordAdmissionActivity(id: UUID, on db: any Database) async throws {
-        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try db.requireSQL()
         try await sql.raw(
             """
             UPDATE sandbox_idle_fences SET activity_revision = activity_revision + 1,
@@ -228,7 +228,8 @@ enum SandboxIdleFenceService {
 
     static func finalizePendingAdmission(_ sandbox: Sandbox, on db: any Database) async throws {
         let id = try sandbox.requireID()
-        guard let sql = db as? any SQLDatabase, let state = try await state(id: id, on: db),
+        let sql = try db.requireSQL()
+        guard let state = try await state(id: id, on: db),
             !state.valid, let fence = state.decodedFence, fence.generation == sandbox.generation,
             fence.activityRevision == state.activity_revision, sandbox.desiredStatus == .suspended,
             let report = state.decodedReport, report.isCompleteQuiet,
@@ -251,7 +252,7 @@ enum SandboxIdleFenceService {
         at now: ClusterInstant, on db: any Database
     ) async throws -> CandidatePage {
         guard now.permitsDestructiveSweeps else { return CandidatePage(sandboxes: [], nextCursor: nil) }
-        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try db.requireSQL()
         let pageSize = max(1, min(limit, maximumCandidatePageSize))
         struct Row: Decodable {
             let id: UUID
@@ -354,7 +355,7 @@ enum SandboxIdleFenceService {
                 operationId: UUID(), generation: sandbox.generation + 1,
                 activityRevision: state.activity_revision + 1, admissionToken: UUID(), guestProtocolVersion: 5)
             let encoded = String(decoding: try WireProtocol.makeEncoder().encode(fence), as: UTF8.self)
-            guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+            let sql = try db.requireSQL()
             try await sql.raw(
                 """
                 UPDATE sandbox_idle_fences SET fence = \(bind: encoded)::jsonb,

@@ -5,7 +5,7 @@ import SQLKit
 /// loss at the FK write itself, including for volumes created before this migration.
 struct PreserveVolumeCreateSource: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE volumes
@@ -51,7 +51,7 @@ struct PreserveVolumeCreateSource: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP TRIGGER preserve_volume_create_source ON volumes").run()
         try await sql.raw("DROP FUNCTION preserve_volume_create_source()").run()
         try await sql.raw("ALTER TABLE volumes DROP COLUMN create_source_lost, DROP COLUMN create_artifact_id").run()

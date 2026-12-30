@@ -10,9 +10,7 @@ struct AllowPartialVMCommandResults: AsyncMigration {
     var name: String { "App.AllowPartialVMCommandResults" }
 
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            throw AllowPartialVMCommandResultsError.sqlDatabaseRequired
-        }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE vm_command_payloads
@@ -42,6 +40,5 @@ struct AllowPartialVMCommandResults: AsyncMigration {
 }
 
 private enum AllowPartialVMCommandResultsError: Error {
-    case sqlDatabaseRequired
     case irreversible
 }

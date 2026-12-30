@@ -19,7 +19,8 @@ enum ObjectStorageUsage {
         _ report: ObservedObjectAccount, of account: ObjectStorageAccount, at instant: ClusterInstant,
         in db: any Database
     ) async throws {
-        guard let usage = report.optionalUsage, let sql = db as? any SQLDatabase else { return }
+        guard let usage = report.optionalUsage else { return }
+        let sql = try db.requireSQL()
         // The agent repeats what it measured until it measures again.
         let agentMeasuredAt = usage.measuredAt.date
         if let last = account.agentMeasuredAt, abs(agentMeasuredAt.timeIntervalSince(last)) < 1 { return }

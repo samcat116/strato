@@ -457,7 +457,7 @@ extension Site {
 
     /// Holds the site's membership still until the transaction ends.
     static func lockMembership(_ siteID: UUID, for lock: MembershipLock, on db: any Database) async throws {
-        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try db.requireSQL()
         try await sql.raw("SELECT id FROM sites WHERE id = \(bind: siteID) \(unsafeRaw: lock.rawValue)").run()
     }
 }

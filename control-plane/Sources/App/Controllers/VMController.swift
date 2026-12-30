@@ -511,9 +511,7 @@ struct VMController: RouteCollection {
         case .bounded(let projects, let vms):
             (projectIDs, vmIDs) = (projects, vms)
         }
-        guard let sql = req.db as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "VM listing requires an SQL database")
-        }
+        let sql = try req.db.requireSQL()
 
         let budget = ListPaging.cursorScanBudget(limit: limit)
         var cursor = start
@@ -1049,10 +1047,10 @@ struct VMController: RouteCollection {
             }
 
             let nextAnnotations = patch.annotations ?? committed.annotations
-            let nextAuthorizedKeys = patch.sshAuthorizedKeys ?? committed.effectiveSSHAuthorizedKeys
+            let nextAuthorizedKeys = patch.sshAuthorizedKeys ?? committed.sshAuthorizedKeys
             let changed =
                 nextAnnotations != committed.annotations
-                || nextAuthorizedKeys != committed.effectiveSSHAuthorizedKeys
+                || nextAuthorizedKeys != committed.sshAuthorizedKeys
             guard changed else { return (committed, false) }
             try await VMMigrationFreeze.requireSettled(vmID: vmID, on: db)
 
@@ -1348,9 +1346,7 @@ struct VMController: RouteCollection {
     /// mutation-owned state: the refresh deliberately leaves it alone so this
     /// request's explicit fields are not overwritten before they are merged.
     private static func committedVMSizing(_ id: UUID, on db: any Database) async throws -> CommittedVMSizing {
-        guard let sql = db as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Resizing a VM requires an SQL database")
-        }
+        let sql = try db.requireSQL()
         guard
             let row = try await sql.raw(
                 "SELECT cpu, max_cpu, memory, max_memory, balloon_target, cpu_type FROM vms WHERE id = \(bind: id)"
@@ -1770,7 +1766,7 @@ struct VMController: RouteCollection {
                         case .applied = try await bootVolume.advanceDesiredStateGeneration(
                             expectedGeneration: expectedGeneration, on: db)
                     else {
-                        throw ConvergenceWriteError.unsupportedDatabase
+                        throw ConvergenceWriteError.volumeGenerationChanged
                     }
                     try await bootVolume.save(on: db)
                     _ = try await ResourceEvent.record(

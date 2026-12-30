@@ -16,12 +16,7 @@ struct CurrentSchemaBaseline: AsyncMigration {
     var name: String { "App.CurrentSchemaBaseline.v1" }
 
     func prepare(on database: any Database) async throws {
-        guard
-            let sql = database as? any SQLDatabase,
-            sql.dialect.name == "postgresql"
-        else {
-            throw CurrentSchemaBaselineError.postgresRequired
-        }
+        let sql = try database.requireSQL()
 
         let existingTables = try await sql.raw(
             """
@@ -156,15 +151,12 @@ private enum SQLScript {
 }
 
 enum CurrentSchemaBaselineError: Error, CustomStringConvertible, Sendable {
-    case postgresRequired
     case resourceMissing
     case freshDatabaseRequired(tables: [String])
     case irreversible
 
     var description: String {
         switch self {
-        case .postgresRequired:
-            return "The current-schema baseline requires PostgreSQL"
         case .resourceMissing:
             return "The bundled CurrentSchema.sql baseline is missing"
         case .freshDatabaseRequired(let tables):

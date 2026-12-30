@@ -5,7 +5,7 @@ import SQLKit
 /// (#1676, #1678).
 struct CreateObjectStorageAccounts: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE object_storage_gateways
@@ -58,7 +58,7 @@ struct CreateObjectStorageAccounts: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         try await sql.raw(
             "ALTER TABLE resource_quotas DROP COLUMN reserved_object_storage, DROP COLUMN max_object_storage"
         ).run()

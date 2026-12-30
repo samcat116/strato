@@ -430,7 +430,7 @@ struct AccessPolicyController: RouteCollection {
     func usage(req: Request) async throws -> Usage {
         let current = try await find(req)
         let policy = current.policy
-        guard let sql = req.db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try req.db.requireSQL()
         let days = try await PolicyUsage.lastDays(ofActionsIn: policy.requireID(), on: sql)
         let role = try await IAMRoleDefinition.find(policy.customRoleID, on: req.db)
         let covered =
@@ -655,7 +655,7 @@ struct AccessPolicyController: RouteCollection {
             try await req.ruleAdministration(
                 of: shown.reduce(into: Set<IAMNode>()) { $0.formUnion($1.places) }, write: true)
         }
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         let lastUsed = try await PolicyUsage.lastDays(of: policies.compactMap(\.id), on: sql)
         let principals = shown.reduce(into: Set<IAMPrincipal>()) { $0.formUnion($1.who.union($1.except)) }
         let named = try await named(principals, on: db)

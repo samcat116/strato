@@ -92,7 +92,7 @@ struct IAMPrincipalFacts: Sendable, Equatable {
     /// make them system admins, in one query because every request asks both.
     private static func standing(of userIDs: [UUID], on db: any Database) async throws -> [UUID: Standing] {
         guard !userIDs.isEmpty else { return [:] }
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         struct Row: Decodable {
             let user: UUID
             let organization: UUID?

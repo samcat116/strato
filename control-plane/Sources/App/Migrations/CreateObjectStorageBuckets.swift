@@ -4,7 +4,7 @@ import SQLKit
 /// The S3 buckets of projects (#1678).
 struct CreateObjectStorageBuckets: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             CREATE TABLE object_storage_buckets (
@@ -47,7 +47,7 @@ struct CreateObjectStorageBuckets: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP TABLE object_storage_buckets").run()
     }
 }

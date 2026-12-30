@@ -6,12 +6,12 @@ import SQLKit
 /// before this column.
 struct AddTraceToResourceEvents: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE resource_events ADD COLUMN traceparent text").run()
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE resource_events DROP COLUMN traceparent").run()
     }
 }

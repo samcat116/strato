@@ -6,7 +6,7 @@ import SQLKit
 enum IAMNodeNames {
     /// Display names, read straight from each type's table.
     static func names(of nodes: [IAMNode], on db: any Database) async throws -> [IAMNode: String] {
-        guard let sql = db as? any SQLDatabase else { return [:] }
+        let sql = try db.requireSQL()
         var names: [IAMNode: String] = [:]
         if nodes.contains(.platform) { names[.platform] = "Whole installation" }
         for (type, members) in Dictionary(grouping: Set(nodes), by: \.type) {
@@ -29,7 +29,7 @@ enum IAMNodeNames {
 
     /// The name of the project each resource is in, for the ones that are in one.
     static func projects(of nodes: [IAMNode], on db: any Database) async throws -> [IAMNode: String] {
-        guard let sql = db as? any SQLDatabase else { return [:] }
+        let sql = try db.requireSQL()
         var projects: [IAMNode: String] = [:]
         for (type, members) in Dictionary(grouping: Set(nodes), by: \.type) {
             guard type.isInProject, let table = type.table else { continue }

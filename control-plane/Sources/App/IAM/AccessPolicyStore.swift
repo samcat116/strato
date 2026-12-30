@@ -113,9 +113,7 @@ enum AccessPolicyStore {
     }
 
     private static func keep(_ ids: [UUID], in table: String, on db: any Database) async throws {
-        guard let sql = db as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
-        }
+        let sql = try db.requireSQL()
         let kept = try await sql.raw(
             "SELECT id FROM \(ident: table) WHERE id = ANY(\(bind: ids)) ORDER BY id FOR KEY SHARE"
         ).all()
@@ -380,9 +378,7 @@ enum AccessPolicyStore {
     /// Inserts a policy whose name nobody chose, with a number after it if it is
     /// taken. `ON CONFLICT` keeps a taken name from aborting the transaction.
     static func insertWithFreeName(_ policy: AccessPolicy, on db: any Database) async throws {
-        guard let sql = db as? any SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Policy writes require a SQL database")
-        }
+        let sql = try db.requireSQL()
         let base = policy.name.isEmpty ? "policy" : policy.name
         for attempt in 1... {
             // A handful of people can share a name. Past that, stop counting.
@@ -442,7 +438,7 @@ enum PolicyLinker {
 
     /// Links one row, unless another server just did.
     private static func link(_ bindingID: UUID, on db: any Database) async throws -> Bool {
-        guard let sql = db as? any SQLDatabase else { return false }
+        let sql = try db.requireSQL()
         let locked = try await sql.raw(
             """
             SELECT id FROM role_bindings WHERE id = \(bind: bindingID) AND policy_id IS NULL

@@ -39,7 +39,7 @@ struct CreateNetworkACLs: AsyncMigration {
             )
             .create()
 
-        guard let sql = database as? any SQLDatabase else { return }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             ALTER TABLE network_acls

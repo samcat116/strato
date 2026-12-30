@@ -21,9 +21,7 @@ enum SecurityGroupSiteConvergence {
     static func reconcileScopeInTransaction(
         projectID: UUID, on db: any Database
     ) async throws {
-        guard let sql = db as? any SQLDatabase else {
-            throw ConvergenceWriteError.unsupportedDatabase
-        }
+        let sql = try db.requireSQL()
 
         // Lock every group in a stable order. Observed reports take the same
         // row lock before updating one site's acknowledgement, so scope
@@ -103,9 +101,7 @@ enum SecurityGroupSiteConvergence {
         on db: any Database
     ) async throws {
         try await db.transaction { tx in
-            guard let txSQL = tx as? any SQLDatabase else {
-                throw ConvergenceWriteError.unsupportedDatabase
-            }
+            let txSQL = try tx.requireSQL()
             let locked = try await txSQL.raw(
                 "SELECT id FROM security_groups WHERE id = \(bind: (try UUID(protocolString: observed.id))) FOR UPDATE"
             ).all(decoding: GroupIDRow.self)

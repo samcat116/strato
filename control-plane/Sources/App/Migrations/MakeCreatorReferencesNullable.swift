@@ -52,9 +52,7 @@ struct MakeCreatorReferencesNullable: AsyncMigration {
     ]
 
     func prepare(on database: Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("MakeCreatorReferencesNullable requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         for reference in Self.references {
             try await sql.raw(
                 """
@@ -78,9 +76,7 @@ struct MakeCreatorReferencesNullable: AsyncMigration {
     }
 
     func revert(on database: Database) async throws {
-        guard let sql = database as? any SQLDatabase else {
-            preconditionFailure("MakeCreatorReferencesNullable requires SQLKit")
-        }
+        let sql = try database.requireSQL()
         for reference in Self.references.reversed() {
             // A row whose creator is already gone cannot be given its NOT NULL
             // back; refuse rather than invent an owner.

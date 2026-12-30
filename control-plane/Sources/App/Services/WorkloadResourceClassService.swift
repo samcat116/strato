@@ -25,7 +25,7 @@ enum WorkloadResourceClassService {
     static func currentPolicy(_ snapshot: WorkloadResourceClassSnapshot, on db: any Database) async throws
         -> WorkloadResourceClassSnapshot
     {
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         let siteID = try UUID(protocolString: snapshot.siteID)
         try await sql.raw("SELECT id FROM sites WHERE id = \(bind: siteID) FOR SHARE").run()
         guard let site = try await Site.find(siteID, on: db),

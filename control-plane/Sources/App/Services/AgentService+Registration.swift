@@ -76,7 +76,7 @@ extension AgentService {
         // Capture the predecessor at the first registration DB read. A late
         // completion on another replica cannot replace a session that changed
         // while enrollment/resource work was in flight.
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         let predecessor = try await sql.raw(
             "SELECT id, inventory_session_id FROM agents WHERE trust_domain = \(bind: trustDomain) AND name = \(bind: agentName)"
         ).first()
@@ -590,7 +590,7 @@ extension AgentService {
     /// Re-read under a row lock rather than trusting the pre-await snapshot.
     func saveActiveAgent(_ agent: Agent, on db: any Database) async throws {
         try await db.transaction { tx in
-            guard let sql = tx as? any SQLDatabase else { throw Abort(.internalServerError) }
+            let sql = try tx.requireSQL()
             if let id = agent.id, agent.$id.exists {
                 guard
                     let row = try await sql.raw(
@@ -791,7 +791,7 @@ extension AgentService {
         let agentName = identity.name
         let agentKey = identity.key
         let trustDomain = identity.trustDomain
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         let current = try await sql.raw(
             "SELECT id, inventory_session_id, administratively_offline FROM agents WHERE trust_domain = \(bind: trustDomain) AND name = \(bind: agentName) FOR UPDATE"
         ).first()

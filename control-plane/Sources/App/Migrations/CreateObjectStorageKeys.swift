@@ -4,7 +4,7 @@ import SQLKit
 /// The S3 access keys of projects (#1680).
 struct CreateObjectStorageKeys: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         try await CreateObjectStorageGateways.setPurposes(
             [
                 "ceph_cluster_observer_keyring", "ceph_project_keyring", "object_storage_gateway_key",
@@ -55,7 +55,7 @@ struct CreateObjectStorageKeys: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP TABLE object_storage_key_buckets").run()
         try await sql.raw("DROP TABLE object_storage_keys").run()
         try await sql.raw("DELETE FROM stored_secrets WHERE purpose = 'object_storage_access_key'").run()

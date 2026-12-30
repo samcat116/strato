@@ -3,7 +3,7 @@ import SQLKit
 
 struct AddSandboxIdleFences: AsyncMigration {
     func prepare(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("ALTER TABLE sandbox_activity_leases ADD COLUMN guest_started_at timestamptz").run()
         try await sql.raw(
             """
@@ -57,7 +57,7 @@ struct AddSandboxIdleFences: AsyncMigration {
         ).run()
     }
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw("DROP TRIGGER invalidate_agent_sandbox_idle_fences ON agents").run()
         try await sql.raw("DROP TRIGGER invalidate_sandbox_idle_fence ON sandboxes").run()
         try await sql.raw("DROP FUNCTION invalidate_sandbox_idle_fence()").run()

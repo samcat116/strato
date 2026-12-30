@@ -32,7 +32,7 @@ struct RecordLabelChanges: AsyncMigration {
     }
 
     private func install(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         try await sql.raw(
             """
             CREATE TABLE label_changes (
@@ -173,7 +173,7 @@ struct RecordLabelChanges: AsyncMigration {
     }
 
     func revert(on database: any Database) async throws {
-        guard let sql = database as? any SQLDatabase else { preconditionFailure("SQL required") }
+        let sql = try database.requireSQL()
         for table in Self.tables {
             try await Self.stopRecording(on: table.name, in: sql)
         }

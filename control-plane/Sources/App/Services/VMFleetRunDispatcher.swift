@@ -13,7 +13,7 @@ struct VMFleetRunDispatcher {
     @discardableResult
     static func reapExpiredPreviews(on db: any Database) async throws -> Int {
         try Task.checkCancellation()
-        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let sql = try db.requireSQL()
         let removed = try await sql.raw(
             """
             WITH expired AS (
@@ -40,7 +40,7 @@ struct VMFleetRunDispatcher {
         deliver: (@Sendable (GuestExecStartMessage, String) async throws -> Void)? = nil
     ) async throws {
         let claimed: [(UUID, UUID, String, [String], Bool)] = try await app.db.transaction { db in
-            guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+            let sql = try db.requireSQL()
             try await sql.raw("SELECT id FROM vm_fleet_runs WHERE id = \(bind: id) FOR UPDATE").run()
             guard let fleet = try await VMFleetRun.find(id, on: db), fleet.confirmed else { return [] }
             let now = try await ClusterClock.read(on: db)

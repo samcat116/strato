@@ -200,9 +200,7 @@ enum SecurityGroupService {
     /// then hand the caller a bare FK violation when they try to delete it.
     static func attachmentCounts(forGroups groupIds: [UUID], on db: Database) async throws -> [UUID: Int] {
         guard !groupIds.isEmpty else { return [:] }
-        guard let sql = db as? SQLDatabase else {
-            throw Abort(.internalServerError, reason: "Attachment counts require an SQL database")
-        }
+        let sql = try db.requireSQL()
 
         struct CountRow: Decodable {
             let securityGroupID: UUID

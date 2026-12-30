@@ -11,7 +11,6 @@ import StratoShared
 /// create transaction aborted and unable to redraw. A losing draw instead
 /// returns no row and can retry in the same transaction.
 enum MACAllocator {
-    static let ledgerTable = "mac_address_allocations"
     static let defaultMaximumAttempts = 64
 
     enum OwnerKind: String, Sendable {
@@ -20,13 +19,10 @@ enum MACAllocator {
     }
 
     enum AllocationError: Error, LocalizedError, Equatable {
-        case postgresRequired
         case attemptsExhausted(Int)
 
         var errorDescription: String? {
             switch self {
-            case .postgresRequired:
-                return "MAC allocation requires PostgreSQL"
             case .attemptsExhausted(let attempts):
                 return "Could not allocate a unique MAC address after \(attempts) attempts"
             }
@@ -41,9 +37,7 @@ enum MACAllocator {
         candidate: @Sendable () async -> MACAddress = { generateCandidate() }
     ) async throws -> MACAddress {
         precondition(maximumAttempts >= 1)
-        guard let sql = database as? any SQLDatabase, sql.dialect.name == "postgresql" else {
-            throw AllocationError.postgresRequired
-        }
+        let sql = try database.requireSQL()
 
         for _ in 0..<maximumAttempts {
             let address = await candidate()
