@@ -25,12 +25,14 @@ Everything lives under `control-plane/web/src/`:
   creation).
 - **`(dashboard)` group** — `(dashboard)/layout.tsx` is the auth wall: it
   redirects unauthenticated users to `/login` (and users with zero orgs to
-  `/onboarding`, except system admins under `/admin`), and mounts the `Sidebar`, `Header`, and the global
-  `MutationWatcher`. Pages cover VMs, sandboxes, images, agents, sites,
-  networks, security groups, floating IPs, load balancers, DNS zones, storage
-  (devices, volumes, snapshots, buckets), projects, folders, quotas, access, workload identity, admin (users,
-  organizations, workload registrations, governance, audit), and settings (profile, organization, API keys, CLI sessions,
-  webhooks, project integrations).
+  `/onboarding`, except system admins under `/admin`), and mounts the
+  `Sidebar`, `Header`, and the global `MutationWatcher`. Pages cover VMs,
+  sandboxes, images, agents, sites, networks, security groups, floating IPs,
+  load balancers, DNS zones, storage (devices, volumes, snapshots, buckets),
+  projects, folders, quotas, access, workload identity, admin (users,
+  organizations, workload registrations, governance, audit), and settings
+  (profile, organization, API keys, CLI sessions, webhooks, project
+  integrations).
 
 Two conventions worth knowing:
 
@@ -40,11 +42,10 @@ Two conventions worth knowing:
 - The nav is data-driven: `components/layout/nav.ts` defines a two-level
   `navTree` with active-state helpers. What belongs to the whole installation is
   in its System section, whose routes are under `/admin` and which only system
-  administrators see. Frontend routes
-  must not live under a control-plane prefix
-  (`lib/control-plane-route-prefixes.json`: `/api`, `/auth`, `/oauth`, `/agent`,
-  `/health`, `/organizations`, `/ssf`) — the proxy routes those to the control
-  plane.
+  administrators see. Frontend routes must not live under a control-plane
+  prefix (`lib/control-plane-route-prefixes.json`: `/api`, `/auth`, `/oauth`,
+  `/agent`, `/health`, `/organizations`, `/ssf`) — the proxy routes those to
+  the control plane.
 
 ## Data layer
 

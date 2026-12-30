@@ -208,8 +208,11 @@ describe("the Workload Identity page", () => {
     expect(details().getByRole("switch", { name: "Certificate" })).toBeDisabled();
   });
 
-  it("shows the organization's issuer, and never the installation's", async () => {
-    state.isSystemAdmin = true;
+  it.each([
+    { viewer: "an organization admin", isSystemAdmin: false },
+    { viewer: "a system admin", isSystemAdmin: true },
+  ])("shows $viewer the organization's issuer, never the installation's", async (viewer) => {
+    state.isSystemAdmin = viewer.isSystemAdmin;
     renderPage();
     fireEvent.mouseDown(await screen.findByRole("tab", { name: "Issuer" }));
     expect(await screen.findByText("Northwind's certificates")).toBeInTheDocument();
