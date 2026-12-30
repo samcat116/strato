@@ -18,7 +18,7 @@ sudo modprobe -a openvswitch geneve
 
 # Hypervisors don't run the site's central OVN service. This is the one we ship.
 build_image "$central_image" "$repo/deploy/ovn-central"
-hosts+=("$central")
+containers+=("$central")
 docker run -d --name "$central" --network "$network" "$central_image" >/dev/null
 central_address="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$central")"
 for _attempt in $(seq 1 30); do
@@ -107,7 +107,10 @@ echo 'Fresh install with the default options'
 install_on "$node" 0 "$release" "$token"
 agent_id="$(wait_healthy "$node" installer-ovn-fixture 0)"
 docker exec "$node" grep -qxF 'network_mode = ovn' /etc/strato/host-setup.conf
-docker exec "$node" systemctl is-active openvswitch-switch.service ovn-controller.service frr.service
+for unit in openvswitch-switch ovn-controller frr; do
+  # One at a time: is-active is content with any one of several.
+  docker exec "$node" systemctl is-active "$unit.service"
+done
 assert_up_to_date "$node"
 
 echo 'Point the host at the central OVN service'

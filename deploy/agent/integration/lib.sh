@@ -20,6 +20,7 @@ image="$project-systemd"
 network="${project}_default"
 # What cleanup removes besides the Compose project.
 hosts=()
+containers=() # Without systemd.
 images=()
 compose=(docker compose -p "$project" -f "$work/compose/docker-compose.yml" -f "$work/compose/installer-ci.yml")
 
@@ -37,8 +38,12 @@ cleanup() {
           -u spire-agent.service -u spiffe-helper.service -u strato-alloy.service -u alloy.service || true
       fi
     done
+    for host in "${containers[@]}"; do
+      echo "--- $host"
+      docker logs --tail 50 "$host" || true
+    done
   fi
-  docker rm -f "${hosts[@]}" >/dev/null 2>&1 || true
+  docker rm -f "${hosts[@]}" "${containers[@]}" >/dev/null 2>&1 || true
   "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
   docker image rm "${images[@]}" >/dev/null 2>&1 || true
   rm -rf -- "$work"
