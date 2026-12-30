@@ -27,11 +27,12 @@ export default function DashboardLayout({
 
   // First-run onboarding: an authenticated user with no organization (the
   // first system admin) is sent to create their initial org before the
-  // dashboard, which has nothing to show without one. The System section is
-  // about the whole installation, so it needs none.
-  const isInSystemSection = !!user?.isSystemAdmin && pathname.startsWith("/admin/");
+  // dashboard, which has nothing to show without one. System admins can
+  // manage other people's organizations without one, on the System pages and
+  // those they lead to, so only the dashboard itself sends them there.
+  const canGoWithout = !!user?.isSystemAdmin && pathname !== "/dashboard";
   const needsOnboarding =
-    isAuthenticated && !orgsLoading && organizations.length === 0 && !isInSystemSection;
+    isAuthenticated && !orgsLoading && organizations.length === 0 && !canGoWithout;
 
   useEffect(() => {
     if (needsOnboarding) {

@@ -25,7 +25,7 @@ Everything lives under `control-plane/web/src/`:
   creation).
 - **`(dashboard)` group** — `(dashboard)/layout.tsx` is the auth wall: it
   redirects unauthenticated users to `/login` (and users with zero orgs to
-  `/onboarding`, except system admins under `/admin`), and mounts the
+  `/onboarding`, system admins only from `/dashboard`), and mounts the
   `Sidebar`, `Header`, and the global `MutationWatcher`. Pages cover VMs,
   sandboxes, images, agents, sites, networks, security groups, floating IPs,
   load balancers, DNS zones, storage (devices, volumes, snapshots, buckets),

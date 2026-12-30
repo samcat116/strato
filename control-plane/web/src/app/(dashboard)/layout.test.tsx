@@ -23,6 +23,7 @@ afterEach(() => {
 
 it.each([
   { pathname: "/admin/users", isSystemAdmin: true, opens: true },
+  { pathname: "/settings/organization", isSystemAdmin: true, opens: true },
   { pathname: "/dashboard", isSystemAdmin: true, opens: false },
   { pathname: "/admin/users", isSystemAdmin: false, opens: false },
 ])("without an organization: $pathname, system admin $isSystemAdmin", ({ opens, ...viewer }) => {
