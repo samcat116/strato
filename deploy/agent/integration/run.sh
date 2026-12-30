@@ -141,13 +141,24 @@ boot_host() {
 boot_host "$node" "$image"
 boot_host "$old_node" "$old_image"
 
+options=(--network-mode user)
 install_on() {
   local name="$1" uid="$2" version="$3" enrollment="$4"
   local installer="${5:-/usr/local/share/installer-under-test.sh}"
   docker exec --user "$uid" "$name" bash "$installer" \
     --enrollment-token "$enrollment" \
     --enrollment-api-url http://127.0.0.1:18080/api/agent-enrollments/bootstrap \
-    --version "$version" --network-mode user
+    --version "$version" "${options[@]}"
+}
+
+# A second run doesn't repeat the first one's options and must keep them.
+rerun_on() {
+  local name="$1" version="$2" enrollment="$3" options=()
+  install_on "$name" 0 "$version" "$enrollment"
+  docker exec "$name" grep -qxF 'network_mode = user' /etc/strato/host-setup.conf
+  docker exec "$name" grep -qxF 'telemetry = yes' /etc/strato/host-setup.conf
+  docker exec "$name" grep -qxF "applied_version = $version" /etc/strato/host-setup.conf
+  docker exec "$name" test ! -e /usr/sbin/ovs-vswitchd
 }
 
 refuses() {
@@ -284,7 +295,7 @@ original_operator_pid="$(operator_pid "$node")"
 original_operator_hashes="$(operator_hashes "$node")"
 
 echo 'Rerun on the same registered host with independent Alloy'
-install_on "$node" 0 "$release" "$token"
+rerun_on "$node" "$release" "$token"
 # Do not accept the old registration's lingering online status: insist on a
 # heartbeat sent after the rerun completed.
 [[ "$(wait_healthy "$node" installer-fixture "$(date +%s)")" == "$agent_id" ]]
@@ -326,7 +337,7 @@ legacy_pid="$(docker exec "$legacy_node" systemctl show --property=MainPID --val
 [[ "$legacy_pid" =~ ^[1-9][0-9]*$ ]]
 
 echo 'Upgrade host created by the historical released installer'
-install_on "$legacy_node" 0 "$release" "$legacy_token"
+rerun_on "$legacy_node" "$release" "$legacy_token"
 [[ "$(wait_healthy "$legacy_node" installer-legacy-fixture "$(date +%s)")" == "$legacy_id" ]]
 upgraded_pid="$(docker exec "$legacy_node" systemctl show --property=MainPID --value strato-agent.service)"
 [[ "$upgraded_pid" =~ ^[1-9][0-9]*$ && "$upgraded_pid" != "$legacy_pid" ]]

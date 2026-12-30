@@ -393,5 +393,7 @@ extension Application {
         migrations.add(AddLabelsToGroups())
         migrations.add(AddLabelsToPolicies())
         migrations.add(BindCLISessionsToKeys())
+        // #1961: what setting a host up again would change.
+        migrations.add(AddAgentHostSetup())
     }
 }

@@ -115,6 +115,16 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
             }
         }
     }
+    var _jsonHostSetup: Strato_Agent_V1_HostSetupReport? {
+        get { hasHostSetup ? (hostSetup) : nil }
+        set {
+            if let value = newValue {
+                self.hostSetup = value
+            } else {
+                clearHostSetup()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_AgentRegisterMessage {

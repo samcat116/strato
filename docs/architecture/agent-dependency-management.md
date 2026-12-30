@@ -165,6 +165,24 @@ Both IDs and the `telemetry` role go only to a control plane that agreed to the
 rolled back to a release without them can't decode the stored rows, as described
 for the [host runtime](#host-storage-and-runtime-health).
 
+## Host setup
+
+Dependency health says whether the host works. `HostSetupPlanner` answers another
+question: what would the installer of this agent's release change here? It
+compares the host itself with the agent's list of host software (what
+`strato-agent host-software` prints) and with the files the installer writes, for
+the choices in `/etc/strato/host-setup.conf`. The host's state decides, not the
+recorded version, because people also change hosts by hand.
+
+The heartbeat carries the result (`host_setup`) and the control plane keeps it in
+`agents.host_setup` until the agent registers with another version. It gates
+nothing. A host that the installer didn't set up reports nothing, and one with
+`mode = external` reports only that.
+
+`install.sh` works without an agent, so the files and the way to work out an older
+host's choices exist twice. `HostSetupFilesTests` compares the files, and
+`HostSetupOptionsTests` and `install-sh-test.sh` read the same example host.
+
 ## Host storage and runtime health
 
 The startup host preflight checks storage directories and runtime binaries once

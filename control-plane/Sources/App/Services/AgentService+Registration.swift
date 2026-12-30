@@ -533,10 +533,12 @@ extension AgentService {
         let changesUplink = applyUplinkFacts(message, to: agent)
         let changesPorts = message.hasNetworkPorts && message.networkPorts.values != agent.networkPorts
         if changesPorts { agent.networkPorts = message.networkPorts.values }
+        let changesSetup = message.hasHostSetup && message.hostSetup != agent.hostSetup
+        if changesSetup { agent.hostSetup = message.hostSetup }
         let certificateHealth = message.optionalGuestIdentityHealth.map(GuestCertificateHealth.init)
         let changesCertificates = certificateHealth != agent.guestCertificateHealth
         if changesCertificates { agent.guestCertificateHealth = certificateHealth }
-        if stateChanged || changesUplink || changesPorts || changesCertificates {
+        if stateChanged || changesUplink || changesPorts || changesSetup || changesCertificates {
             try await saveActiveAgent(agent, on: db)
         }
 
@@ -849,6 +851,8 @@ extension AgentService {
                         "previousVersion": .string(existingAgent.version),
                         "version": .string(message.version),
                     ])
+                // It compared the host with the earlier version's list.
+                agent.hostSetup = nil
             }
             agent.apply(
                 registration: message,

@@ -106,6 +106,45 @@ message AgentHeartbeatMessage {
   // Optional:
   // Format: uuid.
   optional string network_database_site_id = 12;
+  // How this host's setup compares with what the agent's release would set up,
+  // for operators to look at. Placement doesn't read it. Absent until the agent
+  // has looked, and on hosts that Strato's installer didn't set up.
+  // Optional:
+  HostSetupReport host_setup = 13;
+}
+
+// A host can be behind and work well: it lacks what installing it today would
+// have given it.
+message HostSetupReport {
+  // Who installs the host's software: `managed` when Strato does, `external`
+  // when another tool does and Strato leaves the host alone.
+  // Required:
+  optional string mode = 1;
+  // The release whose list of host software was last applied. Absent on hosts
+  // from before that was written down.
+  // Optional:
+  optional string applied_version = 2;
+  // What setting the host up again would change. Empty when it is up to date.
+  repeated HostSetupChange changes = 3;
+  // Why the agent can't tell, such as a file it can't understand.
+  // Optional:
+  optional string problem = 4;
+}
+
+// One step of setting a host up.
+message HostSetupChange {
+  // A stable name for the step, such as `coredns`.
+  // Required:
+  optional string id = 1;
+  // One sentence for operators.
+  // Required:
+  optional string summary = 2;
+  // What people or VMs notice while it happens. Absent when nothing does.
+  // Optional:
+  optional string interrupts = 3;
+  // Whether it waits for an operator. Strato may do the others by itself.
+  // Required:
+  optional bool needs_operator = 4;
 }
 
 // Certificates of the guests on one host (STR-175). Numbers only: which guest
