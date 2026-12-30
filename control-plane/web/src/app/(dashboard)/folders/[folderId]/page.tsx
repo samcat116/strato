@@ -32,8 +32,8 @@ export default function FolderDetailPage() {
     return (
       <DetailPageMissing
         message="This folder does not exist in the current organization, or you do not have access to it."
-        backHref="/folders"
-        backLabel="Back to Folders"
+        backHref="/projects"
+        backLabel="Back to Projects"
       />
     );
   }
@@ -41,8 +41,8 @@ export default function FolderDetailPage() {
   return (
     <DetailPageShell>
       <DetailPageHeader
-        backHref="/folders"
-        backLabel="Back to Folders"
+        backHref="/projects"
+        backLabel="Back to Projects"
         title={row?.folder.name ?? "Folder"}
         description={
           row && [row.ancestors.length > 0 && row.path, row.folder.description]

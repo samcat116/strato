@@ -20,34 +20,35 @@ import {
   useUpdateProject,
 } from "@/lib/hooks";
 import type { Project } from "@/lib/api/projects";
-import type { ProjectFolderOption } from "./project-table-model";
+import type { FolderRow } from "@/components/folders";
 import { toast } from "sonner";
 
 const DEFAULT_ENVIRONMENTS = ["development", "staging", "production"];
 const ORGANIZATION_ROOT = "organization-root";
 
 interface ProjectFormDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
   /** Organization the project is created in (create mode only). */
   organizationId: string;
   organizationName: string;
-  /** Folders that can be selected as the new project's immediate parent. */
-  folderOptions?: ProjectFolderOption[];
+  /** Every folder in the organization, to choose a location from. */
+  folders: FolderRow[];
+  /** The folder selected at first for a new project; omit for the top level. */
+  initialFolderId?: string;
   /** When provided, the dialog edits this project instead of creating one. */
-  project?: Project | null;
+  project?: Project;
   /** Whether edit mode may move the project to another parent. */
   canChangeLocation?: boolean;
+  onClose: () => void;
 }
 
 export function ProjectFormDialog({
-  open,
-  onOpenChange,
   organizationId,
   organizationName,
-  folderOptions = [],
+  folders,
+  initialFolderId,
   project,
   canChangeLocation = false,
+  onClose,
 }: ProjectFormDialogProps) {
   const isEdit = !!project;
   const locationLocked = isEdit && !canChangeLocation;
@@ -55,52 +56,22 @@ export function ProjectFormDialog({
   const updateProject = useUpdateProject();
   const isPending = createProject.isPending || updateProject.isPending;
 
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
+  const [name, setName] = useState(project?.name ?? "");
+  const [description, setDescription] = useState(project?.description ?? "");
   const [environments, setEnvironments] = useState<string[]>(
-    DEFAULT_ENVIRONMENTS
+    project?.environments ?? DEFAULT_ENVIRONMENTS
   );
-  const [defaultEnvironment, setDefaultEnvironment] = useState("development");
+  const [defaultEnvironment, setDefaultEnvironment] = useState(
+    project?.defaultEnvironment ?? "development"
+  );
   const [newEnvironment, setNewEnvironment] = useState("");
-  const [location, setLocation] = useState(ORGANIZATION_ROOT);
+  const [location, setLocation] = useState(
+    (project ? project.organizationalUnitId : initialFolderId) ?? ORGANIZATION_ROOT
+  );
   const metadata = useMetadataDraft();
-  const selectableFolders =
-    project?.organizationalUnitId &&
-    !folderOptions.some((folder) => folder.id === project.organizationalUnitId)
-      ? [
-          {
-            id: project.organizationalUnitId,
-            label: "Current folder",
-          },
-          ...folderOptions,
-        ]
-      : folderOptions;
-
-  // Seed form state whenever the dialog opens (or the target project changes),
-  // derived during render rather than in an effect to avoid cascading renders.
-  // The key is null while closed so reopening always re-seeds.
-  const seedKey = open ? project?.id ?? "new" : null;
-  const [seededKey, setSeededKey] = useState<string | null>(null);
-  if (seedKey !== seededKey) {
-    setSeededKey(seedKey);
-    if (open) {
-      if (project) {
-        setName(project.name);
-        setDescription(project.description || "");
-        setEnvironments(project.environments);
-        setDefaultEnvironment(project.defaultEnvironment);
-        setLocation(project.organizationalUnitId ?? ORGANIZATION_ROOT);
-      } else {
-        setName("");
-        setDescription("");
-        setEnvironments(DEFAULT_ENVIRONMENTS);
-        setDefaultEnvironment("development");
-        setLocation(ORGANIZATION_ROOT);
-        metadata.reset();
-      }
-      setNewEnvironment("");
-    }
-  }
+  // Its folder isn't in the list when the viewer can't read it.
+  const isLocationHidden =
+    location !== ORGANIZATION_ROOT && !folders.some(({ folder }) => folder.id === location);
 
   const addEnvironment = () => {
     const value = newEnvironment.trim().toLowerCase();
@@ -173,7 +144,7 @@ export function ProjectFormDialog({
         });
         toast.success(`Project "${trimmedName}" created`);
       }
-      onOpenChange(false);
+      onClose();
     } catch (error) {
       toast.error(
         error instanceof Error
@@ -184,7 +155,7 @@ export function ProjectFormDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle
@@ -206,7 +177,7 @@ export function ProjectFormDialog({
               submitLabel={isEdit ? "Save Changes" : "Create Project"}
               pendingLabel={isEdit ? "Saving..." : "Creating..."}
               isPending={isPending}
-              onCancel={() => onOpenChange(false)}
+              onCancel={onClose}
             />
           }
         >
@@ -254,9 +225,10 @@ export function ProjectFormDialog({
               <option value={ORGANIZATION_ROOT}>
                 {organizationName} (organization root)
               </option>
-              {selectableFolders.map((folder) => (
+              {isLocationHidden && <option value={location}>Current folder</option>}
+              {folders.map(({ folder, path }) => (
                 <option key={folder.id} value={folder.id}>
-                  {organizationName} / {folder.label}
+                  {organizationName} / {path}
                 </option>
               ))}
             </NativeSelect>
