@@ -465,27 +465,33 @@ final class InputSizeBoundTests {
         }
     }
 
-    @Test("POST /api/vms refuses an oversized description and SSH key")
-    func vmTextCeilings() async throws {
+    /// The list of groups is bounded as sent, not only after
+    /// `SecurityGroupService.resolveRequestedGroupIDs` deduplicates it — that
+    /// dedupe is O(n²), so it was work performed *before* the cap was checked.
+    /// Duplicates count toward the ceiling for the same reason.
+    @Test("POST /api/vms refuses an oversized description and SSH key, and more security groups than a NIC may hold")
+    func vmCeilings() async throws {
         try await withApp { app, _, project, image, token in
-            try await app.test(.POST, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateVMBody(
-                        name: "described", imageId: image.id, projectId: project.id,
-                        description: self.string(Validate.textLength + 1)))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
+            func body(_ name: String) -> CreateVMBody {
+                CreateVMBody(name: name, imageId: image.id, projectId: project.id)
             }
+            var described = body("description")
+            described.description = self.string(Validate.textLength + 1)
+            var keyed = body("SSH key")
+            keyed.sshPublicKey = "ssh-ed25519 " + self.string(Validate.textLength)
+            let overLimit = SecurityGroup.maxGroupsPerNIC + 1
+            var grouped = body("distinct groups")
+            grouped.securityGroupIds = (0..<overLimit).map { _ in UUID() }
+            var duplicated = body("duplicate groups")
+            duplicated.securityGroupIds = Array(repeating: UUID(), count: overLimit)
 
-            try await app.test(.POST, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateVMBody(
-                        name: "keyed", imageId: image.id, projectId: project.id,
-                        sshPublicKey: "ssh-ed25519 " + self.string(Validate.textLength)))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
+            for request in [described, keyed, grouped, duplicated] {
+                try await app.test(.POST, "/api/vms") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(request)
+                } afterResponse: { res in
+                    #expect(res.status == .badRequest, "\(request.name)")
+                }
             }
 
             let vmCount = try await VM.query(on: app.db).count()
@@ -511,34 +517,6 @@ final class InputSizeBoundTests {
         }
     }
 
-    /// The list is now bounded as sent, not only after
-    /// `SecurityGroupService.resolveRequestedGroupIDs` deduplicates it — that
-    /// dedupe is O(n²), so it was work performed *before* the cap was checked.
-    /// Duplicates count toward the ceiling for the same reason.
-    @Test("POST /api/vms refuses more security groups than a NIC may hold")
-    func vmSecurityGroupCardinality() async throws {
-        try await withApp { app, _, project, image, token in
-            let overLimit = SecurityGroup.maxGroupsPerNIC + 1
-            let distinct = (0..<overLimit).map { _ in UUID() }
-            let duplicated = Array(repeating: UUID(), count: overLimit)
-
-            for ids in [distinct, duplicated] {
-                try await app.test(.POST, "/api/vms") { req in
-                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                    try req.content.encode(
-                        CreateVMBody(
-                            name: "sg-vm", imageId: image.id, projectId: project.id,
-                            securityGroupIds: ids))
-                } afterResponse: { res in
-                    #expect(res.status == .badRequest)
-                }
-            }
-
-            let vmCount = try await VM.query(on: app.db).count()
-            #expect(vmCount == 0)
-        }
-    }
-
     @Test("PUT /api/vms/:id holds a rename to the same ceiling as create")
     func vmUpdateNameCeiling() async throws {
         try await withApp { app, user, project, _, token in
@@ -561,75 +539,61 @@ final class InputSizeBoundTests {
         }
     }
 
-    /// The regression this issue's "why it matters" section is about:
+    /// Each of these has its own request type. A network's name matters most:
     /// `LogicalNetwork.name` rides `DesiredNetworkState.name` to the topology
     /// authority, which writes it into OVN NB `DHCP_Options.external_ids` via
     /// `DHCPOptions.externalIDs(networkId:networkName:)` — and then reads those
     /// same `external_ids` back to decide which DHCP rows the network owns. The
     /// name has to be refused at the API, because past it there is nothing
     /// between the string and an identity key in the datapath's control database.
-    @Test("POST /api/networks refuses an oversized name before it can reach OVSDB")
-    func networkNameNeverReachesOVSDB() async throws {
-        try await withApp { app, _, _, project, _, token in
+    ///
+    /// Projects don't decode a `ValidatedRequestBody` — the generated service
+    /// hands `Project.validate()` a model.
+    @Test("Networks, security groups, volumes and projects refuse oversized text and leave no row")
+    func otherResourceCeilings() async throws {
+        try await withApp { app, _, org, project, _, token in
             let siteID = try await TestDataBuilder(db: app.db).placementSite(for: project).requireID()
-            let oversized = self.string(Validate.nameLength + 1)
-            try await app.test(.POST, "/api/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateNetworkRequest(
-                        name: oversized, subnet: "10.77.0.0/24", projectId: project.id,
-                        siteId: siteID))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
+            let name = self.string(Validate.nameLength + 1)
+            func volume(name: String, description: String?) -> CreateVolumeRequest {
+                CreateVolumeRequest(
+                    name: name, description: description, projectId: project.id, environment: nil,
+                    sizeGB: 1, format: "qcow2", volumeType: "data", sourceImageId: nil,
+                    iopsTotal: nil, bpsTotal: nil)
             }
-
-            // Nothing was persisted, so nothing can be assembled into a sync,
-            // which is the only way a name reaches an agent at all.
-            let persisted = try await LogicalNetwork.query(on: app.db).all().map(\.name)
-            #expect(persisted == ["default"])
-        }
-    }
-
-    @Test("POST /api/security-groups refuses an oversized name")
-    func securityGroupNameCeiling() async throws {
-        try await withApp { app, _, _, project, _, token in
-            try await app.test(.POST, "/api/security-groups") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateSecurityGroupRequest(
-                        name: self.string(Validate.nameLength + 1), projectId: project.id))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-        }
-    }
-
-    @Test("POST /api/volumes refuses an oversized name and an oversized description")
-    func volumeCeilings() async throws {
-        try await withApp { app, _, _, project, _, token in
-            func post(name: String, description: String?) async throws -> HTTPStatus {
-                var status: HTTPStatus = .ok
-                try await app.test(.POST, "/api/volumes") { req in
+            func expectRefusal<Body: Content>(_ path: String, _ body: Body, _ field: Comment) async throws {
+                try await app.test(.POST, path) { req in
                     req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                    try req.content.encode(
-                        CreateVolumeRequest(
-                            name: name, description: description, projectId: project.id, environment: nil,
-                            sizeGB: 1, format: "qcow2", volumeType: "data", sourceImageId: nil,
-                            iopsTotal: nil, bpsTotal: nil))
+                    try req.content.encode(body)
                 } afterResponse: { res in
-                    status = res.status
+                    #expect(res.status == .badRequest, field)
                 }
-                return status
             }
 
-            let oversizedName = try await post(
-                name: self.string(Validate.nameLength + 1), description: nil)
-            #expect(oversizedName == .badRequest)
-            let oversizedDescription = try await post(
-                name: "ok", description: self.string(Validate.textLength + 1))
-            #expect(oversizedDescription == .badRequest)
-            let volumeCount = try await Volume.query(on: app.db).count()
-            #expect(volumeCount == 0)
+            try await expectRefusal(
+                "/api/networks",
+                CreateNetworkRequest(name: name, subnet: "10.77.0.0/24", projectId: project.id, siteId: siteID),
+                "network name")
+            #expect(try await LogicalNetwork.query(on: app.db).all().map(\.name) == ["default"])
+
+            let groups = try await SecurityGroup.query(on: app.db).count()
+            try await expectRefusal(
+                "/api/security-groups", CreateSecurityGroupRequest(name: name, projectId: project.id),
+                "security group name")
+            #expect(try await SecurityGroup.query(on: app.db).count() == groups)
+
+            try await expectRefusal("/api/volumes", volume(name: name, description: nil), "volume name")
+            try await expectRefusal(
+                "/api/volumes", volume(name: "ok", description: self.string(Validate.textLength + 1)),
+                "volume description")
+            #expect(try await Volume.query(on: app.db).count() == 0)
+
+            try await expectRefusal(
+                "/api/organizations/\(org.id!)/projects",
+                CreateProjectRequest(
+                    name: name, description: "over the ceiling", organizationalUnitId: nil,
+                    defaultEnvironment: "development", environments: ["development"]),
+                "project name")
+            #expect(try await Project.query(on: app.db).count() == 1)
         }
     }
 
@@ -679,8 +643,11 @@ final class InputSizeBoundTests {
     /// them, so holding a zone to 128 would refuse names that work today. What
     /// the DTO adds is that the bound is applied at decode rather than after a
     /// megabyte of name has been lowercased and split into labels.
-    @Test("POST /api/dns-zones accepts a name at the DNS ceiling and refuses one past it")
-    func dnsZoneNameCeiling() async throws {
+    ///
+    /// The description is the field with no grammar and, before this, no bound
+    /// at all.
+    @Test("POST /api/dns-zones accepts a name and a description at their ceilings and refuses ones past them")
+    func dnsZoneCeilings() async throws {
         try await withApp { app, _, _, project, _, token in
             let atLimit = self.maximalDNSName
             #expect(atLimit.count == DNSName.maxNameLength)
@@ -698,32 +665,25 @@ final class InputSizeBoundTests {
                 try await self.postZone(app, token, project, name: self.string(100_000))
                     == .badRequest)
 
+            #expect(
+                try await self.postZone(
+                    app, token, project, name: "described.internal", description: self.string(Validate.textLength))
+                    == .ok)
+            #expect(
+                try await self.postZone(
+                    app, token, project, name: "over.internal", description: self.string(Validate.textLength + 1))
+                    == .badRequest)
+
             let names = try await DNSZone.query(on: app.db).all().map(\.name)
-            #expect(names == [atLimit])
+            #expect(Set(names) == [atLimit, "described.internal"])
         }
     }
 
-    /// The field with no grammar and, before this, no bound at all.
-    @Test("POST /api/dns-zones accepts a description at the ceiling and refuses one past it")
-    func dnsZoneDescriptionCeiling() async throws {
-        try await withApp { app, _, _, project, _, token in
-            let status = try await self.postZone(
-                app, token, project, name: "described.internal",
-                description: self.string(Validate.textLength))
-            #expect(status == .ok)
-
-            let overLimit = try await self.postZone(
-                app, token, project, name: "over.internal",
-                description: self.string(Validate.textLength + 1))
-            #expect(overLimit == .badRequest)
-
-            let names = try await DNSZone.query(on: app.db).all().map(\.name)
-            #expect(names == ["described.internal"])
-        }
-    }
-
-    @Test("POST /api/dns-zones/:id/records bounds the owner name at the DNS ceiling")
-    func dnsRecordNameCeiling() async throws {
+    /// An empty owner name means the apex, the same as `@`. The record DTO
+    /// therefore bounds its name rather than requiring it non-empty — a
+    /// "required name" guard here would turn a documented spelling into a 400.
+    @Test("A record's owner name is bounded at the DNS ceiling, and an empty one still means the zone apex")
+    func dnsRecordNames() async throws {
         try await withApp { app, _, _, project, _, token in
             #expect(try await self.postZone(app, token, project, name: "records.internal") == .ok)
             let zoneID = try #require(
@@ -737,26 +697,11 @@ final class InputSizeBoundTests {
                 try await self.postRecord(
                     app, token, zone: zoneID, name: self.string(100_000), type: .a,
                     value: "10.9.0.2") == .badRequest)
+            #expect(
+                try await self.postRecord(app, token, zone: zoneID, name: "", type: .a, value: "10.9.0.3") == .ok)
 
             let stored = try await DNSRecord.query(on: app.db).all().map(\.name)
-            #expect(stored == [atLimit])
-        }
-    }
-
-    /// An empty owner name means the apex, the same as `@`. The record DTO
-    /// therefore bounds its name rather than requiring it non-empty — a
-    /// "required name" guard here would turn a documented spelling into a 400.
-    @Test("An empty record name still means the zone apex")
-    func dnsRecordEmptyNameIsApex() async throws {
-        try await withApp { app, _, _, project, _, token in
-            #expect(try await self.postZone(app, token, project, name: "apex.internal") == .ok)
-            let zoneID = try #require(try await DNSZone.query(on: app.db).first()?.requireID())
-
-            #expect(
-                try await self.postRecord(app, token, zone: zoneID, name: "", type: .a, value: "10.9.0.1")
-                    == .ok)
-            let record = try #require(try await DNSRecord.query(on: app.db).first())
-            #expect(record.name == DNSName.apex)
+            #expect(Set(stored) == [atLimit, DNSName.apex])
         }
     }
 
@@ -852,27 +797,6 @@ final class InputSizeBoundTests {
 
     // MARK: - Projects (the generated OpenAPI service)
 
-    /// Projects don't decode a `ValidatedRequestBody` — the generated service
-    /// hands `Project.validate()` a model — so their bounds need their own
-    /// coverage.
-    @Test("POST /api/organizations/:id/projects refuses an oversized name")
-    func projectNameCeiling() async throws {
-        try await withApp { app, _, org, _, _, token in
-            try await app.test(.POST, "/api/organizations/\(org.id!)/projects") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateProjectRequest(
-                        name: self.string(Validate.nameLength + 1),
-                        description: "over the ceiling",
-                        organizationalUnitId: nil,
-                        defaultEnvironment: "development",
-                        environments: ["development"]))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-        }
-    }
-
     /// The uniqueness check is an exact-match query, and `Project.validate()`
     /// trims before the save. Checking the raw value would let `"Foo "` past a
     /// scope already holding `"Foo"` and then store it as `"Foo"` — two projects
@@ -942,9 +866,12 @@ final class InputSizeBoundTests {
     /// the whole body regardless of the limit — a naive version of this test
     /// passes for the wrong reason, reporting the field's `400` instead of the
     /// transport's `413`.
-    @Test("A request body past the global ceiling is refused before any handler sees it")
+    @Test("A request body past the global ceiling of 1 MiB is refused before any handler sees it")
     func oversizedBodyIsRefused() async throws {
         try await withApp { app, _, project, image, token in
+            // The value itself is a contract that deployments see.
+            #expect(app.routes.defaultMaxBodySize.value == 1024 * 1024)
+
             // Comfortably past 1 MiB, and far below Vapor's old 16 MB default.
             let payload = self.string(2 * 1024 * 1024)
             try await app.testing(method: .running(port: 0)).test(.POST, "/api/vms") { req in
@@ -962,24 +889,14 @@ final class InputSizeBoundTests {
         }
     }
 
-    /// The value itself, pinned separately from the behaviour above: it is a
-    /// deployment-visible contract, and the test that exercises it end-to-end
-    /// needs a live server, so this is the cheap one that always runs.
-    @Test("The configured body ceiling is 1 MiB")
-    func bodyCeilingIsConfigured() async throws {
-        try await withApp { app, _, _, _, _ in
-            #expect(app.routes.defaultMaxBodySize.value == 1024 * 1024)
-        }
-    }
-
     // MARK: - The database backstop
 
     /// The API is the layer that produces a good error; the column constraint
     /// is the layer that makes the bound true regardless of which code path
     /// writes the row.
-    @Test("The database refuses an oversized name written straight to a model")
-    func databaseRefusesOversizedName() async throws {
-        try await withApp { app, _, project, _, _ in
+    @Test("The database refuses oversized volume and zone names written straight to a model")
+    func databaseRefusesOversizedNames() async throws {
+        try await withApp { app, user, project, _, _ in
             let volume = Volume(
                 name: self.string(Validate.nameLength + 1),
                 description: "",
@@ -993,25 +910,14 @@ final class InputSizeBoundTests {
             await #expect(throws: (any Error).self) {
                 try await volume.save(on: app.db)
             }
-        }
-    }
-
-    /// The DNS half of the backstop (STR-198), installed by the current-schema
-    /// baseline alongside the rest of the text-length constraints.
-    @Test("The database refuses an oversized zone name written straight to a model")
-    func databaseRefusesOversizedDNSZoneName() async throws {
-        try await withApp { app, user, project, _, _ in
+            // The DNS half of the backstop (STR-198).
             let zone = DNSZone(
-                name: self.string(DNSName.maxNameLength + 1),
-                projectID: project.id!,
-                createdByID: user.id
-            )
+                name: self.string(DNSName.maxNameLength + 1), projectID: project.id!, createdByID: user.id)
             await #expect(throws: (any Error).self) {
                 try await zone.save(on: app.db)
             }
         }
     }
-
 }
 
 /// Public halves only; the private keys were discarded.

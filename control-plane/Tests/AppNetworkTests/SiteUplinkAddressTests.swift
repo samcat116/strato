@@ -69,8 +69,10 @@ struct SiteUplinkAddressTests {
 
     private struct ErrorBody: Content { let reason: String }
 
-    private func withFixture(_ test: (Fixture) async throws -> Void) async throws {
-        try await withTestApp { app in
+    private func withFixture(
+        maxConnectionsPerEventLoop: Int = 2, _ test: (Fixture) async throws -> Void
+    ) async throws {
+        try await withTestApp(maxConnectionsPerEventLoop: maxConnectionsPerEventLoop) { app in
             let builder = TestDataBuilder(db: app.db)
             let admin = try await builder.createUser(
                 username: "uplink-admin", email: "uplink@example.com", isSystemAdmin: true)
@@ -237,7 +239,8 @@ struct SiteUplinkAddressTests {
 
     @Test("A network created while a range change waits gets a new generation too")
     func rangeChangeSeesConcurrentNetwork() async throws {
-        try await withFixture { fixture in
+        // The transaction stays open while the request and the check for it run.
+        try await withFixture(maxConnectionsPerEventLoop: 8) { fixture in
             #expect(try await fixture.setRange("192.0.2.16/28").status == .ok)
             let siteID = try fixture.site.requireID()
             let sql = try #require(fixture.app.db as? any SQLDatabase)

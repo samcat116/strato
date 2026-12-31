@@ -10,10 +10,6 @@ import VaporTesting
 /// Which zones clients outside the overlay may resolve (STR-426, ADR 0016).
 @Suite("DNS zone inbound setting", .serialized, .postgresFixture)
 struct DNSZoneInboundTests {
-    private struct ErrorBody: Content {
-        let reason: String
-    }
-
     private struct Fixture {
         let app: Application
         let project: Project
@@ -58,8 +54,10 @@ struct DNSZoneInboundTests {
         }
     }
 
-    private func withFixture(_ test: (Fixture) async throws -> Void) async throws {
-        try await withTestApp { app in
+    private func withFixture(
+        maxConnectionsPerEventLoop: Int = 2, _ test: (Fixture) async throws -> Void
+    ) async throws {
+        try await withTestApp(maxConnectionsPerEventLoop: maxConnectionsPerEventLoop) { app in
             let builder = TestDataBuilder(db: app.db)
             let admin = try await builder.createUser(
                 username: "platform-admin", email: "platform@example.com", isSystemAdmin: true)
@@ -201,24 +199,25 @@ struct DNSZoneInboundTests {
 
     @Test("Repeating a zone's old name doesn't undo a rename that is being committed")
     func staleNameIsNotWrittenBack() async throws {
-        try await withFixture { fixture in
+        // The rename stays open while the request and the check for it run.
+        try await withFixture(maxConnectionsPerEventLoop: 8) { fixture in
             let zone = try await fixture.zone("acme.internal")
             let zoneID = try zone.requireID()
             let sql = try #require(fixture.app.db as? any SQLDatabase)
-            async let response: TestingHTTPResponse = {
-                // The request reads the old name, then waits for the row.
-                try await Task.sleep(for: .milliseconds(200))
-                return try await fixture.send(
-                    .PUT, "\(zoneID)", token: fixture.ownerToken,
-                    body: UpdateDNSZoneRequest(name: "acme.internal", description: "edited"))
-            }()
-            try await fixture.app.db.transaction { db in
+            let request = try await fixture.app.db.transaction { db in
                 try await (db as! any SQLDatabase).raw(
                     """
                     UPDATE dns_zones SET name = 'corp.example.com', inbound_enabled = true
                     WHERE id = \(bind: zoneID)
                     """
                 ).run()
+                // Until the commit the request reads the old name, and then
+                // waits for the row.
+                let request = Task {
+                    try await fixture.send(
+                        .PUT, "\(zoneID)", token: fixture.ownerToken,
+                        body: UpdateDNSZoneRequest(name: "acme.internal", description: "edited"))
+                }
                 for _ in 0..<200 {
                     let waiting = try await sql.raw(
                         """
@@ -227,12 +226,13 @@ struct DNSZoneInboundTests {
                           AND query ILIKE '%dns_zones%'
                         """
                     ).first(decodingColumn: "count", as: Int.self)
-                    if waiting ?? 0 > 0 { return }
+                    if waiting ?? 0 > 0 { return request }
                     try await Task.sleep(for: .milliseconds(50))
                 }
                 Issue.record("The request never waited for the zone's row")
+                return request
             }
-            #expect(try await response.status == .ok)
+            #expect(try await request.value.status == .ok)
             let stored = try #require(try await DNSZone.find(zoneID, on: fixture.app.db))
             #expect(stored.name == "corp.example.com")
             #expect(stored.zoneDescription == "edited")

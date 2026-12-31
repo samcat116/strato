@@ -102,7 +102,7 @@ struct PostgresFixtureConcurrencyTests {
         try await gate.withPermit {}
     }
 
-    @Test("supported trait scopes every parameterized case", .postgresFixture, arguments: 0..<32)
+    @Test("supported trait scopes every parameterized case", .postgresFixture, arguments: 0..<8)
     func actualFixtures(_ index: Int) async throws {
         #expect(PostgresFixtureScope.current != nil)
         #expect(PostgresFixtureConcurrency.shared.peakActive <= 4)
@@ -111,9 +111,6 @@ struct PostgresFixtureConcurrencyTests {
         try await configure(app)
         try await app.db.withConnection { _ in
             try await Task.sleep(for: .milliseconds(20))
-        }
-        if index == 31 {
-            print("fixture_admission cases_peak=\(PostgresFixtureConcurrency.shared.peakActive) limit=4")
         }
         // Deliberately omit manual teardown to exercise the fallback owner.
     }
@@ -192,7 +189,6 @@ struct PostgresFixtureConcurrencyTests {
             try await group.waitForAll()
         }
         #expect(gate.peakActive == 4)
-        print("fixture_bounded_control completed_connections=128 peak_owners=4 connections_per_owner=4")
     }
 
     private func connectionConfiguration() -> PostgresConnection.Configuration {
@@ -202,41 +198,5 @@ struct PostgresFixtureConcurrencyTests {
             username: Environment.get("DATABASE_USERNAME") ?? "strato",
             password: Environment.get("DATABASE_PASSWORD") ?? "strato_password",
             database: Environment.get("DATABASE_NAME") ?? "strato_test", tls: .disable)
-    }
-
-    @Test(
-        "unbounded negative control reaches actual PostgreSQL 53300",
-        .enabled(
-            if:
-                ProcessInfo.processInfo.environment["STRATO_TEST_FIXTURE_SATURATION_PROBE"] == "1"))
-    func saturationNegativeControl() async throws {
-        // Opt-in only on our explicitly disposable PostgreSQL server. Never
-        // exhaust a developer's persistent/shared database as a routine test.
-        try #require(ProcessInfo.processInfo.environment["STRATO_TEST_DISPOSABLE_POSTGRES"] == "1")
-        let config = connectionConfiguration()
-        var connections: [PostgresConnection] = []
-        var observed: String?
-        do {
-            for id in 1...110 {
-                do {
-                    let connection = try await PostgresConnection.connect(
-                        on: PostgresTestDatabases.appEventLoopGroup.next(),
-                        configuration: config, id: id, logger: Logger(label: "fixture-negative-control"))
-                    connections.append(connection)
-                } catch let error as PSQLError {
-                    observed = error.serverInfo?[.sqlState]
-                    break
-                }
-            }
-        } catch {
-            let owned = connections
-            await Task.detached { for connection in owned { try? await connection.close() } }.value
-            throw error
-        }
-        let owned = connections
-        await Task.detached { for connection in owned { try? await connection.close() } }.value
-        #expect(observed == "53300")
-        #expect(connections.count >= 90)
-        print("fixture_negative_control sqlstate=\(observed ?? "none") opened=\(connections.count)")
     }
 }

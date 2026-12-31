@@ -648,59 +648,34 @@ final class AgentManifestQuarantineTests {
         }
     }
 
-    @Test("A blind report does not confirm a deletion the agent never performed")
-    func blindReportDoesNotReapATerminatingVM() async throws {
+    @Test("A blind report reaps no VM, escalates none and decides nothing about what the agent holds")
+    func blindReportDecidesNothing() async throws {
         try await withQuarantineApp { app, builder, org, project in
             let agent = try await self.makeAgent(app: app, org: org, name: "mq-agent")
             let agentId = try agent.requireID().uuidString
 
-            let vm = try await builder.createVM(name: "deleting-vm", project: project)
-            let vmID = try vm.requireID()
-            vm.hypervisorId = agentId
-            vm.finalizers = [ResourceFinalizer.agentAbsent.rawValue]
-            vm.setFixtureDesiredStatus(.absent)
-            try await vm.save(on: app.db)
+            let deleting = try await builder.createVM(name: "deleting-vm", project: project)
+            deleting.hypervisorId = agentId
+            deleting.finalizers = [ResourceFinalizer.agentAbsent.rawValue]
+            deleting.setFixtureDesiredStatus(.absent)
+            try await deleting.save(on: app.db)
+            let live = try await builder.createVM(name: "live-vm", project: project)
+            live.hypervisorId = agentId
+            live.setStatus(.running)
+            try await live.save(on: app.db)
 
-            _ = try await app.observedStateApplier.apply(self.blindReport(agentId: agentId))
+            let outcome = try await app.observedStateApplier.apply(self.blindReport(agentId: agentId))
 
             // The guest may well still be running: the agent never got far
             // enough to tear anything down. Reaping the row here loses the
             // only record that it exists.
-            let survivor = try #require(try await VM.find(vmID, on: app.db))
+            let survivor = try #require(try await VM.find(deleting.id, on: app.db))
             #expect(survivor.finalizers == [ResourceFinalizer.agentAbsent.rawValue])
-        }
-    }
-
-    @Test("A blind report does not escalate a running VM to error")
-    func blindReportDoesNotEscalateALiveVM() async throws {
-        try await withQuarantineApp { app, builder, org, project in
-            let agent = try await self.makeAgent(app: app, org: org, name: "mq-agent")
-            let agentId = try agent.requireID().uuidString
-
-            let vm = try await builder.createVM(name: "live-vm", project: project)
-            let vmID = try vm.requireID()
-            vm.hypervisorId = agentId
-            vm.setStatus(.running)
-            try await vm.save(on: app.db)
-
-            _ = try await app.observedStateApplier.apply(self.blindReport(agentId: agentId))
-
-            let unchanged = try #require(try await VM.find(vmID, on: app.db))
-            #expect(unchanged.status == .running)
-        }
-    }
-
-    @Test("A blind report decides nothing about workloads the agent holds")
-    func blindReportRecordsNoClaims() async throws {
-        try await withQuarantineApp { app, _, org, _ in
-            let agent = try await self.makeAgent(app: app, org: org, name: "mq-agent")
-            let agentId = try agent.requireID().uuidString
-
-            let outcome = try await app.observedStateApplier.apply(self.blindReport(agentId: agentId))
-            #expect(!outcome.authorizedTeardown)
+            #expect(try #require(try await VM.find(live.id, on: app.db)).status == .running)
 
             // No claims either way: a host that cannot see itself cannot tell
             // the control plane that anything is a stray.
+            #expect(!outcome.authorizedTeardown)
             let claims = try await AgentWorkloadClaim.query(on: app.db)
                 .filter(\.$agentId == agentId)
                 .all()

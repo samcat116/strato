@@ -9,21 +9,6 @@ import AppTestSupport
 
 @Suite("Network ACL Controller Tests", .serialized, .postgresFixture)
 final class NetworkACLControllerTests {
-    private static func healthyOverlayObservation(at checkedAt: Date = Date())
-        -> NodeDependencyObservation
-    {
-        NodeDependencyObservation(
-            id: .ovnOvs,
-            role: .networking,
-            desiredState: .required,
-            ownership: .observeOnly,
-            supervisorState: .active,
-            compatibility: .compatible,
-            functionalState: .healthy,
-            checkedAt: checkedAt,
-            lastHealthyAt: checkedAt,
-            affectedCapabilities: [.overlayNetworking])
-    }
 
     private func withACLTestApp(
         _ test: (Application, User, Organization, Project, LogicalNetwork, String) async throws -> Void
@@ -31,7 +16,6 @@ final class NetworkACLControllerTests {
         let app = try await Application.makeForTesting()
         do {
             try await configure(app)
-            try await app.autoMigrate()
 
             let builder = TestDataBuilder(db: app.db)
             let user = try await builder.createUser(
@@ -462,23 +446,13 @@ final class NetworkACLControllerTests {
             ]
             for rule in rules { try await rule.save(on: app.db) }
 
-            let registration = AgentRegisterMessage(
-                agentId: "nacl-controller", hostname: "nacl-controller", version: "1.0.0",
-                resources: AgentResources(
-                    totalCPU: 8, availableCPU: 8,
-                    totalMemory: 1 << 33, availableMemory: 1 << 33,
-                    totalDisk: 1 << 39, availableDisk: 1 << 39),
-                networkCapability: .overlay,
-                protocolOffer: .with { $0.major = UInt32(Int(AgentProtocolCompatibility.major)) },
-                dependencyObservations: [Self.healthyOverlayObservation()])
-            let agentID = try await app.agentService.registerAgent(
-                registration, agentName: "nacl-controller", siteID: try site.requireID(),
+            let agentID = try await builder.registerAgent(
+                on: app, named: "nacl-controller", siteID: try site.requireID(),
                 organizationScope: .organization(try organization.requireID()))
-            site.$networkControllerAgent.id = agentID
+            site.$networkControllerAgent.id = UUID(uuidString: agentID)
             try await site.save(on: app.db)
 
-            let message = try await app.desiredStateAssembler.assemble(
-                agentId: agentID.uuidString)
+            let message = try await app.desiredStateAssembler.assemble(agentId: agentID)
             #expect(message.networksAuthoritative)
             let byID = Dictionary(uniqueKeysWithValues: message.networks.values.map { ($0.networkID, $0) })
             let desiredACLs = try #require(byID[networkID.uuidString]?.networkAcLs.values)

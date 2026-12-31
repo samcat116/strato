@@ -145,38 +145,20 @@ final class DesiredStateReconciliationTests {
     // MARK: - Model defaults and state-only helpers
 
     @Test("New VMs rest at generation zero and desired helpers do not advance it")
-    func modelDefaults() async throws {
-        try await withVMTestApp { _, _, vm, _ in
-            #expect(vm.desiredStatus == .shutdown)
-            #expect(vm.generation == 0)
-            #expect(vm.observedGeneration == 0)
+    func modelDefaults() {
+        let vm = VM(
+            name: "defaults", description: "", image: "test-image", projectID: UUID(), environment: "test", cpu: 1,
+            memory: 1 << 30, disk: 1 << 30)
+        #expect(vm.desiredStatus == .shutdown)
+        #expect(vm.generation == 0)
+        #expect(vm.observedGeneration == 0)
 
-            vm.setDesiredStatus(.running)
-            #expect(vm.desiredStatus == .running)
-            #expect(vm.generation == 0)
-        }
+        vm.setDesiredStatus(.running)
+        #expect(vm.desiredStatus == .running)
+        #expect(vm.generation == 0)
     }
 
     // MARK: - Mutations write desired state
-
-    @Test("POST start writes desired running and bumps the generation")
-    func startWritesDesiredState() async throws {
-        try await withVMTestApp { app, _, vm, token in
-            // An online agent owns the VM, so the desired state persists (an
-            // unreachable agent would fail the operation and realign it).
-            _ = try await self.registerAgent(app: app, vm: vm, protocolMajor: Int(AgentProtocolCompatibility.major))
-
-            try await app.test(.POST, "/api/vms/\(vm.id!)/start") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .accepted)
-            }
-
-            let refreshed = try await VM.find(vm.id, on: app.db)
-            #expect(refreshed?.desiredStatus == .running)
-            #expect(refreshed?.generation == 1)
-        }
-    }
 
     @Test("POST start against an offline agent degrades the VM fast")
     func startAgainstOfflineAgentFailsFast() async throws {
@@ -216,7 +198,7 @@ final class DesiredStateReconciliationTests {
         }
     }
 
-    @Test("Start stores no transitional status; in-flight state is derived")
+    @Test("POST start bumps the generation and stores no transitional status; in-flight state is derived")
     func noTransitionalStatusOnStart() async throws {
         try await withVMTestApp { app, _, vm, token in
             _ = try await self.registerAgent(app: app, vm: vm, protocolMajor: Int(AgentProtocolCompatibility.major))
@@ -1460,8 +1442,8 @@ final class DesiredStateReconciliationTests {
         }
     }
 
-    @Test("A later report reconciles observed addresses; a nil guestInfo leaves them intact")
-    func guestInfoReconciledAndPreservedOnNil() async throws {
+    @Test("Later reports replace observed addresses; a nil guestInfo keeps them until the VM stops")
+    func guestInfoReconciledPreservedAndCleared() async throws {
         try await withVMTestApp { app, _, vm, _ in
             vm.setFixtureDesiredStatus(.running)
             let agentId = try await self.registerAgent(
@@ -1471,12 +1453,12 @@ final class DesiredStateReconciliationTests {
                 macAddress: "52:54:00:ab:cd:ef", deviceName: "net0")
             try await nic.save(on: app.db)
 
-            func send(_ guestInfo: GuestInfo?) async throws {
+            func send(_ guestInfo: GuestInfo?, status: VMStatus = .running) async throws {
                 let envelope = try self.report(
                     agentId: agentId,
                     vms: [
                         ObservedVMState(
-                            vmId: vm.id!, status: .running, observedGeneration: vm.generation, guestInfo: guestInfo)
+                            vmId: vm.id!, status: status, observedGeneration: vm.generation, guestInfo: guestInfo)
                     ]
                 )
                 await app.agentService.applyObservedStateReport(envelope, fromAgentKey: agentKey("recon-agent"))
@@ -1511,6 +1493,16 @@ final class DesiredStateReconciliationTests {
             try await send(nil)
             rows = try await VMInterfaceObservedAddress.query(on: app.db).filter(\.$interface.$id == nic.id!).all()
             #expect(rows.map(\.address) == ["10.0.0.9"])
+            #expect(try await VM.find(vm.id, on: app.db)?.qgaAvailable == true)
+
+            // The VM is now observed shut down with no guest info: the stale qga
+            // view (which would otherwise persist forever) is cleared.
+            try await send(nil, status: .shutdown)
+            let refreshed = try #require(try await VM.find(vm.id, on: app.db))
+            #expect(refreshed.qgaAvailable == nil)
+            #expect(refreshed.observedHostname == nil)
+            rows = try await VMInterfaceObservedAddress.query(on: app.db).filter(\.$interface.$id == nic.id!).all()
+            #expect(rows.isEmpty)
         }
     }
 
@@ -1555,52 +1547,6 @@ final class DesiredStateReconciliationTests {
             #expect(try await stored(after: seen(.connected, "0.4.1", at: 41)) == seen(.connected, "0.4.1", at: 41))
             #expect(try await stored(after: nil) == seen(.connected, "0.4.1", at: 41))
             #expect(try await stored(after: nil, status: .shutdown) == nil)
-        }
-    }
-
-    @Test("A nil guestInfo on a stopped VM clears the stale qga view")
-    func guestInfoClearedWhenNotRunning() async throws {
-        try await withVMTestApp { app, _, vm, _ in
-            vm.setFixtureDesiredStatus(.running)
-            let agentId = try await self.registerAgent(
-                app: app, vm: vm, protocolMajor: Int(AgentProtocolCompatibility.major))
-            let nic = VMNetworkInterface(
-                vmID: vm.id!, logicalNetworkID: try await self.network(app: app, vm: vm).requireID(),
-                macAddress: "52:54:00:ab:cd:ef", deviceName: "net0")
-            try await nic.save(on: app.db)
-
-            func send(status: VMStatus, guestInfo: GuestInfo?) async throws {
-                let envelope = try self.report(
-                    agentId: agentId,
-                    vms: [
-                        ObservedVMState(
-                            vmId: vm.id!, status: status, observedGeneration: vm.generation, guestInfo: guestInfo)
-                    ]
-                )
-                await app.agentService.applyObservedStateReport(envelope, fromAgentKey: agentKey("recon-agent"))
-            }
-
-            // Running with a live guest agent: hostname, availability, addresses recorded.
-            try await send(
-                status: .running,
-                guestInfo: GuestInfo(
-                    qgaAvailable: true, hostname: "web-01",
-                    interfaces: [
-                        GuestNetworkInterface(
-                            name: "eth0", hardwareAddress: "52:54:00:ab:cd:ef",
-                            addresses: [GuestIPAddress(family: .ipv4, address: "10.0.0.5", prefixLength: 24)])
-                    ]))
-            #expect(try await VM.find(vm.id, on: app.db)?.qgaAvailable == true)
-
-            // The VM is now observed shut down with no guest info: the stale qga
-            // view (which would otherwise persist forever) is cleared.
-            try await send(status: .shutdown, guestInfo: nil)
-            let refreshed = try #require(try await VM.find(vm.id, on: app.db))
-            #expect(refreshed.qgaAvailable == nil)
-            #expect(refreshed.observedHostname == nil)
-            let rows = try await VMInterfaceObservedAddress.query(on: app.db)
-                .filter(\.$interface.$id == nic.id!).all()
-            #expect(rows.isEmpty)
         }
     }
 
@@ -1676,34 +1622,7 @@ final class DesiredStateReconciliationTests {
 
     // MARK: - Balloon memory stats (issue #567)
 
-    @Test("A report's memoryStats persist and stamp their report time")
-    func memoryStatsPersisted() async throws {
-        try await withVMTestApp { app, _, vm, _ in
-            vm.setFixtureDesiredStatus(.running)
-            let agentId = try await self.registerAgent(
-                app: app, vm: vm, protocolMajor: Int(AgentProtocolCompatibility.major))
-
-            let envelope = try self.report(
-                agentId: agentId,
-                vms: [
-                    ObservedVMState(
-                        vmId: vm.id!, status: .running, observedGeneration: vm.generation,
-                        memoryStats: VMMemoryStats(
-                            totalBytes: 8_254_390_272, availableBytes: 6_442_450_944,
-                            balloonActualBytes: 8_589_934_592))
-                ]
-            )
-            await app.agentService.applyObservedStateReport(envelope, fromAgentKey: agentKey("recon-agent"))
-
-            let refreshed = try #require(try await VM.find(vm.id, on: app.db))
-            #expect(refreshed.guestMemoryTotalBytes == 8_254_390_272)
-            #expect(refreshed.guestMemoryAvailableBytes == 6_442_450_944)
-            #expect(refreshed.guestMemoryBalloonActualBytes == 8_589_934_592)
-            #expect(refreshed.guestMemoryStatsAt != nil)
-        }
-    }
-
-    @Test("A nil memoryStats preserves the last-known values while running, and clears them once stopped")
+    @Test("Reported memoryStats persist, a nil keeps them while the VM runs, and stopping clears them")
     func memoryStatsPreservedOnNilAndClearedWhenNotRunning() async throws {
         try await withVMTestApp { app, _, vm, _ in
             vm.setFixtureDesiredStatus(.running)
@@ -1724,14 +1643,20 @@ final class DesiredStateReconciliationTests {
 
             try await send(
                 status: .running,
-                memoryStats: VMMemoryStats(totalBytes: 4_000_000_000, availableBytes: 3_000_000_000))
+                memoryStats: VMMemoryStats(
+                    totalBytes: 8_254_390_272, availableBytes: 6_442_450_944, balloonActualBytes: 8_589_934_592))
+            var refreshed = try #require(try await VM.find(vm.id, on: app.db))
+            #expect(refreshed.guestMemoryTotalBytes == 8_254_390_272)
+            #expect(refreshed.guestMemoryAvailableBytes == 6_442_450_944)
+            #expect(refreshed.guestMemoryBalloonActualBytes == 8_589_934_592)
+            #expect(refreshed.guestMemoryStatsAt != nil)
 
             // A transient probe miss (nil stats on a running VM) must NOT wipe
             // the last-known usage.
             try await send(status: .running, memoryStats: nil)
-            var refreshed = try #require(try await VM.find(vm.id, on: app.db))
-            #expect(refreshed.guestMemoryTotalBytes == 4_000_000_000)
-            #expect(refreshed.guestMemoryAvailableBytes == 3_000_000_000)
+            refreshed = try #require(try await VM.find(vm.id, on: app.db))
+            #expect(refreshed.guestMemoryTotalBytes == 8_254_390_272)
+            #expect(refreshed.guestMemoryAvailableBytes == 6_442_450_944)
 
             // Observed shut down: a stopped guest's last-known usage is stale.
             try await send(status: .shutdown, memoryStats: nil)

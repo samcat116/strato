@@ -92,16 +92,21 @@ struct LoadBalancerObservationTests {
 
     @Test(
         "Only the designated controller can report its load balancers",
-        arguments: ["worker", "remote", "missing", "invalid"])
+        arguments: ["worker", "remote", "demoted", "missing", "invalid"])
     func rejectsUnauthorizedReporter(_ reporter: String) async throws {
         try await withFixture { app, fixture in
             let agentID =
                 switch reporter {
                 case "worker": try fixture.worker.requireID().uuidString
                 case "remote": try fixture.remoteController.requireID().uuidString
+                case "demoted": try fixture.controller.requireID().uuidString
                 case "missing": UUID().uuidString
                 default: "not-an-agent-id"
                 }
+            if reporter == "demoted" {
+                fixture.site.$networkControllerAgent.id = try fixture.worker.requireID()
+                try await fixture.site.save(on: app.db)
+            }
             for status: ObservedLoadBalancerStatus in [.active, .error] {
                 try await ObservedStateApplier(app: app).applyObservedLoadBalancers(
                     [observation(fixture, status: status)], reportedBy: agentID, on: app.db)
@@ -142,23 +147,6 @@ struct LoadBalancerObservationTests {
                 throw error
             }
             try await lockHolder.shutdownForTesting()
-        }
-    }
-
-    @Test("A demoted controller's stale report cannot change convergence or health")
-    func rejectsDemotedController() async throws {
-        try await withFixture { app, fixture in
-            fixture.site.$networkControllerAgent.id = try fixture.worker.requireID()
-            try await fixture.site.save(on: app.db)
-            try await ObservedStateApplier(app: app).applyObservedLoadBalancers(
-                [observation(fixture, status: .error)], reportedBy: fixture.controller.requireID().uuidString,
-                on: app.db)
-            let row = try #require(try await LoadBalancer.find(fixture.loadBalancer.requireID(), on: app.db))
-            #expect(row.observedGeneration == 0)
-            #expect(row.observedState == .pending)
-            #expect(row.lastError == nil)
-            let backend = try #require(try await LoadBalancerBackend.find(fixture.backend.requireID(), on: app.db))
-            #expect(backend.healthStatus == .unknown)
         }
     }
 

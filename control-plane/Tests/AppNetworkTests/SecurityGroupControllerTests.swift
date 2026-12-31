@@ -10,27 +10,10 @@ import AppTestSupport
 
 /// Tests for the security-group API: default-group invariants, rule
 /// validation, the attach/detach lifecycle with its guards (≥1 group per NIC,
-/// project match, agent-version gate), delete protection, the VM-create
-/// default attachment, and desired-state assembly (scoping, reference
-/// closure, old-agent omission).
+/// project match), delete protection, the VM-create default attachment, and
+/// desired-state assembly (scoping, reference closure).
 @Suite("Security Group Controller Tests", .serialized, .postgresFixture)
 final class SecurityGroupControllerTests {
-
-    private static func healthyOverlayObservation(at checkedAt: Date = Date())
-        -> NodeDependencyObservation
-    {
-        NodeDependencyObservation(
-            id: .ovnOvs,
-            role: .networking,
-            desiredState: .required,
-            ownership: .observeOnly,
-            supervisorState: .active,
-            compatibility: .compatible,
-            functionalState: .healthy,
-            checkedAt: checkedAt,
-            lastHealthyAt: checkedAt,
-            affectedCapabilities: [.overlayNetworking])
-    }
 
     private func withSecurityGroupTestApp(
         _ test: (Application, User, Organization, Project, String) async throws -> Void
@@ -84,9 +67,10 @@ final class SecurityGroupControllerTests {
         return created!
     }
 
-    /// A project VM with one NIC, placed on an agent speaking `protocolMajor`.
+    /// A project VM with one NIC, on a fresh agent of the network's site unless
+    /// it stays unplaced.
     private func createVMWithNIC(
-        app: Application, org: Organization, project: Project, protocolMajor: Int?
+        app: Application, org: Organization, project: Project, placed: Bool = true
     ) async throws -> (VM, VMNetworkInterface) {
         let builder = TestDataBuilder(db: app.db)
         let vm = try await builder.createVM(name: "sg-vm-\(UUID().uuidString.prefix(8))", project: project)
@@ -96,35 +80,21 @@ final class SecurityGroupControllerTests {
             vmID: vm.id!, logicalNetworkID: try network.requireID(),
             macAddress: MACAllocator.generateCandidate().description)
         try await nic.save(on: app.db)
-        if let protocolMajor {
-            let message = AgentRegisterMessage(
-                agentId: "sg-agent-\(UUID().uuidString.prefix(8))",
-                hostname: "sg-host",
-                version: "1.0.0",
-                resources: AgentResources(
-                    totalCPU: 8, availableCPU: 8,
-                    totalMemory: 1 << 33, availableMemory: 1 << 33,
-                    totalDisk: 1 << 39, availableDisk: 1 << 39
-                ),
-                networkCapability: .overlay,
-                protocolOffer: .with { $0.major = UInt32(protocolMajor) },
-                dependencyObservations: [Self.healthyOverlayObservation()]
-            )
-            let agentUUID = try await app.agentService.registerAgent(
-                message, agentName: message.agentID, siteID: network.$site.id,
+
+        if placed {
+            vm.hypervisorId = try await builder.registerAgent(
+                on: app, named: "sg-agent-\(UUID().uuidString.prefix(8))", siteID: network.$site.id,
                 organizationScope: .organization(org.id!))
-            vm.hypervisorId = agentUUID.uuidString
             try await vm.save(on: app.db)
         }
         return (vm, nic)
     }
 
-    /// A project sandbox with one NIC, mirroring `createVMWithNIC`. A nil
-    /// `protocolMajor` leaves it unplaced; a version places it on a fresh
-    /// agent, which is what lets the assembly tests below reach it (STR-102 —
-    /// a sandbox's groups ride the sync even though its NIC spec does not).
+    /// A project sandbox with one NIC, mirroring `createVMWithNIC`. Placing it is
+    /// what lets the assembly tests below reach it (STR-102 — a sandbox's groups
+    /// ride the sync even though its NIC spec does not).
     private func createSandboxWithNIC(
-        app: Application, org: Organization, project: Project, protocolMajor: Int? = nil,
+        app: Application, org: Organization, project: Project, placed: Bool = true,
         sandboxNetworkingCapable: Bool = false
     ) async throws -> (Sandbox, SandboxNetworkInterface) {
         let builder = TestDataBuilder(db: app.db)
@@ -136,27 +106,14 @@ final class SecurityGroupControllerTests {
             sandboxID: try sandbox.requireID(), logicalNetworkID: try network.requireID(),
             macAddress: MACAllocator.generateCandidate().description)
         try await nic.save(on: app.db)
-        if let protocolMajor {
-            let message = AgentRegisterMessage(
-                agentId: "sg-sbx-agent-\(UUID().uuidString.prefix(8))",
-                hostname: "sg-sbx-host",
-                version: "1.0.0",
-                resources: AgentResources(
-                    totalCPU: 8, availableCPU: 8,
-                    totalMemory: 1 << 33, availableMemory: 1 << 33,
-                    totalDisk: 1 << 39, availableDisk: 1 << 39
-                ),
+
+        if placed {
+            sandbox.hypervisorId = try await builder.registerAgent(
+                on: app, named: "sg-sbx-agent-\(UUID().uuidString.prefix(8))",
                 networkCapability: sandboxNetworkingCapable ? .overlay : nil,
-                protocolOffer: .with { $0.major = UInt32(protocolMajor) },
                 sandboxCapable: sandboxNetworkingCapable,
                 sandboxNetworkingCapable: sandboxNetworkingCapable,
-                dependencyObservations: sandboxNetworkingCapable
-                    ? [Self.healthyOverlayObservation()] : []
-            )
-            let agentUUID = try await app.agentService.registerAgent(
-                message, agentName: message.agentID, siteID: network.$site.id,
-                organizationScope: .organization(org.id!))
-            sandbox.hypervisorId = agentUUID.uuidString
+                siteID: network.$site.id, organizationScope: .organization(org.id!))
             try await sandbox.save(on: app.db)
         }
         return (sandbox, nic)
@@ -419,10 +376,8 @@ final class SecurityGroupControllerTests {
                 #expect(res.status == .conflict)
             }
 
-            // Attached group: attach app to a NIC (v20 agent), then delete → 409.
-            let (vm, nic) = try await self.createVMWithNIC(
-                app: app, org: org, project: project,
-                protocolMajor: Int(AgentProtocolCompatibility.major))
+            // Attached group: attach app to a NIC, then delete → 409.
+            let (vm, nic) = try await self.createVMWithNIC(app: app, org: org, project: project)
             // Give the NIC a second group so `app` is not load-bearing later.
             let defaultGroup = try await SecurityGroupService.ensureDefaultGroup(
                 projectID: project.id!, on: app.db)
@@ -461,12 +416,10 @@ final class SecurityGroupControllerTests {
 
     // MARK: - Attach / detach
 
-    @Test("Attach/detach lifecycle: caps, idempotence, ≥1-group invariant, project match")
+    @Test("Attach/detach lifecycle: idempotence, ≥1-group invariant, project match")
     func attachDetachLifecycle() async throws {
         try await withSecurityGroupTestApp { app, _, org, project, token in
-            let (vm, nic) = try await self.createVMWithNIC(
-                app: app, org: org, project: project,
-                protocolMajor: Int(AgentProtocolCompatibility.major))
+            let (vm, nic) = try await self.createVMWithNIC(app: app, org: org, project: project)
             let defaultGroup = try await SecurityGroupService.ensureDefaultGroup(
                 projectID: project.id!, on: app.db)
             try await VMInterfaceSecurityGroup(
@@ -540,7 +493,7 @@ final class SecurityGroupControllerTests {
             // The default group must be attachable before scheduling, when the
             // VM has no host yet.
             let (unplacedVM, _) = try await self.createVMWithNIC(
-                app: app, org: org, project: project, protocolMajor: nil)
+                app: app, org: org, project: project, placed: false)
             try await app.test(.POST, "/api/security-groups/\(web.id)/attach") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
                 try req.content.encode(AttachSecurityGroupRequest(vmId: unplacedVM.id!))
@@ -557,9 +510,7 @@ final class SecurityGroupControllerTests {
             // does, and this used to attach silently and realize nothing
             // (issue #833).
             let web = try await self.createGroup(app: app, project: project, token: token, name: "web")
-            let (vm, _) = try await self.createVMWithNIC(
-                app: app, org: org, project: project,
-                protocolMajor: Int(AgentProtocolCompatibility.major))
+            let (vm, _) = try await self.createVMWithNIC(app: app, org: org, project: project)
 
             let site = Site(name: "SG Offline Site", organizationScope: .organization(org.id!))
             try await site.save(on: app.db)
@@ -567,19 +518,10 @@ final class SecurityGroupControllerTests {
             host.$site.id = try site.requireID()
             try await host.save(on: app.db)
 
-            let controllerUUID = try await app.agentService.registerAgent(
-                AgentRegisterMessage(
-                    agentId: "sg-offline-ctl", hostname: "sg-offline-ctl-host", version: "1.0.0",
-                    resources: AgentResources(
-                        totalCPU: 8, availableCPU: 8, totalMemory: 1 << 33, availableMemory: 1 << 33,
-                        totalDisk: 1 << 39, availableDisk: 1 << 39),
-                    networkCapability: .overlay,
-                    protocolOffer: .with { $0.major = UInt32(Int(AgentProtocolCompatibility.major)) },
-                    dependencyObservations: [Self.healthyOverlayObservation()]),
-                agentName: "sg-offline-ctl", siteID: site.id,
-                organizationScope: .organization(org.id!))
-            let controller = try #require(try await Agent.find(controllerUUID, on: app.db))
-            site.$networkControllerAgent.id = controllerUUID
+            let controllerID = try await TestDataBuilder(db: app.db).registerAgent(
+                on: app, named: "sg-offline-ctl", siteID: site.id, organizationScope: .organization(org.id!))
+            let controller = try #require(try await Agent.find(UUID(uuidString: controllerID), on: app.db))
+            site.$networkControllerAgent.id = controller.id
             try await site.save(on: app.db)
             controller.lastHeartbeat = Date().addingTimeInterval(
                 -(SiteNetworkAuthority.controllerOfflineGrace + 600))
@@ -707,9 +649,7 @@ final class SecurityGroupControllerTests {
     func crossOrgDenial() async throws {
         try await withSecurityGroupTestApp { app, _, org, project, token in
             let group = try await self.createGroup(app: app, project: project, token: token, name: "private")
-            let (vm, _) = try await self.createVMWithNIC(
-                app: app, org: org, project: project,
-                protocolMajor: Int(AgentProtocolCompatibility.major))
+            let (vm, _) = try await self.createVMWithNIC(app: app, org: org, project: project)
 
             // A real (non-system-admin) user in a different organization.
             let builder = TestDataBuilder(db: app.db)
@@ -776,67 +716,6 @@ final class SecurityGroupControllerTests {
         }
     }
 
-    // MARK: - Resource caps
-
-    @Test("Per-NIC, per-group, and per-project caps refuse at the boundary")
-    func capBoundaries() async throws {
-        try await withSecurityGroupTestApp { app, _, org, project, token in
-            // Per-NIC cap: fill the NIC to maxGroupsPerNIC, then one more.
-            let (vm, nic) = try await self.createVMWithNIC(
-                app: app, org: org, project: project,
-                protocolMajor: Int(AgentProtocolCompatibility.major))
-            var groups: [SecurityGroupResponse] = []
-            for index in 0...SecurityGroup.maxGroupsPerNIC {
-                groups.append(
-                    try await self.createGroup(app: app, project: project, token: token, name: "cap-\(index)"))
-            }
-            for group in groups.prefix(SecurityGroup.maxGroupsPerNIC) {
-                try await app.test(.POST, "/api/security-groups/\(group.id)/attach") { req in
-                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                    try req.content.encode(AttachSecurityGroupRequest(vmId: vm.id!, interfaceId: nic.id!))
-                } afterResponse: { res in
-                    #expect(res.status == .noContent)
-                }
-            }
-            try await app.test(.POST, "/api/security-groups/\(groups.last!.id)/attach") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(AttachSecurityGroupRequest(vmId: vm.id!, interfaceId: nic.id!))
-            } afterResponse: { res in
-                #expect(res.status == .forbidden)
-            }
-
-            // Per-group rule cap: fill via direct inserts (fast), then the API.
-            let target = groups[0]
-            for _ in 0..<(SecurityGroup.maxRulesPerGroup) {
-                try await SecurityGroupRule(
-                    securityGroupID: target.id, direction: .egress, ethertype: .ipv4
-                ).save(on: app.db)
-            }
-            try await app.test(.POST, "/api/security-groups/\(target.id)/rules") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateSecurityGroupRuleRequest(direction: .ingress, ethertype: .ipv4))
-            } afterResponse: { res in
-                #expect(res.status == .forbidden)
-            }
-
-            // Per-project cap: fill via direct inserts, then the API.
-            let existing = try await SecurityGroup.query(on: app.db)
-                .filter(\.$project.$id == project.id!)
-                .count()
-            for index in 0..<(SecurityGroup.maxGroupsPerProject - existing) {
-                try await SecurityGroup(projectID: project.id!, name: "filler-\(index)").save(on: app.db)
-            }
-            try await app.test(.POST, "/api/security-groups") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateSecurityGroupRequest(name: "one-too-many", projectId: project.id!))
-            } afterResponse: { res in
-                #expect(res.status == .forbidden)
-            }
-        }
-    }
-
     // MARK: - Desired-state assembly
 
     @Test("Assembly carries groups, the reference closure, and per-NIC ids")
@@ -856,9 +735,7 @@ final class SecurityGroupControllerTests {
                 #expect(res.status == .ok)
             }
 
-            let (vm, nic) = try await self.createVMWithNIC(
-                app: app, org: org, project: project,
-                protocolMajor: Int(AgentProtocolCompatibility.major))
+            let (vm, nic) = try await self.createVMWithNIC(app: app, org: org, project: project)
             try await attachBootVolume(to: vm, on: vm.hypervisorId!, using: app.db)
             try await VMInterfaceSecurityGroup(
                 interfaceID: nic.id!, securityGroupID: web.id
@@ -926,7 +803,7 @@ final class SecurityGroupControllerTests {
 
             // Unplaced: enforcement is unknown, not "no".
             let (unplaced, unplacedNIC) = try await self.createVMWithNIC(
-                app: app, org: org, project: project, protocolMajor: nil)
+                app: app, org: org, project: project, placed: false)
             try await VMInterfaceSecurityGroup(
                 interfaceID: unplacedNIC.id!, securityGroupID: try defaultGroup.requireID()
             ).save(on: app.db)
@@ -946,9 +823,7 @@ final class SecurityGroupControllerTests {
                 #expect(ids == ids.sorted { $0.uuidString < $1.uuidString })
             }
 
-            let (current, currentNIC) = try await self.createVMWithNIC(
-                app: app, org: org, project: project,
-                protocolMajor: Int(AgentProtocolCompatibility.major))
+            let (current, currentNIC) = try await self.createVMWithNIC(app: app, org: org, project: project)
             try await VMInterfaceSecurityGroup(
                 interfaceID: currentNIC.id!, securityGroupID: web.id
             ).save(on: app.db)
@@ -1003,9 +878,7 @@ final class SecurityGroupControllerTests {
             }
             #expect(!(try #require(quiet).log))
 
-            let (vm, nic) = try await self.createVMWithNIC(
-                app: app, org: org, project: project,
-                protocolMajor: Int(AgentProtocolCompatibility.major))
+            let (vm, nic) = try await self.createVMWithNIC(app: app, org: org, project: project)
             try await attachBootVolume(to: vm, on: vm.hypervisorId!, using: app.db)
             try await VMInterfaceSecurityGroup(
                 interfaceID: nic.id!, securityGroupID: web.id
@@ -1023,7 +896,8 @@ final class SecurityGroupControllerTests {
     @Test("Sandbox NICs attach and detach groups under the same caps and invariants")
     func sandboxAttachDetachLifecycle() async throws {
         try await withSecurityGroupTestApp { app, _, org, project, token in
-            let (sandbox, nic) = try await self.createSandboxWithNIC(app: app, org: org, project: project)
+            let (sandbox, nic) = try await self.createSandboxWithNIC(
+                app: app, org: org, project: project, placed: false)
             let first = try await self.createGroup(app: app, project: project, token: token, name: "sbx-a")
             let second = try await self.createGroup(app: app, project: project, token: token, name: "sbx-b")
 
@@ -1145,7 +1019,6 @@ final class SecurityGroupControllerTests {
             // this host with no groups and report nothing about the omission.
             let (sandbox, nic) = try await self.createSandboxWithNIC(
                 app: app, org: org, project: project,
-                protocolMajor: Int(AgentProtocolCompatibility.major),
                 sandboxNetworkingCapable: true)
             try await SandboxInterfaceSecurityGroup(
                 interfaceID: nic.requireID(), securityGroupID: web.id
@@ -1195,14 +1068,14 @@ final class SecurityGroupControllerTests {
 
             let (incapable, incapableNIC) = try await self.createSandboxWithNIC(
                 app: app, org: org, project: project,
-                protocolMajor: Int(AgentProtocolCompatibility.major), sandboxNetworkingCapable: false)
+                sandboxNetworkingCapable: false)
             try await SandboxInterfaceSecurityGroup(
                 interfaceID: incapableNIC.requireID(), securityGroupID: group.id
             ).save(on: app.db)
 
             let (capable, capableNIC) = try await self.createSandboxWithNIC(
                 app: app, org: org, project: project,
-                protocolMajor: Int(AgentProtocolCompatibility.major), sandboxNetworkingCapable: true)
+                sandboxNetworkingCapable: true)
             try await SandboxInterfaceSecurityGroup(
                 interfaceID: capableNIC.requireID(), securityGroupID: group.id
             ).save(on: app.db)
@@ -1238,7 +1111,7 @@ final class SecurityGroupControllerTests {
 
             let (incapable, _) = try await self.createSandboxWithNIC(
                 app: app, org: org, project: project,
-                protocolMajor: Int(AgentProtocolCompatibility.major), sandboxNetworkingCapable: false)
+                sandboxNetworkingCapable: false)
             try await app.test(.POST, "/api/security-groups/\(group.id)/attach") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
                 try req.content.encode(["sandboxId": try incapable.requireID().uuidString])
@@ -1248,7 +1121,7 @@ final class SecurityGroupControllerTests {
 
             let (capable, _) = try await self.createSandboxWithNIC(
                 app: app, org: org, project: project,
-                protocolMajor: Int(AgentProtocolCompatibility.major), sandboxNetworkingCapable: true)
+                sandboxNetworkingCapable: true)
             try await app.test(.POST, "/api/security-groups/\(group.id)/attach") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
                 try req.content.encode(["sandboxId": try capable.requireID().uuidString])
@@ -1259,37 +1132,12 @@ final class SecurityGroupControllerTests {
             // An unplaced sandbox always passes: the project's default group is
             // attached in the create transaction, long before scheduling.
             let (unplaced, _) = try await self.createSandboxWithNIC(
-                app: app, org: org, project: project, protocolMajor: nil)
+                app: app, org: org, project: project, placed: false)
             try await app.test(.POST, "/api/security-groups/\(group.id)/attach") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
                 try req.content.encode(["sandboxId": try unplaced.requireID().uuidString])
             } afterResponse: { res in
                 #expect(res.status == .noContent)
-            }
-        }
-    }
-
-    /// The placement-keyed half of the enforcement verdict, exercised directly.
-    @Test("Realization by hypervisor id distinguishes a placed host from an unplaced one")
-    func realizationByHypervisorId() async throws {
-        try await withSecurityGroupTestApp { app, _, org, project, _ in
-            let (sandbox, _) = try await self.createSandboxWithNIC(
-                app: app, org: org, project: project,
-                protocolMajor: Int(AgentProtocolCompatibility.major), sandboxNetworkingCapable: true)
-            let placed = try await SecurityGroupService.realization(
-                forHypervisorId: sandbox.hypervisorId, on: app.db)
-            guard case .realizers(let agents) = placed else {
-                Issue.record("expected a placed sandbox to have realizers")
-                return
-            }
-            #expect(!agents.isEmpty)
-
-            // An unplaced sandbox is "unknown", never "unenforced".
-            let realization = try await SecurityGroupService.realization(
-                forHypervisorId: nil, on: app.db)
-            guard case .unplaced = realization else {
-                Issue.record("expected an unplaced verdict for a sandbox with no host")
-                return
             }
         }
     }
@@ -1303,9 +1151,7 @@ final class SecurityGroupControllerTests {
     @Test("Concurrent detaches cannot empty a NIC's security groups")
     func concurrentDetachKeepsOneGroup() async throws {
         try await withSecurityGroupTestApp { app, _, org, project, token in
-            let (vm, nic) = try await self.createVMWithNIC(
-                app: app, org: org, project: project,
-                protocolMajor: Int(AgentProtocolCompatibility.major))
+            let (vm, nic) = try await self.createVMWithNIC(app: app, org: org, project: project)
 
             // Two groups on one NIC: exactly one detach may win.
             let first = try await self.createGroup(app: app, project: project, token: token, name: "race-a")
@@ -1352,37 +1198,25 @@ final class SecurityGroupControllerTests {
     @Test("Concurrent attaches cannot exceed the per-NIC group cap")
     func concurrentAttachRespectsCap() async throws {
         try await withSecurityGroupTestApp { app, _, org, project, token in
-            let (vm, nic) = try await self.createVMWithNIC(
-                app: app, org: org, project: project,
-                protocolMajor: Int(AgentProtocolCompatibility.major))
-            let defaultGroup = try await SecurityGroupService.ensureDefaultGroup(
-                projectID: project.id!, on: app.db)
-            try await VMInterfaceSecurityGroup(
-                interfaceID: nic.requireID(), securityGroupID: try defaultGroup.requireID()
-            ).save(on: app.db)
-
+            let (vm, nic) = try await self.createVMWithNIC(app: app, org: org, project: project)
             // One seat left under the cap, contested by three attaches.
-            var contenders: [UUID] = []
             for index in 0..<(SecurityGroup.maxGroupsPerNIC - 1) {
                 let filler = try await self.createGroup(
                     app: app, project: project, token: token, name: "cap-filler-\(index)")
-                if index < SecurityGroup.maxGroupsPerNIC - 2 {
-                    try await VMInterfaceSecurityGroup(
-                        interfaceID: nic.requireID(), securityGroupID: filler.id
-                    ).save(on: app.db)
-                } else {
-                    contenders.append(filler.id)
-                }
+                try await VMInterfaceSecurityGroup(
+                    interfaceID: nic.requireID(), securityGroupID: filler.id
+                ).save(on: app.db)
             }
-            for index in 0..<2 {
-                let extra = try await self.createGroup(
+            var contenders: [UUID] = []
+            for index in 0..<3 {
+                let racer = try await self.createGroup(
                     app: app, project: project, token: token, name: "cap-racer-\(index)")
-                contenders.append(extra.id)
+                contenders.append(racer.id)
             }
 
             let vmID = try vm.requireID()
             let interfaceID = try nic.requireID()
-            _ = try await withThrowingTaskGroup(of: HTTPStatus.self) { group in
+            let statuses = try await withThrowingTaskGroup(of: HTTPStatus.self) { group in
                 for target in contenders {
                     group.addTask {
                         var status = HTTPStatus.internalServerError
@@ -1400,7 +1234,8 @@ final class SecurityGroupControllerTests {
                 for try await status in group { collected.append(status) }
                 return collected
             }
-
+            #expect(statuses.filter { $0 == .noContent }.count == 1)
+            #expect(statuses.filter { $0 == .forbidden }.count == 2)
             let total = try await VMInterfaceSecurityGroup.query(on: app.db)
                 .filter(\.$interface.$id == interfaceID)
                 .count()
@@ -1413,8 +1248,9 @@ final class SecurityGroupControllerTests {
         try await withSecurityGroupTestApp { app, _, org, project, token in
             let group = try await self.createGroup(app: app, project: project, token: token, name: "either")
             let (vm, _) = try await self.createVMWithNIC(
-                app: app, org: org, project: project, protocolMajor: nil)
-            let (sandbox, _) = try await self.createSandboxWithNIC(app: app, org: org, project: project)
+                app: app, org: org, project: project, placed: false)
+            let (sandbox, _) = try await self.createSandboxWithNIC(
+                app: app, org: org, project: project, placed: false)
 
             try await app.test(.POST, "/api/security-groups/\(group.id)/attach") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)

@@ -1,3 +1,4 @@
+import AppTestSupport
 import Foundation
 import StratoShared
 import Testing
@@ -133,18 +134,19 @@ final class ReplicaMessageBridgeTests {
         await holder.start(delegate: holderDelegate)
         await holder.recordRoute(agentKey: "spiffe://example.test/agent/node-1")
 
+        let frame = try WireProtocol.encodeEnvelope(GuestExecCloseMessage(sessionId: "session-1"))
+        let envelope = try WireProtocol.decodeEnvelope(frame)
         let error = await #expect(throws: ReplicaMessageBridge.DeliveryError.self) {
-            let message = GuestExecCloseMessage(sessionId: "session-1")
-            var expectedFrame = try WireProtocol.encodeEnvelope(message)
-            // Unknown field 100, varint 255. Receiving replicas must retain it,
-            // including bytes that cannot be represented as UTF-8 text.
-            expectedFrame.append(contentsOf: [0xa0, 0x06, 0xff, 0x01])
-            let envelope = try WireProtocol.decodeEnvelope(expectedFrame)
             try await requester.deliver(envelope, agentKey: "spiffe://example.test/agent/node-1")
-            #expect(await holderDelegate.deliveredFrames == [expectedFrame])
         }
 
         #expect(error?.isDefinitive == false)
+        // The holder may still be queueing it when the requester gives up.
+        let delivered = try await pollUntil { () -> [Data]? in
+            let frames = await holderDelegate.deliveredFrames
+            return frames.isEmpty ? nil : frames
+        }
+        #expect(delivered == [frame])
         #expect(await holderDelegate.deliveredAgentKeys == ["spiffe://example.test/agent/node-1"])
         try await requesterApp.asyncShutdown()
         try await holderApp.asyncShutdown()

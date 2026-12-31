@@ -61,8 +61,6 @@ final class VMNetworkSelectionTests {
         let imageId: UUID
         let projectId: UUID
         let networkInterfaces: [CreateNICBody]
-        var networkId: UUID? = nil
-        var securityGroupIds: [UUID]? = nil
         var metadataSource: String? = nil
         var hypervisorType: String? = nil
     }
@@ -292,36 +290,6 @@ final class VMNetworkSelectionTests {
         try await TestDataBuilder(db: db).placementSite(for: project).requireID()
     }
 
-    @Test("POST /api/vms with a networkId attaches the NIC to that network")
-    func createWithNetworkId() async throws {
-        try await withApp { app, user, _, project, image, token in
-            let network = LogicalNetwork(
-                name: "selectable-net", subnet: "10.100.0.0/24", gateway: "10.100.0.1",
-                projectID: project.id!, createdByID: user.id!,
-                siteID: try await placementSiteID(for: project, on: app.db))
-            try await network.save(on: app.db)
-
-            try await app.test(.POST, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateVMBody(
-                        name: "net-vm", imageId: image.id, projectId: project.id,
-                        environment: "development", cpu: 1, memory: gb(1), disk: gb(10),
-                        networkId: network.id, networkName: nil))
-            } afterResponse: { res in
-                #expect(res.status == .accepted)
-            }
-
-            let created = try await nic(forVMNamed: "net-vm", on: app.db)
-            #expect(created?.logicalNetworkID == network.id)
-            // Allocated from the chosen subnet, not the default 192.168.1.0/24.
-            let address = created?.ipv4Address
-            #expect(address?.address.hasPrefix("10.100.0.") == true)
-            #expect(address?.prefixLength == 24)
-            #expect(address?.gateway == "10.100.0.1")
-        }
-    }
-
     @Test("POST /api/vms creates multiple stable NICs, including duplicate network selections")
     func createWithMultipleInterfaces() async throws {
         try await withApp { app, _, _, project, image, token in
@@ -378,100 +346,78 @@ final class VMNetworkSelectionTests {
         }
     }
 
-    @Test("POST /api/vms rejects mixed scalar and multi-NIC forms")
-    func createRejectsMixedNetworkForms() async throws {
-        try await withApp { app, _, _, project, image, token in
-            let network = try #require(
-                try await LogicalNetwork.query(on: app.db)
-                    .filter(\.$project.$id == project.id!)
-                    .first())
-            try await app.test(.POST, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateMultiVMBody(
-                        name: "mixed-network-vm",
-                        imageId: image.id!,
-                        projectId: project.id!,
-                        networkInterfaces: [
-                            CreateNICBody(networkId: network.id, networkName: nil)
-                        ],
-                        networkId: network.id))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
+    @Test("POST /api/vms refuses a network choice it can't use, and creates nothing")
+    func createRejectsNetworkChoice() async throws {
+        try await withApp { app, user, org, project, image, token in
+            struct Body: Content {
+                let name: String
+                let imageId: UUID?
+                let projectId: UUID?
+                var networkId: UUID? = nil
+                var networkName: String? = nil
+                var networkInterfaces: [CreateNICBody]? = nil
             }
-            #expect(try await VM.query(on: app.db).filter(\.$name == "mixed-network-vm").count() == 0)
-        }
-    }
-
-    @Test("POST /api/vms enforces the eight-interface creation limit")
-    func createRejectsNineInterfaces() async throws {
-        try await withApp { app, _, _, project, image, token in
-            let network = try #require(
-                try await LogicalNetwork.query(on: app.db)
-                    .filter(\.$project.$id == project.id!)
-                    .first())
-            try await app.test(.POST, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateMultiVMBody(
-                        name: "nine-nic-vm",
-                        imageId: image.id!,
-                        projectId: project.id!,
-                        networkInterfaces: (0..<9).map { _ in
-                            CreateNICBody(networkId: network.id, networkName: nil)
-                        }))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-        }
-    }
-
-    @Test("POST /api/vms enforces the IPv6 minimum MTU per interface")
-    func createRejectsIPv6InterfaceBelowMinimumMTU() async throws {
-        try await withApp { app, user, _, project, image, token in
+            let imageID = try image.requireID()
+            let projectID = try project.requireID()
+            let siteID = try await placementSiteID(for: project, on: app.db)
             let network = LogicalNetwork(
-                name: "ipv6-mtu-net", subnet: "10.102.0.0/24", gateway: "10.102.0.1",
+                name: "own-net", subnet: "10.102.0.0/24", gateway: "10.102.0.1",
                 subnet6: "fd00:102::/64", gateway6: "fd00:102::1",
-                projectID: try project.requireID(), createdByID: try user.requireID(),
-                siteID: try await placementSiteID(for: project, on: app.db))
+                projectID: projectID, createdByID: user.id!, siteID: siteID)
             try await network.save(on: app.db)
+            let otherProject = try await TestDataBuilder(db: app.db).createProject(
+                name: "Foreign Project", description: "p", organization: org)
+            let foreignNetwork = LogicalNetwork(
+                name: "foreign-net", subnet: "10.110.0.0/24", gateway: "10.110.0.1",
+                projectID: otherProject.id!, createdByID: user.id!, siteID: siteID)
+            try await foreignNetwork.save(on: app.db)
+            let unknownID = UUID()
+            let own = CreateNICBody(networkId: network.id, networkName: nil)
 
-            try await app.test(.POST, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateMultiVMBody(
-                        name: "low-ipv6-mtu-vm", imageId: try image.requireID(),
-                        projectId: try project.requireID(),
-                        networkInterfaces: [
-                            CreateNICBody(
-                                networkId: try network.requireID(), networkName: nil, mtu: 1_279)
-                        ]))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
+            let cases: [(body: Body, status: HTTPStatus, reason: String)] = [
+                (Body(name: "none", imageId: imageID, projectId: projectID), .badRequest, "exactly one of"),
+                (
+                    Body(
+                        name: "id-and-name", imageId: imageID, projectId: projectID, networkId: network.id,
+                        networkName: "own-net"), .badRequest, "exactly one of"
+                ),
+                (
+                    Body(
+                        name: "id-and-interfaces", imageId: imageID, projectId: projectID, networkId: network.id,
+                        networkInterfaces: [own]), .badRequest, "cannot be combined"
+                ),
+                (
+                    Body(
+                        name: "nine-interfaces", imageId: imageID, projectId: projectID,
+                        networkInterfaces: Array(repeating: own, count: 9)), .badRequest, "must have 8 entries or fewer"
+                ),
+                (
+                    Body(
+                        name: "low-ipv6-mtu", imageId: imageID, projectId: projectID,
+                        networkInterfaces: [CreateNICBody(networkId: network.id, networkName: nil, mtu: 1_279)]),
+                    .badRequest, "at least 1280 on an IPv6 network"
+                ),
+                (
+                    Body(name: "unknown", imageId: imageID, projectId: projectID, networkId: unknownID),
+                    .notFound, "Network \(unknownID) not found in this project"
+                ),
+                // Answered like the unknown one: confirming the id exists
+                // elsewhere would disclose another tenant's networks (issue #765).
+                (
+                    Body(name: "foreign", imageId: imageID, projectId: projectID, networkId: foreignNetwork.id),
+                    .notFound, "Network \(try foreignNetwork.requireID()) not found in this project"
+                ),
+            ]
+            for (body, status, reason) in cases {
+                try await app.test(.POST, "/api/vms") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(body)
+                } afterResponse: { res in
+                    #expect(res.status == status, "\(body.name)")
+                    #expect(res.body.string.contains(reason), "\(body.name): \(res.body.string)")
+                }
             }
-            #expect(
-                try await VM.query(on: app.db)
-                    .filter(\.$name == "low-ipv6-mtu-vm").count() == 0)
-        }
-    }
-
-    @Test("POST /api/vms persists cloud-init user data verbatim")
-    func createWithUserData() async throws {
-        try await withApp { app, _, _, project, image, token in
-            let payload = "#cloud-config\npackages:\n  - nginx\nruncmd:\n  - touch /root/provisioned\n"
-            try await app.test(.POST, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateVMBody(
-                        name: "userdata-vm", imageId: image.id, projectId: project.id,
-                        environment: "development", cpu: 1, memory: gb(1), disk: gb(10),
-                        networkId: nil, networkName: "default", userData: payload))
-            } afterResponse: { res in
-                #expect(res.status == .accepted)
-            }
-
-            let vm = try await VM.query(on: app.db).filter(\.$name == "userdata-vm").first()
-            #expect(vm?.userData == payload)
+            #expect(try await VM.query(on: app.db).count() == 0)
         }
     }
 
@@ -665,25 +611,6 @@ final class VMNetworkSelectionTests {
         }
     }
 
-    @Test("POST /api/vms rejects user data without a cloud-init header (400)")
-    func createWithHeaderlessUserDataRejected() async throws {
-        try await withApp { app, _, _, project, image, token in
-            try await app.test(.POST, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateVMBody(
-                        name: "bad-userdata-vm", imageId: image.id, projectId: project.id,
-                        environment: "development", cpu: 1, memory: gb(1), disk: gb(10),
-                        networkId: nil, networkName: "default", userData: "echo missing shebang\n"))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-
-            let vm = try await VM.query(on: app.db).filter(\.$name == "bad-userdata-vm").first()
-            #expect(vm == nil)
-        }
-    }
-
     @Test("POST /api/vms persists user data for Firecracker MMDS delivery")
     func createFirecrackerWithUserData() async throws {
         try await withApp { app, _, _, project, image, token in
@@ -709,19 +636,17 @@ final class VMNetworkSelectionTests {
         }
     }
 
-    @Test("POST /api/vms validates Firecracker user data format and size")
-    func createFirecrackerValidatesUserData() async throws {
+    @Test("POST /api/vms rejects user data that is too large or has no cloud-init header (400)")
+    func createValidatesUserData() async throws {
         try await withApp { app, _, _, project, image, token in
             try await addFirecrackerArtifacts(to: image, on: app.db)
-            let invalidPayloads = [
-                ("fc-userdata-headerless", "echo missing shebang\n"),
-                (
-                    "fc-userdata-oversized",
-                    "#cloud-config\n" + String(repeating: "a", count: CloudInitUserDataFormat.maxBytes)
-                ),
-            ]
-
-            for (name, userData) in invalidPayloads {
+            let headerless = "echo missing shebang\n"
+            let oversized = "#cloud-config\n" + String(repeating: "a", count: CloudInitUserDataFormat.maxBytes)
+            for (name, hypervisor, userData) in [
+                ("userdata-headerless", nil, headerless),
+                ("fc-userdata-headerless", "firecracker", headerless),
+                ("fc-userdata-oversized", "firecracker", oversized),
+            ] as [(String, String?, String)] {
                 try await app.test(.POST, "/api/vms") { req in
                     req.headers.bearerAuthorization = BearerAuthorization(token: token)
                     try req.content.encode(
@@ -730,9 +655,9 @@ final class VMNetworkSelectionTests {
                             environment: "development", cpu: 1, memory: gb(1), disk: gb(10),
                             networkId: nil, networkName: "default",
                             userData: userData,
-                            hypervisorType: "firecracker"))
+                            hypervisorType: hypervisor))
                 } afterResponse: { res in
-                    #expect(res.status == .badRequest)
+                    #expect(res.status == .badRequest, "\(name)")
                 }
                 #expect(try await VM.query(on: app.db).filter(\.$name == name).first() == nil)
             }
@@ -849,7 +774,7 @@ final class VMNetworkSelectionTests {
         }
     }
 
-    @Test("VM status and update responses do not expose cloud-init user data")
+    @Test("Cloud-init user data is stored verbatim, and status and update responses do not expose it")
     func statusAndUpdateRedactUserData() async throws {
         try await withApp { app, _, _, project, image, token in
             // The payload doubles as the leak marker: it must never appear in
@@ -924,7 +849,7 @@ final class VMNetworkSelectionTests {
         }
     }
 
-    @Test("POST /api/vms on a dual-stack network allocates one address per family")
+    @Test("POST /api/vms with a networkId attaches the NIC to that network, with one address per family")
     func createOnDualStackNetwork() async throws {
         try await withApp { app, user, _, project, image, token in
             let network = LogicalNetwork(
@@ -946,8 +871,12 @@ final class VMNetworkSelectionTests {
             }
 
             let created = try await nic(forVMNamed: "dual-vm", on: app.db)
+            #expect(created?.logicalNetworkID == network.id)
+            // Allocated from the chosen subnet, not the default 192.168.1.0/24.
             let ipv4 = created?.ipv4Address
             #expect(ipv4?.address.hasPrefix("10.101.0.") == true)
+            #expect(ipv4?.prefixLength == 24)
+            #expect(ipv4?.gateway == "10.101.0.1")
             let ipv6 = created?.ipv6Address
             #expect(ipv6?.address == "fd00:66::100")
             #expect(ipv6?.prefixLength == 64)
@@ -1004,90 +933,6 @@ final class VMNetworkSelectionTests {
             #expect(created?.logicalNetworkID != twin.id)
             // The caller's own "default", whose subnet is the fixture's.
             #expect(created?.ipv4Address?.address.hasPrefix("192.168.1.") == true)
-        }
-    }
-
-    @Test("POST /api/vms with no network at all is rejected (400)")
-    func createWithoutNetworkRejected() async throws {
-        try await withApp { app, _, _, project, image, token in
-            try await app.test(.POST, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateVMBody(
-                        name: "networkless-vm", imageId: image.id, projectId: project.id,
-                        environment: "development", cpu: 1, memory: gb(1), disk: gb(10),
-                        networkId: nil, networkName: nil))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-
-            #expect(try await VM.query(on: app.db).filter(\.$name == "networkless-vm").count() == 0)
-        }
-    }
-
-    @Test("POST /api/vms reports a network from a different project as not found (404)")
-    func createRejectsCrossProjectNetwork() async throws {
-        try await withApp { app, user, org, project, image, token in
-            let otherProject = try await TestDataBuilder(db: app.db).createProject(
-                name: "Foreign Project", description: "p", organization: org)
-            let foreignNetwork = LogicalNetwork(
-                name: "foreign-net", subnet: "10.110.0.0/24", gateway: "10.110.0.1",
-                projectID: otherProject.id!, createdByID: user.id!,
-                siteID: try await placementSiteID(for: project, on: app.db))
-            try await foreignNetwork.save(on: app.db)
-
-            // 404, not 403: confirming the id exists elsewhere would disclose
-            // another tenant's networks (issue #765).
-            try await app.test(.POST, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateVMBody(
-                        name: "cross-vm", imageId: image.id, projectId: project.id,
-                        environment: "development", cpu: 1, memory: gb(1), disk: gb(10),
-                        networkId: foreignNetwork.id, networkName: nil))
-            } afterResponse: { res in
-                #expect(res.status == .notFound)
-            }
-
-            #expect(try await VM.query(on: app.db).filter(\.$name == "cross-vm").count() == 0)
-        }
-    }
-
-    @Test("POST /api/vms rejects specifying both networkId and networkName (400)")
-    func createRejectsBothNetworkFields() async throws {
-        try await withApp { app, user, _, project, image, token in
-            let network = LogicalNetwork(
-                name: "both-net", subnet: "10.120.0.0/24", gateway: "10.120.0.1",
-                projectID: project.id!, createdByID: user.id!,
-                siteID: try await placementSiteID(for: project, on: app.db))
-            try await network.save(on: app.db)
-
-            try await app.test(.POST, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateVMBody(
-                        name: "both-vm", imageId: image.id, projectId: project.id,
-                        environment: "development", cpu: 1, memory: gb(1), disk: gb(10),
-                        networkId: network.id, networkName: "both-net"))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-        }
-    }
-
-    @Test("POST /api/vms rejects an unknown network id (404)")
-    func createRejectsUnknownNetwork() async throws {
-        try await withApp { app, _, _, project, image, token in
-            try await app.test(.POST, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateVMBody(
-                        name: "ghost-vm", imageId: image.id, projectId: project.id,
-                        environment: "development", cpu: 1, memory: gb(1), disk: gb(10),
-                        networkId: UUID(), networkName: nil))
-            } afterResponse: { res in
-                #expect(res.status == .notFound)
-            }
         }
     }
 
