@@ -68,6 +68,29 @@ struct AgentUpdaterTests {
         }
     }
 
+    #if os(Linux)
+    @Test("A staged binary that a child still holds open for writing is tried again")
+    func busyStagedBinary() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let (binary, fixture) = (dir + "/strato-agent", dir + "/artifact")
+        let script = "#!/bin/sh\necho '{}'\n"
+        try write("old", to: binary, executable: true)
+        try write(script, to: fixture)
+        let updater = AgentUpdater(
+            logger: logger, installMode: .supervisedBinary, binaryPath: binary,
+            download: { _, destination in
+                try FileManager.default.copyItem(atPath: fixture, toPath: destination)
+                let writer = try #require(FileHandle(forWritingAtPath: destination))
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { try? writer.close() }
+            })
+        _ = try await updater.applyUpdate(
+            artifactURL: "https://example.test/agent", sha256: sha256Hex(of: script),
+            artifactKind: .binary, tarballMember: nil)
+        #expect(try String(contentsOfFile: binary, encoding: .utf8) == script)
+    }
+    #endif
+
     // MARK: - Install-mode detection
 
     @Test("Explicit container marker refuses in both directions")

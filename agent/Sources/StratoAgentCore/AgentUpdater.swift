@@ -470,7 +470,8 @@ public struct AgentUpdater: Sendable {
             while true {
                 do {
                     return try await runSubprocess(URL(fileURLWithPath: binary), arguments, budget)
-                } catch  where Self.isTextFileBusy(error) && busyRetries > 0 {
+                } catch {
+                    guard Self.isTextFileBusy(error), busyRetries > 0 else { throw error }
                     // A child that this agent forked while it wrote the file
                     // holds a copy of that descriptor until it executes.
                     busyRetries -= 1
