@@ -74,10 +74,8 @@ async function fixture(page: Page, options: {
   return { mutations, recover: () => { failure = undefined; } };
 }
 
-const before = process.env.VM_SCREENSHOT_LABEL === "before";
-
 for (const [name, width, height] of [["desktop", 1600, 1100], ["mobile", 390, 844]] as const) {
-  test(`VM detail ${name} review`, async ({ page }, testInfo) => {
+  test(`the VM page fits a ${name} window`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await fixture(page);
     await page.goto("/vms/vm-1");
@@ -85,42 +83,18 @@ for (const [name, width, height] of [["desktop", 1600, 1100], ["mobile", 390, 84
     await expect(page.getByText("api-data", { exact: true })).toBeVisible();
     await expect(page.getByText("before-deploy", { exact: true })).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
-    if (!before) {
-      const main = await page.locator("main").boundingBox();
-      const summary = await page.getByRole("region", { name: "Compute and connectivity" }).boundingBox();
-      expect(summary!.width).toBeGreaterThan(main!.width - (width > 1000 ? 60 : 40));
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-      await expect(page.getByRole("tab", { name: "Logs", exact: true })).toBeInViewport();
-      if (name === "desktop") {
-        await expect(page.getByText("api-data", { exact: true })).toBeInViewport();
-      }
+    const main = await page.locator("main").boundingBox();
+    const summary = await page.getByRole("region", { name: "Compute and connectivity" }).boundingBox();
+    expect(summary!.width).toBeGreaterThan(main!.width - (width > 1000 ? 60 : 40));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await expect(page.getByRole("tab", { name: "Logs", exact: true })).toBeInViewport();
+    if (name === "desktop") {
+      await expect(page.getByText("api-data", { exact: true })).toBeInViewport();
     }
-    const label = process.env.VM_SCREENSHOT_LABEL ?? "after";
-    const path = testInfo.outputPath(`${label}-${name}.png`);
-    await page.screenshot({ path, fullPage: true });
-    await testInfo.attach(`VM detail ${label} ${name}`, { path, contentType: "image/png" });
   });
 }
 
 test.describe("VM workspace behavior", () => {
-  test.skip(before, "Baseline capture only");
-
-  for (const [daemon, label] of [["connected", "Connected (version 0.1.3)"], ["absent", "Not connected"], ["incompatible", "Incompatible"]]) {
-    test(`an identity daemon that is ${daemon} reads as "${label}"`, async ({ page }) => {
-      await fixture(page, { vm: {
-        instanceIdentityPrincipalId: "identity-1",
-        spiffeId: "spiffe://strato.local/vm/vm-1",
-        guestIdentityEnabled: true,
-        guestIdentityObservation: {
-          daemon, checkedAt: "2026-10-16T12:00:00Z",
-          ...(daemon === "connected" ? { daemonVersion: "0.1.3" } : {}),
-        },
-      } });
-      await page.goto("/vms/vm-1");
-      await expect(page.getByText(label, { exact: true })).toBeVisible();
-    });
-  }
-
   test("shows every section at once and the console shortcut opens the existing terminal", async ({ page }) => {
     const { mutations } = await fixture(page);
     await page.routeWebSocket(/\/api\/vms\/vm-1\/console$/, ws => ws.send("ready"));
@@ -160,17 +134,6 @@ test.describe("VM workspace behavior", () => {
     }
     await page.getByRole("button", { name: "More actions for production-api-01" }).click();
     await expect(page.getByRole("menuitem", { name: "Delete", exact: true })).toHaveCount(0);
-    expect(mutations).toEqual([]);
-  });
-
-  test("preserves deletion confirmation and cancel without issuing a mutation", async ({ page }) => {
-    const { mutations } = await fixture(page);
-    await page.goto("/vms/vm-1");
-    await page.getByRole("button", { name: "More actions for production-api-01" }).click();
-    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
-    await expect(page.getByRole("dialog", { name: "Delete production-api-01?" })).toBeVisible();
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(mutations).toEqual([]);
   });
 

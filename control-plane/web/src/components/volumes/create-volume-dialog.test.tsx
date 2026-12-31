@@ -1,8 +1,17 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CreateVolumeDialog } from "./create-volume-dialog";
 
-const { create, snapshots } = vi.hoisted(() => ({ create: vi.fn(), snapshots: [] as unknown[] }));
+const { create, snapshots } = vi.hoisted(() => {
+  const snapshot = { status: "available", size: 20.5 * 1024 ** 3, sizeFormatted: "20.5 GiB" };
+  return {
+    create: vi.fn(),
+    snapshots: [
+      { ...snapshot, id: "s-1", name: "kept", exportedAt: "2026-12-25T00:00:00Z", labels: { team: "web" } },
+      { ...snapshot, id: "s-2", name: "not-exported" },
+    ],
+  };
+});
 
 vi.mock("@/lib/hooks/use-permissions", () => ({ usePermissions: () => ({ permissions: { label: true } }) }));
 vi.mock("@/lib/hooks/use-label-keys", () => ({
@@ -18,15 +27,12 @@ vi.mock("@/providers", () => ({
   NO_PROJECT_DESCRIPTION: "",
 }));
 
+beforeEach(() => {
+  create.mockReset().mockReturnValue(new Promise(() => {}));
+});
 afterEach(cleanup);
 
 it("creates a volume from a snapshot in object storage, at least as large as it", async () => {
-  create.mockReturnValue(new Promise(() => {}));
-  const snapshot = { status: "available", size: 20.5 * 1024 ** 3, sizeFormatted: "20.5 GiB" };
-  snapshots.push(
-    { ...snapshot, id: "s-1", name: "kept", exportedAt: "2026-12-25T00:00:00Z", labels: { team: "web" } },
-    { ...snapshot, id: "s-2", name: "not-exported" }
-  );
   render(<CreateVolumeDialog open onOpenChange={() => {}} />);
   expect(screen.queryByRole("option", { name: /not-exported/ })).toBeNull();
 
@@ -41,7 +47,6 @@ it("creates a volume from a snapshot in object storage, at least as large as it"
 });
 
 it("can leave out a label that the snapshot would pass on", async () => {
-  create.mockClear();
   render(<CreateVolumeDialog open onOpenChange={() => {}} />);
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "copy" } });
   fireEvent.change(screen.getByLabelText("Source (optional)"), { target: { value: "snapshot:s-1" } });

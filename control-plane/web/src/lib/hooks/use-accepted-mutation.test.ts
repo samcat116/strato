@@ -76,7 +76,10 @@ describe("useAcceptedMutation idempotency", () => {
     expect(mocks.watch).toHaveBeenCalledOnce();
   });
 
-  it("keeps the key when a transport failure leaves the outcome ambiguous", async () => {
+  it.each([
+    ["a transport failure", new TypeError("Failed to fetch")],
+    ["a server error", new ApiError(503, "Service unavailable")],
+  ])("keeps the key when %s leaves the outcome ambiguous", async (_, failure) => {
     const randomUUID = vi.fn().mockReturnValue("ambiguous-key");
     vi.stubGlobal("crypto", { randomUUID });
     const accepted = {
@@ -85,7 +88,7 @@ describe("useAcceptedMutation idempotency", () => {
       targetGeneration: 1,
     };
     const request = vi.fn()
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(failure)
       .mockResolvedValueOnce(accepted);
     const { result } = renderHook(() => useAcceptedMutation());
     const options = {
@@ -106,37 +109,6 @@ describe("useAcceptedMutation idempotency", () => {
     expect(request).toHaveBeenNthCalledWith(2, "ambiguous-key");
     expect(randomUUID).toHaveBeenCalledOnce();
     expect(mocks.watch).toHaveBeenCalledOnce();
-  });
-
-  it("keeps the key when a server error leaves the outcome ambiguous", async () => {
-    const randomUUID = vi.fn().mockReturnValue("server-error-key");
-    vi.stubGlobal("crypto", { randomUUID });
-    const accepted = {
-      resource: { id: "vm-id" },
-      mutationId: "mutation-id",
-      targetGeneration: 1,
-    };
-    const request = vi.fn()
-      .mockRejectedValueOnce(new ApiError(503, "Service unavailable"))
-      .mockResolvedValueOnce(accepted);
-    const { result } = renderHook(() => useAcceptedMutation());
-    const options = {
-      intentKey: "POST:/api/vms:db",
-      request,
-      watch: {
-        kind: "create" as const,
-        resourceKind: "virtual_machine" as const,
-        resourceName: "db",
-      },
-      errorMessage: "Create failed",
-    };
-
-    await act(async () => { await result.current.run(options); });
-    await act(async () => { await result.current.run(options); });
-
-    expect(request).toHaveBeenNthCalledWith(1, "server-error-key");
-    expect(request).toHaveBeenNthCalledWith(2, "server-error-key");
-    expect(randomUUID).toHaveBeenCalledOnce();
   });
 
   it("generates a key without randomUUID on plaintext deployments", async () => {
