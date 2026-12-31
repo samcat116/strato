@@ -52,7 +52,8 @@ enum SiteUplinkService {
             translation.translateAll = site.hasIPv6Uplink == false
             translation.synthesize =
                 mode == .gateway
-                ? complete && !gateways.isEmpty && (kind == .lan || site.hasIPv6Uplink == true)
+                ? complete && gateways.contains { $0.nat64Ready == true }
+                    && (kind == .lan || site.hasIPv6Uplink == true)
                 : site.hasIPv6Uplink == true
             let protected =
                 hosts.flatMap { $0.hostAddresses ?? [] }.compactMap { IPv4CIDR($0)?.base.description }
@@ -83,8 +84,11 @@ enum SiteUplinkService {
         let supported: Bool?
         let chassisName: String?
         let uplinkReady: Bool?
+        /// Null until the host has tried since NAT64 was turned on.
         let nat64Ready: Bool?
         let supportsNAT64: Bool?
+        let hasGateway: Bool
+        let isOnline: Bool
         let administrativelyOffline: Bool
         let hostAddresses: [String]?
         let createdAt: Date
@@ -99,9 +103,14 @@ enum SiteUplinkService {
         /// disconnected doesn't count against it: OVN runs without the agent, and
         /// notices by itself when the host is gone.
         func canCarryTraffic(at site: Site) -> Bool {
-            (site.nat64 != .gateway || (nat64Ready == true && supportsNAT64 == true)) && !administrativelyOffline
+            (site.nat64 != .gateway || (canTranslate && supportsNAT64 == true)) && !administrativelyOffline
                 && uplinkReady == true && chassisName != nil && supported != false
         }
+
+        /// A host that hasn't answered yet keeps the gateways it has, but gets no
+        /// others. Hosts don't answer at the same time, and every gateway would
+        /// move to the first one that does (#2298).
+        private var canTranslate: Bool { nat64Ready ?? (hasGateway && isOnline) }
     }
 
     /// The capability that an agent needs to use a site's settings.
@@ -123,6 +132,10 @@ enum SiteUplinkService {
                 @> to_jsonb(\(bind: capability(for: type))::text) AS supported,
                 protocol_capabilities::jsonb @> to_jsonb(\(bind: AgentProtocolCompatibility.nat64)::text)
                     AS "supportsNAT64", nat64_ready AS "nat64Ready",
+                EXISTS (
+                    SELECT 1 FROM logical_networks
+                    WHERE site_id = agents.site_id AND external_access AND gateway_chassis = ovn_chassis_name
+                ) AS "hasGateway", status::text = \(bind: AgentStatus.online.rawValue) AS "isOnline",
                 ovn_chassis_name AS "chassisName", uplink_ready AS "uplinkReady",
                 administratively_offline AS "administrativelyOffline",
                 host_addresses AS "hostAddresses", COALESCE(created_at, 'epoch') AS "createdAt"
@@ -296,6 +309,14 @@ enum SiteUplinkService {
             let outdated = hosts.filter { $0.supportsNAT64 == false }.map(\.name)
             guard outdated.isEmpty else {
                 throw Abort(.conflict, reason: "Update these agents for NAT64: \(outdated.joined(separator: ", "))")
+            }
+        }
+        if request.nat64 == .gateway {
+            // What these hosts said before is about another time.
+            let known = hosts.filter { site.nat64 == .gateway && isGatewayHost($0.id, at: site) }.map(\.id)
+            let sql = try db.requireSQL()
+            for host in hosts where !known.contains(host.id) {
+                try await sql.raw("UPDATE agents SET nat64_ready = NULL WHERE id = \(bind: host.id)").run()
             }
         }
         site.nat64 = request.nat64

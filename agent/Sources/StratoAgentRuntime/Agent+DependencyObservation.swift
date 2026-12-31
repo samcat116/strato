@@ -336,23 +336,26 @@ extension Agent {
     }
 
     private func setUplinkReady(_ ready: Bool?) async {
-        let isLost = uplinkReady == true && ready == false
+        let before = uplinkReady
         uplinkReady = ready
-        if isLost { await reportLoss(of: "uplink") }
+        await reportChange(of: "uplink", from: before, to: ready)
     }
 
     private func setNAT64Ready(_ ready: Bool?) async {
-        let isLost = nat64Ready == true && ready == false
+        let before = nat64Ready
         nat64Ready = ready
-        // A site can also have turned it off.
-        if isLost, await networkService?.translatorHealth() != .notNeeded { await reportLoss(of: "NAT64 translator") }
+        await reportChange(of: "NAT64 translator", from: before, to: ready)
     }
 
-    /// Projects have no way out until the control plane moves their gateways, so
-    /// this doesn't wait for the next heartbeat.
-    private func reportLoss(of part: String) async {
-        guard !shutdownRequested else { return }
-        logger.warning("This host has no working \(part) anymore; telling the control plane")
+    /// The control plane chooses gateways by this, so it doesn't wait for the next
+    /// heartbeat. Hosts that recover together would otherwise report one by one.
+    private func reportChange(of part: String, from before: Bool?, to now: Bool?) async {
+        guard let now, now != before, !shutdownRequested else { return }
+        if now {
+            logger.info("This host has a working \(part); telling the control plane")
+        } else if before == true {
+            logger.warning("This host has no working \(part) anymore; telling the control plane")
+        }
         await sendHeartbeat()
     }
 
