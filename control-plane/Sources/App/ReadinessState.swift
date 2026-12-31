@@ -30,7 +30,7 @@ final class ReadinessState: Sendable {
 
     private let state = NIOLockedValueBox(State())
 
-    /// True once `autoMigrate` and the boot-time schema/registry sync have finished.
+    /// True once `autoMigrate` and the startup reconciliation have finished.
     var migrationsComplete: Bool {
         state.withLockedValue { $0.migrationsComplete }
     }

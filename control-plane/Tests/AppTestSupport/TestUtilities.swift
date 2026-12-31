@@ -1275,13 +1275,6 @@ package func attachBootVolume(
     return boot
 }
 
-private func sqlDatabaseForTest(_ db: any Database) throws -> any SQLDatabase {
-    guard let sql = db as? any SQLDatabase else {
-        throw TestSetupError.message("this fixture needs a SQL database")
-    }
-    return sql
-}
-
 package enum TestSetupError: Error, CustomStringConvertible {
     case message(String)
 

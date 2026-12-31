@@ -136,7 +136,7 @@ struct CedarSchemaTests {
 
     // MARK: - Schema text
 
-    @Test("Schema text declares the tree, the grants vocabulary, and the context")
+    @Test("Schema text declares the tree and the context")
     func schemaTextStructure() {
         let text = CedarSchemaBuilder.schemaText()
 
@@ -147,7 +147,6 @@ struct CedarSchemaTests {
         #expect(text.contains("entity User in [Group]"))
         #expect(!text.contains("OrganizationalUnit"))
 
-        #expect(!text.contains("grants"))
         #expect(text.contains("\"mfa\"?: Bool"))
         #expect(text.contains("\"sourceIP\"?: ipaddr"))
 

@@ -132,9 +132,8 @@ final class PolicyUsage: Sendable {
             UUID(uuidString: String(use.policy.dropFirst(AccessPolicy.decisionIDPrefix.count)))
                 .map { ($0, use.action, day) }
         }
-        // The join leaves out custom Cedar policies, whose IDs look the same, and
-        // policies that are gone. In one order, so that two servers don't block
-        // each other.
+        // The join leaves out policies that are gone. In one order, so that two
+        // servers don't block each other.
         try await sql.raw(
             """
             INSERT INTO policy_usage (policy_id, action, last_day)

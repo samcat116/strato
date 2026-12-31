@@ -6,10 +6,8 @@ import VaporTesting
 import AppTestSupport
 @testable import App
 
-/// Cross-org bindings (issue #485): granting a role to a principal outside the
-/// resource's organization is allowed — explicit bindings only — but gated at
-/// write time on `iam:grantExternal`, recorded with distinct audit events, and
-/// marked wherever grants are listed. Offboarding sweeps are external-aware in
+/// Cross-org bindings (issue #485): who-can marks a principal from outside the
+/// resource's organization. Offboarding sweeps are external-aware in
 /// both directions: leaving an org revokes everything inside that org's
 /// subtree (and nothing outside it), while deleting a principal sweeps its
 /// bindings across all orgs.

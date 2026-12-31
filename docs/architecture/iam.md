@@ -197,8 +197,8 @@ which blocks take from an allow, or which allows a block takes from
 (`AccessPolicyReport`). It compares names, places and permissions. It doesn't
 evaluate conditions.
 
-A write that touches a condition or a block goes through
-`PolicySetVersionService`, since servers compile those. Until a server has
+A write that touches a condition goes through `PolicySetVersionService`, since
+servers compile those. Until a server has
 compiled a new or changed condition, an allow gives nothing there, and a block
 applies to all it names.
 
@@ -729,9 +729,8 @@ controls are these (`CrossOrgBindingGate`):
   reaches no org has nothing to be external to.
 - **Cross-org grants are loud.** A successful external grant, and the revoke
   that ends one, is recorded as `iam.cross_org_grant` / `iam.cross_org_revoke`
-  alongside the `api.request` event. Listings mark external principals rather
-  than filtering them: the members and group-grants APIs carry an `external`
-  flag, and `who-can` carries `principalExternalToOrg`.
+  alongside the `api.request` event. `who-can` marks external principals with
+  `principalExternalToOrg` rather than filtering them.
 - **Orgs can block it themselves**, with a policy that blocks everyone under the
   condition `principal is User &&
   !principal.memberOfOrgs.contains(Organization::"…")`.
@@ -1170,10 +1169,10 @@ Consequences:
 
 ### Policy-set versioning
 
-`iam_policy_set_versions` is an append-only log. Every change to a condition, and to
-the built-in policies in a new release, appends a row with a monotonic `version`, the
-reason, and who made it. The version appears in every
-decision-log entry.
+`iam_policy_set_versions` is an append-only log. Every change to a condition
+appends a row with a monotonic `version`, the reason, and who made it. The version
+appears in every decision-log entry. A release can change the built-in policies
+without a new version, so replaying an older decision also needs its release.
 
 - Changes run inside `withPolicySetChange`, which bumps only when something
   actually changed.

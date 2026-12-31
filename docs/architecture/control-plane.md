@@ -106,8 +106,8 @@ extension in `Bootstrap/`. The ordering is load-bearing.
    once; [Model and migration conventions](#model-and-migration-conventions)
    explains how that is made safe. `STRATO_RUN_MIGRATIONS=false` turns a
    replica into a verifier that refuses to boot if anything is unapplied.
-5. **Startup reconciliation** (`StartupReconciliation`). Syncs the role
-   registry, compiles the Cedar policy set at its current version, and
+5. **Startup reconciliation** (`StartupReconciliation`). Gives
+   role bindings without a policy one (`PolicyLinker`), compiles the Cedar policy set at its current version, and
    encrypts stored secrets. Grant completeness is a schema-migration
    invariant; startup does not scan membership relations to repair
    `role_bindings`.

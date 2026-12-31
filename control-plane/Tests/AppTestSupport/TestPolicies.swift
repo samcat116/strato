@@ -61,3 +61,8 @@ package func policiesContext(
         "allow": names(allow), "block": names(block), "blockEveryone": .bool(blockEveryone), "conditional": .set([]),
     ])
 }
+
+extension CedarEntityUID {
+    /// The UID as it appears in policy text.
+    package var cedarLiteral: String { "\(type)::\(CedarText.stringLiteral(id))" }
+}

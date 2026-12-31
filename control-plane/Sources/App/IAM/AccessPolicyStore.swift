@@ -319,10 +319,8 @@ enum AccessPolicyStore {
     }
 
     /// Whether a policy is no more than one role for one principal in one place,
-    /// so that an endpoint that knows only roles can show and change it.
-    ///
-    /// Such an endpoint must not change any other policy: it would alter access
-    /// that its caller never saw.
+    /// so that code that knows only roles may change it. Changing any other
+    /// policy would alter access that such code never saw.
     static func isOneRole(_ policy: AccessPolicy, on db: any Database) async throws -> Bool {
         guard policy.wholeRole != nil, policy.origin != .files else { return false }
         return try await RoleBinding.query(on: db).filter(\.$policyID == policy.requireID()).count() == 1
