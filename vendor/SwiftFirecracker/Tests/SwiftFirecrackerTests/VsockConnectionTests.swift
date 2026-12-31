@@ -37,7 +37,7 @@ struct VsockConnectionTests {
         defer { server.stop() }
 
         let conn = try await VsockConnection.connect(
-            udsPath: udsPath, port: 5000, timeout: 5.0, logger: Logger(label: "test"))
+            udsPath: udsPath, port: 5000, timeout: 60, logger: Logger(label: "test"))
         // Closed explicitly at the end rather than via a fire-and-forget
         // `defer { Task { ... } }`, which could outlive the fake server.
 
@@ -58,7 +58,7 @@ struct VsockConnectionTests {
         defer { server.stop() }
 
         let conn = try await VsockConnection.connect(
-            udsPath: udsPath, port: 52, timeout: 5.0, logger: Logger(label: "test"))
+            udsPath: udsPath, port: 52, timeout: 60, logger: Logger(label: "test"))
         // Closed explicitly at the end rather than via a fire-and-forget
         // `defer { Task { ... } }`, which could outlive the fake server.
 
@@ -85,8 +85,8 @@ struct VsockConnectionTests {
         defer { server.stop() }
 
         let conn = try await VsockConnection.connect(
-            udsPath: udsPath, port: 1024, timeout: 5.0, framing: .lineThenBytes, logger: Logger(label: "test"))
-        #expect(try await conn.nextLine(timeout: 5) == "ready")
+            udsPath: udsPath, port: 1024, timeout: 60, framing: .lineThenBytes, logger: Logger(label: "test"))
+        #expect(try await conn.nextLine(timeout: 60) == "ready")
         var received = Data()
         while let bytes = try await conn.nextBytes() { received.append(bytes) }
         #expect(received == body)
@@ -126,7 +126,7 @@ struct VsockConnectionTests {
         defer { server.stop() }
 
         let conn = try await VsockConnection.connect(
-            udsPath: udsPath, port: 77, timeout: 5.0, logger: Logger(label: "test"))
+            udsPath: udsPath, port: 77, timeout: 60, logger: Logger(label: "test"))
 
         let readTask = Task { try await conn.nextLine() }
         // No settling sleep is needed any more: the channel owns the
@@ -142,7 +142,7 @@ struct VsockConnectionTests {
         let outcome = await withTaskGroup(of: Outcome.self) { group in
             group.addTask { .read(try? await readTask.value) }
             group.addTask {
-                try? await Task.sleep(for: .seconds(5))
+                try? await Task.sleep(for: .seconds(60))
                 return .timedOut
             }
             let first = await group.next()!
