@@ -103,7 +103,7 @@ struct SandboxAdoptedFenceReleaseTests {
             minimumQuietMilliseconds: 1,
             exchange: { _, _ in throw SandboxSuspensionGuard.GateError.stale }, validate: { _ in })
         let runtime = try Self.makeRuntime(root: root, transport: transport)
-        #expect(await runtime.resyncRestoredGuest(sandboxId: UUID().uuidString, udsPath: socketPath))
+        try await runtime.sendClockAndRandomness(udsPath: socketPath)
         #expect(try await fixture.requests.value == ["sync_clock", "sync_clock"])
     }
 

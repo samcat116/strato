@@ -1165,35 +1165,37 @@ extension FirecrackerSandboxRuntime {
     /// Shared by restore-in-place and the warm-launch path, whose `launch`
     /// reseeds strictly.
     ///
-    /// Retried, because one lost request would leave the old random state in use
-    /// on a guest whose kernel doesn't reseed by itself. Then only logged: the
-    /// workload is already running again, and stopping it would undo nothing.
-    ///
-    /// - Returns: whether the guest confirmed it.
-    @discardableResult
-    func resyncRestoredGuest(sandboxId: String, udsPath: String) async -> Bool {
-        let attempts = 3
-        for attempt in 1...attempts {
+    /// A failure is only logged: the workload is already running again, and
+    /// stopping it would undo nothing.
+    func resyncRestoredGuest(sandboxId: String, udsPath: String) async {
+        do {
+            try await sendClockAndRandomness(udsPath: udsPath)
+        } catch {
+            logger.error(
+                "Guest did not accept the clock and randomness resync; it may repeat random numbers",
+                metadata: [
+                    "strato.sandbox.id": .string(sandboxId),
+                    "error": .string(error.localizedDescription),
+                ])
+        }
+    }
+
+    /// Three attempts, because one lost request would leave the old random state
+    /// in use on a guest whose kernel doesn't reseed by itself.
+    func sendClockAndRandomness(udsPath: String) async throws {
+        var attemptsLeft = 3
+        while true {
+            attemptsLeft -= 1
             do {
                 let unixNanos = Int64(Date().timeIntervalSince1970 * 1_000_000_000)
                 _ = try await sendControl(
                     .syncClock(unixNanos: unixNanos, entropy: Self.freshEntropy()), udsPath: udsPath, timeout: 5)
-                return true
+                return
             } catch {
-                guard attempt < attempts, !Task.isCancelled else {
-                    logger.error(
-                        "Guest did not accept the clock and randomness resync; it may repeat random numbers",
-                        metadata: [
-                            "strato.sandbox.id": .string(sandboxId),
-                            "attempts": .stringConvertible(attempt),
-                            "error": .string(error.localizedDescription),
-                        ])
-                    return false
-                }
-                try? await Task.sleep(for: .milliseconds(200))
+                guard attemptsLeft > 0 else { throw error }
+                try await Task.sleep(for: .milliseconds(200))
             }
         }
-        return false
     }
 
     func shutdownSandbox(sandboxId: String) async throws {
