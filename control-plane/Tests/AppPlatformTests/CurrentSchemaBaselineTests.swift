@@ -29,6 +29,7 @@ struct CurrentSchemaBaselineTests {
     private static let expectedPrePoolCleanupCatalogMD5 = "8287eceaa2414b3e58b08809ffb74c9f"
 
     private static func revertOutsideOIDC(on database: any Database) async throws {
+        try await AddSiteNAT64().revert(on: database)
         try await CreateServiceAccountAccessTokens().revert(on: database)
         try await AddOIDCTokenEndpointAuthMethods().revert(on: database)
         try await AddSCIMProfile().revert(on: database)
@@ -274,6 +275,7 @@ struct CurrentSchemaBaselineTests {
             try await AddSCIMProfile().prepare(on: app.db)
             try await AddOIDCTokenEndpointAuthMethods().prepare(on: app.db)
             try await CreateServiceAccountAccessTokens().prepare(on: app.db)
+            try await AddSiteNAT64().prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -382,8 +384,9 @@ struct CurrentSchemaBaselineTests {
             // #2197 adds a users column.
             // #2200 adds an oidc_providers column.
             // #2179 adds short-lived tokens tied to one account and trust.
+            // NAT64 adds two sites columns and one agents column.
             #expect(upgradedCounts.tables == 108)
-            #expect(upgradedCounts.columns == 1452)
+            #expect(upgradedCounts.columns == 1455)
             #expect(upgradedCounts.constraints == 563)
             #expect(upgradedCounts.indexes == 389)
             #expect(upgradedCounts.enums == baselineCounts.enums)
@@ -549,6 +552,7 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await AddSiteNAT64().revert(on: app.db)
             try await AddOIDCTokenEndpointAuthMethods().revert(on: app.db)
             try await AddSCIMProfile().revert(on: app.db)
             try await DropOlderRules().revert(on: app.db)
@@ -630,6 +634,7 @@ struct CurrentSchemaBaselineTests {
             try await CreateServiceAccountOIDCTrusts().prepare(on: app.db)
             try await AddSCIMProfile().prepare(on: app.db)
             try await AddOIDCTokenEndpointAuthMethods().prepare(on: app.db)
+            try await AddSiteNAT64().prepare(on: app.db)
             let preserved = try await Agent.find(agent.requireID(), on: app.db)
             #expect(preserved?.updateDesiredVersion == "next-version")
             #expect(preserved?.updateAssignmentSource == .manual)
