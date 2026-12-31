@@ -394,7 +394,10 @@ public struct HostSetupInstaller: Sendable {
             // needrestart would restart services by itself.
             ["NEEDRESTART_SUSPEND=1", "\(HostSetupFiles.servicePolicyVariable)=1", "/usr/bin/apt-get"]
                 + ["-o", "DPkg::Lock::Timeout=300"]
-                + HostSetupHost.installArguments(options + names, recommended: true))
+                // Strato and operators edit config files such as FRR's. dpkg would
+                // ask about those, which `DEBIAN_FRONTEND` doesn't prevent.
+                + ["-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"]
+                + HostSetupHost.installArguments(names, recommended: true, options: options))
     }
 
     /// Goes back to the versions that are there now. An earlier group may have
@@ -481,8 +484,13 @@ public struct HostSetupInstaller: Sendable {
             }
         case HostSetupService.ovs: try await reloadOpenVSwitch()
         case HostSetupService.ovn:
-            // Its package did it already, unless something went wrong.
-            if host.isRunning(.ovn), !host.runsReplacedProgram(.ovn), await isOVNConnected() { return }
+            // Its package did it already, unless something went wrong. The new one
+            // takes a moment to connect.
+            if host.isRunning(.ovn), !host.runsReplacedProgram(.ovn),
+                (try? await wait(for: unit, polls: 30) { await isOVNConnected() }) != nil
+            {
+                return
+            }
             // A plain stop would take the VMs' network away.
             _ = await host.output("/usr/bin/ovn-appctl", ["-t", "ovn-controller", "exit", "--restart"])
             try? await systemctl("reset-failed", unit)

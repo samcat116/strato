@@ -79,6 +79,11 @@ extension StratoAgent.Host {
                 result.host = plan
             }
             if !json { Self.show(HostSetupPlanText(plan, saysAgentRestart: dryRun).description + "\n") }
+            if dryRun, !json, plan.hasPackagesCheckedAt {
+                let date = plan.packagesCheckedAt.date.formatted(.iso8601)
+                Self.show(
+                    "\nThis host last looked for newer packages at \(date). A dry run doesn't look for them.\n")
+            }
             guard !dryRun, plan.mode == "managed", !plan.changes.isEmpty || plan.appliedVersion != BuildInfo.version
             else { return }
             if !plan.changes.isEmpty, !yes, !automatic {

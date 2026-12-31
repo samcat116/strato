@@ -29,6 +29,8 @@ struct HostPackageUpdateTests {
             var commands: [String] = []
             var failing: [String] = []
             var isConnected = true
+            /// How often OVN says after its update that it isn't connected yet.
+            var checksWhileConnecting = 0
             /// FRR's state of its only BGP session.
             var session = "Established"
             var sessionAfterRestart = "Established"
@@ -124,6 +126,10 @@ struct HostPackageUpdateTests {
                         .map { "Inst \($0.key) [\($0.value[0])] (\($0.value[1]) Ubuntu:26.04 [amd64])\n" }.joined()
                         + state.alsoPlanned
                 case "/usr/bin/ovn-appctl":
+                    if !state.policies.isEmpty, state.checksWhileConnecting > 0 {
+                        state.checksWhileConnecting -= 1
+                        return "not connected\n"
+                    }
                     return state.isConnected ? "connected\n" : "not connected\n"
                 case "/usr/bin/ovs-appctl": return "ovs-vswitchd (Open vSwitch) 3.7.1\n"
                 default: return nil
@@ -176,7 +182,8 @@ struct HostPackageUpdateTests {
     }
 
     private static let apt =
-        "env NEEDRESTART_SUSPEND=1 STRATO_HOST_SETUP=1 /usr/bin/apt-get -o DPkg::Lock::Timeout=300 -q install -y "
+        "env NEEDRESTART_SUSPEND=1 STRATO_HOST_SETUP=1 /usr/bin/apt-get -o DPkg::Lock::Timeout=300 "
+        + "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -q install -y "
 
     @Test("apt's list says what is newer, and whether a security update is in between")
     func readingPolicy() {
@@ -312,6 +319,18 @@ struct HostPackageUpdateTests {
         #expect(packages.policies == [true, false, false])
         #expect(!packages.setup.host.exists(HostSetupPaths.servicePolicy))
         #expect(try await packages.plan().changes.isEmpty)
+    }
+
+    @Test(
+        "OVN gets time to connect after its package restarted it, before Strato restarts it again",
+        arguments: [(checks: 3, restarts: false), (checks: 31, restarts: true)])
+    func slowConnection(checks: Int, restarts: Bool) async throws {
+        let packages = try PackageHost()
+        defer { packages.setup.remove() }
+        packages.offer(["ovn-host": "26.03.3-0"])
+        packages.change { $0.checksWhileConnecting = checks }
+        #expect(try await packages.installer.run(.everything).map(\.id) == ["ovn-host-update"])
+        #expect(packages.commands.contains("systemctl restart ovn-controller.service") == restarts)
     }
 
     @Test("A service that still runs the version from before its last update is restarted")
@@ -483,8 +502,10 @@ struct HostPackageUpdateTests {
         packages.offer(["frr": "10.5.1-1ubuntu4.1"])
         try packages.replaceProgram(.ovn)
         try packages.setup.write("systemd = no\n", to: HostSetupOptions.path)
+        try packages.setup.write("", to: "/var/lib/apt/periodic/update-success-stamp")
         let report = try await packages.plan()
         #expect(report.changes.filter(\.updatesPackages).isEmpty)
+        #expect(report.optionalPackagesCheckedAt == nil)
     }
 
     @Test("A reload of Open vSwitch that doesn't work becomes a restart")
