@@ -182,8 +182,8 @@ struct FirecrackerServiceProcessEvidenceTests {
     @Test("a live process that lost its API socket is not reported as gone")
     func liveProcessWithoutSocketIsNotGone() async throws {
         try await withHost { host in
-            let vmm = try host.startUnreachableVMM()
-            defer { vmm.terminate() }
+            let vmm = try startUnreachableVMM(apiSocket: host.socketPath, id: host.vmId)
+            defer { vmm.killIfRunning() }
 
             await #expect { try await host.service().adoptVM(vmId: host.vmId, spec: host.spec) } throws: {
                 OrphanDeleteAdoption.classify(adoptionFailure: $0) == .indeterminate
@@ -195,8 +195,8 @@ struct FirecrackerServiceProcessEvidenceTests {
     @Test("a live process behind a dead API socket is not reported as gone")
     func liveProcessBehindDeadSocketIsNotGone() async throws {
         try await withHost { host in
-            let vmm = try host.startUnreachableVMM()
-            defer { vmm.terminate() }
+            let vmm = try startUnreachableVMM(apiSocket: host.socketPath, id: host.vmId)
+            defer { vmm.killIfRunning() }
             #expect(FileManager.default.createFile(atPath: host.socketPath, contents: Data()))
 
             await #expect { try await host.service().adoptVM(vmId: host.vmId, spec: host.spec) } throws: {
@@ -223,8 +223,8 @@ struct FirecrackerServiceProcessEvidenceTests {
                 OrphanDeleteAdoption.classify(adoptionFailure: $0) == .processGone
             }
 
-            let vmm = try host.startUnreachableVMM()
-            defer { vmm.terminate() }
+            let vmm = try startUnreachableVMM(apiSocket: host.socketPath, id: host.vmId)
+            defer { vmm.killIfRunning() }
             await #expect { try await service.adoptVM(vmId: host.vmId, spec: host.spec) } throws: {
                 OrphanDeleteAdoption.classify(adoptionFailure: $0) == .indeterminate
             }
@@ -234,8 +234,8 @@ struct FirecrackerServiceProcessEvidenceTests {
     @Test("deleting a VM kills a process that has no API socket before removing its files")
     func deleteKillsUnreachableProcess() async throws {
         try await withHost { host in
-            let vmm = try host.startUnreachableVMM()
-            defer { vmm.terminate() }
+            let vmm = try startUnreachableVMM(apiSocket: host.socketPath, id: host.vmId)
+            defer { vmm.killIfRunning() }
             let vmDirectory = VMDirectoryLayout.directory(vmStoragePath: host.directory, vmId: host.vmId)
             try FileManager.default.createDirectory(atPath: vmDirectory, withIntermediateDirectories: true)
 
@@ -460,8 +460,8 @@ struct FirecrackerServiceProcessEvidenceTests {
     @Test("deleting an orphan keeps no process that this agent could not re-adopt")
     func orphanDeleteKillsUnreachableProcess() async throws {
         try await withAgent { host, agent, item in
-            let vmm = try host.startUnreachableVMM()
-            defer { vmm.terminate() }
+            let vmm = try startUnreachableVMM(apiSocket: host.socketPath, id: host.vmId)
+            defer { vmm.killIfRunning() }
             try await agent.install(host.service(), spec: host.spec, storagePath: host.directory)
             await agent.seedOrphan(vmId: host.vmId, spec: host.spec)
 
@@ -499,7 +499,7 @@ struct FirecrackerServiceProcessEvidenceTests {
     }
 
     private func withHost(_ body: (Host) async throws -> Void) async throws {
-        let host = try Host()
+        let host = try await Host()
         defer { try? FileManager.default.removeItem(atPath: host.directory) }
         try await body(host)
     }
@@ -512,7 +512,7 @@ struct FirecrackerServiceProcessEvidenceTests {
         var binary: String { directory + "/firecracker" }
         var socketPath: String { FirecrackerClient.socketPath(socketDirectory: directory, vmId: vmId) }
 
-        init() throws {
+        init() async throws {
             try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
             let disk = directory + "/root.raw"
             #expect(FileManager.default.createFile(atPath: disk, contents: Data()))
@@ -524,14 +524,7 @@ struct FirecrackerServiceProcessEvidenceTests {
                         volumeId: UUID(), deviceName: .disk(0),
                         attachment: .file(path: disk, format: .raw), bootOrder: 0)
                 ])
-            // Another process writes the binary. A test that forks while this one
-            // holds it open for writing makes executing it fail with ETXTBSY.
-            let script = directory + "/firecracker.py"
-            try fakeFirecrackerScript.write(toFile: script, atomically: true, encoding: .utf8)
-            let install = try Process.run(
-                URL(fileURLWithPath: "/usr/bin/install"), arguments: ["-m", "755", script, binary])
-            install.waitUntilExit()
-            #expect(install.terminationStatus == 0)
+            try await installScript(fakeFirecrackerScript, at: binary)
         }
 
         func service(
@@ -542,24 +535,9 @@ struct FirecrackerServiceProcessEvidenceTests {
                 vmStoragePath: directory, firecrackerBinaryPath: binary, socketDirectory: directory)
         }
 
-        /// A process with a VMM's exact arguments that serves no API.
-        func startUnreachableVMM() throws -> Process {
-            let vmm = Process()
-            vmm.executableURL = URL(fileURLWithPath: "/bin/sh")
-            vmm.arguments = [
-                "-c", "while :; do sleep 0.1; done",
-                "firecracker", "--api-sock", socketPath, "--id", vmId,
-            ]
-            try vmm.run()
-            return vmm
-        }
-
         func expectKilled(_ vmm: Process) async throws {
-            let deadline = ContinuousClock.now + .seconds(30)
-            while vmm.isRunning, ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(20))
-            }
-            try #require(!vmm.isRunning, "the process outlived the delete")
+            let exited = await vmm.exits(within: .seconds(30))
+            try #require(exited, "the process outlived the delete")
             #expect(vmm.terminationReason == .uncaughtSignal)
         }
 

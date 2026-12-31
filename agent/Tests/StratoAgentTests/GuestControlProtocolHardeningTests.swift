@@ -78,11 +78,15 @@ struct GuestControlProtocolHardeningTests {
 
     @Test("oversized identity fields are refused on pong and status")
     func oversizedIdentityRefused() {
+        // Otherwise valid lines, and the case is asserted: a line that lacked a
+        // required field too would be refused even without the cap.
         let id = String(repeating: "i", count: Limits.maxIdentifierBytes + 1)
-        #expect(throws: GuestControlError.self) {
-            try GuestControlProtocol.Response.decode(line: #"{"type":"pong","sandbox_id":"\#(id)","nonce":"n"}"#)
+        let limit = Limits.maxIdentifierBytes
+        #expect(throws: GuestControlError.fieldTooLarge(field: "sandbox_id", bytes: limit + 1, limit: limit)) {
+            try GuestControlProtocol.Response.decode(
+                line: #"{"type":"pong","sandbox_id":"\#(id)","nonce":"n","control_protocol_version":4}"#)
         }
-        #expect(throws: GuestControlError.self) {
+        #expect(throws: GuestControlError.fieldTooLarge(field: "nonce", bytes: limit + 1, limit: limit)) {
             try GuestControlProtocol.Response.decode(
                 line: #"{"type":"status","sandbox_id":"s","nonce":"\#(id)","state":"running"}"#)
         }
@@ -115,9 +119,11 @@ struct GuestControlProtocolHardeningTests {
         let emoji = String(repeating: "🙂", count: 200)
         #expect(emoji.count < Limits.maxIdentifierBytes)
         #expect(emoji.utf8.count > Limits.maxIdentifierBytes)
-        #expect(throws: GuestControlError.self) {
+        let refusal = GuestControlError.fieldTooLarge(
+            field: "sandbox_id", bytes: emoji.utf8.count, limit: Limits.maxIdentifierBytes)
+        #expect(throws: refusal) {
             try GuestControlProtocol.Response.decode(
-                line: #"{"type":"pong","sandbox_id":"\#(emoji)","nonce":"n"}"#)
+                line: #"{"type":"pong","sandbox_id":"\#(emoji)","nonce":"n","control_protocol_version":4}"#)
         }
     }
 
@@ -127,9 +133,13 @@ struct GuestControlProtocolHardeningTests {
     func oversizedPayloadRefused() {
         let payload = Data(repeating: 0x41, count: Limits.maxPayloadBytes + 1).base64EncodedString()
         for type in ["output", "log"] {
-            let line = #"{"type":"\#(type)","seq":1,"stream":"stdout","data":"\#(payload)"}"#
-            #expect(throws: GuestControlError.self) {
+            let line = #"{"type":"\#(type)","nonce":"n","seq":1,"stream":"stdout","data":"\#(payload)"}"#
+            let error = #expect(throws: GuestControlError.self) {
                 try GuestControlProtocol.Response.decode(line: line)
+            }
+            guard case .fieldTooLarge("data", _, _)? = error else {
+                Issue.record("expected a payload cap rejection, got \(String(describing: error))")
+                return
             }
         }
     }

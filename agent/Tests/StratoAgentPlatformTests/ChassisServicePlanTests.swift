@@ -60,59 +60,27 @@ struct ChassisServicePlanTests {
         let device = plan.interfaceName
         let ns = plan.netnsName
 
+        // Two parts, because the executor attaches the device to OVS in between:
+        // it can't move into a namespace that doesn't exist, nor before OVS
+        // creates it.
         #expect(argv(plan.namespaceSetup) == ["/sbin/ip netns add \(ns)"])
         #expect(
             argv(plan.interfaceSetup) == [
                 "/sbin/ip link set \(device) netns \(ns)",
+                // The guest addresses frames to the localport's MAC, so a netdev
+                // with another one drops them.
                 "/sbin/ip -n \(ns) link set dev \(device) address \(OVNNaming.serviceLocalPortMAC(networkId: networkId))",
                 "/sbin/ip -n \(ns) link set dev \(device) up",
                 "/sbin/ip -n \(ns) link set dev lo up",
                 "/sbin/ip -n \(ns) addr add 169.254.169.254/32 dev \(device)",
+                // While duplicate address detection runs, bind() fails: a race on
+                // every agent restart, for a duplicate that cannot happen.
                 "/sbin/ip -n \(ns) addr add fd00:ec2::254/128 dev \(device) nodad",
+                // Replies go to the guest's tenant address, which the namespace
+                // has no other route for.
                 "/sbin/ip -n \(ns) route add default dev \(device) src 169.254.169.254",
                 "/sbin/ip -n \(ns) -6 route add default dev \(device) src fd00:ec2::254",
             ])
-    }
-
-    @Test("The namespace is created before the OVS attach the executor runs between")
-    func namespacePrecedesAttach() {
-        // Ordering is forced from both sides: the device cannot move into a
-        // namespace that does not exist, and it cannot move before OVS creates
-        // it. The two-part split is what keeps the executor from having to know
-        // which index of a flat list the attach belongs between.
-        #expect(plan().namespaceSetup.allSatisfy { $0.arguments.prefix(2) == ["netns", "add"] })
-        #expect(plan().interfaceSetup[0].arguments == ["link", "set", plan().interfaceName, "netns", plan().netnsName])
-    }
-
-    @Test("The interface takes the MAC the OVN responder advertises")
-    func interfaceTakesResponderMAC() {
-        // The guest addresses frames to the MAC in the localport's `addresses`,
-        // so a netdev with a different one drops them as not-for-us.
-        let plan = plan()
-        let expected = OVNNaming.serviceLocalPortMAC(networkId: networkId)
-        #expect(
-            argv(plan.interfaceSetup).contains(
-                "/sbin/ip -n \(plan.netnsName) link set dev \(plan.interfaceName) address \(expected)"))
-    }
-
-    @Test("The IPv6 address is added with nodad")
-    func ipv6SkipsDuplicateAddressDetection() throws {
-        // DAD leaves the address tentative for ~1s, during which bind() fails
-        // with EADDRNOTAVAIL — a startup race on every agent restart, for a
-        // duplicate that cannot happen (one set per namespace).
-        let command = try #require(
-            plan().interfaceSetup.first { $0.arguments.contains(InstanceMetadataEndpoint.cidrV6) })
-        #expect(command.arguments.last == "nodad")
-    }
-
-    @Test("Each family gets its own default route out the device")
-    func bothFamiliesRouteBack() {
-        // Replies go to the guest's tenant address, which the namespace has no
-        // route for otherwise; a default route is unambiguous because there is
-        // exactly one non-loopback interface in it.
-        let lines = argv(plan().interfaceSetup)
-        #expect(lines.contains { $0.contains("route add default") && $0.contains("src 169.254.169.254") })
-        #expect(lines.contains { $0.contains("-6 route add default") && $0.contains("src fd00:ec2::254") })
     }
 
     @Test("A rate limit installs an ingress policer, and zero installs nothing")
@@ -263,28 +231,16 @@ struct ChassisServiceReconcilerTests {
         #expect(!ChassisServiceReconciler.actions(desired: [], observed: [observed(a)]).isEmpty)
     }
 
-    @Test("Realizations are ordered before removals, and both are deterministic")
-    func actionsAreOrderedAndDeterministic() {
-        let actions = ChassisServiceReconciler.actions(
-            desired: [b, a],
-            observed: [observed(b, namespacePresent: false, interfaceName: "mdpb")])
-        // Sorted by id, so a replayed sync produces an identical action list.
-        #expect(
-            actions == [
-                .realize(networkId: a),
-                .realize(networkId: b),
-            ])
-    }
-
     @Test("A mixed pass realizes, rebuilds, and removes in one go")
     func mixedPass() {
         let stale = UUID(uuidString: "CCCCCCCC-0000-0000-0000-000000000003")!
         let actions = ChassisServiceReconciler.actions(
-            desired: [a, b],
+            desired: [b, a],
             observed: [
                 observed(a, namespacePresent: false, interfaceName: "mdpa"),
                 observed(stale, interfaceName: "mdpc"),
             ])
+        // Sorted by id, so a replayed sync produces an identical action list.
         #expect(
             actions == [
                 .realize(networkId: a),

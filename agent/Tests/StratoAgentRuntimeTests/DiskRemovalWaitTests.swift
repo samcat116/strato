@@ -12,18 +12,13 @@ struct DiskRemovalWaitTests {
         }
     }
 
-    @Test func delayedLiveRemovalAllowsPersistentDetach() async throws {
-        let live = Disk()
-        let persistent = Disk()
-        // The live disk remains in two observations after the RPC succeeds.
-        // Only confirmed absence permits the persistent scope to proceed.
-        for disk in [live, persistent] {
-            try await LibvirtService.waitForDiskRemoval(
-                volumeId: "volume", vmId: "vm", timeout: .seconds(5), pollInterval: .milliseconds(1)
-            ) { await disk.stillPresent() }
-        }
-        #expect(await live.reads == 3)
-        #expect(await persistent.reads == 3)
+    @Test("A disk that is still there after the detach call is waited for")
+    func delayedRemoval() async throws {
+        let disk = Disk()
+        try await LibvirtService.waitForDiskRemoval(
+            volumeId: "volume", vmId: "vm", timeout: .seconds(30), pollInterval: .milliseconds(1)
+        ) { await disk.stillPresent() }
+        #expect(await disk.reads == 3)
     }
 
     @Test func diskThatRemainsAttachedTimesOut() async {

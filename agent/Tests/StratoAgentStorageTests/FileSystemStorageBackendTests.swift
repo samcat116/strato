@@ -112,8 +112,8 @@ private struct StaticImageSource: ImageSource {
 }
 
 /// Deterministically models the observed Foundation boundary: read the real
-/// entries, remove one from another worker, then emit the observed Cocoa wrapper
-/// instead of relying on scheduler timing to make the native call fail.
+/// entries, remove one, then emit the observed Cocoa wrapper instead of relying
+/// on scheduler timing to make the native call fail.
 private final class DisappearingVolumeEnumerator: Sendable {
     private let disappearingDirectory: String
 
@@ -125,16 +125,7 @@ private final class DisappearingVolumeEnumerator: Sendable {
         let entries = try FileManager.default.contentsOfDirectory(atPath: path)
         guard FileManager.default.fileExists(atPath: disappearingDirectory) else { return entries }
 
-        let removed = DispatchSemaphore(value: 0)
-        // The synchronous enumerator waits here, so its worker must not need
-        // another thread from the same cooperative executor to make progress.
-        DispatchQueue.global().async { [disappearingDirectory] in
-            try? FileManager.default.removeItem(atPath: disappearingDirectory)
-            removed.signal()
-        }
-        removed.wait()
-        precondition(!FileManager.default.fileExists(atPath: disappearingDirectory))
-
+        try FileManager.default.removeItem(atPath: disappearingDirectory)
         throw NSError(
             domain: NSCocoaErrorDomain,
             code: NSFileReadUnknownError,
@@ -222,42 +213,29 @@ struct FileSystemStorageBackendTests {
         )
     }
 
-    @Test func createVolumeUsesCanonicalLayoutAndCreateArgs() async throws {
+    @Test(arguments: [DiskFormat.qcow2, .raw])
+    func createVolumeUsesCanonicalLayoutAndCreateArgs(format: DiskFormat) async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let recorder = SubprocessRecorder()
         let backend = makeBackend(root: root, recorder: recorder)
 
-        let attachment = try await backend.createVolume(volumeId: "vol-1", sizeBytes: 42, format: .qcow2)
+        let attachment = try await backend.createVolume(volumeId: "vol-1", sizeBytes: 42, format: format)
 
-        #expect(attachment == .file(path: "\(root)/vol-1/volume.qcow2", format: .qcow2))
+        let path = "\(root)/vol-1/volume.\(format.fileExtension)"
+        #expect(attachment == .file(path: path, format: format))
         let invocations = await recorder.invocations
         #expect(invocations.count == 1)
         #expect(invocations[0].executable == "/fake/qemu-img")
         // Written to a staging path and published with a rename, so the
         // canonical path only ever holds a finished volume (STR-148).
-        #expect(
-            invocations[0].arguments.prefix(3) == ["create", "-f", "qcow2"])
-        #expect(invocations[0].arguments[3].hasPrefix("\(root)/vol-1/volume.qcow2.partial."))
+        #expect(invocations[0].arguments.prefix(3) == ["create", "-f", format.protocolValue])
+        #expect(invocations[0].arguments[3].hasPrefix(path + ".partial."))
         #expect(invocations[0].arguments.last == "42")
-        #expect(FileManager.default.fileExists(atPath: "\(root)/vol-1/volume.qcow2"))
-        #expect(FileManager.default.fileExists(atPath: "\(root)/vol-1/volume.qcow2.partial") == false)
-        // The backend owns the layout: the volume directory must exist.
-        #expect(FileManager.default.fileExists(atPath: "\(root)/vol-1"))
-    }
-
-    @Test func createVolumeRawFormatDrivesLayoutAndArgs() async throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let recorder = SubprocessRecorder()
-        let backend = makeBackend(root: root, recorder: recorder)
-
-        let attachment = try await backend.createVolume(volumeId: "vol-2", sizeBytes: 7, format: .raw)
-
-        #expect(attachment.filePath == "\(root)/vol-2/volume.raw")
-        #expect(attachment.fileFormat == .raw)
-        let invocations = await recorder.invocations
-        #expect(invocations[0].arguments.contains("raw"))
+        // The backend owns the layout: the volume directory holds the volume
+        // and nothing that was staged.
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: "\(root)/vol-1") == ["volume.\(format.fileExtension)"])
     }
 
     #if os(Linux)
@@ -358,44 +336,28 @@ struct FileSystemStorageBackendTests {
         #expect(!FileManager.default.fileExists(atPath: legacyPath))
     }
 
-    @Test func createVolumeSurfacesQemuImgFailure() async throws {
+    @Test(
+        arguments: [
+            ("qemu-img: vol: No space left on device", .blocked),
+            ("qemu-img: vol: Permission denied", .permanent),
+            ("qemu-img: vol: something else", .transient),
+        ] as [(String, FailureClassification)])
+    func qemuImgFailureIsClassifiedByItsOutput(output: String, classification: FailureClassification) async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let recorder = SubprocessRecorder()
         await recorder.stub(
             subcommand: "create",
             result: ProcessResult(
-                terminationStatus: 1, standardOutput: Data(), standardError: Data("disk full".utf8)))
+                terminationStatus: 1, standardOutput: Data(), standardError: Data(output.utf8)))
         let backend = makeBackend(root: root, recorder: recorder)
 
-        await #expect(throws: StorageBackendError.self) {
+        let error = await #expect(throws: StorageBackendError.self) {
             _ = try await backend.createVolume(volumeId: "vol-1", sizeBytes: 42, format: .qcow2)
         }
-    }
 
-    @Test func qemuImgDiskFullIsClassifiedAsBlockedSpaceExhaustion() async throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let recorder = SubprocessRecorder()
-        await recorder.stub(
-            subcommand: "create",
-            result: ProcessResult(
-                terminationStatus: 1, standardOutput: Data(),
-                standardError: Data("qemu-img: vol: No space left on device".utf8)))
-        let backend = makeBackend(root: root, recorder: recorder)
-
-        do {
-            _ = try await backend.createVolume(volumeId: "vol-1", sizeBytes: 42, format: .qcow2)
-            Issue.record("expected createVolume to throw")
-        } catch let error as StorageBackendError {
-            #expect(error.failureClassification == .blocked)
-            guard case .insufficientDiskSpace = error else {
-                Issue.record("expected insufficientDiskSpace, got \(error)")
-                return
-            }
-            let description = error.localizedDescription
-            #expect(description.contains("no space left on device"))
-        }
+        #expect(error?.failureClassification == classification)
+        #expect(error?.localizedDescription.contains(output) == true)
     }
 
     @Test func qemuImgSpawnFailureIsClassifiedWithInstallHint() async throws {
@@ -469,7 +431,8 @@ struct FileSystemStorageBackendTests {
         #expect(FileManager.default.contents(atPath: target) == Data(bytes))
     }
 
-    @Test func materializeDiskCopyENOSPCIsBlocked() async throws {
+    @Test(arguments: [true, false])
+    func materializeDiskENOSPCIsBlocked(whileCopying: Bool) async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let sourcePath = "\(root)/cached-image.qcow2"
@@ -479,55 +442,26 @@ struct FileSystemStorageBackendTests {
         await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2"))
         let backend = makeBackend(
             root: root, recorder: recorder, imageSource: StaticImageSource(path: sourcePath),
-            copyItem: { _, _ in throw POSIXError(.ENOSPC) })
-        let target = "\(root)/vms/vm-full/disk.qcow2"
-
-        do {
-            _ = try await backend.materializeDisk(at: target, from: makeImageInfo(), format: .qcow2)
-            Issue.record("expected insufficientDiskSpace")
-        } catch let error as StorageBackendError {
-            guard case .insufficientDiskSpace = error else {
-                Issue.record("expected insufficientDiskSpace, got \(error)")
-                return
-            }
-            #expect(error.failureClassification == .blocked)
-        } catch {
-            Issue.record("expected insufficientDiskSpace, got \(error)")
-        }
-        #expect(!FileManager.default.fileExists(atPath: target))
-        #expect(!FileManager.default.fileExists(atPath: target + ".partial"))
-    }
-
-    @Test func materializeDiskPublishENOSPCIsBlocked() async throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let sourcePath = "\(root)/cached-image.qcow2"
-        FileManager.default.createFile(atPath: sourcePath, contents: qcow2Image)
-
-        let recorder = SubprocessRecorder()
-        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2"))
-        let backend = makeBackend(
-            root: root, recorder: recorder, imageSource: StaticImageSource(path: sourcePath),
+            copyItem: { source, target in
+                if whileCopying { throw POSIXError(.ENOSPC) }
+                try FileManager.default.copyItem(atPath: source, toPath: target)
+            },
             publishItem: { stagingPath, _ in
                 throw DurableFileWriteError(
                     operation: "synchronize", path: stagingPath, errorNumber: ENOSPC)
             })
-        let target = "\(root)/vms/vm-publish-full/disk.qcow2"
+        let target = "\(root)/vms/vm-full/disk.qcow2"
 
-        do {
+        let error = await #expect(throws: StorageBackendError.self) {
             _ = try await backend.materializeDisk(at: target, from: makeImageInfo(), format: .qcow2)
-            Issue.record("expected insufficientDiskSpace")
-        } catch let error as StorageBackendError {
-            guard case .insufficientDiskSpace = error else {
-                Issue.record("expected insufficientDiskSpace, got \(error)")
-                return
-            }
-            #expect(error.failureClassification == .blocked)
-        } catch {
-            Issue.record("expected insufficientDiskSpace, got \(error)")
         }
-        #expect(!FileManager.default.fileExists(atPath: target))
-        #expect(!FileManager.default.fileExists(atPath: target + ".partial"))
+        guard case .insufficientDiskSpace = error else {
+            Issue.record("expected insufficientDiskSpace, got \(String(describing: error))")
+            return
+        }
+        #expect(error?.failureClassification == .blocked)
+        // Neither the disk nor what was staged for it is left.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: "\(root)/vms/vm-full").isEmpty)
     }
 
     @Test func materializeDiskCopiesReadOnlySource() async throws {
@@ -576,8 +510,7 @@ struct FileSystemStorageBackendTests {
         #expect(inspected != sourcePath)
         #expect(convert?.arguments.dropLast().last == inspected)
         #expect(convert?.arguments.last?.hasPrefix("\(target).partial.") == true)
-        #expect(FileManager.default.fileExists(atPath: target))
-        #expect(!FileManager.default.fileExists(atPath: "\(target).partial"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: "\(root)/vms/vm-1") == ["rootfs.raw"])
     }
 
     @Test func materializeDiskFailedConversionLeavesNoDisk() async throws {
@@ -601,8 +534,7 @@ struct FileSystemStorageBackendTests {
         }
         // Nothing published, nothing staged — a retry starts clean instead of
         // mistaking a partial artifact for a materialized disk.
-        #expect(!FileManager.default.fileExists(atPath: target))
-        #expect(!FileManager.default.fileExists(atPath: "\(target).partial"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: "\(root)/vms/vm-1").isEmpty)
     }
 
     @Test func materializeDiskPreservesUnknownPriorStaging() async throws {
@@ -932,11 +864,17 @@ struct FileSystemStorageBackendTests {
 
     /// STR-375: a snapshot is a flattened copy, not an overlay that reads
     /// through to the live volume.
+    ///
+    /// Its size check inspects the volume, which must work while another
+    /// process holds the image open (STR-193). The copy itself must not
+    /// force-share: reading an image a running guest is writing would produce a
+    /// torn snapshot, and the lock is what refuses it.
     @Test func snapshotCopiesTheVolumeUsingItsOwnFormat() async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let recorder = SubprocessRecorder()
         await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "raw"))
+        await recorder.holdImageLock()
         let backend = makeBackend(root: root, recorder: recorder)
 
         let volumePath = "\(root)/vol-1/volume.raw"
@@ -953,8 +891,10 @@ struct FileSystemStorageBackendTests {
         #expect(
             convert?.arguments
                 == ["convert", "-f", "raw", "-O", "qcow2", volumePath, convert?.arguments.last ?? ""])
+        #expect(convert?.arguments.last?.hasPrefix(snapshotPath + ".partial.") == true)
         #expect(FileManager.default.contents(atPath: snapshotPath) == Data("convertd-bytes".utf8))
-        #expect(!FileManager.default.fileExists(atPath: snapshotPath + ".partial"))
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: "\(root)/vol-1/snapshots") == ["snap-1.qcow2"])
     }
 
     /// A copy occupies the volume's allocated footprint, so it is refused
@@ -1109,22 +1049,6 @@ struct FileSystemStorageBackendTests {
         #expect(invocations[0].arguments == ["resize", "-f", "qcow2", "\(root)/vol-1/volume.qcow2", "99"])
     }
 
-    @Test func volumeInfoParsesQemuImgJSON() async throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let recorder = SubprocessRecorder()
-        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2", virtualSize: 555))
-        let backend = makeBackend(root: root, recorder: recorder)
-
-        let info = try await backend.volumeInfo(
-            attachment: .file(
-                path: "\(root)/vol-1/volume.qcow2", format: DiskFormat(volumePath: "\(root)/vol-1/volume.qcow2")))
-
-        #expect(info.format == "qcow2")
-        #expect(info.virtualSize == 555)
-        #expect(!info.dirty)
-    }
-
     /// A running QEMU holds a write lock on every image it has open, so an
     /// unqualified `qemu-img info` against an attached volume fails outright.
     /// Inspection is read-only, so it force-shares (STR-193).
@@ -1140,34 +1064,11 @@ struct FileSystemStorageBackendTests {
             attachment: .file(
                 path: "\(root)/vol-1/volume.qcow2", format: DiskFormat(volumePath: "\(root)/vol-1/volume.qcow2")))
 
+        #expect(info.format == "qcow2")
         #expect(info.virtualSize == 555)
+        #expect(!info.dirty)
         let query = try #require(await recorder.invocations.first { $0.arguments.first == "info" })
         #expect(query.arguments == ["info", "-U", "-f", "qcow2", "--output=json", "\(root)/vol-1/volume.qcow2"])
-    }
-
-    /// `detectFormat` runs the same query, so the lock reached every caller of
-    /// the shared inspection helper, not just volume info (STR-193). The copy
-    /// itself must not force-share: reading an image a running guest is
-    /// writing would produce a torn snapshot, and the lock is what refuses it.
-    @Test func snapshotDetectsSourceFormatOfAnImageAnotherProcessHoldsOpen() async throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let recorder = SubprocessRecorder()
-        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "raw"))
-        await recorder.holdImageLock()
-        let backend = makeBackend(root: root, recorder: recorder)
-
-        let volumePath = "\(root)/vol-1/volume.raw"
-        let snapshotPath = try await backend.createSnapshot(
-            volumeId: "vol-1", snapshotId: "snap-1",
-            attachment: .file(path: volumePath, format: DiskFormat(volumePath: volumePath)))
-
-        #expect(snapshotPath == "\(root)/vol-1/snapshots/snap-1.qcow2")
-        let convert = try #require(await recorder.invocations.first { $0.arguments.first == "convert" })
-        #expect(
-            convert.arguments
-                == ["convert", "-f", "raw", "-O", "qcow2", volumePath, convert.arguments.last ?? ""])
-        #expect(convert.arguments.last?.hasPrefix(snapshotPath + ".partial.") == true)
     }
 
     /// Force-share belongs on inspection alone. On a mutating invocation the

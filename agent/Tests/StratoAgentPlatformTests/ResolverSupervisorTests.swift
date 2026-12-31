@@ -104,8 +104,12 @@ struct ResolverSupervisorTests {
     func convergedIsIdempotent() async {
         let host = FakeResolverHost()
         let supervisor = supervisor(host: host)
-        await supervisor.reconcile(request([a]))
-        await supervisor.reconcile(request([a]))
+        let zone = DesiredDNSZone(
+            zoneId: UUID(), zoneName: "corp.example.com", networkIds: [a],
+            records: [DesiredDNSRecord(name: "vm.corp.example.com", type: "A", values: ["10.0.0.5"])],
+            recordsHash: "hash-one")
+        await supervisor.reconcile(zoned(zone))
+        await supervisor.reconcile(zoned(zone))
 
         #expect(await host.spawned() == 1, "a running resolver must not be restarted")
         #expect(await host.written() == 1, "unchanged configuration must not be rewritten")
@@ -494,24 +498,6 @@ struct ResolverSupervisorTests {
     }
 
     // MARK: - Rendering
-
-    @Test("An unchanged network is not re-rendered on every sync")
-    func renderIsSkippedWhenInputsAreUnchanged() async {
-        // A zone's records span every VM on every attached network fleet-wide,
-        // so the render's cost grows with the cluster rather than with this
-        // host — and the overwhelmingly common outcome is a result thrown away.
-        let host = FakeResolverHost()
-        let supervisor = supervisor(host: host)
-        let zone = DesiredDNSZone(
-            zoneId: UUID(), zoneName: "corp.example.com", networkIds: [a],
-            records: [DesiredDNSRecord(name: "vm.corp.example.com", type: "A", values: ["10.0.0.5"])],
-            recordsHash: "hash-one")
-        let request = zoned(zone)
-
-        await supervisor.reconcile(request)
-        await supervisor.reconcile(request)
-        #expect(await host.written() == 1, "an unchanged rendering must not be rewritten")
-    }
 
     @Test("A record edit is re-rendered and written through")
     func renderFollowsTheRecordsHash() async {

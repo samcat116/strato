@@ -4,16 +4,12 @@ import Testing
 
 @testable import StratoAgentCore
 
-/// The supervision decisions, kept pure for `ChassisServicePlan`'s reason:
-/// `ResolverSupervisor` lives in the executable target and no test can reach it.
+/// The supervision decisions, which `ResolverSupervisor` carries out.
 /// The two that matter are "when to restart" and "when *not* to" — restarting
 /// when a reload would do costs the network a resolution gap, and not restarting
 /// when a restart was needed leaves it serving stale names indefinitely.
 @Suite("Resolver Supervision Policy")
 struct ResolverSupervisionPolicyTests {
-
-    private let a = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!
-    private let b = UUID(uuidString: "BBBBBBBB-0000-0000-0000-000000000002")!
 
     private func desired(corefile: String = "corefile-v1") -> DesiredResolver {
         DesiredResolver(
@@ -31,16 +27,6 @@ struct ResolverSupervisionPolicyTests {
         #expect(layout.directory == "/var/lib/strato/resolver")
         #expect(layout.zonesDirectory == "/var/lib/strato/resolver/zones")
         #expect(layout.pidFilePath == "/var/lib/strato/resolver/coredns.pid")
-    }
-
-    @Test("Zone files are namespaced per network inside the one directory")
-    func zoneFilesAreNamespaced() {
-        // One process, one directory — but two networks may attach zones with
-        // the same name and different contents, so a flat path would have one
-        // silently overwrite the other.
-        #expect(
-            CoreDNSZoneRenderer.zoneFilePath(networkId: a, origin: "corp.example.com")
-                != CoreDNSZoneRenderer.zoneFilePath(networkId: b, origin: "corp.example.com"))
     }
 
     // MARK: - Digest
@@ -136,33 +122,22 @@ struct ResolverSupervisionPolicyTests {
 
     // MARK: - Backoff
 
-    @Test("Restart backoff grows and is capped")
-    func backoffGrowsAndCaps() {
+    @Test(
+        "Restart backoff grows and is capped",
+        arguments: [
+            (0, 1), (1, 1), (2, 2), (4, 8), (20, 60),
+            // Swift's `<<` on Int is a non-trapping smart shift: `1 << 63` is
+            // Int.min and beyond that it over-shifts to 0. Clamping only the
+            // result would let an hour-old failure turn into a hot exec loop.
+            (63, 60), (64, 60), (65, 60), (1_000, 60), (Int.max, 60),
+        ])
+    func backoffGrowsAndCaps(failures: Int, seconds: Int) {
         // A Corefile CoreDNS refuses to parse fails identically every time, so a
         // hot `exec` loop would be a busier neighbour on the hypervisor than the
         // query flood the policer exists to stop. Capped because the resolver is
         // a service a network needs: a host broken for an hour should still
         // recover promptly once an operator fixes it.
-        #expect(ResolverSupervisionPolicy.restartDelay(consecutiveFailures: 1) == .seconds(1))
-        #expect(ResolverSupervisionPolicy.restartDelay(consecutiveFailures: 2) == .seconds(2))
-        #expect(ResolverSupervisionPolicy.restartDelay(consecutiveFailures: 4) == .seconds(8))
-        #expect(ResolverSupervisionPolicy.restartDelay(consecutiveFailures: 20) == .seconds(60))
-    }
-
-    @Test("Backoff stays capped past the point a shift would overflow")
-    func backoffDoesNotOverflow() {
-        // Swift's `<<` on Int is a non-trapping smart shift: `1 << 63` is
-        // Int.min and beyond that it over-shifts to 0. Clamping only the result
-        // would let an hour-old failure turn into a hot exec loop — the exact
-        // thing the backoff exists to prevent.
-        for failures in [63, 64, 65, 1_000, Int.max] {
-            #expect(ResolverSupervisionPolicy.restartDelay(consecutiveFailures: failures) == .seconds(60))
-        }
-    }
-
-    @Test("A zeroth failure does not produce a negative shift")
-    func backoffHandlesZero() {
-        #expect(ResolverSupervisionPolicy.restartDelay(consecutiveFailures: 0) == .seconds(1))
+        #expect(ResolverSupervisionPolicy.restartDelay(consecutiveFailures: failures) == .seconds(seconds))
     }
 
     @Test("A crash loop needs more than one exit")

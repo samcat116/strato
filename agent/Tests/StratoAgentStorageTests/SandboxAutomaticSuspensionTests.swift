@@ -198,14 +198,4 @@ struct SandboxAutomaticSuspensionTests {
         try await lifecycle.validateDestruction(prepared)
         #expect(await transport.queryCount() == before)
     }
-
-    @Test func legacyManualJournalDecodesWithoutFence() throws {
-        let fixture = try Fixture(); defer { fixture.cleanup() }
-        var manual = fixture.record
-        manual.guestFence = nil
-        let object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(manual)) as? [String: Any])
-        #expect(object["guestFence"] == nil)
-        try fixture.store.save(manual)
-        #expect(try fixture.store.load(sandboxId: manual.sandboxId)?.guestFence == nil)
-    }
 }

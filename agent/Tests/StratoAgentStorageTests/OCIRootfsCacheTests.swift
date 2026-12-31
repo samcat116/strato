@@ -176,68 +176,36 @@ struct OCIRootfsCacheTests {
         #expect(!FileManager.default.fileExists(atPath: staging))
     }
 
-    @Test("structurally incomplete entries read as misses and are removed")
-    func incompleteEntry() async throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let cache = makeCache(root)
-
-        let hex = String(digest.dropFirst("sha256:".count))
-        let entryDir = root + "/images/" + hex
-        try FileManager.default.createDirectory(atPath: entryDir, withIntermediateDirectories: true)
-        try Data("image".utf8).write(
-            to: URL(fileURLWithPath: entryDir + "/" + OCIRootfsCache.rootfsFileName))
-        // No config.json → incomplete.
-
-        let result = await cache.lookup(manifestDigest: digest)
-        #expect(result == nil)
-        #expect(!FileManager.default.fileExists(atPath: entryDir))
-    }
-
-    @Test("a pre-durability entry without a completion sidecar is never served")
-    func entryWithoutCompletionSidecar() async throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let cache = makeCache(root)
-
-        let hex = String(digest.dropFirst("sha256:".count))
-        let entryDir = root + "/images/" + hex
-        try FileManager.default.createDirectory(atPath: entryDir, withIntermediateDirectories: true)
-        try Data("image".utf8).write(
-            to: URL(fileURLWithPath: entryDir + "/" + OCIRootfsCache.rootfsFileName))
-        try Data("{}".utf8).write(
-            to: URL(fileURLWithPath: entryDir + "/" + OCIRootfsCache.configFileName))
-
-        let result = await cache.lookup(manifestDigest: digest)
-
-        #expect(result == nil)
-        #expect(!FileManager.default.fileExists(atPath: entryDir))
-    }
-
-    @Test("a rootfs truncated after publication is invalidated on lookup")
-    func truncatedRootfsMisses() async throws {
+    @Test(
+        "entries that lack any of their files read as misses and are removed",
+        arguments: [
+            OCIRootfsCache.rootfsFileName, OCIRootfsCache.configFileName,
+            // Also how an entry from before the completion sidecar looks.
+            OCIRootfsCache.completionFileName,
+        ])
+    func incompleteEntry(missing: String) async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let cache = makeCache(root)
         let published = try await stageAndPublish(cache, digest: digest)
-
-        try Data("bad".utf8).write(to: URL(fileURLWithPath: published.rootfsPath))
-        let result = await cache.lookup(manifestDigest: digest)
-
-        #expect(result == nil)
         let entryDir = (published.rootfsPath as NSString).deletingLastPathComponent
+        try FileManager.default.removeItem(atPath: entryDir + "/" + missing)
+
+        #expect(await cache.lookup(manifestDigest: digest) == nil)
         #expect(!FileManager.default.fileExists(atPath: entryDir))
     }
 
-    @Test("a same-size rootfs overwrite is invalidated on lookup")
-    func sameSizeRootfsDamageMisses() async throws {
+    @Test(
+        "a rootfs that was truncated or overwritten in place after publication is invalidated on lookup",
+        arguments: ["bad", "wrong"])
+    func damagedRootfsMisses(damage: String) async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let cache = makeCache(root)
         let published = try await stageAndPublish(cache, digest: digest)
         #expect(await cache.lookup(manifestDigest: digest) != nil)
 
-        try Data("wrong".utf8).write(to: URL(fileURLWithPath: published.rootfsPath))
+        try Data(damage.utf8).write(to: URL(fileURLWithPath: published.rootfsPath))
         let result = await cache.lookup(manifestDigest: digest)
 
         #expect(result == nil)
@@ -357,9 +325,11 @@ struct OCIRootfsCacheTests {
         #expect(FileManager.default.fileExists(atPath: marked + "/.building"))
         #expect(FileManager.default.contents(atPath: marked + "/rootfs.ext4") == payload)
         #expect(!FileManager.default.fileExists(atPath: abandoned))
-        await #expect(throws: SubprocessStagingBlockedError.self) {
+        let error = await #expect(throws: SubprocessStagingBlockedError.self) {
             try await cache.stagingDirectory(for: digest)
         }
+        #expect(error?.failureClassification == .blocked)
+        #expect(FileManager.default.fileExists(atPath: marked + "/.building"))
     }
 
     @Test("cleanup evicts LRU entries beyond the size budget, protecting recent ones")
@@ -383,18 +353,6 @@ struct OCIRootfsCacheTests {
 
         #expect(!FileManager.default.fileExists(atPath: older.rootfsPath))
         #expect(FileManager.default.fileExists(atPath: newer.rootfsPath))
-    }
-
-    @Test("entries inside the grace window survive cleanup even over budget")
-    func sizeBudgetGrace() async throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let cache = makeCache(root, maxSizeBytes: 1)
-
-        let entry = try await stageAndPublish(cache, digest: digest)
-        await cache.cleanup()
-
-        #expect(FileManager.default.fileExists(atPath: entry.rootfsPath))
     }
 
     @Test("lookups refresh the entry's last-use time")

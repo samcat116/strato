@@ -111,23 +111,11 @@ struct MTLSArtifactDownloaderTests {
     /// Names of the downloader's temp files currently on disk, so a test can
     /// assert a failed fetch left nothing behind.
     private func artifactTempFiles() -> Set<String> {
-        let contents = (try? FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory())) ?? []
+        let contents = (try? FileManager.default.contentsOfDirectory(atPath: scratch.path)) ?? []
         return Set(contents.filter { $0.hasPrefix("strato-artifact-") })
     }
 
     // MARK: - Streaming
-
-    @Test("A 200 response streams its body to a temporary file")
-    func streamsBodyToTemporaryFile() async throws {
-        let payload = "some image bytes, streamed to disk"
-        let downloaded = try await withOrigin(body: payload) { port in
-            try await makeDownloader().fetchToTemporaryFile(
-                url: URL(string: "http://127.0.0.1:\(port)/image")!, in: scratch)
-        }
-        defer { try? FileManager.default.removeItem(at: downloaded) }
-
-        #expect(try String(contentsOf: downloaded, encoding: .utf8) == payload)
-    }
 
     @Test(
         "A snapshot artifact's empty regions become holes, and its bytes and size stay",

@@ -96,10 +96,11 @@ struct SubprocessBudgetTests {
             runSubprocess: { executable, arguments, budget in
                 passedBudget.withLock { $0 = budget }
                 // Shorten the policy for this fixture, retaining the real runner,
-                // process watchdog, output ceiling and signal escalation.
+                // process watchdog, output ceiling and signal escalation. It must
+                // still outlast the script's start, which writes the PID file.
                 return try await SubprocessBudget.run(
                     executable, arguments,
-                    SubprocessBudget(timeout: .milliseconds(100), maxOutputBytes: budget.maxOutputBytes))
+                    SubprocessBudget(timeout: .seconds(2), maxOutputBytes: budget.maxOutputBytes))
             })
         let queue = SerialTaskQueue()
         let outcome = Outcome()
@@ -204,7 +205,7 @@ struct SubprocessBudgetTests {
         #expect(elapsed(since: started, bound: bound) < bound)
     }
 
-    @Test func varstoreThirtySecondWatchdogIsEffectiveWithProductionRunner() async throws {
+    @Test func varstoreWatchdogKillsAHungConversionAndKeepsItsStaging() async throws {
         let root = try directory()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let executable = root + "/qemu-img"
@@ -217,19 +218,27 @@ struct SubprocessBudgetTests {
             echo $$ > '\(pidFile)'
             exec sleep 600
             """, at: executable)
-        let varstore = UEFIVarstore(logger: Logger(label: "varstore-budget"), qemuImgPath: executable)
+        let passedBudget = Mutex<SubprocessBudget?>(nil)
+        let varstore = UEFIVarstore(
+            logger: Logger(label: "varstore-budget"), qemuImgPath: executable,
+            runSubprocess: { executable, arguments, budget in
+                passedBudget.withLock { $0 = budget }
+                return try await SubprocessBudget.run(
+                    executable, arguments,
+                    // Long enough for a loaded host to get the script to its `sleep`.
+                    SubprocessBudget(timeout: .seconds(5), maxOutputBytes: budget.maxOutputBytes))
+            })
         let started = ContinuousClock.now
         do {
             try await varstore.materialize(at: root + "/nvram.qcow2", from: root + "/template")
             Issue.record("varstore ignored its watchdog")
         } catch let error as ProcessTimedOutError {
-            #expect(error.timeout == .seconds(30))
             #expect(error.failureClassification == .transient)
         }
-        let watchdog = SubprocessBudget.varstore.timeout
-        let bound = watchdog + Self.stallAllowance
-        let took = elapsed(since: started, bound: bound)
-        #expect(took >= watchdog && took < bound)
+        let bound = Self.stallAllowance
+        #expect(elapsed(since: started, bound: bound) < bound)
+        // `imageBudgetsScaleAndCapWithoutOverflow` pins this at 30 seconds.
+        #expect(passedBudget.withLock { $0 } == .varstore)
         let pid = try #require(
             Int32(String(contentsOfFile: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
         #expect(!ProcessRunner.isAlive(pid: pid))
@@ -289,22 +298,6 @@ struct SubprocessBudgetTests {
         await #expect(throws: SubprocessStagingBlockedError.self) {
             try await provisioner.makeNoCloudISO(at: root + "/seed.iso", vmId: "one")
         }
-    }
-
-    @Test func sandboxStagingWithUnconfirmedBuilderIsBlocked() async throws {
-        let root = try directory()
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let cache = OCIRootfsCache(rootPath: root, logger: Logger(label: "cache-budget"))
-        let digest = "sha256:" + String(repeating: "a", count: 64)
-        let staging = try await cache.stagingDirectory(for: digest)
-        try Data().write(to: URL(fileURLWithPath: staging + "/.building"))
-        do {
-            _ = try await cache.stagingDirectory(for: digest)
-            Issue.record("reclaimed potentially active staging")
-        } catch let error as SubprocessStagingBlockedError {
-            #expect(error.failureClassification == .blocked)
-        }
-        #expect(FileManager.default.fileExists(atPath: staging + "/.building"))
     }
 
     @Test func updaterProbeAbortRetainsWorkspaceAndDoesNotSwapBinary() async throws {

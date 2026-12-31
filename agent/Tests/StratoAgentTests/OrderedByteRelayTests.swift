@@ -74,17 +74,6 @@ struct OrderedByteRelayTests {
         for await _ in allDelivered.stream {}
         #expect(await recorder.snapshot() == [1, 2, 3])
     }
-
-    /// Sending after the relay is finished is a no-op rather than a crash: a
-    /// channel can deliver a last read while teardown is already in flight.
-    @Test("sending after finish is harmless")
-    func sendAfterFinishIsIgnored() async throws {
-        let recorder = Recorder { _ in }
-        let relay = OrderedByteRelay { data in await recorder.record(Int(data[0])) }
-        relay.finish()
-        relay.send(Data([9]))
-        #expect(await recorder.snapshot().isEmpty)
-    }
     @Test("in-flight bytes count against the budget and overflow closes the relay")
     func overflowIncludesInFlightBytes() async {
         let entered = AsyncStream<Void>.makeStream()

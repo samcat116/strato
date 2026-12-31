@@ -149,26 +149,12 @@ struct CoreDNSZoneRendererTests {
         let body = try #require(file(rendering, zonePath("corp.example.com")))
         #expect(body.contains("IN\tA\t10.0.0.1"))
         #expect(body.contains("IN\tAAAA\tfd00::1"))
+        // Separate lines, unlike the OVN driver's joined string.
+        #expect(!body.contains("10.0.0.1 fd00::1"))
         #expect(body.contains("IN\tCNAME\ta.corp.example.com."))
         #expect(body.contains("IN\tTXT\t\"v=spf1 -all\""))
         #expect(body.contains("IN\tSRV\t10 20 5060 a.corp.example.com."))
         #expect(rendering.diagnostics.isEmpty)
-    }
-
-    @Test("A and AAAA stay separate lines, unlike the OVN driver's joined string")
-    func familiesStaySeparate() throws {
-        // The whole point of records travelling typed: each driver decides its
-        // own shape from one assembled set.
-        let rendering = render(
-            zones: [
-                zone(records: [
-                    DesiredDNSRecord(name: "a.corp.example.com", type: "A", values: ["10.0.0.1"]),
-                    DesiredDNSRecord(name: "a.corp.example.com", type: "AAAA", values: ["fd00::1"]),
-                ])
-            ],
-            upstreams: [], searchDomain: nil)
-        let body = try #require(file(rendering, zonePath("corp.example.com")))
-        #expect(!body.contains("10.0.0.1 fd00::1"))
     }
 
     // MARK: - Reverse zones

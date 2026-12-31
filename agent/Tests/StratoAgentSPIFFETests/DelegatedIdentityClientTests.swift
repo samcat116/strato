@@ -503,21 +503,26 @@ struct DelegatedIdentityClientTests {
         #expect(!output.contains("DELEGATED IDENTITY OK"))
     }
 
-    @Test("A refusal report names authorized_delegates")
-    func formatsRefusal() {
-        let report = DelegatedIdentityProbe.Report(
-            socketPath: "/var/run/spire/admin.sock",
-            socketPresent: true,
-            selectors: ["strato:instance:x"],
-            outcome: .refused,
-            detail: SPIFFEError.delegateNotAuthorized("caller not configured as an authorized delegate")
-                .localizedDescription
-        )
+    @Test("A delegate that SPIRE refuses is reported as refused, with authorized_delegates", .timeLimit(.minutes(1)))
+    func reportsRefusal() async throws {
+        try await withFakeDelegatedIdentityAPI(
+            responses: [],
+            failure: RPCError(
+                code: .permissionDenied, message: "caller not configured as an authorized delegate")
+        ) { socketPath in
+            let client = DelegatedIdentitySPIFFEClient(
+                socketPath: socketPath, logger: Self.testLogger)
+            let report = await DelegatedIdentityProbe.probe(
+                client: client, selectors: Self.guestSelectors)
 
-        #expect(!report.succeeded)
-        let output = DelegatedIdentityProbe.format(report)
-        #expect(output.contains("DELEGATED IDENTITY REFUSED"))
-        #expect(output.contains("authorized_delegates"))
+            #expect(report.outcome == .refused)
+            #expect(!report.succeeded)
+            let output = DelegatedIdentityProbe.format(report)
+            #expect(output.contains("DELEGATED IDENTITY REFUSED"))
+            #expect(output.contains("authorized_delegates"))
+            #expect(output.contains("caller not configured as an authorized delegate"))
+            await client.close()
+        }
     }
 
     @Test("An unavailable report points at admin_socket_path when the socket is absent")
@@ -573,21 +578,6 @@ struct DelegatedIdentityClientTests {
         #expect(output.contains("--timeout"))
         #expect(!output.contains("admin_socket_path"))
         #expect(try DelegatedIdentityProbe.formatJSON(report).contains("\"outcome\" : \"timedOut\""))
-    }
-
-    @Test("An unexpected delegated identity reports as refused")
-    func unexpectedIdentityIsRefused() {
-        let report = DelegatedIdentityProbe.Report(
-            socketPath: "/var/run/spire/admin.sock",
-            socketPresent: true,
-            selectors: ["strato:kind:vm"],
-            outcome: .refused,
-            detail: SPIFFEError.unexpectedDelegatedIdentity(
-                expected: "spiffe://strato.local/vm/a", received: ["spiffe://strato.local/vm/b"]
-            ).localizedDescription
-        )
-        #expect(!report.succeeded)
-        #expect(DelegatedIdentityProbe.format(report).contains("strato:instance:"))
     }
 
     @Test("Probing an unreachable socket reports unavailable rather than throwing")

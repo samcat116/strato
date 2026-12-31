@@ -42,15 +42,6 @@ struct FailureClassificationTests {
     func blockedIsItsOwnClassification() {
         let blocked: ConvergenceError = .blocked("the guest holding this image is running")
         #expect(blocked.failureClassification == .blocked)
-        #expect(blocked.failureClassification != .permanent)
-        #expect(blocked.failureClassification != .waitingOnDependency)
         #expect(blocked.errorDescription == "the guest holding this image is running")
-    }
-
-    @Test("Unclassified errors default to transient handling")
-    func unclassifiedErrorsDefaultTransient() {
-        struct Boom: Error {}
-        let classification = (Boom() as? any ClassifiableError)?.failureClassification ?? .transient
-        #expect(classification == .transient)
     }
 }

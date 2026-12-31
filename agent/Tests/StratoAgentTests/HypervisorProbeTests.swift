@@ -115,15 +115,15 @@ struct HypervisorProbeTests {
         }
     }
 
+    #if os(macOS)
     @Test("probeAll marks Firecracker unavailable on non-Linux platforms")
     func probeAllFirecrackerPlatformGate() throws {
-        #if os(macOS)
         let reports = HypervisorProbe.probeAll(libvirt: libvirtOK, firecrackerBinaryPath: executableBinary)
         let firecracker = try #require(reports.first { $0.type == .firecracker })
         #expect(!firecracker.available)
         #expect(firecracker.hasUnavailabilityReason)
-        #endif
     }
+    #endif
 
     // MARK: - Firecracker version (issue #428)
 

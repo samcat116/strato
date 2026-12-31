@@ -43,9 +43,7 @@ final class OVNLoadBalancerTests {
 
     @Test("A floating IP is served and health checked like the load balancer's own address")
     func servesOutsideAddresses() async throws {
-        let northbound = try RealNorthbound(group: group)
-        do {
-            try northbound.start()
+        try await RealNorthbound.withServer(on: group) { northbound in
             let agent = try await northbound.agent()
             let manager = try await northbound.manager()
             _ = try await manager.createLogicalRouter(OVNLogicalRouter(name: "lr-a"))
@@ -81,11 +79,7 @@ final class OVNLoadBalancerTests {
             #expect(row.vips == inside)
             #expect(row.options ?? [:] == [:])
             #expect(Set(try await manager.getLoadBalancerHealthChecks().compactMap(\.uuid)) == insideChecks)
-        } catch {
-            await northbound.shutDown()
-            throw error
         }
-        await northbound.shutDown()
     }
 }
 #endif

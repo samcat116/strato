@@ -18,7 +18,9 @@ struct LibvirtLiveMigrationTests {
         let path = LibvirtMigration.socketPath(
             try #require(.init(rawValue: side)), vmId: vmId, vmDirectory: "/vms/\(vmId)", runtimeDirectory: runtime.path
         )
-        #expect(path == "\(runtime.path)/strato-\(side).tunnelmigrate.dest.\(vmId)")
+        let name = "/strato-\(side).tunnelmigrate.dest.\(vmId)"
+        #expect(path == runtime.path + name)
+        #expect("/run/libvirt/qemu\(name)".utf8.count < 108, "a Unix socket address holds no more")
     }
 
     @Test("Without libvirt's runtime directory the socket goes next to the VM's other files")
@@ -26,11 +28,5 @@ struct LibvirtLiveMigrationTests {
         let path = LibvirtMigration.socketPath(
             .outgoing, vmId: vmId, vmDirectory: "/vms/\(vmId)", runtimeDirectory: "/nonexistent/\(vmId)")
         #expect(path == "/vms/\(vmId)/outgoing.sock")
-    }
-
-    @Test("The path fits into a Unix socket address")
-    func fitsSocketAddress() {
-        let name = "strato-\(LibvirtMigration.Side.incoming.rawValue).tunnelmigrate.dest.\(vmId)"
-        #expect("/run/libvirt/qemu/\(name)".utf8.count < 108)
     }
 }

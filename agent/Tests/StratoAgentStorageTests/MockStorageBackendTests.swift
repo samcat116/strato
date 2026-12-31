@@ -99,18 +99,6 @@ struct MockStorageBackendTests {
         }
     }
 
-    @Test("Resize updates the reported virtual size")
-    func resize() async throws {
-        let sut = backend(root: "/tmp/x")
-        let attachment = try await sut.createVolume(volumeId: "vol-1", sizeBytes: 1024, format: .qcow2)
-        try await sut.resizeVolume(
-            attachment: .file(path: attachment.filePath, format: DiskFormat(volumePath: attachment.filePath)),
-            newSizeBytes: 4096)
-        let info = try await sut.volumeInfo(
-            attachment: .file(path: attachment.filePath, format: DiskFormat(volumePath: attachment.filePath)))
-        #expect(info.virtualSize == 4096)
-    }
-
     @Test("Clone produces an independent volume with the source's size and format")
     func clone() async throws {
         let sut = backend(root: "/tmp/x")

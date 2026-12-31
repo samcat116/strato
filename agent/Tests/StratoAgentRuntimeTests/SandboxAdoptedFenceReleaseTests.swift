@@ -14,21 +14,6 @@ import Testing
 struct SandboxAdoptedFenceReleaseTests {
     enum ProbeCase: CaseIterable, Sendable { case idle, legacy, wrongIdentity }
 
-    @Test func fixtureShutdownInterruptsAccept() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let fixture = try AdoptedGuestSocketFixture(path: root.path + "/guest.sock", replies: [Data()])
-        fixture.closeListener()
-        // Shutdown wakes accept rather than waiting for the poll
-        // timeout, even if serving has not yet been scheduled.
-        await #expect(throws: AdoptedGuestSocketFixture.Failure.socket) {
-            try await fixture.requests.value
-        }
-        // Closing after the worker finished must not close a reused descriptor.
-        fixture.closeListener()
-    }
-
     @Test(arguments: ProbeCase.allCases)
     func pausedAdoptionLearnsActualCapabilityBeforeRelease(probe: ProbeCase) async throws {
         let version = probe == .legacy ? 4 : 5
@@ -103,10 +88,9 @@ struct SandboxAdoptedFenceReleaseTests {
             minimumQuietMilliseconds: 1,
             exchange: { _, _ in throw SandboxSuspensionGuard.GateError.stale }, validate: { _ in })
         let runtime = try Self.makeRuntime(root: root, transport: transport)
-        try await runtime.sendClockAndRandomness(udsPath: socketPath, restartsRandomGenerator: true)
-        // On a busy host an attempt can time out before the fixture gets to it.
-        let requests = try await fixture.requests.value
-        #expect(requests.count >= 2 && Set(requests) == ["sync_clock"])
+        try await runtime.sendClockAndRandomness(
+            udsPath: socketPath, restartsRandomGenerator: true, attemptTimeout: 60)
+        #expect(try await fixture.requests.value == ["sync_clock", "sync_clock"])
     }
 
     @Test func resyncAfterRestoreAsksAnOldGuestOnce() async throws {
@@ -123,7 +107,8 @@ struct SandboxAdoptedFenceReleaseTests {
             exchange: { _, _ in throw SandboxSuspensionGuard.GateError.stale }, validate: { _ in })
         let runtime = try Self.makeRuntime(root: root, transport: transport)
         await #expect(throws: GuestControlError.self) {
-            try await runtime.sendClockAndRandomness(udsPath: socketPath, restartsRandomGenerator: false)
+            try await runtime.sendClockAndRandomness(
+                udsPath: socketPath, restartsRandomGenerator: false, attemptTimeout: 60)
         }
     }
 

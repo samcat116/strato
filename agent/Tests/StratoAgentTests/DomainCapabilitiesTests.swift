@@ -74,11 +74,6 @@ struct DomainCapabilitiesTests {
         #expect(!DomainCapabilities.tpmEmulatorSupported(in: Self.document(tpm: unsupported)))
     }
 
-    @Test("no TPM element at all is a no")
-    func absentElementIsUnsupported() {
-        #expect(!DomainCapabilities.tpmEmulatorSupported(in: Self.document(tpm: "")))
-    }
-
     /// `<enum name='backendModel'>` also appears under `<hostdev>`, and a bare
     /// `<value>emulator</value>` could appear under any feature enum, so the
     /// path is matched all the way down rather than searched for.

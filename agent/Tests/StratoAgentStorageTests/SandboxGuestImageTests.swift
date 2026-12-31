@@ -62,6 +62,7 @@ struct SandboxGuestImageTests {
         #expect(image.bootArgs == "console=ttyS0 reboot=k panic=1 pci=off")
         #expect(image.version == "6.1.177+init0.1.0")
         #expect(image.arch == "x86_64")
+        #expect(image.capabilities == [SandboxGuestImage.GuestCapability.network])
     }
 
     @Test("maps arm64 to the aarch64 artifact token")
@@ -83,42 +84,20 @@ struct SandboxGuestImageTests {
         }
     }
 
-    @Test("a schema version past what this build reads is rejected")
-    func unsupportedSchema() throws {
-        let manifest = multiArchManifest.replacingOccurrences(of: "\"schemaVersion\": 2", with: "\"schemaVersion\": 3")
-        let dir = try makeGuestDir(manifest: manifest)
-        defer { try? FileManager.default.removeItem(atPath: dir) }
-
-        #expect {
-            try SandboxGuestImage.resolve(atDirectory: dir, architecture: .x86_64)
-        } throws: { error in
-            error as? SandboxGuestImageError == .unsupportedSchema(3)
-        }
-    }
-
-    @Test("a v1 manifest is rejected with the retired schema named")
-    func schemaV1IsRejected() throws {
+    /// Neither manifest has the keys that schema 2 requires, so the version is
+    /// what the error has to name.
+    @Test("a schema version that this build doesn't read is rejected by its number", arguments: [1, 3])
+    func unsupportedSchema(version: Int) throws {
         let manifest =
             multiArchManifest
-            .replacingOccurrences(of: "\"schemaVersion\": 2", with: "\"schemaVersion\": 1")
+            .replacingOccurrences(of: "\"schemaVersion\": 2", with: "\"schemaVersion\": \(version)")
             .replacingOccurrences(of: "\"capabilities\": [\"network\"],", with: "")
         let dir = try makeGuestDir(manifest: manifest)
         defer { try? FileManager.default.removeItem(atPath: dir) }
 
-        #expect {
+        #expect(throws: SandboxGuestImageError.unsupportedSchema(version)) {
             try SandboxGuestImage.resolve(atDirectory: dir, architecture: .x86_64)
-        } throws: { error in
-            error as? SandboxGuestImageError == .unsupportedSchema(1)
         }
-    }
-
-    @Test("a v2 manifest surfaces its capability list")
-    func schemaV2CarriesCapabilities() throws {
-        let dir = try makeGuestDir(manifest: multiArchManifest)
-        defer { try? FileManager.default.removeItem(atPath: dir) }
-
-        let image = try SandboxGuestImage.resolve(atDirectory: dir, architecture: .x86_64)
-        #expect(image.capabilities == [SandboxGuestImage.GuestCapability.network])
     }
 
     @Test("a v2 manifest must declare its capabilities")

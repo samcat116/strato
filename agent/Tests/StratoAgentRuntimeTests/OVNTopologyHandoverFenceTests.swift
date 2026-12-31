@@ -164,14 +164,14 @@ final class OVNTopologyHandoverFenceTests {
             let b = try await northbound.agent()
             let n1 = network(UUID(), key: "n1", octet: 1)
 
-            try northbound.stop()
+            await northbound.stop()
             let failed = await b.reconcile([n1], epoch: 2)
             let observed = try #require(failed.networks?.first)
             #expect(observed.status == .error)
             #expect(observed.failureClassification == .transient)
             #expect(observed.lastError.contains("Could not claim network controller epoch 2"))
 
-            try northbound.start()
+            try await northbound.start()
             let converged = try await eventually {
                 let outcome = await b.reconcile([n1], epoch: 2)
                 return outcome.networks?.first?.status == .active ? outcome : nil
@@ -300,7 +300,7 @@ final class OVNTopologyHandoverFenceTests {
             let (a, b) = (try await northbound.agent(), try await northbound.agent())
             let site = UUID()
             let n1 = network(UUID(), key: "n1", octet: 1)
-            try northbound.transact(
+            try await northbound.transact(
                 #"{"op":"insert","table":"NB_Global","row":{"external_ids":["map",[["operator","kept"]]]}}"#)
             _ = await a.reconcile([n1], epoch: 1)
             #expect(await a.networkDatabaseSite() == nil)
@@ -355,15 +355,7 @@ final class OVNTopologyHandoverFenceTests {
     // MARK: - Harness
 
     private func withNorthbound(_ body: (RealNorthbound) async throws -> Void) async throws {
-        let northbound = try RealNorthbound(group: group)
-        do {
-            try northbound.start()
-            try await body(northbound)
-        } catch {
-            await northbound.shutDown()
-            throw error
-        }
-        await northbound.shutDown()
+        try await RealNorthbound.withServer(on: group, body)
     }
 
     private func eventually<T>(
@@ -444,12 +436,27 @@ final class RealNorthbound: @unchecked Sendable {
     var socketPath: String { directory.appendingPathComponent("nb.sock").path }
     private var databasePath: String { directory.appendingPathComponent("nb.db").path }
 
-    init(group: MultiThreadedEventLoopGroup) throws {
+    /// Runs `body` with a server, and stops it whether or not `body` throws.
+    static func withServer(
+        on group: MultiThreadedEventLoopGroup, _ body: (RealNorthbound) async throws -> Void
+    ) async throws {
+        let northbound = try await RealNorthbound(group: group)
+        do {
+            try await northbound.start()
+            try await body(northbound)
+        } catch {
+            await northbound.shutDown()
+            throw error
+        }
+        await northbound.shutDown()
+    }
+
+    private init(group: MultiThreadedEventLoopGroup) async throws {
         self.group = group
         // Short: unix socket paths are limited to 107 bytes.
         directory = URL(fileURLWithPath: "/tmp").appendingPathComponent("nb-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try Self.run(Self.tool, ["create", databasePath, Self.schema])
+        try await Self.run(Self.tool, ["create", databasePath, Self.schema])
     }
 
     /// The tables in which each transaction deleted rows, oldest first. The
@@ -467,7 +474,7 @@ final class RealNorthbound: @unchecked Sendable {
     }
 
     /// Starts (or restarts) the server on the same database and socket.
-    func start() throws {
+    func start() async throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Self.server)
         process.arguments = [
@@ -481,44 +488,23 @@ final class RealNorthbound: @unchecked Sendable {
         process.standardError = FileHandle.nullDevice
         try process.run()
         self.process = process
-        let deadline = Date().addingTimeInterval(10)
+        let deadline = ContinuousClock.now + .seconds(10)
         while !FileManager.default.fileExists(atPath: socketPath) {
-            guard Date() < deadline, process.isRunning else { throw Failure("ovsdb-server did not start") }
-            Thread.sleep(forTimeInterval: 0.02)
+            guard ContinuousClock.now < deadline, process.isRunning else {
+                throw Failure("ovsdb-server did not start")
+            }
+            try await Task.sleep(for: .milliseconds(20))
         }
     }
 
-    func stop() throws {
+    /// Its database is a journal, so a restart on the same file loses nothing
+    /// committed.
+    func stop() async {
         guard let process else { return }
         self.process = nil
-        // SIGKILL, not `terminate()`: the server inherits the test runner's
-        // signal mask, which can leave SIGTERM pending. Its database is a
-        // journal, so a restart on the same file loses nothing committed.
-        kill(process.processIdentifier, SIGKILL)
-        Self.waitForExit(process, timeout: 5)
+        process.killIfRunning()
+        _ = await process.exits(within: .seconds(5))
         try? FileManager.default.removeItem(atPath: socketPath)
-    }
-
-    /// Reaps `process` directly instead of `waitUntilExit()`, which spins a
-    /// run loop that nothing wakes on a Swift Testing worker thread. Returns
-    /// whether it exited, with its status if this call reaped it.
-    @discardableResult
-    private static func waitForExit(_ process: Process, timeout: TimeInterval) -> Bool {
-        waitForExitStatus(process, timeout: timeout) != nil
-    }
-
-    private static func waitForExitStatus(_ process: Process, timeout: TimeInterval) -> Int32? {
-        let deadline = Date().addingTimeInterval(timeout)
-        repeat {
-            var status: Int32 = 0
-            let reaped = waitpid(process.processIdentifier, &status, WNOHANG)
-            if reaped == process.processIdentifier { return (status >> 8) & 0xff }
-            // Already reaped by Foundation's own child handling, which records
-            // that a moment later. Until then `terminationStatus` traps.
-            if reaped == -1 && errno == ECHILD && !process.isRunning { return process.terminationStatus }
-            Thread.sleep(forTimeInterval: 0.01)
-        } while Date() < deadline
-        return nil
     }
 
     func manager() async throws -> OVNManager {
@@ -556,28 +542,24 @@ final class RealNorthbound: @unchecked Sendable {
     }
 
     /// One raw OVSDB operation, for a row that OVN's own daemons write.
-    func transact(_ operation: String) throws {
-        try Self.run("/usr/bin/ovsdb-client", ["transact", "unix:\(socketPath)", #"["OVN_Northbound",\#(operation)]"#])
+    func transact(_ operation: String) async throws {
+        try await Self.run(
+            "/usr/bin/ovsdb-client", ["transact", "unix:\(socketPath)", #"["OVN_Northbound",\#(operation)]"#])
     }
 
-    func shutDown() async {
+    private func shutDown() async {
         for manager in managers { try? await manager.disconnect() }
         managers.removeAll()
-        try? stop()
+        await stop()
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private static func run(_ executable: String, _ arguments: [String]) throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        let status = waitForExitStatus(process, timeout: 30)
-        guard status == 0 else {
+    private static func run(_ executable: String, _ arguments: [String]) async throws {
+        let result = try await ProcessRunner.run(
+            executableURL: URL(fileURLWithPath: executable), arguments: arguments, timeout: .seconds(30))
+        guard result.terminationStatus == 0 else {
             let command = ([executable] + arguments).joined(separator: " ")
-            throw Failure("\(command) exited \(status.map(String.init) ?? "late")")
+            throw Failure("\(command) exited \(result.terminationStatus): \(result.combinedOutput)")
         }
     }
 }

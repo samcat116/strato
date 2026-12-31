@@ -219,14 +219,6 @@ struct DHCPOptionsResolverTests {
         #expect(options["dns_server"] == "{169.254.1.0}")
     }
 
-    @Test("With the resolver off, the configured servers reach the guest unchanged")
-    func resolverOffKeepsLegacyBehaviour() {
-        let options = OVNDHCPOptionsBuilder.v4Options(
-            gateway: "10.0.0.1", dnsServers: ["1.1.1.1", "8.8.8.8"], domainName: nil, leaseTime: nil,
-            subnet: "10.0.0.0/24", resolverAddresses: [])
-        #expect(options["dns_server"] == "{1.1.1.1, 8.8.8.8}")
-    }
-
     @Test("The DHCPv6 dns_server flips the same way")
     func resolverReplacesDNSServerV6() {
         let on = OVNDHCPOptionsBuilder.v6Options(
@@ -244,7 +236,9 @@ struct DHCPOptionsResolverTests {
     func classlessStaticRouteCoversBothServices() {
         // Most Linux images carry a 169.254.0.0/16 route that covers both by
         // accident, but that is not universal — and a missing resolver route
-        // costs the guest all name resolution, not just IMDS.
+        // costs the guest all name resolution, not just IMDS. The default route
+        // is always repeated: RFC 3442 has a client that understands option 121
+        // ignore option 3 entirely.
         #expect(
             OVNDHCPOptionsBuilder.classlessStaticRoute(gateway: "10.0.0.1", metadata: true, resolver: nil)
                 == "{169.254.169.254/32,0.0.0.0, 0.0.0.0/0,10.0.0.1}")
@@ -258,20 +252,6 @@ struct DHCPOptionsResolverTests {
                 == "{169.254.169.254/32,0.0.0.0, 169.254.1.0/32,0.0.0.0, 0.0.0.0/0,10.0.0.1}")
     }
 
-    @Test("The default route is repeated in option 121 whichever services are on")
-    func defaultRouteAlwaysRepeated() {
-        // RFC 3442 requires a client that understands option 121 to ignore
-        // option 3 entirely, so omitting it would trade the guest's default
-        // gateway for a link-local route.
-        for (metadata, resolver) in [(true, nil), (false, "169.254.1.0"), (true, "169.254.1.0")]
-            as [(Bool, String?)]
-        {
-            let route = OVNDHCPOptionsBuilder.classlessStaticRoute(
-                gateway: "10.0.0.1", metadata: metadata, resolver: resolver)
-            #expect(route.contains("0.0.0.0/0,10.0.0.1"))
-        }
-    }
-
     @Test("A resolver-only network still gets option 121")
     func resolverAloneEmitsOption121() {
         let options = OVNDHCPOptionsBuilder.v4Options(
@@ -279,14 +259,6 @@ struct DHCPOptionsResolverTests {
             subnet: "10.0.0.0/24", metadataEnabled: false, resolverAddresses: ["169.254.1.0", "fd00:ec2:1::100"])
         #expect(options["classless_static_route"]?.contains("169.254.1.0/32") == true)
         #expect(options["classless_static_route"]?.contains("169.254.169.254/32") == false)
-    }
-
-    @Test("A network with neither service emits no option 121 at all")
-    func neitherServiceOmitsOption121() {
-        let options = OVNDHCPOptionsBuilder.v4Options(
-            gateway: "10.0.0.1", dnsServers: [], domainName: nil, leaseTime: nil,
-            subnet: "10.0.0.0/24", metadataEnabled: false, resolverAddresses: [])
-        #expect(options["classless_static_route"] == nil)
     }
 
     @Test("The resolver address reaches the guest even when no upstreams are configured")

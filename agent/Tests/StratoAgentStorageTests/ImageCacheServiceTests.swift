@@ -90,35 +90,13 @@ struct ImageCacheServiceTests {
             for _ in 0..<2 { _ = try await service.getArtifactPath(imageInfo: imageInfo, kind: .diskImage) }
         }
 
+        #expect(await recorder.fetches == 1)
         let fetch = try metrics.expectTimer(
             AgentTelemetry.imageFetchDuration, [("source", "control_plane"), ("outcome", "ok")])
         #expect(fetch.values.count == 1)
         let bytes = try metrics.expectCounter(
             AgentTelemetry.imageDownloadedBytes, [("source", "control_plane")])
         #expect(bytes.totalValue == Int64(Self.imageBytes.count))
-    }
-
-    @Test("A download with the wrong content is measured as an error")
-    func measuresFailedDownloads() async throws {
-        let cachePath = try makeTempDirectory()
-        defer { try? FileManager.default.removeItem(atPath: cachePath) }
-        let recorder = FetchRecorder()
-        await recorder.release()
-        let service = ImageCacheService(
-            logger: Logger(label: "test"), cachePath: cachePath,
-            controlPlaneURL: "https://control-plane.example",
-            fetch: recordingFetcher(recorder: recorder, bytes: Data("not the image".utf8)))
-        let metrics = TestMetrics()
-
-        await withMetricsFactory(metrics) {
-            await #expect(throws: ImageCacheError.self) {
-                _ = try await service.getArtifactPath(imageInfo: makeImageInfo(), kind: .diskImage)
-            }
-        }
-
-        _ = try metrics.expectTimer(
-            AgentTelemetry.imageFetchDuration, [("source", "control_plane"), ("outcome", "error")])
-        #expect(metrics.counters.isEmpty)
     }
 
     // MARK: - Concurrency
@@ -166,47 +144,7 @@ struct ImageCacheServiceTests {
         #expect(cached == Self.imageBytes)
     }
 
-    @Test("Concurrent artifact requests for one artifact download it once")
-    func concurrentArtifactCallersShareOneDownload() async throws {
-        let cachePath = try makeTempDirectory()
-        defer { try? FileManager.default.removeItem(atPath: cachePath) }
-
-        let recorder = FetchRecorder()
-        let service = ImageCacheService(
-            logger: Logger(label: "test"),
-            cachePath: cachePath,
-            controlPlaneURL: "https://control-plane.example",
-            fetch: recordingFetcher(recorder: recorder)
-        )
-        let artifact = ArtifactInfo(
-            kind: .kernel,
-            filename: "vmlinux",
-            checksum: Self.imageChecksum,
-            size: Int64(Self.imageBytes.count),
-            downloadURL: "https://control-plane.example/images/vmlinux"
-        )
-        let imageInfo = makeImageInfo(artifacts: [artifact])
-
-        let callers = (0..<3).map { _ in
-            Task { try await service.getArtifactPath(imageInfo: imageInfo, kind: .kernel) }
-        }
-
-        while await recorder.fetches == 0 {
-            await Task.yield()
-        }
-        try await Task.sleep(for: .milliseconds(50))
-        await recorder.release()
-
-        let expectedPath = await service.buildArtifactCachePath(imageInfo: imageInfo, artifact: artifact)
-        for caller in callers {
-            let path = try await caller.value
-            #expect(path == expectedPath)
-        }
-        let fetches = await recorder.fetches
-        #expect(fetches == 1)
-    }
-
-    @Test("A replaced artifact does not join the outgoing bytes' flight")
+    @Test("A replaced artifact does not join the outgoing bytes' flight", .timeLimit(.minutes(5)))
     func differentChecksumDoesNotJoinTheSameFlight() async throws {
         let cachePath = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(atPath: cachePath) }
@@ -252,38 +190,15 @@ struct ImageCacheServiceTests {
             await Task.yield()
         }
         let second = Task { try await service.getArtifactPath(imageInfo: replaced, kind: .diskImage) }
-        // Let the second caller reach the cache check while the first is mid-download.
-        try await Task.sleep(for: .milliseconds(50))
+        // Two distinct checksums means two flights at once, not one shared result.
+        while await recorder.fetches < 2 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
         await recorder.release()
 
         _ = try await first.value
         _ = try await second.value
-
-        // Two distinct checksums means two flights, not one shared result.
-        let fetches = await recorder.fetches
-        #expect(fetches == 2)
-    }
-
-    @Test("A cached image is served without downloading again")
-    func cacheHitSkipsDownload() async throws {
-        let cachePath = try makeTempDirectory()
-        defer { try? FileManager.default.removeItem(atPath: cachePath) }
-
-        let recorder = FetchRecorder()
-        await recorder.release()
-        let service = ImageCacheService(
-            logger: Logger(label: "test"),
-            cachePath: cachePath,
-            controlPlaneURL: "https://control-plane.example",
-            fetch: recordingFetcher(recorder: recorder)
-        )
-        let imageInfo = makeImageInfo()
-
-        _ = try await service.getArtifactPath(imageInfo: imageInfo, kind: .diskImage)
-        _ = try await service.getArtifactPath(imageInfo: imageInfo, kind: .diskImage)
-
-        let fetches = await recorder.fetches
-        #expect(fetches == 1)
+        #expect(await recorder.fetches == 2)
     }
 
     @Test("A completed artifact whose filename contains the staging marker survives cleanup")
@@ -373,7 +288,7 @@ struct ImageCacheServiceTests {
 
     // MARK: - Failures
 
-    @Test("Checksum mismatches fail without publishing bytes to the cache path")
+    @Test("Checksum mismatches fail, measured as an error, without publishing bytes to the cache path")
     func checksumMismatchLeavesCacheClean() async throws {
         let cachePath = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(atPath: cachePath) }
@@ -387,11 +302,17 @@ struct ImageCacheServiceTests {
             fetch: recordingFetcher(recorder: recorder, bytes: Data("not the expected bytes".utf8))
         )
         let imageInfo = makeImageInfo()
+        let metrics = TestMetrics()
 
-        await #expect(throws: ImageCacheError.self) {
-            _ = try await service.getArtifactPath(imageInfo: imageInfo, kind: .diskImage)
+        await withMetricsFactory(metrics) {
+            await #expect(throws: ImageCacheError.self) {
+                _ = try await service.getArtifactPath(imageInfo: imageInfo, kind: .diskImage)
+            }
         }
 
+        _ = try metrics.expectTimer(
+            AgentTelemetry.imageFetchDuration, [("source", "control_plane"), ("outcome", "error")])
+        #expect(metrics.counters.isEmpty)
         let disk = try #require(imageInfo.artifact(ofKind: .diskImage))
         let destination = await service.buildArtifactCachePath(imageInfo: imageInfo, artifact: disk)
         #expect(!FileManager.default.fileExists(atPath: destination))
@@ -417,7 +338,8 @@ struct ImageCacheServiceTests {
                 let tempURL = URL(fileURLWithPath: NSTemporaryDirectory() + "/download-" + UUID().uuidString)
                 try Self.imageBytes.write(to: tempURL)
                 return tempURL
-            }
+            },
+            retry: TransferRetry(baseDelay: .milliseconds(1))
         )
         let imageInfo = makeImageInfo()
 
