@@ -1,0 +1,112 @@
+@font-face { font-family: 'Hanken Grotesk'; src: url(./fonts/HankenGrotesk-Variable.woff2) format('woff2'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'Hanken Grotesk'; src: url(./fonts/HankenGrotesk-VariableItalic.woff2) format('woff2'); font-weight: 100 900; font-style: italic; font-display: swap; }
+/* The full JetBrains Mono, not a Latin subset: the diagrams need its box-drawing characters. */
+@font-face { font-family: 'JetBrains Mono'; src: url(./fonts/JetBrainsMono-Regular.woff2) format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'JetBrains Mono'; src: url(./fonts/JetBrainsMono-Medium.woff2) format('woff2'); font-weight: 500 600; font-display: swap; }
+@font-face { font-family: 'JetBrains Mono'; src: url(./fonts/JetBrainsMono-Bold.woff2) format('woff2'); font-weight: 700; font-display: swap; }
+
+:root {
+  /* The top bar, and the top of the home page's sky. */
+  --deep: #0b2f7d;
+  --amber: #ffb454;
+  --page: #fff; --ink: #0c1a33; --quiet: #51607a; --line: #dfe5ee; --blue: #0b57d0; --hover: #eaf2ff;
+
+  --vp-font-family-base: 'Hanken Grotesk', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --vp-font-family-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --vp-c-bg: var(--page); --vp-c-bg-alt: #fff; --vp-c-bg-elv: #fff; --vp-c-bg-soft: #f0f5fc;
+  --vp-c-text-1: var(--ink); --vp-c-text-2: var(--quiet); --vp-c-text-3: #5f6d85;
+  --vp-c-divider: var(--line); --vp-c-gutter: var(--line); --vp-c-border: #c3cfe0;
+  --vp-c-brand-1: var(--blue); --vp-c-brand-2: #0a4ab3; --vp-c-brand-3: #0b57d0; --vp-c-brand-soft: rgb(11 87 208 / .12);
+  --vp-sidebar-bg-color: var(--page); --vp-local-nav-bg-color: var(--page);
+  --vp-code-block-bg: #f5f8fd; --vp-code-color: var(--ink); --vp-code-bg: #eaf1fb; --vp-code-font-size: .86em;
+  --vp-code-line-height: 1.65; --vp-code-block-color: #2b3850;
+  --vp-custom-block-code-bg: var(--vp-code-bg);
+  --vp-layout-max-width: 1480px;
+}
+.dark {
+  --deep: #071a45;
+  --page: #081020; --ink: #eef4ff; --quiet: #9fb0cc; --line: #1d2b47; --blue: #7ab5ff; --hover: #13244a;
+  --vp-c-bg-alt: #0c172c; --vp-c-bg-elv: #101d36; --vp-c-bg-soft: #13213d;
+  --vp-c-text-3: #8396b5; --vp-c-border: #30446d;
+  --vp-c-brand-2: #a3ccff; --vp-c-brand-soft: rgb(122 181 255 / .16);
+  --vp-code-block-bg: #0c172c; --vp-code-bg: #16264a; --vp-code-block-color: #d6e2f7;
+}
+
+/* Top bar */
+.VPNavBar, .VPNavBar .content-body, .VPNavBar.has-sidebar .title { background: var(--deep) !important; border: 0 !important; }
+.VPNavBar .divider { display: none; }
+.VPNavBarTitle .title { color: #fff; font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
+.VPNavBarTitle .logo { width: 26px; height: 26px; }
+.VPNavBarMenuLink, .VPNavBar .VPSocialLink, .VPNavBarExtra .icon { color: #c9dcff !important; }
+.VPNavBarMenuLink { font-size: 14px !important; font-weight: 500; }
+.VPNavBarMenuLink.active, .VPNavBarMenuLink:hover, .VPNavBar .VPSocialLink:hover { color: #fff !important; }
+.VPNavBarMenuLink.active { box-shadow: inset 0 -3px var(--amber); }
+.VPNavBarHamburger .container span { background: #fff !important; }
+.VPNavBar .menu + .appearance::before, .VPNavBar .appearance + .social-links::before { background: #ffffff40; }
+.DocSearch-Button { border: 0 !important; border-radius: 8px !important; height: 34px !important; background: #ffffff1f !important; }
+.DocSearch-Button:hover { background: #ffffff30 !important; }
+.DocSearch-Button .DocSearch-Button-Placeholder, .DocSearch-Button .DocSearch-Search-Icon { color: #fff !important; }
+.DocSearch-Button .DocSearch-Button-Key, .DocSearch-Button .DocSearch-Button-Key::before, .DocSearch-Button .DocSearch-Button-Key::after, .DocSearch-Button .DocSearch-Button-Key * { color: #c9dcff !important; border-color: #ffffff40 !important; }
+
+/* Sidebar and page outline */
+@media (min-width: 960px) { .VPSidebar { padding-top: calc(var(--vp-nav-height) + 14px) !important; } }
+.VPSidebar .curtain { background: transparent !important; }
+.VPSidebarItem.level-0 { padding-bottom: 14px !important; }
+.VPSidebar .group + .group { border-top: 0 !important; padding-top: 0 !important; }
+.VPSidebar .VPSidebarItem.level-0 > .item > .text { font-size: 14px; font-weight: 700; color: var(--ink); }
+.VPSidebarItem.level-1 .item { margin-inline: -10px; }
+.VPSidebarItem.level-1 .link { padding: 0 10px; border-radius: 7px; }
+.VPSidebarItem.level-1 .text { font-size: 15px !important; line-height: 22px !important; padding: 4px 0 !important; color: var(--quiet) !important; font-weight: 400; }
+.VPSidebarItem.level-1 .link:hover, .VPSidebarItem.level-1.is-active .link { background: var(--hover); }
+.VPSidebarItem.level-1.is-active .text { color: var(--blue) !important; font-weight: 650; }
+.VPDocAsideOutline .content { border-left: 0 !important; padding-left: 0 !important; }
+.VPDocAsideOutline .outline-marker { display: none; }
+.VPDocAsideOutline .outline-link { font-size: 13.5px; line-height: 28px; }
+.VPDocAsideOutline .outline-link.active { color: var(--ink); font-weight: 650; }
+
+/* Reading */
+.vp-doc { font-size: 17px; }
+.vp-doc p, .vp-doc li { line-height: 1.65; color: color-mix(in srgb, var(--ink) 88%, var(--page)); }
+.vp-doc h1 { font-size: 44px; line-height: 1.1; letter-spacing: -.03em; font-weight: 700; margin-bottom: 20px; }
+.vp-doc h2 { border-top: 0; margin: 52px 0 14px; padding-top: 0; font-size: 27px; line-height: 1.25; letter-spacing: -.02em; font-weight: 700; }
+.vp-doc h2 .header-anchor { top: 0; }
+.vp-doc h3 { font-size: 19px; margin: 34px 0 8px; letter-spacing: -.01em; font-weight: 650; }
+.vp-doc a:not(.header-anchor) { font-weight: 450; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); }
+.vp-doc a:hover { text-decoration-color: currentColor; }
+.vp-doc table { border-collapse: collapse; font-size: 16px; line-height: 1.5; }
+.vp-doc tr, .vp-doc tr:nth-child(2n) { background: none; border-top: 1px solid var(--line); }
+.vp-doc thead tr { border-top: 0; }
+.vp-doc tbody tr:last-child { border-bottom: 1px solid var(--line); }
+.vp-doc th, .vp-doc td { border: 0; padding: 9px 20px 9px 0; vertical-align: top; }
+.vp-doc td:last-child, .vp-doc th:last-child { padding-right: 0; }
+.vp-doc th { background: none; font-weight: 500; font-size: 14px; color: var(--quiet); }
+.vp-doc :not(pre) > code { border-radius: 5px; padding: 2px 5px; }
+.vp-doc a > code { color: inherit !important; }
+.vp-doc div[class*='language-'] { border-radius: 14px; }
+.vp-doc div[class*='language-'] pre { padding: 18px 0; }
+.vp-doc div[class*='language-'] code { font-size: 13px; padding: 0 20px; }
+.vp-doc [class*='language-'] > span.lang { font: 12px var(--vp-font-family-base); }
+/* Ligatures would turn ">-" and "://" in commands into other shapes. */
+code, pre, kbd { font-variant-ligatures: none; }
+/* This theme's comments are a little too faint on the light background. */
+.vp-code span[style*='--shiki-light:#6E7781'] { color: #59636e !important; }
+.dark .vp-code span[style*='--shiki-light:#6E7781'] { color: var(--shiki-dark) !important; }
+
+.vp-doc .custom-block { border: 0; border-block: 1px solid var(--line); border-radius: 0; background: none; padding: 14px 0; font-size: 16px; color: inherit; }
+.vp-doc .custom-block .custom-block-title { font-size: 16px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+.vp-doc .custom-block .custom-block-title::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--blue); }
+.vp-doc .custom-block.warning .custom-block-title::before { background: #e17100; }
+.vp-doc .custom-block.danger .custom-block-title::before { background: #e7000b; }
+.vp-doc .custom-block :not(pre) > code { color: var(--ink) !important; background: var(--vp-code-bg) !important; }
+.vp-doc .custom-block a > code { color: inherit !important; }
+
+/* Home */
+.VPHome { padding-bottom: 40px !important; }
+.VPHome .vp-doc.container { max-width: 1200px; padding-inline: 24px; }
+
+@media (max-width: 640px) {
+  .vp-doc { font-size: 16.5px; }
+  .vp-doc h1 { font-size: 34px; }
+  .vp-doc h2 { font-size: 24px; }
+  .vp-doc div[class*='language-'] { border-radius: 0; }
+}

@@ -23,14 +23,14 @@ Three independently built Swift packages plus a frontend:
   [frontend](./frontend.md).
 
 ```
-┌────────────┐   JSON API    ┌─────────────────┐  mTLS (SVID)  ┌──────────────┐
-│  Frontend   │ ────────────▶ │  Control plane   │ ◀──────────── │    Agent      │
-│  (Next.js)  │               │  (Vapor)         │  /agent/*     │  (per node)   │
-└────────────┘               │                  │               │              │
-                             │  PostgreSQL ◀────│── truth       │  QEMU        │
-                             │  Valkey     ◀────│── coordination│  Firecracker │
-                             │                  │               │  OVN/OVS     │
-                             └─────────────────┘               └──────────────┘
+┌─────────────┐   JSON API   ┌──────────────────┐  mTLS (SVID)  ┌───────────────┐
+│  Frontend   │ ───────────▶ │  Control plane   │ ◀──────────── │    Agent      │
+│  (Next.js)  │              │  (Vapor)         │  /agent/*     │  (per node)   │
+└─────────────┘              │                  │               │               │
+                             │  PostgreSQL ◀────│── truth       │  QEMU         │
+                             │  Valkey     ◀────│── coordination│  Firecracker  │
+                             │                  │               │  OVN/OVS      │
+                             └──────────────────┘               └───────────────┘
 ```
 
 Agents always dial the control plane, never the reverse, so hypervisor nodes

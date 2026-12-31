@@ -23,8 +23,8 @@ zone) is a group of hypervisors that share a routable underlay.
 
 ```
                     ┌─────────────────────────────┐
-                    │        Control plane         │
-                    │   (orchestration + IPAM)     │
+                    │        Control plane        │
+                    │   (orchestration + IPAM)    │
                     └───────────┬─────────────────┘
                         WSS (agent dials out)
               ┌─────────────────┼─────────────────┐
