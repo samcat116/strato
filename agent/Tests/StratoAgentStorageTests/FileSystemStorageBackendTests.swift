@@ -804,8 +804,9 @@ struct FileSystemStorageBackendTests {
     /// that state before its first volume.
     @Test func listVolumesTreatsAnAbsentStoreAsEmpty() async throws {
         let root = try makeTempDir()
-        try FileManager.default.removeItem(atPath: root)
         let backend = makeBackend(root: root, recorder: SubprocessRecorder())
+        // Initialization creates the directory. Remove it before the scan.
+        try FileManager.default.removeItem(atPath: root)
 
         #expect(try await backend.listVolumes().isEmpty)
     }
@@ -840,6 +841,32 @@ struct FileSystemStorageBackendTests {
         let backend = makeBackend(
             root: root, recorder: SubprocessRecorder(),
             enumerateVolumeStore: { try enumerator.contents(atPath: $0) })
+
+        await #expect(throws: StorageBackendError.self) {
+            try await backend.listVolumes()
+        }
+    }
+
+    @Test("A failed path lookup cannot confirm the absence of local volumes")
+    func listVolumesThrowsWhenStoreParentIsAFile() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let parent = "\(root)/pool"
+        try Data().write(to: URL(fileURLWithPath: parent))
+        let backend = makeBackend(root: "\(parent)/volumes", recorder: SubprocessRecorder())
+
+        await #expect(throws: StorageBackendError.self) {
+            try await backend.listVolumes()
+        }
+    }
+
+    @Test("An unreadable volume entry cannot be omitted from a complete inventory")
+    func listVolumesThrowsWhenVolumeDirectoryIsAFile() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let backend = makeBackend(root: root, recorder: SubprocessRecorder())
+        _ = try await backend.createVolume(volumeId: UUID().uuidString, sizeBytes: 4096, format: .qcow2)
+        try Data().write(to: URL(fileURLWithPath: "\(root)/\(UUID().uuidString)"))
 
         await #expect(throws: StorageBackendError.self) {
             try await backend.listVolumes()

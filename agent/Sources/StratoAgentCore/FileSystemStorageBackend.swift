@@ -931,14 +931,13 @@ public actor FileSystemStorageBackend: StorageBackend {
         // ordinary state of a fresh host and really is an empty inventory.
         // Anything else — EACCES, EIO on a network-backed store, EMFILE on a
         // dense host — is the agent being unable to answer, and it throws.
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: volumeStoragePath, isDirectory: &isDirectory) else {
+        guard let store = try inventoryStatus(at: volumeStoragePath) else {
             logger.debug(
                 "Volume store does not exist yet; reporting no volumes",
                 metadata: ["storagePath": .string(volumeStoragePath)])
             return [:]
         }
-        guard isDirectory.boolValue else {
+        guard store.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) else {
             throw StorageBackendError.hostMisconfiguration(
                 "the volume store path \(volumeStoragePath) is a file, not a directory; "
                     + "point `volume_storage_dir` at a directory the agent can write.")
@@ -971,7 +970,7 @@ public actor FileSystemStorageBackend: StorageBackend {
         var volumes: [String: DiskAttachment] = [:]
         for entry in entries {
             guard let volumeId = UUID(uuidString: entry)?.uuidString else { continue }
-            if FileManager.default.fileExists(atPath: rejectedVolumeMarker(volumeId: entry)) {
+            if try inventoryStatus(at: rejectedVolumeMarker(volumeId: entry)) != nil {
                 do {
                     try await deleteVolume(volumeId: entry)
                 } catch {
@@ -983,13 +982,26 @@ public actor FileSystemStorageBackend: StorageBackend {
             }
             for format in DiskFormat.knownCases {
                 let path = volumePath(volumeId: entry, format: format)
-                if FileManager.default.fileExists(atPath: path) {
+                if try inventoryStatus(at: path) != nil {
                     volumes[volumeId] = .file(path: path, format: format)
                     break
                 }
             }
         }
         return volumes
+    }
+
+    /// `fileExists` also returns false on I/O and permission failures. Only
+    /// ENOENT is evidence of absence in a complete inventory.
+    private func inventoryStatus(at path: String) throws -> stat? {
+        var status = stat()
+        guard stat(path, &status) == 0 else {
+            let code = errno
+            if code == ENOENT { return nil }
+            throw StorageBackendError.hostMisconfiguration(
+                "cannot inspect \(path) during volume inventory: \(String(cString: strerror(code)))")
+        }
+        return status
     }
 
     private func unreadableVolumeStore(_ error: Error) -> StorageBackendError {
