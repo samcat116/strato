@@ -7,9 +7,128 @@ import AppTestSupport
 
 @testable import App
 
+/// The derivation of `conditions` from a row, which needs no database.
+@Suite("Resource conditions derivation")
+struct ResourceConditionsDerivationTests {
+
+    struct Row: Sendable, CustomTestStringConvertible {
+        let testDescription: String
+        var statusSatisfiesDesired = true
+        let generation: Int64
+        let observed: Int64
+        var phase: String?
+        var error: String?
+        var failed: Int64?
+        let converged: Bool
+        var degradedSince: Int64?
+    }
+
+    static let rows: [Row] = [
+        Row(testDescription: "caught up", generation: 5, observed: 5, converged: true),
+        Row(
+            testDescription: "behind", generation: 5, observed: 4, phase: "downloading image", converged: false),
+        // Evidence of versioned state the database no longer knows, not proof
+        // that its current intent ran.
+        Row(testDescription: "ahead of the row", generation: 5, observed: 6, converged: false),
+        // Both halves matter: the agent acknowledged the generation, but what it
+        // observes is not what was asked for.
+        Row(
+            testDescription: "acknowledged but unsatisfied", statusSatisfiesDesired: false, generation: 5,
+            observed: 5, converged: false),
+        // STR-191, from the e2e suite: generation 5 was applied — by the *boot* —
+        // and then the drift-correcting resize the agent planned at the same
+        // generation failed. The agent's `observedGeneration` is honest; what
+        // would be dishonest is calling that converged.
+        Row(
+            testDescription: "failed at the current generation", generation: 5, observed: 5,
+            error: "resize failed: no space left on device", failed: 5, converged: false, degradedSince: 5),
+        // The clause excludes a failure at *this* generation, not the presence of
+        // one: a failure a newer mutation already retried past is documented to
+        // stand alongside a converged resource.
+        Row(
+            testDescription: "caught up past an older failure", generation: 6, observed: 6,
+            error: "image download failed", failed: 5, converged: true, degradedSince: 5),
+        Row(
+            testDescription: "behind, with an older failure", generation: 14, observed: 12,
+            phase: "downloading image", error: "image download failed", failed: 13, converged: false,
+            degradedSince: 13),
+        // Without a generation the reason can't be placed against
+        // `targetGeneration`, so it is no verdict and does not un-converge.
+        Row(
+            testDescription: "error without a generation", generation: 5, observed: 5,
+            error: "something went wrong", converged: true),
+    ]
+
+    private func check(_ conditions: ResourceConditions, isConverged: Bool, _ row: Row, _ kind: Comment) {
+        #expect(conditions.converged == row.converged, kind)
+        // The reconciliation paths read `isConverged` and clients read
+        // `conditions.converged`. Before STR-191 each family wrote its own and
+        // they had already drifted.
+        #expect(isConverged == row.converged, kind)
+        #expect(conditions.targetGeneration == row.generation, kind)
+        #expect(conditions.observedGeneration == row.observed, kind)
+        #expect(conditions.phase == row.phase, kind)
+        #expect(conditions.degraded?.sinceGeneration == row.degradedSince, kind)
+        #expect(conditions.degraded?.reason == (row.degradedSince == nil ? nil : row.error), kind)
+    }
+
+    private func makeVM() -> VM {
+        VM(
+            name: "vm", description: "d", image: "img", projectID: UUID(), environment: "development",
+            cpu: 1, memory: 1 << 30, disk: 1 << 30)
+    }
+
+    private func makeSandbox() -> Sandbox {
+        Sandbox(name: "sandbox", projectID: UUID(), environment: "development", image: "img", cpus: 1, memory: 1 << 30)
+    }
+
+    @Test(
+        "A VM and a sandbox derive the same conditions from the same progress",
+        arguments: ResourceConditionsDerivationTests.rows)
+    func derivesConditions(row: Row) {
+        let vm = makeVM()
+        vm.setFixtureDesiredStatus(.running)
+        vm.setStatus(row.statusSatisfiesDesired ? .running : .error)
+        vm.generation = row.generation
+        vm.observedGeneration = row.observed
+        vm.convergencePhase = row.phase
+        vm.lastError = row.error
+        vm.failedGeneration = row.failed
+        check(vm.conditions, isConverged: vm.isConverged, row, "VM")
+
+        let sandbox = makeSandbox()
+        sandbox.setFixtureDesiredStatus(.running)
+        sandbox.setStatus(row.statusSatisfiesDesired ? .running : .error)
+        sandbox.generation = row.generation
+        sandbox.observedGeneration = row.observed
+        sandbox.convergencePhase = row.phase
+        sandbox.lastError = row.error
+        sandbox.failedGeneration = row.failed
+        check(sandbox.conditions, isConverged: sandbox.isConverged, row, "sandbox")
+    }
+
+    @Test("A workload being deleted never reads as converged")
+    func pendingDeleteIsNeverConverged() {
+        // Absence is confirmed by omission from the agent's report, which
+        // removes the row — a still-present row has not converged.
+        let vm = makeVM()
+        vm.setFixtureDesiredStatus(.absent)
+        vm.setStatus(.shutdown)
+        vm.observedGeneration = vm.generation
+        #expect(!vm.conditions.converged)
+
+        let sandbox = makeSandbox()
+        sandbox.setFixtureDesiredStatus(.absent)
+        sandbox.setStatus(.stopped)
+        sandbox.observedGeneration = sandbox.generation
+        #expect(!sandbox.conditions.converged)
+    }
+}
+
 /// Tests for the `conditions` block VM and sandbox responses project (ADR 0001
-/// stage 1, STR-142): the derivation itself, and the observed-report path that
-/// mirrors the agent's convergence progress onto the row it reads from.
+/// stage 1, STR-142): the observed-report path that mirrors the agent's
+/// convergence progress onto the row they are derived from.
+/// `ResourceConditionsDerivationTests` covers the derivation itself.
 @Suite("Resource Conditions Tests", .serialized, .postgresFixture)
 final class ResourceConditionsTests {
 
@@ -266,227 +385,6 @@ final class ResourceConditionsTests {
             #expect(final.failedGeneration == nil)
             #expect(final.lastError == nil)
             #expect(try await self.mutationOutcomes(app: app) == ["operation.completed"])
-        }
-    }
-
-    // MARK: - Derivation
-
-    @Test("A VM whose agent has caught up and whose desired status is satisfied is converged")
-    func vmConverged() async throws {
-        try await withTestApp { app, _, project in
-            let vm = try await TestDataBuilder(db: app.db).createVM(name: "cond-vm", project: project)
-            vm.setFixtureDesiredStatus(.running)
-            vm.setStatus(.running)
-            vm.observedGeneration = vm.generation
-
-            let conditions = vm.conditions
-            #expect(conditions.converged)
-            #expect(conditions.targetGeneration == vm.generation)
-            #expect(conditions.observedGeneration == vm.generation)
-            #expect(conditions.phase == nil)
-            #expect(conditions.degraded == nil)
-        }
-    }
-
-    @Test("An acknowledged generation the observed status does not satisfy is not converged")
-    func vmAcknowledgedButUnsatisfied() async throws {
-        try await withTestApp { app, _, project in
-            let vm = try await TestDataBuilder(db: app.db).createVM(name: "cond-vm", project: project)
-            vm.setFixtureDesiredStatus(.running)
-            vm.setStatus(.error)
-            vm.observedGeneration = vm.generation
-
-            // Both halves matter: the agent acknowledged the generation, but
-            // what it observes is not what was asked for.
-            #expect(!vm.conditions.converged)
-        }
-    }
-
-    @Test("A VM being deleted never reads as converged")
-    func vmPendingDeleteIsNeverConverged() async throws {
-        try await withTestApp { app, _, project in
-            let vm = try await TestDataBuilder(db: app.db).createVM(name: "cond-vm", project: project)
-            vm.setFixtureDesiredStatus(.absent)
-            vm.setStatus(.shutdown)
-            vm.observedGeneration = vm.generation
-
-            // Absence is confirmed by omission from the agent's report, which
-            // removes the row — a still-present row has not converged.
-            #expect(!vm.conditions.converged)
-        }
-    }
-
-    @Test("A failure the current generation superseded still reports its own generation")
-    func degradedCarriesTheFailingGeneration() async throws {
-        try await withTestApp { app, _, project in
-            let vm = try await TestDataBuilder(db: app.db).createVM(name: "cond-vm", project: project)
-            vm.generation = 14
-            vm.observedGeneration = 12
-            vm.convergencePhase = "downloading image"
-            vm.lastError = "image download failed"
-            vm.failedGeneration = 13
-
-            let conditions = vm.conditions
-            #expect(!conditions.converged)
-            #expect(conditions.targetGeneration == 14)
-            #expect(conditions.observedGeneration == 12)
-            #expect(conditions.phase == "downloading image")
-            #expect(conditions.degraded?.reason == "image download failed")
-            #expect(conditions.degraded?.sinceGeneration == 13)
-        }
-    }
-
-    @Test("An error with no failing generation is not reported as degraded")
-    func degradedRequiresBothHalves() async throws {
-        try await withTestApp { app, _, project in
-            let vm = try await TestDataBuilder(db: app.db).createVM(name: "cond-vm", project: project)
-            vm.lastError = "something went wrong"
-            vm.failedGeneration = nil
-
-            // Without a generation the reason can't be placed against
-            // `targetGeneration`, which is the only thing that makes it useful.
-            #expect(vm.conditions.degraded == nil)
-        }
-    }
-
-    @Test("A failure at the current generation is not converged")
-    func failureAtCurrentGenerationIsNotConverged() async throws {
-        try await withTestApp { app, _, project in
-            let vm = try await TestDataBuilder(db: app.db).createVM(name: "cond-vm", project: project)
-            vm.setFixtureDesiredStatus(.running)
-            vm.setStatus(.running)
-            vm.generation = 5
-            vm.observedGeneration = 5
-            vm.lastError = "resize failed: no space left on device"
-            vm.failedGeneration = 5
-
-            // STR-191, from the e2e suite: generation 5 was applied — by the
-            // *boot* — and then the drift-correcting resize the agent planned at
-            // the same generation failed. The agent's `observedGeneration` is
-            // honest; what would be dishonest is calling that converged.
-            let conditions = vm.conditions
-            #expect(!conditions.converged)
-            #expect(conditions.degraded?.sinceGeneration == 5)
-            #expect(conditions.degraded?.reason == "resize failed: no space left on device")
-        }
-    }
-
-    @Test("A failure an older generation left behind does not un-converge the current one")
-    func supersededFailureStillReadsConverged() async throws {
-        try await withTestApp { app, _, project in
-            let vm = try await TestDataBuilder(db: app.db).createVM(name: "cond-vm", project: project)
-            vm.setFixtureDesiredStatus(.running)
-            vm.setStatus(.running)
-            vm.generation = 6
-            vm.observedGeneration = 6
-            vm.lastError = "image download failed"
-            vm.failedGeneration = 5
-
-            // The clause excludes a failure at *this* generation, not the
-            // presence of one: a failure a newer mutation already retried past
-            // is documented to stand alongside a converged resource.
-            let conditions = vm.conditions
-            #expect(conditions.converged)
-            #expect(conditions.degraded?.sinceGeneration == 5)
-        }
-    }
-
-    @Test("An unreportable error does not un-converge either")
-    func errorWithoutGenerationDoesNotUnconverge() async throws {
-        try await withTestApp { app, _, project in
-            let vm = try await TestDataBuilder(db: app.db).createVM(name: "cond-vm", project: project)
-            vm.setFixtureDesiredStatus(.running)
-            vm.setStatus(.running)
-            vm.generation = 5
-            vm.observedGeneration = 5
-            vm.lastError = "something went wrong"
-            vm.failedGeneration = nil
-
-            // The clause reads the *degraded condition*, not the raw column, so
-            // it stays exactly the negation of "degraded names the target". An
-            // error with nowhere to place it is not a verdict.
-            #expect(vm.conditions.converged)
-            #expect(vm.conditions.degraded == nil)
-        }
-    }
-
-    @Test("converged and degraded are never both an answer")
-    func convergedAndDegradedAreMutuallyExclusive() async throws {
-        try await withTestApp { app, _, project in
-            let vm = try await TestDataBuilder(db: app.db).createVM(name: "cond-vm", project: project)
-            vm.setFixtureDesiredStatus(.running)
-            vm.setStatus(.running)
-            vm.generation = 5
-
-            // The invariant itself rather than one instance of it: whatever the
-            // agent reports, a client reading the documented rule must never get
-            // two answers.
-            for observed in Int64(4)...Int64(6) {
-                for failed in Int64(4)...Int64(6) {
-                    vm.observedGeneration = observed
-                    vm.lastError = "convergence failed"
-                    vm.failedGeneration = failed
-
-                    let conditions = vm.conditions
-                    #expect(
-                        !(conditions.converged
-                            && conditions.degraded?.sinceGeneration == conditions.targetGeneration),
-                        "observed \(observed), failed \(failed)")
-                }
-            }
-        }
-    }
-
-    @Test("isConverged and conditions.converged answer alike for a VM and a sandbox")
-    func bothReadersAgree() async throws {
-        try await withTestApp { app, _, project in
-            let builder = TestDataBuilder(db: app.db)
-            let vm = try await builder.createVM(name: "cond-vm", project: project)
-            vm.setFixtureDesiredStatus(.running)
-            vm.setStatus(.running)
-            vm.generation = 5
-            vm.observedGeneration = 5
-            #expect(vm.isConverged == vm.conditions.converged)
-            #expect(vm.isConverged)
-
-            // The reconciliation paths read `isConverged` and clients read
-            // `conditions.converged`. They are one derivation now (STR-191);
-            // before, each family wrote its own and they had already drifted.
-            vm.lastError = "resize failed"
-            vm.failedGeneration = 5
-            #expect(vm.isConverged == vm.conditions.converged)
-            #expect(!vm.isConverged)
-
-            let sandbox = try await builder.createSandbox(name: "cond-sandbox", project: project)
-            sandbox.setFixtureDesiredStatus(.running)
-            sandbox.setStatus(.running)
-            sandbox.generation = 3
-            sandbox.observedGeneration = 3
-            #expect(sandbox.isConverged == sandbox.conditions.converged)
-            #expect(sandbox.isConverged)
-
-            sandbox.lastError = "manifest unknown"
-            sandbox.failedGeneration = 3
-            #expect(sandbox.isConverged == sandbox.conditions.converged)
-            #expect(!sandbox.isConverged)
-        }
-    }
-
-    @Test("Sandboxes derive the same block from their own generation pair")
-    func sandboxConditions() async throws {
-        try await withTestApp { app, _, project in
-            let sandbox = try await TestDataBuilder(db: app.db)
-                .createSandbox(name: "cond-sandbox", project: project)
-            sandbox.setFixtureDesiredStatus(.running)
-            sandbox.setStatus(.running)
-            sandbox.observedGeneration = sandbox.generation
-            #expect(sandbox.conditions.converged)
-
-            let acknowledged = sandbox.observedGeneration
-            sandbox.setFixtureDesiredStatus(.stopped)  // bumps past what the agent acknowledged
-            #expect(!sandbox.conditions.converged)
-            #expect(sandbox.conditions.targetGeneration == acknowledged + 1)
-            #expect(sandbox.conditions.observedGeneration == acknowledged)
         }
     }
 

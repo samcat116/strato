@@ -80,9 +80,17 @@ final class RegistryPullSecretTests {
 
     // MARK: - CRUD
 
-    @Test("Pull secret CRUD lifecycle: create, list, rotate, delete")
+    @Test("Pull secret CRUD lifecycle: create, list, rotate, delete, encrypted at rest throughout")
     func crudLifecycle() async throws {
         try await withPullSecretTestApp { app, _, project, _, token in
+            let encryption = SecretsEncryptionService(key: SymmetricKey(size: .bits256))
+            app.secretsEncryption = encryption
+            func expectStored(_ id: UUID, _ secret: String) async throws {
+                let stored = try #require(await RegistryPullSecret.find(id, on: app.db))
+                #expect(stored.secret.hasPrefix(SecretsEncryptionService.encryptedPrefix))
+                #expect(try encryption.decrypt(stored.secret) == secret)
+            }
+
             var created: RegistryPullSecretResponse?
             try await app.test(.POST, credentialsPath(project)) { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
@@ -99,6 +107,8 @@ final class RegistryPullSecretTests {
             let response = try #require(created)
             #expect(response.registry == "ghcr.io")
             #expect(response.username == "acme-bot")
+            let secretID = try #require(response.id)
+            try await expectStored(secretID, "ghp_supersecret")
 
             try await app.test(.GET, credentialsPath(project)) { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
@@ -110,7 +120,6 @@ final class RegistryPullSecretTests {
                 #expect(!res.body.string.contains("ghp_supersecret"))
             }
 
-            let secretID = try #require(response.id)
             try await app.test(.PUT, "\(credentialsPath(project))/\(secretID.uuidString)") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
                 try req.content.encode(["username": "acme-bot-2", "secret": "ghp_rotated"])
@@ -120,10 +129,7 @@ final class RegistryPullSecretTests {
                 #expect(updated.username == "acme-bot-2")
             }
 
-            let stored = try #require(await RegistryPullSecret.find(secretID, on: app.db))
-            // Works in pass-through and encrypted modes alike.
-            let recoverable = try app.secretsEncryption.decrypt(stored.secret)
-            #expect(recoverable == "ghp_rotated")
+            try await expectStored(secretID, "ghp_rotated")
 
             try await app.test(.DELETE, "\(credentialsPath(project))/\(secretID.uuidString)") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
@@ -132,34 +138,6 @@ final class RegistryPullSecretTests {
             }
             let remaining = try await RegistryPullSecret.query(on: app.db).count()
             #expect(remaining == 0)
-        }
-    }
-
-    @Test("Secrets are encrypted at rest when an encryption key is configured")
-    func secretEncryptedAtRest() async throws {
-        try await withPullSecretTestApp { app, _, project, _, token in
-            let encryption = SecretsEncryptionService(key: SymmetricKey(size: .bits256))
-            app.secretsEncryption = encryption
-
-            var created: RegistryPullSecretResponse?
-            try await app.test(.POST, credentialsPath(project)) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode([
-                    "registry": "ghcr.io",
-                    "username": "acme-bot",
-                    "secret": "ghp_supersecret",
-                ])
-            } afterResponse: { res in
-                #expect(res.status == .created)
-                created = try res.content.decode(RegistryPullSecretResponse.self)
-            }
-
-            let response = try #require(created)
-            let secretID = try #require(response.id)
-            let stored = try #require(await RegistryPullSecret.find(secretID, on: app.db))
-            #expect(stored.secret.hasPrefix(SecretsEncryptionService.encryptedPrefix))
-            let decrypted = try encryption.decrypt(stored.secret)
-            #expect(decrypted == "ghp_supersecret")
         }
     }
 
@@ -180,39 +158,20 @@ final class RegistryPullSecretTests {
         }
     }
 
-    @Test("Duplicate registry in a project conflicts")
-    func duplicateRegistryConflicts() async throws {
+    @Test("A registry is normalized like an image reference, and conflicts with a second secret for it")
+    func registryNormalizationAndConflict() async throws {
         try await withPullSecretTestApp { app, _, project, _, token in
-            for expectedStatus in [HTTPStatus.created, .conflict] {
-                try await app.test(.POST, credentialsPath(project)) { req in
+            for (registry, status) in [
+                ("https://INDEX.Docker.io/v2/", HTTPStatus.created), ("docker.io", .conflict), ("ghcr.io", .created),
+            ] {
+                let response = try await app.sendRequest(.POST, credentialsPath(project)) { req in
                     req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                    try req.content.encode([
-                        "registry": "ghcr.io",
-                        "username": "acme-bot",
-                        "secret": "ghp_supersecret",
-                    ])
-                } afterResponse: { res in
-                    #expect(res.status == expectedStatus)
+                    try req.content.encode(["registry": registry, "username": "acme-bot", "secret": "a-secret"])
                 }
+                #expect(response.status == status, "\(registry)")
             }
-        }
-    }
-
-    @Test("Registry input is normalized like image references")
-    func registryNormalization() async throws {
-        try await withPullSecretTestApp { app, _, project, _, token in
-            try await app.test(.POST, credentialsPath(project)) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode([
-                    "registry": "https://INDEX.Docker.io/v2/",
-                    "username": "hub-user",
-                    "secret": "hub-pass",
-                ])
-            } afterResponse: { res in
-                #expect(res.status == .created)
-                let created = try res.content.decode(RegistryPullSecretResponse.self)
-                #expect(created.registry == "docker.io")
-            }
+            let stored = try await RegistryPullSecret.query(on: app.db).sort(\.$registry).all()
+            #expect(stored.map(\.registry) == ["docker.io", "ghcr.io"])
         }
     }
 

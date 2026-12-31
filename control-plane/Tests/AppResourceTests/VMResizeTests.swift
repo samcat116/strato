@@ -212,64 +212,92 @@ final class VMResizeTests {
 
     // MARK: - Metadata-only updates keep their 200
 
-    @Test("A rename still answers 200 with the VM")
+    /// Absence and null are different requests: a rename must not silently
+    /// deflate a guest that an operator deliberately squeezed.
+    @Test("A rename still answers 200 with the VM and leaves its generation and balloon target alone")
     func renameUnchanged() async throws {
         try await withResizeTestApp { app, _, vm, _, token in
-            try await put(app, vm, token: token, body: ["name": "renamed"]) { res in
-                #expect(res.status == .ok)
-                let detail = try res.content.decode(VMDetailResponse.self)
-                #expect(detail.name == "renamed")
-                #expect(detail.cpu == 2)
+            let oneGB = Int64(1024 * 1024 * 1024)
+            vm.balloonTarget = oneGB
+            try await vm.save(on: app.db)
+            func rename(to name: String) async throws {
+                try await put(app, vm, token: token, body: ["name": name]) { res in
+                    #expect(res.status == .ok)
+                    let detail = try res.content.decode(VMDetailResponse.self)
+                    #expect(detail.name == name)
+                    #expect(detail.cpu == 2)
+                }
+                let refreshed = try #require(try await VM.find(vm.id, on: app.db))
+                #expect(refreshed.generation == vm.generation)
+                #expect(refreshed.balloonTarget == oneGB)
             }
-            let refreshed = try await VM.find(vm.id, on: app.db)
-            #expect(refreshed?.generation == vm.generation)
+
+            try await rename(to: "renamed-at-rest")
+            try await running(vm, on: app.db)
+            try await rename(to: "renamed-while-running")
         }
     }
 
-    @Test(
-        "Apple resize rejects invalid memory without mutating sizing or generation",
-        arguments: [Int64(511 << 20), Int64((512 << 20) + 1), Int64(33 << 30)])
-    func appleMemoryRejected(memory: Int64) async throws {
+    @Test("Apple resize rejects invalid memory and balloon targets without mutating sizing or generation")
+    func appleSizingRejected() async throws {
         try await withResizeTestApp { app, _, vm, project, token in
             vm.hypervisorType = .appleVirtualization
             vm.status = .shutdown
             try await vm.save(on: app.db)
-            try await expectAppleResizeUnchanged(app, vm, project: project) {
-                try await self.put(app, vm, token: token, body: ["memory": memory]) { res in
-                    #expect(res.status == .badRequest)
-                    #expect(res.body.string.contains("Apple Virtualization memory"))
+            let refusals: [(field: String, bytes: Int64, reason: String)] = [
+                ("memory", 511 << 20, "Apple Virtualization memory"),
+                ("memory", (512 << 20) + 1, "Apple Virtualization memory"),
+                ("memory", 33 << 30, "Apple Virtualization memory"),
+                ("balloonTarget", 1 << 30, "does not support balloon targets"),
+            ]
+            for (field, bytes, reason) in refusals {
+                let name: Comment = "\(field) \(bytes)"
+                try await expectAppleResizeUnchanged(app, vm, project: project, name) {
+                    try await self.put(app, vm, token: token, body: [field: bytes]) { res in
+                        #expect(res.status == .badRequest, name)
+                        #expect(res.body.string.contains(reason), name)
+                    }
                 }
             }
         }
     }
 
-    @Test("Native Apple resize only accepts created and shutdown states", arguments: VMStatus.knownCases)
-    func appleResizeStateGuard(status: VMStatus) async throws {
+    @Test("Native Apple resize refuses every state but created and shutdown")
+    func appleResizeStateGuard() async throws {
         try await withResizeTestApp { app, _, vm, project, token in
             vm.hypervisorType = .appleVirtualization
-            vm.status = status
-            try await vm.save(on: app.db)
-            if status == .created || status == .shutdown {
-                let sixteenGB = Int64(16 * 1024 * 1024 * 1024)
-                try await put(app, vm, token: token, body: ["cpu": 12, "memory": sixteenGB]) { res in
-                    #expect(res.status == .ok)
-                }
-                let resized = try #require(try await VM.find(vm.requireID(), on: app.db))
-                #expect(resized.cpu == 12)
-                #expect(resized.memory == sixteenGB)
-                #expect(resized.maxCpu == 12)
-                #expect(resized.maxMemory == sixteenGB)
-                #expect(resized.generation > vm.generation)
-            } else {
-                try await expectAppleResizeUnchanged(app, vm, project: project) {
+            for status in VMStatus.knownCases where status != .created && status != .shutdown {
+                vm.status = status
+                try await vm.save(on: app.db)
+                let name: Comment = "\(status)"
+                try await expectAppleResizeUnchanged(app, vm, project: project, name) {
                     try await self.put(
                         app, vm, token: token, body: ["cpu": 12, "memory": Int64(16 * 1024 * 1024 * 1024)]
                     ) { res in
-                        #expect(res.status == .unprocessableEntity)
-                        #expect(res.body.string.contains("Shut down"))
+                        #expect(res.status == .unprocessableEntity, name)
+                        #expect(res.body.string.contains("Shut down"), name)
                     }
                 }
             }
+        }
+    }
+
+    @Test("Native Apple resize is accepted at rest", arguments: [VMStatus.created, .shutdown])
+    func appleResizeAtRest(status: VMStatus) async throws {
+        try await withResizeTestApp { app, _, vm, _, token in
+            vm.hypervisorType = .appleVirtualization
+            vm.status = status
+            try await vm.save(on: app.db)
+            let sixteenGB = Int64(16 * 1024 * 1024 * 1024)
+            try await put(app, vm, token: token, body: ["cpu": 12, "memory": sixteenGB]) { res in
+                #expect(res.status == .ok)
+            }
+            let resized = try #require(try await VM.find(vm.requireID(), on: app.db))
+            #expect(resized.cpu == 12)
+            #expect(resized.memory == sixteenGB)
+            #expect(resized.maxCpu == 12)
+            #expect(resized.maxMemory == sixteenGB)
+            #expect(resized.generation > vm.generation)
         }
     }
 
@@ -287,23 +315,9 @@ final class VMResizeTests {
         }
     }
 
-    @Test("Native Apple stopped resize still rejects balloon targets")
-    func appleBalloonTargetRejected() async throws {
-        try await withResizeTestApp { app, _, vm, project, token in
-            vm.hypervisorType = .appleVirtualization
-            vm.status = .shutdown
-            try await vm.save(on: app.db)
-            try await expectAppleResizeUnchanged(app, vm, project: project) {
-                try await self.put(app, vm, token: token, body: ["balloonTarget": 1024 * 1024 * 1024]) { res in
-                    #expect(res.status == .badRequest)
-                    #expect(res.body.string.contains("does not support balloon targets"))
-                }
-            }
-        }
-    }
-
     private func expectAppleResizeUnchanged(
-        _ app: Application, _ vm: VM, project: Project, request: () async throws -> Void
+        _ app: Application, _ vm: VM, project: Project, _ comment: Comment? = nil,
+        request: () async throws -> Void
     ) async throws {
         let quotasBefore = try await QuotaEnforcementService.applicableQuotas(
             for: project, environment: vm.environment, on: app.db)
@@ -314,26 +328,26 @@ final class VMResizeTests {
         let reservationsBefore = await app.coordination.activeReservations(agentIds: [agentID])[agentID] ?? .zero
         try await request()
         let unchanged = try #require(try await VM.find(vm.requireID(), on: app.db))
-        #expect(unchanged.cpu == vm.cpu)
-        #expect(unchanged.memory == vm.memory)
-        #expect(unchanged.balloonTarget == vm.balloonTarget)
-        #expect(unchanged.maxCpu == vm.maxCpu)
-        #expect(unchanged.maxMemory == vm.maxMemory)
-        #expect(unchanged.generation == vm.generation)
-        #expect(unchanged.admittedReservation == vm.admittedReservation)
-        #expect(unchanged.resourceClass == vm.resourceClass)
+        #expect(unchanged.cpu == vm.cpu, comment)
+        #expect(unchanged.memory == vm.memory, comment)
+        #expect(unchanged.balloonTarget == vm.balloonTarget, comment)
+        #expect(unchanged.maxCpu == vm.maxCpu, comment)
+        #expect(unchanged.maxMemory == vm.maxMemory, comment)
+        #expect(unchanged.generation == vm.generation, comment)
+        #expect(unchanged.admittedReservation == vm.admittedReservation, comment)
+        #expect(unchanged.resourceClass == vm.resourceClass, comment)
         let quotasAfter = try await QuotaEnforcementService.applicableQuotas(
             for: project, environment: vm.environment, on: app.db)
         let quotaAfter = try #require(quotasAfter.first)
-        #expect(quotaAfter.reservedVCPUs == quotaBefore.reservedVCPUs)
-        #expect(quotaAfter.reservedMemory == quotaBefore.reservedMemory)
+        #expect(quotaAfter.reservedVCPUs == quotaBefore.reservedVCPUs, comment)
+        #expect(quotaAfter.reservedMemory == quotaBefore.reservedMemory, comment)
         let admissionsAfter = try await AgentResourceAdmission.query(on: app.db).all()
-        #expect(admissionsAfter.count == admissionsBefore.count)
-        #expect(admissionsAfter.flatMap { $0.state.pending.map(\.reservationID) }.sorted() == claimsBefore)
+        #expect(admissionsAfter.count == admissionsBefore.count, comment)
+        #expect(admissionsAfter.flatMap { $0.state.pending.map(\.reservationID) }.sorted() == claimsBefore, comment)
         let reservationsAfter = await app.coordination.activeReservations(agentIds: [agentID])[agentID] ?? .zero
-        #expect(reservationsAfter.cpuMicroUnits == reservationsBefore.cpuMicroUnits)
-        #expect(reservationsAfter.memory == reservationsBefore.memory)
-        #expect(reservationsAfter.disk == reservationsBefore.disk)
+        #expect(reservationsAfter.cpuMicroUnits == reservationsBefore.cpuMicroUnits, comment)
+        #expect(reservationsAfter.memory == reservationsBefore.memory, comment)
+        #expect(reservationsAfter.disk == reservationsBefore.disk, comment)
     }
 
     // MARK: - Resting VM
@@ -629,8 +643,8 @@ final class VMResizeTests {
         }
     }
 
-    @Test("Growing a running VM past its vCPU ceiling is a 422 naming the restart")
-    func beyondMaxCPURejected() async throws {
+    @Test("Growing a running VM past its vCPU or memory ceiling is a 422 naming the restart")
+    func beyondCeilingRejected() async throws {
         try await withResizeTestApp { app, _, vm, _, token in
             try await running(vm, on: app.db)
 
@@ -638,24 +652,13 @@ final class VMResizeTests {
                 #expect(res.status == .unprocessableEntity)
                 #expect(res.body.string.contains("restart"))
             }
-
-            let refreshed = try await VM.find(vm.id, on: app.db)
-            #expect(refreshed?.cpu == 2)
-        }
-    }
-
-    @Test("Growing a running VM past its memory ceiling is a 422")
-    func beyondMaxMemoryRejected() async throws {
-        try await withResizeTestApp { app, _, vm, _, token in
-            try await running(vm, on: app.db)
-
             try await put(app, vm, token: token, body: ["memory": Int64(32 * 1024 * 1024 * 1024)]) { res in
                 #expect(res.status == .unprocessableEntity)
             }
 
             let refreshed = try #require(try await VM.find(vm.id, on: app.db))
-            let unchanged = Int64(2 * 1024 * 1024 * 1024)
-            #expect(refreshed.memory == unchanged)
+            #expect(refreshed.cpu == 2)
+            #expect(refreshed.memory == Int64(2 * 1024 * 1024 * 1024))
         }
     }
 
@@ -870,25 +873,6 @@ final class VMResizeTests {
         }
     }
 
-    /// Absence and null are different requests: a rename must not silently
-    /// deflate a guest that an operator deliberately squeezed.
-    @Test("An update that omits balloonTarget leaves the existing target alone")
-    func balloonTargetUntouchedWhenOmitted() async throws {
-        try await withResizeTestApp { app, _, vm, _, token in
-            let oneGB = Int64(1024 * 1024 * 1024)
-            vm.balloonTarget = oneGB
-            try await vm.save(on: app.db)
-            try await running(vm, on: app.db)
-
-            try await put(app, vm, token: token, body: ["name": "renamed"]) { res in
-                #expect(res.status == .ok)
-            }
-
-            let refreshed = try #require(try await VM.find(vm.id, on: app.db))
-            #expect(refreshed.balloonTarget == oneGB)
-        }
-    }
-
     @Test("A VM reports the environment and the headroom it was created with")
     func detailReportsEnvironmentAndCeilings() async throws {
         try await withResizeTestApp { app, _, vm, _, token in
@@ -923,33 +907,21 @@ final class VMResizeTests {
         }
     }
 
-    @Test("A balloon target above the VM's memory is a 400")
-    func balloonTargetAboveMemoryRejected() async throws {
+    @Test("A balloon target above the VM's memory or below the survivable floor is a 400")
+    func balloonTargetOutOfRangeRejected() async throws {
         try await withResizeTestApp { app, _, vm, _, token in
             try await running(vm, on: app.db)
-            let tenGB = Int64(10 * 1024 * 1024 * 1024)
 
-            try await put(app, vm, token: token, body: ["balloonTarget": tenGB]) { res in
+            try await put(app, vm, token: token, body: ["balloonTarget": Int64(10 * 1024 * 1024 * 1024)]) { res in
                 #expect(res.status == .badRequest)
-                #expect(res.body.string.contains("memory"))
+                #expect(res.body.string.contains("the VM's memory"))
             }
-
-            let refreshed = try await VM.find(vm.id, on: app.db)
-            #expect(refreshed?.balloonTarget == nil)
-        }
-    }
-
-    @Test("A balloon target below the survivable floor is a 400")
-    func balloonTargetBelowFloorRejected() async throws {
-        try await withResizeTestApp { app, _, vm, _, token in
-            try await running(vm, on: app.db)
-
             try await put(app, vm, token: token, body: ["balloonTarget": 1024]) { res in
                 #expect(res.status == .badRequest)
             }
 
-            let refreshed = try await VM.find(vm.id, on: app.db)
-            #expect(refreshed?.balloonTarget == nil)
+            let refreshed = try #require(try await VM.find(vm.id, on: app.db))
+            #expect(refreshed.balloonTarget == nil)
         }
     }
 

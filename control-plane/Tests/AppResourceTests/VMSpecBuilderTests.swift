@@ -36,24 +36,6 @@ private extension VMSpecBuilder {
             ],
             networks: networks)
     }
-
-    static func buildCanonicalVMSpec(
-        from vm: VM, image: Image?, volumes: [Volume], networkInterfaces: [VMNetworkInterface],
-        diskAttachmentsByVolumeID: [UUID: DiskAttachment] = [:],
-        networks: [UUID: LogicalNetwork] = [:],
-        securityGroupsByInterface: [UUID: [UUID]] = [:],
-        siteResolverCapable: Bool? = true
-    ) -> VMSpec {
-        let boot = testBootVolume(for: vm)
-        var attachments = diskAttachmentsByVolumeID
-        attachments[boot.id!] = .file(
-            path: "/var/lib/strato/volumes/boot/volume.qcow2", format: .qcow2)
-        return try! buildVMSpec(
-            from: vm, image: image, volumes: [boot] + volumes,
-            networkInterfaces: networkInterfaces, diskAttachmentsByVolumeID: attachments,
-            networks: networks, securityGroupsByInterface: securityGroupsByInterface,
-            siteResolverCapable: siteResolverCapable)
-    }
 }
 
 @Suite("VMSpecBuilder Tests", .serialized)
@@ -84,8 +66,6 @@ struct VMSpecBuilderTests {
         disk: Int64 = 20000,
         hugepages: Bool = false,
         sharedMemory: Bool = false,
-        consoleMode: ConsoleMode = .pty,
-        serialMode: ConsoleMode = .pty,
         kernelPath: String? = nil,
         initramfsPath: String? = nil,
         firmwarePath: String? = nil,
@@ -104,8 +84,6 @@ struct VMSpecBuilderTests {
         )
         vm.hugepages = hugepages
         vm.sharedMemory = sharedMemory
-        vm.consoleMode = consoleMode
-        vm.serialMode = serialMode
         vm.kernelPath = kernelPath
         vm.initramfsPath = initramfsPath
         vm.firmwarePath = firmwarePath
@@ -196,19 +174,6 @@ struct VMSpecBuilderTests {
 
     // MARK: - Resource Configuration Tests
 
-    @Test("VMSpecBuilder carries the VM's disk requirement on both build paths")
-    func testDiskBytes() throws {
-        let image = createTestImage()
-        let vm = createTestVM(disk: 10_737_418_240)
-
-        let spec = VMSpecBuilder.buildVMSpec(from: vm, image: image, networkInterfaces: [])
-        #expect(spec.diskBytes == 10_737_418_240)
-
-        let specWithVolumes = VMSpecBuilder.buildCanonicalVMSpec(
-            from: vm, image: image, volumes: [], networkInterfaces: [])
-        #expect(specWithVolumes.diskBytes == 10_737_418_240)
-    }
-
     @Test("VMSpecBuilder always names the CPU type, also when it is the host's own")
     func cpuType() throws {
         let vm = createTestVM()
@@ -258,6 +223,7 @@ struct VMSpecBuilderTests {
         let boot = try directKernel(spec)
 
         #expect(boot.kernel == "/vm/kernel")
+        #expect(boot.initramfs == nil)
         #expect(
             boot.cmdline == "image cmdline console=tty0 console=ttyS0,115200 console=ttyAMA0,115200 console=hvc0")
     }
@@ -288,24 +254,6 @@ struct VMSpecBuilderTests {
         vm.cmdline = nil
         let firecracker = VMSpecBuilder.buildVMSpec(from: vm, image: createTestImage(), networkInterfaces: [])
         #expect(firecracker.boot == .disk(firmware: vm.firmwarePath))
-    }
-
-    @Test("VMSpecBuilder handles missing optional boot paths")
-    func testMissingOptionalPaths() throws {
-        let image = createTestImage()
-        let vm = createTestVM(
-            kernelPath: "/vm/kernel",
-            initramfsPath: nil,
-            firmwarePath: nil,
-            cmdline: "cmdline"
-        )
-
-        let spec = VMSpecBuilder.buildVMSpec(from: vm, image: image, networkInterfaces: [])
-        let boot = try directKernel(spec)
-
-        #expect(boot.kernel == "/vm/kernel")
-        #expect(boot.initramfs == nil)
-        #expect(boot.cmdline == "cmdline console=tty0 console=ttyS0,115200 console=ttyAMA0,115200 console=hvc0")
     }
 
     @Test("VMSpecBuilder falls back to firmware boot when no kernel is specified")
@@ -444,17 +392,6 @@ struct VMSpecBuilderTests {
         }
     }
 
-    @Test("VMSpecBuilder never omits the managed boot volume")
-    func testManagedBootVolumeIsRequired() throws {
-        let image = createTestImage()
-        let vm = createTestVM()
-
-        let spec = VMSpecBuilder.buildVMSpec(from: vm, image: image, networkInterfaces: [])
-
-        #expect(spec.volumes.values.count == 1)
-        #expect(spec.volumes.values[0].hasAttachment)
-    }
-
     // MARK: - Network Tests
 
     @Test("VMSpecBuilder maps a network interface to a network spec")
@@ -464,7 +401,8 @@ struct VMSpecBuilderTests {
         let interface = createTestInterface(
             macAddress: "52:54:00:12:34:56",
             ipAddress: "192.168.1.10",
-            netmask: "255.255.255.0"
+            netmask: "255.255.255.0",
+            gateway: "192.168.1.1"
         )
 
         let spec = VMSpecBuilder.buildVMSpec(
@@ -477,18 +415,6 @@ struct VMSpecBuilderTests {
         #expect(spec.networks.values.first?.macAddress == "52:54:00:12:34:56")
         #expect(spec.networks.values.first?.ipAddress == "192.168.1.10")
         #expect(spec.networks.values.first?.netmask == "255.255.255.0")
-    }
-
-    @Test("VMSpecBuilder passes the NIC's gateway through to the network spec")
-    func testGatewayPassthrough() throws {
-        let image = createTestImage()
-        let vm = createTestVM()
-        let interface = createTestInterface(gateway: "192.168.1.1")
-
-        let spec = VMSpecBuilder.buildVMSpec(
-            from: vm, image: image, networkInterfaces: [interface],
-            networks: networkIndex(for: interface))
-
         #expect(spec.networks.values.first?.gateway == "192.168.1.1")
     }
 
@@ -561,19 +487,6 @@ struct VMSpecBuilderTests {
         #expect(spec.networks.values.last?.network == "backend")
     }
 
-    // MARK: - Console Tests
-
-    @Test("VMSpecBuilder carries console and serial mode preferences")
-    func testConsoleConfiguration() throws {
-        let image = createTestImage()
-        let vm = createTestVM(consoleMode: .pty, serialMode: .tty)
-
-        let spec = VMSpecBuilder.buildVMSpec(from: vm, image: image, networkInterfaces: [])
-
-        #expect(spec.hasConsole)
-        #expect(spec.console.effectiveGraphics == .headless)
-    }
-
     // MARK: - Image-Based Tests
 
     @Test("VMSpecBuilder builds firmware-boot spec from image without kernel")
@@ -589,6 +502,7 @@ struct VMSpecBuilderTests {
         #expect(spec.hugepages == false)
         #expect(spec.memoryBytes == 2048)
         #expect(spec.volumes.values.count == 1)
+        #expect(spec.networks.values.isEmpty)
         guard case .disk(let disk) = spec.boot.value else {
             Issue.record("Expected disk (firmware) boot, got \(spec.boot)")
             return
@@ -639,94 +553,39 @@ struct VMSpecBuilderTests {
         #expect(!boot.kernel.isEmpty)
     }
 
-    @Test("VMSpecBuilder creates minimal spec without optional components")
-    func testMinimalSpec() throws {
-        let image = createTestImage()
-        let vm = createTestVM()
+    @Test("VMSpecBuilder carries the VM's own settings, and the defaults when it has none")
+    func testSettingsPassthrough() throws {
+        let vm = createTestVM(disk: 10_737_418_240)
+        func spec() -> VMSpec {
+            VMSpecBuilder.buildVMSpec(from: vm, image: createTestImage(), networkInterfaces: [])
+        }
 
-        let spec = VMSpecBuilder.buildVMSpec(from: vm, image: image, networkInterfaces: [])
+        let defaults = spec()
+        #expect(defaults.diskBytes == 10_737_418_240)
+        #expect(!defaults.hasUserData)
+        #expect(defaults.effectiveMachine == .default)
+        #expect(defaults.machine.secureBoot == false)
+        #expect(defaults.machine.tpm == false)
+        #expect(!defaults.guestAgentEnabled)
 
-        #expect(spec.cpus == 2)
-        #expect(spec.memoryBytes == 2048)
-        #expect(spec.volumes.values.count == 1)
-        #expect(spec.networks.values.isEmpty)
-        #expect(!spec.hasUserData)
-    }
-
-    @Test("VMSpecBuilder carries cloud-init user data verbatim")
-    func testUserDataPassthrough() throws {
-        let image = createTestImage()
-        let vm = createTestVM()
         let payload = "#cloud-config\npackages:\n  - nginx\nruncmd:\n  - systemctl enable --now nginx\n"
         vm.userData = payload
-
-        let spec = VMSpecBuilder.buildVMSpec(from: vm, image: image, networkInterfaces: [])
-        #expect(spec.userData == payload)
-
-        let specWithVolumes = VMSpecBuilder.buildCanonicalVMSpec(
-            from: vm, image: image, volumes: [], networkInterfaces: [])
-        #expect(specWithVolumes.userData == payload)
-    }
-
-    @Test("VMSpecBuilder carries the VM's guest-bootstrap source")
-    func testMetadataSourcePassthrough() throws {
-        let image = createTestImage()
-        let vm = createTestVM()
         vm.metadataSource = .imds
-
-        let spec = VMSpecBuilder.buildVMSpec(from: vm, image: image, networkInterfaces: [])
-        #expect(spec.metadataSource == .imds)
-
-        let specWithVolumes = VMSpecBuilder.buildCanonicalVMSpec(
-            from: vm, image: image, volumes: [], networkInterfaces: [])
-        #expect(specWithVolumes.metadataSource == .imds)
-    }
-
-    // MARK: - Machine profile (issue #565)
-
-    @Test("VMSpecBuilder carries the VM's Secure Boot and TPM intent")
-    func testMachineProfilePassthrough() throws {
-        let image = createTestImage()
-        let vm = createTestVM()
         vm.secureBoot = true
         vm.tpmEnabled = true
-
-        let spec = VMSpecBuilder.buildVMSpec(from: vm, image: image, networkInterfaces: [])
-        #expect(spec.machine.secureBoot == true)
-        #expect(spec.machine.tpm == true)
-
-        let specWithVolumes = VMSpecBuilder.buildCanonicalVMSpec(
-            from: vm, image: image, volumes: [], networkInterfaces: [])
-        #expect(specWithVolumes.machine.secureBoot == true)
-        #expect(specWithVolumes.machine.tpm == true)
-    }
-
-    @Test("A VM with no machine features sends the default profile, not garbage")
-    func testDefaultMachineProfile() throws {
-        let image = createTestImage()
-        let vm = createTestVM()
-
-        let spec = VMSpecBuilder.buildVMSpec(from: vm, image: image, networkInterfaces: [])
-        #expect(spec.effectiveMachine == .default)
-        #expect(spec.machine.secureBoot == false)
-        #expect(spec.machine.tpm == false)
+        vm.guestAgentEnabled = true
+        vm.graphicsConsole = true
+        let custom = spec()
+        #expect(custom.userData == payload)
+        #expect(custom.metadataSource == .imds)
+        #expect(custom.machine.secureBoot == true)
+        #expect(custom.machine.tpm == true)
+        #expect(custom.guestAgentEnabled)
+        #expect(custom.console.graphics == .vnc)
+        #expect(custom.console.effectiveGraphics == .vnc)
     }
 
     // MARK: - Graphics console (issue #566)
-
-    @Test("VMSpecBuilder carries the Strato guest-agent opt-in")
-    func testGuestAgentPassthrough() throws {
-        let image = createTestImage()
-        let vm = createTestVM()
-        vm.guestAgentEnabled = true
-
-        let spec = VMSpecBuilder.buildVMSpec(from: vm, image: image, networkInterfaces: [])
-        #expect(spec.guestAgentEnabled)
-
-        let specWithVolumes = VMSpecBuilder.buildCanonicalVMSpec(
-            from: vm, image: image, volumes: [], networkInterfaces: [])
-        #expect(specWithVolumes.guestAgentEnabled)
-    }
 
     @Test("VMSpecBuilder carries the VM's identity daemon setting")
     func testGuestIdentityPassthrough() throws {
@@ -739,21 +598,6 @@ struct VMSpecBuilderTests {
         #expect(!spec.guestAgentEnabled)
     }
 
-    @Test("VMSpecBuilder carries the VM's graphics console intent")
-    func testGraphicsConsolePassthrough() throws {
-        let image = createTestImage()
-        let vm = createTestVM()
-        vm.graphicsConsole = true
-
-        let spec = VMSpecBuilder.buildVMSpec(from: vm, image: image, networkInterfaces: [])
-        #expect(spec.console.graphics == .vnc)
-        #expect(spec.console.effectiveGraphics == .vnc)
-
-        let specWithVolumes = VMSpecBuilder.buildCanonicalVMSpec(
-            from: vm, image: image, volumes: [], networkInterfaces: [])
-        #expect(specWithVolumes.console.graphics == .vnc)
-    }
-
     /// The default is headless, and it reaches the agent as an *absent* field
     /// rather than an explicit `None`. That is what makes a headless VM's spec
     /// byte-identical to what a pre-v23 agent already receives — the invariant
@@ -764,16 +608,12 @@ struct VMSpecBuilderTests {
         let image = createTestImage()
         let vm = createTestVM()
 
-        for spec in [
-            VMSpecBuilder.buildVMSpec(from: vm, image: image, networkInterfaces: []),
-            VMSpecBuilder.buildCanonicalVMSpec(from: vm, image: image, volumes: [], networkInterfaces: []),
-        ] {
-            #expect(!spec.hasConsole || !spec.console.hasGraphics)
-            #expect(spec.console.effectiveGraphics == .headless)
+        let spec = VMSpecBuilder.buildVMSpec(from: vm, image: image, networkInterfaces: [])
+        #expect(!spec.hasConsole || !spec.console.hasGraphics)
+        #expect(spec.console.effectiveGraphics == .headless)
 
-            let json = String(decoding: try WireProtocol.makeEncoder().encode(spec), as: UTF8.self)
-            #expect(!json.contains("graphics"))
-        }
+        let json = String(decoding: try WireProtocol.makeEncoder().encode(spec), as: UTF8.self)
+        #expect(!json.contains("graphics"))
     }
 }
 

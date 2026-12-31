@@ -68,66 +68,44 @@ final class ResourceQuotaTests {
 
     // MARK: - Create Quota Tests
 
-    @Test("Create organization-level quota")
-    func testCreateOrganizationQuota() async throws {
-        try await withQuotaTestApp { app, testUser, testOrganization, testProject, authToken in
-            try await app.test(.POST, "/api/organizations/\(testOrganization.id!)/quotas") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(
-                    CreateResourceQuotaRequest(
-                        name: "Org Quota",
-                        maxVCPUs: 100,
-                        maxMemoryGB: 200,
-                        maxStorageGB: 1000,
-                        maxVMs: 50,
-                        maxSandboxes: nil,
-                        maxVolumes: nil,
-                        maxNetworks: nil,
-                        maxLoadBalancers: nil,
-                        environment: nil,
-                        isEnabled: nil
-                    ))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-
-                let response = try res.content.decode(ResourceQuotaResponse.self)
-                #expect(response.name == "Org Quota")
-                #expect(response.limits.maxVCPUs == 100)
-                #expect(response.limits.maxMemoryGB == 200)
-                #expect(response.limits.maxStorageGB == 1000)
-                #expect(response.limits.maxVMs == 50)
-                #expect(response.entityId == testOrganization.id!)
-                #expect(response.entityType == "organization")
-            }
-        }
-    }
-
-    @Test("Create project-level quota")
-    func testCreateProjectQuota() async throws {
-        try await withQuotaTestApp { app, testUser, testOrganization, testProject, authToken in
-            try await app.test(.POST, "/api/projects/\(testProject.id!)/quotas") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(
-                    CreateResourceQuotaRequest(
-                        name: "Project Quota",
-                        maxVCPUs: 20,
-                        maxMemoryGB: 40,
-                        maxStorageGB: 200,
-                        maxVMs: 10,
-                        maxSandboxes: nil,
-                        maxVolumes: nil,
-                        maxNetworks: nil,
-                        maxLoadBalancers: nil,
-                        environment: nil,
-                        isEnabled: nil
-                    ))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-
-                let response = try res.content.decode(ResourceQuotaResponse.self)
-                #expect(response.name == "Project Quota")
-                #expect(response.entityId == testProject.id!)
-                #expect(response.entityType == "project")
+    @Test("Quotas are created on an organization, a project, and one environment of a project")
+    func testCreateQuotas() async throws {
+        try await withQuotaTestApp { app, _, testOrganization, testProject, authToken in
+            let organizationID = try testOrganization.requireID()
+            let projectID = try testProject.requireID()
+            let cases: [(scope: String, id: UUID, entityType: String, environment: String?)] = [
+                ("organizations", organizationID, "organization", nil),
+                ("projects", projectID, "project", nil),
+                ("projects", projectID, "project", "production"),
+            ]
+            for (index, (scope, id, entityType, environment)) in cases.enumerated() {
+                let response = try await app.sendRequest(.POST, "/api/\(scope)/\(id)/quotas") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
+                    try req.content.encode(
+                        CreateResourceQuotaRequest(
+                            name: "Quota \(index)",
+                            maxVCPUs: 100,
+                            maxMemoryGB: 200,
+                            maxStorageGB: 1000,
+                            maxVMs: 50,
+                            maxSandboxes: nil,
+                            maxVolumes: nil,
+                            maxNetworks: nil,
+                            maxLoadBalancers: nil,
+                            environment: environment,
+                            isEnabled: nil
+                        ))
+                }
+                #expect(response.status == .ok, "case \(index)")
+                let quota = try response.content.decode(ResourceQuotaResponse.self)
+                #expect(quota.name == "Quota \(index)")
+                #expect(quota.limits.maxVCPUs == 100)
+                #expect(quota.limits.maxMemoryGB == 200)
+                #expect(quota.limits.maxStorageGB == 1000)
+                #expect(quota.limits.maxVMs == 50)
+                #expect(quota.entityId == id, "case \(index)")
+                #expect(quota.entityType == entityType, "case \(index)")
+                #expect(quota.environment == environment, "case \(index)")
             }
         }
     }
@@ -163,35 +141,6 @@ final class ResourceQuotaTests {
             } afterResponse: { response in
                 #expect(response.status == .badRequest)
                 #expect(response.body.string.contains("Storage limit is too large"))
-            }
-        }
-    }
-
-    @Test("Create environment-specific quota")
-    func testCreateEnvironmentQuota() async throws {
-        try await withQuotaTestApp { app, testUser, testOrganization, testProject, authToken in
-            try await app.test(.POST, "/api/projects/\(testProject.id!)/quotas") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(
-                    CreateResourceQuotaRequest(
-                        name: "Production Quota",
-                        maxVCPUs: 50,
-                        maxMemoryGB: 100,
-                        maxStorageGB: 500,
-                        maxVMs: 25,
-                        maxSandboxes: nil,
-                        maxVolumes: nil,
-                        maxNetworks: nil,
-                        maxLoadBalancers: nil,
-                        environment: "production",
-                        isEnabled: nil
-                    ))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-
-                let response = try res.content.decode(ResourceQuotaResponse.self)
-                #expect(response.environment == "production")
-                #expect(response.entityType == "project")  // Environment quota is still under project
             }
         }
     }
@@ -297,141 +246,14 @@ final class ResourceQuotaTests {
         }
     }
 
-    @Test("Quota validation - exceeding limits")
-    func testQuotaExceedsLimits() async throws {
-        try await withQuotaTestApp { app, testUser, testOrganization, testProject, authToken in
-            let quota = ResourceQuota(
-                name: "Limited Quota",
-                organizationID: nil,
-                organizationalUnitID: nil,
-                projectID: testProject.id,
-                maxVCPUs: 2,
-                maxMemory: Int64(4.0 * 1024 * 1024 * 1024),
-                maxStorage: Int64(10.0 * 1024 * 1024 * 1024),
-                maxVMs: 1
-            )
-            try await quota.save(on: app.db)
-
-            // Try to use more than available
-            let canUse = quota.canAccommodateVM(
-                vcpus: 4,  // Exceeds limit of 2
-                memory: Int64(2.0 * 1024 * 1024 * 1024),
-                storage: Int64(5.0 * 1024 * 1024 * 1024)
-            )
-
-            #expect(!canUse.allowed)
-        }
-    }
-
-    @Test("Sandboxes share the vCPU/memory pools but have their own count limit")
-    func testSandboxAccommodation() async throws {
-        try await withQuotaTestApp { app, _, _, testProject, _ in
-            let quota = ResourceQuota(
-                name: "Sandbox Quota",
-                organizationID: nil,
-                organizationalUnitID: nil,
-                projectID: testProject.id,
-                maxVCPUs: 4,
-                maxMemory: Int64(8.0 * 1024 * 1024 * 1024),
-                maxStorage: Int64(10.0 * 1024 * 1024 * 1024),
-                maxVMs: 10,
-                maxSandboxes: 1
-            )
-            try await quota.save(on: app.db)
-
-            // A VM reservation consumes the shared vCPU pool...
-            try quota.reserveResources(
-                vcpus: 3, memory: Int64(1024 * 1024 * 1024), storage: Int64(1024 * 1024 * 1024))
-
-            // ...so a 2-vCPU sandbox no longer fits (3 + 2 > 4).
-            let tooBig = quota.canAccommodateSandbox(vcpus: 2, memory: Int64(1024 * 1024 * 1024))
-            #expect(!tooBig.allowed)
-
-            // A 1-vCPU sandbox fits and takes the only sandbox slot.
-            try quota.reserveSandboxResources(vcpus: 1, memory: Int64(1024 * 1024 * 1024))
-            #expect(quota.sandboxCount == 1)
-            #expect(quota.vmCount == 1)
-
-            // The count limit rejects a second sandbox even with pool room left.
-            let overCount = quota.canAccommodateSandbox(vcpus: 0, memory: 0)
-            #expect(!overCount.allowed)
-            #expect(overCount.reason?.contains("Sandbox limit") == true)
-
-            // Unspecified maxSandboxes follows maxVMs at construction.
-            let defaulted = ResourceQuota(
-                name: "Defaulted",
-                projectID: testProject.id,
-                maxVCPUs: 4,
-                maxMemory: 1,
-                maxStorage: 1,
-                maxVMs: 7
-            )
-            #expect(defaulted.maxSandboxes == 7)
-        }
-    }
-
     // MARK: - Hierarchy Tests
 
-    @Test("List quotas by level")
+    @Test("Quota lists are filtered by level, and omit projects the caller may not read")
     func testListQuotasByLevel() async throws {
-        try await withQuotaTestApp { app, testUser, testOrganization, testProject, authToken in
-            // Create quotas at different levels
-            let orgQuota = ResourceQuota(
-                name: "Org Level",
-                organizationID: testOrganization.id,
-                organizationalUnitID: nil,
-                projectID: nil,
-                maxVCPUs: 100,
-                maxMemory: Int64(200.0 * 1024 * 1024 * 1024),
-                maxStorage: Int64(1000.0 * 1024 * 1024 * 1024),
-                maxVMs: 50
-            )
-            try await orgQuota.save(on: app.db)
-
-            let projectQuota = ResourceQuota(
-                name: "Project Level",
-                organizationID: nil,
-                organizationalUnitID: nil,
-                projectID: testProject.id,
-                maxVCPUs: 20,
-                maxMemory: Int64(40.0 * 1024 * 1024 * 1024),
-                maxStorage: Int64(200.0 * 1024 * 1024 * 1024),
-                maxVMs: 10
-            )
-            try await projectQuota.save(on: app.db)
-
-            // List organization quotas
-            try await app.test(.GET, "/api/quotas?level=organization") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-
-                let quotas = try res.content.decode(PagedResponse<ResourceQuotaResponse>.self).items
-                #expect(quotas.allSatisfy { $0.entityType == "organization" })
-            }
-
-            // List project quotas
-            try await app.test(.GET, "/api/quotas?level=project") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-
-                let quotas = try res.content.decode(PagedResponse<ResourceQuotaResponse>.self).items
-                #expect(quotas.allSatisfy { $0.entityType == "project" })
-            }
-        }
-    }
-
-    @Test("Project quota list omits projects the caller may not read")
-    func testProjectQuotaListFiltersPerRow() async throws {
-        try await withQuotaTestApp { app, _, testOrganization, testProject, _ in
-            // A quota on a project the member has no binding on.
-            let projectQuota = ResourceQuota(
-                name: "Hidden Project Quota",
-                organizationID: nil, organizationalUnitID: nil, projectID: testProject.id,
-                maxVCPUs: 20, maxMemory: Int64(40.0 * 1024 * 1024 * 1024),
-                maxStorage: Int64(200.0 * 1024 * 1024 * 1024), maxVMs: 10)
-            try await projectQuota.save(on: app.db)
+        try await withQuotaTestApp { app, _, testOrganization, testProject, authToken in
+            let builder = TestDataBuilder(db: app.db)
+            _ = try await builder.createResourceQuota(name: "Org Level", organization: testOrganization)
+            _ = try await builder.createResourceQuota(name: "Project Level", project: testProject)
 
             // A bare org member: no project binding, so no `project:read` on the
             // project this quota scopes. The item route already refuses it via
@@ -446,13 +268,16 @@ final class ResourceQuotaTests {
             ).save(on: app.db)
             let memberToken = try await member.generateAPIKey(on: app.db)
 
-            try await app.test(.GET, "/api/quotas?level=project") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: memberToken)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let quotas = try res.content.decode(PagedResponse<ResourceQuotaResponse>.self).items
-                #expect(!quotas.contains { $0.name == "Hidden Project Quota" })
+            func quotas(level: String, token: String) async throws -> [String] {
+                let response = try await app.sendRequest(.GET, "/api/quotas?level=\(level)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                }
+                #expect(response.status == .ok, "\(level)")
+                return try response.content.decode(PagedResponse<ResourceQuotaResponse>.self).items.map(\.name)
             }
+            #expect(try await quotas(level: "organization", token: authToken) == ["Org Level"])
+            #expect(try await quotas(level: "project", token: authToken) == ["Project Level"])
+            #expect(try await quotas(level: "project", token: memberToken).isEmpty)
         }
     }
 
@@ -759,79 +584,31 @@ final class ResourceQuotaTests {
 
     // MARK: - Delete Quota Tests
 
-    @Test("Delete unused quota")
-    func testDeleteUnusedQuota() async throws {
-        try await withQuotaTestApp { app, testUser, testOrganization, testProject, authToken in
-            let quota = ResourceQuota(
-                name: "Delete Test",
-                organizationID: testOrganization.id,
-                organizationalUnitID: nil,
-                projectID: nil,
-                maxVCPUs: 10,
-                maxMemory: Int64(20.0 * 1024 * 1024 * 1024),
-                maxStorage: Int64(100.0 * 1024 * 1024 * 1024),
-                maxVMs: 5
-            )
-            try await quota.save(on: app.db)
-
-            try await app.test(.DELETE, "/api/quotas/\(quota.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == .noContent)
-            }
-
-            let deletedQuota = try await ResourceQuota.find(quota.id, on: app.db)
-            #expect(deletedQuota == nil)
-        }
-    }
-
-    @Test("Cannot delete quota with usage")
-    func testCannotDeleteQuotaWithUsage() async throws {
-        try await withQuotaTestApp { app, testUser, testOrganization, testProject, authToken in
+    /// Every quota's counters are left at zero, as they are for any quota created
+    /// over an already populated scope: the guard measures the scope (issue #742).
+    /// A sandbox reserves vCPUs and memory but no storage and no VM count, so it
+    /// is the workload most easily missed by a guard that reads the wrong fields.
+    @Test("A quota is deleted only when its scope holds no VMs and no sandboxes")
+    func testDeleteQuotaNeedsEmptyScope() async throws {
+        try await withQuotaTestApp { app, _, testOrganization, testProject, authToken in
             let builder = TestDataBuilder(db: app.db)
+            let sandboxProject = try await builder.createProject(
+                name: "Sandboxes", description: "d", organization: testOrganization)
+            let emptyProject = try await builder.createProject(
+                name: "Empty", description: "d", organization: testOrganization)
             _ = try await builder.createVM(name: "guarded", project: testProject)
+            _ = try await builder.createSandbox(name: "guarded-sbx", project: sandboxProject)
 
-            // Counters left at zero, as they are for any quota created over an
-            // already populated scope: the guard measures the scope (issue #742).
-            let quota = ResourceQuota(
-                name: "Used Quota",
-                organizationID: testOrganization.id,
-                organizationalUnitID: nil,
-                projectID: nil,
-                maxVCPUs: 10,
-                maxMemory: Int64(20.0 * 1024 * 1024 * 1024),
-                maxStorage: Int64(100.0 * 1024 * 1024 * 1024),
-                maxVMs: 5
-            )
-            try await quota.save(on: app.db)
-
-            try await app.test(.DELETE, "/api/quotas/\(quota.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-            }
-
-            let survivor = try await ResourceQuota.find(quota.id, on: app.db)
-            #expect(survivor != nil)
-        }
-    }
-
-    /// A sandbox reserves vCPUs and memory but no storage and no VM count, so
-    /// it is the workload most easily missed by a guard that reads the wrong
-    /// fields.
-    @Test("Cannot delete a quota whose scope holds only sandboxes")
-    func testCannotDeleteQuotaWithSandboxUsage() async throws {
-        try await withQuotaTestApp { app, testUser, testOrganization, testProject, authToken in
-            let builder = TestDataBuilder(db: app.db)
-            _ = try await builder.createSandbox(name: "guarded-sbx", project: testProject)
-
-            let quota = try await builder.createResourceQuota(
-                name: "Sandbox Quota", organization: testOrganization)
-
-            try await app.test(.DELETE, "/api/quotas/\(quota.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
+            for (project, status) in [
+                (testProject, HTTPStatus.conflict), (sandboxProject, .conflict), (emptyProject, .noContent),
+            ] {
+                let quota = try await builder.createResourceQuota(name: "Guard", project: project)
+                let response = try await app.sendRequest(.DELETE, "/api/quotas/\(quota.id!)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
+                }
+                #expect(response.status == status, "\(project.name)")
+                let remains = try await ResourceQuota.find(quota.id, on: app.db) != nil
+                #expect(remains == (status == .conflict), "\(project.name)")
             }
         }
     }

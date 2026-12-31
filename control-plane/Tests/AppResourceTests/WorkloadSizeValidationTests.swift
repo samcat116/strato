@@ -38,7 +38,7 @@ final class WorkloadSizeValidationTests {
     // MARK: - Quota arithmetic
 
     @Test(
-        "canAccommodateSnapshotStorage reports overflow as 'does not fit' instead of trapping",
+        "canAccommodateStorage reports overflow as 'does not fit' instead of trapping",
         arguments: [Int64.max, Int64.max - 1, Int64.max / 2 + 1]
     )
     func snapshotStorageOverflowIsRejected(bytes: Int64) async throws {
@@ -49,7 +49,7 @@ final class WorkloadSizeValidationTests {
         #expect(check.reason?.range(of: "storage quota", options: .caseInsensitive) != nil)
     }
 
-    @Test("reserveSnapshotStorage throws 403 rather than trapping on an overflowing size")
+    @Test("reserveStorage throws 403 rather than trapping on an overflowing size")
     func reserveSnapshotStorageThrowsOnOverflow() async throws {
         let quota = quota(reservedStorage: gb(10))
         let error = #expect(throws: Abort.self) {
@@ -99,21 +99,15 @@ final class WorkloadSizeValidationTests {
         #expect(quota.reservedStorage == 0)
     }
 
-    @Test("A snapshot that fits is still admitted and reserved")
+    @Test("A snapshot that fits, up to exactly the remaining storage, is admitted and reserved")
     func snapshotWithinQuotaIsAdmitted() async throws {
         let quota = quota(reservedStorage: gb(10))
-        let check = quota.canAccommodateStorage(gb(5), for: "the snapshot")
-        #expect(check.allowed)
+        #expect(quota.canAccommodateStorage(gb(5), for: "the snapshot").allowed)
         try quota.reserveStorage(gb(5), for: "the snapshot")
         #expect(quota.reservedStorage == gb(15))
-    }
 
-    @Test("A snapshot exactly filling the remaining storage is admitted")
-    func snapshotAtLimitIsAdmitted() async throws {
-        let quota = quota(reservedStorage: gb(40))
         let remaining = quota.maxStorage - quota.reservedStorage
-        let check = quota.canAccommodateStorage(remaining, for: "the snapshot")
-        #expect(check.allowed)
+        #expect(quota.canAccommodateStorage(remaining, for: "the snapshot").allowed)
         try quota.reserveStorage(remaining, for: "the snapshot")
         #expect(quota.reservedStorage == quota.maxStorage)
     }
@@ -162,70 +156,38 @@ final class WorkloadSizeValidationTests {
         var disk: Int64?
     }
 
-    /// Asserts a rejection came from the new size guard rather than from any
+    /// Asserts a rejection came from the size guard rather than from any
     /// other 400 those routes can produce (a decode failure, a missing network,
     /// an image problem).
-    private func expectSizeRejection(_ res: TestingHTTPResponse) {
-        #expect(res.status == .badRequest)
-        #expect(res.body.string.range(of: "must not exceed", options: .caseInsensitive) != nil)
+    private func expectSizeRejection(_ res: TestingHTTPResponse, _ comment: Comment? = nil) {
+        #expect(res.status == .badRequest, comment)
+        #expect(res.body.string.range(of: "must not exceed", options: .caseInsensitive) != nil, comment)
     }
 
-    @Test(
-        "POST /api/vms rejects an oversized 'memory' with 400",
-        arguments: [Int64.max, WorkloadSizeLimits.maxMemoryBytes + 1]
-    )
-    func vmCreateRejectsOversizedMemory(memory: Int64) async throws {
+    @Test("POST /api/vms rejects an oversized 'memory', 'disk' or 'maxMemory' with 400")
+    func vmCreateRejectsOversizedSizes() async throws {
         try await withApp { app, project, image, token in
-            try await app.test(.POST, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateVMBody(
-                        name: "too-much-memory", imageId: image.id, projectId: project.id,
-                        networkName: "default", memory: memory))
-            } afterResponse: { res in
-                // Before the fix this size was committed to the row, and the
-                // snapshot path later trapped the process on it.
-                self.expectSizeRejection(res)
+            func body(memory: Int64? = nil, disk: Int64? = nil, maxMemory: Int64? = nil) -> CreateVMBody {
+                CreateVMBody(
+                    name: "too-big", imageId: image.id, projectId: project.id, networkName: "default",
+                    memory: memory, disk: disk, maxMemory: maxMemory)
             }
-            let count = try await VM.query(on: app.db).count()
-            #expect(count == 0)
-        }
-    }
-
-    @Test(
-        "POST /api/vms rejects an oversized 'disk' with 400",
-        arguments: [Int64.max, WorkloadSizeLimits.maxDiskBytes + 1]
-    )
-    func vmCreateRejectsOversizedDisk(disk: Int64) async throws {
-        try await withApp { app, project, image, token in
-            try await app.test(.POST, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateVMBody(
-                        name: "too-much-disk", imageId: image.id, projectId: project.id,
-                        networkName: "default", disk: disk))
-            } afterResponse: { res in
-                self.expectSizeRejection(res)
+            // Before the fix these sizes were committed to the row, and the
+            // snapshot path later trapped the process on them.
+            let oversized = [
+                body(memory: Int64.max), body(memory: WorkloadSizeLimits.maxMemoryBytes + 1),
+                body(disk: Int64.max), body(disk: WorkloadSizeLimits.maxDiskBytes + 1),
+                body(memory: gb(1), maxMemory: Int64.max),
+            ]
+            for body in oversized {
+                try await app.test(.POST, "/api/vms") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(body)
+                } afterResponse: { res in
+                    self.expectSizeRejection(res, "\(body)")
+                }
             }
-            let count = try await VM.query(on: app.db).count()
-            #expect(count == 0)
-        }
-    }
-
-    @Test("POST /api/vms rejects an oversized 'maxMemory' with 400")
-    func vmCreateRejectsOversizedMaxMemory() async throws {
-        try await withApp { app, project, image, token in
-            try await app.test(.POST, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateVMBody(
-                        name: "too-much-headroom", imageId: image.id, projectId: project.id,
-                        networkName: "default", memory: self.gb(1), maxMemory: Int64.max))
-            } afterResponse: { res in
-                self.expectSizeRejection(res)
-            }
-            let count = try await VM.query(on: app.db).count()
-            #expect(count == 0)
+            #expect(try await VM.query(on: app.db).count() == 0)
         }
     }
 
@@ -262,114 +224,66 @@ final class WorkloadSizeValidationTests {
         }
     }
 
-    @Test("PUT /api/vms/:id rejects an oversized 'memory' with 400")
-    func vmResizeRejectsOversizedMemory() async throws {
+    @Test("PUT /api/vms/:id rejects an oversized 'memory' with 400 and accepts exactly the limit")
+    func vmResizeBoundsMemory() async throws {
         try await withApp { app, project, _, token in
             let builder = TestDataBuilder(db: app.db)
             let vm = try await builder.createVM(name: "resize-target", project: project)
 
-            try await app.test(.PUT, "/api/vms/\(vm.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                req.headers.contentType = .json
-                req.body = ByteBuffer(
-                    data: try JSONSerialization.data(withJSONObject: ["memory": Int64.max]))
-            } afterResponse: { res in
-                self.expectSizeRejection(res)
+            func resize(to memory: Int64, _ check: @escaping (TestingHTTPResponse) -> Void) async throws -> VM {
+                try await app.test(.PUT, "/api/vms/\(vm.id!)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    req.headers.contentType = .json
+                    req.body = ByteBuffer(data: try JSONSerialization.data(withJSONObject: ["memory": memory]))
+                } afterResponse: { res in
+                    check(res)
+                }
+                return try #require(await VM.find(vm.id, on: app.db))
             }
 
-            let refreshed = try await VM.find(vm.id, on: app.db)
-            #expect(refreshed?.memory == vm.memory)
-        }
-    }
+            let refused = try await resize(to: Int64.max) { self.expectSizeRejection($0) }
+            #expect(refused.memory == vm.memory)
 
-    @Test("PUT /api/vms/:id accepts a resize to exactly the memory limit")
-    func vmResizeAcceptsMemoryAtTheLimit() async throws {
-        try await withApp { app, project, _, token in
-            let builder = TestDataBuilder(db: app.db)
-            let vm = try await builder.createVM(name: "resize-to-limit", project: project)
-
-            try await app.test(.PUT, "/api/vms/\(vm.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                req.headers.contentType = .json
-                req.body = ByteBuffer(
-                    data: try JSONSerialization.data(
-                        withJSONObject: ["memory": WorkloadSizeLimits.maxMemoryBytes]))
-            } afterResponse: { res in
-                // A stopped VM resizes inline, so this is a 200 with the VM.
-                #expect(res.status == .ok)
-            }
-
-            let refreshed = try await VM.find(vm.id, on: app.db)
-            #expect(refreshed?.memory == WorkloadSizeLimits.maxMemoryBytes)
-            #expect(refreshed?.maxMemory == WorkloadSizeLimits.maxMemoryBytes)
+            // A stopped VM resizes inline, so this is a 200 with the VM.
+            let resized = try await resize(to: WorkloadSizeLimits.maxMemoryBytes) { #expect($0.status == .ok) }
+            #expect(resized.memory == WorkloadSizeLimits.maxMemoryBytes)
+            #expect(resized.maxMemory == WorkloadSizeLimits.maxMemoryBytes)
         }
     }
 
     // MARK: - Sandbox create
 
-    @Test(
-        "POST /api/sandboxes rejects an oversized 'memory' with 400",
-        arguments: [Int64.max, WorkloadSizeLimits.maxMemoryBytes + 1]
-    )
-    func sandboxCreateRejectsOversizedMemory(memory: Int64) async throws {
+    @Test("POST /api/sandboxes rejects a 'memory', 'cpus' or 'disk' outside its limits with 400")
+    func sandboxCreateRejectsBadSizes() async throws {
         try await withApp { app, project, _, token in
-            try await app.test(.POST, "/api/sandboxes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateSandboxBody(
-                        name: "too-much-memory", image: "ghcr.io/acme/worker:v1",
-                        projectId: project.id, cpus: 1, memory: memory))
-            } afterResponse: { res in
-                self.expectSizeRejection(res)
+            func body(cpus: Int = 1, memory: Int64? = nil, disk: Int64? = nil) -> CreateSandboxBody {
+                CreateSandboxBody(
+                    name: "bad-size", image: "ghcr.io/acme/worker:v1", projectId: project.id,
+                    cpus: cpus, memory: memory ?? gb(1), disk: disk)
             }
-            let count = try await Sandbox.query(on: app.db).count()
-            #expect(count == 0)
-        }
-    }
-
-    @Test(
-        "POST /api/sandboxes rejects an oversized 'cpus' with 400",
-        arguments: [Int.max, WorkloadSizeLimits.maxVCPUs + 1]
-    )
-    func sandboxCreateRejectsOversizedCPUs(cpus: Int) async throws {
-        // A sandbox has no `maxCpu` to bound `cpus` transitively the way a VM's
-        // create does, so this is the only gate before the shared vCPU pool's
-        // reservation add.
-        try await withApp { app, project, _, token in
-            try await app.test(.POST, "/api/sandboxes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateSandboxBody(
-                        name: "too-many-cpus", image: "ghcr.io/acme/worker:v1",
-                        projectId: project.id, cpus: cpus, memory: self.gb(1)))
-            } afterResponse: { res in
-                self.expectSizeRejection(res)
+            let refused: [(CreateSandboxBody, String)] = [
+                (body(memory: Int64.max), "'memory' must not exceed"),
+                (body(memory: WorkloadSizeLimits.maxMemoryBytes + 1), "'memory' must not exceed"),
+                // A sandbox has no `maxCpu` to bound `cpus` transitively the way
+                // a VM's create does, so this is the only gate before the shared
+                // vCPU pool's reservation add.
+                (body(cpus: Int.max), "'cpus' must not exceed"),
+                (body(cpus: WorkloadSizeLimits.maxVCPUs + 1), "'cpus' must not exceed"),
+                (body(disk: Int64.max), "'disk' must not exceed"),
+                (body(disk: WorkloadSizeLimits.maxSandboxDiskBytes + 1), "'disk' must not exceed"),
+                (body(disk: 0), "'disk' must be positive"),
+                (body(disk: -1), "'disk' must be positive"),
+            ]
+            for (body, reason) in refused {
+                try await app.test(.POST, "/api/sandboxes") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(body)
+                } afterResponse: { res in
+                    #expect(res.status == .badRequest, "\(body)")
+                    #expect(res.body.string.contains(reason), "\(body)")
+                }
             }
-            let count = try await Sandbox.query(on: app.db).count()
-            #expect(count == 0)
-        }
-    }
-
-    @Test(
-        "POST /api/sandboxes rejects a 'disk' outside its limits with 400",
-        arguments: [
-            (Int64.max, "must not exceed"), (WorkloadSizeLimits.maxSandboxDiskBytes + 1, "must not exceed"),
-            (0, "must be positive"), (-1, "must be positive"),
-        ])
-    func sandboxCreateRejectsBadDisk(disk: Int64, reason: String) async throws {
-        try await withApp { app, project, _, token in
-            try await app.test(.POST, "/api/sandboxes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateSandboxBody(
-                        name: "bad-disk", image: "ghcr.io/acme/worker:v1",
-                        projectId: project.id, cpus: 1, memory: self.gb(1), disk: disk))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-                #expect(res.body.string.contains("'disk' \(reason)"))
-            }
-            let count = try await Sandbox.query(on: app.db).count()
-            #expect(count == 0)
+            #expect(try await Sandbox.query(on: app.db).count() == 0)
         }
     }
 

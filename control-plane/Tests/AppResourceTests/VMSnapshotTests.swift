@@ -106,37 +106,53 @@ final class VMSnapshotTests {
 
     // MARK: - Create guards
 
-    @Test("Checkpointing an unplaced VM is refused")
-    func createRefusesUnplaced() async throws {
+    @Test("Checkpointing is refused for an unplaced or stopped VM, a malformed body and a negative TTL")
+    func createRefusals() async throws {
         try await withCheckpointTestApp { app, _, _, vm, token in
-            try await app.test(.POST, "/api/vms/\(vm.id!.uuidString)/snapshots") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
+            func capture(_ encode: (inout TestingHTTPRequest) throws -> Void = { _ in }) async throws
+                -> TestingHTTPResponse
+            {
+                var response: TestingHTTPResponse?
+                try await app.test(.POST, "/api/vms/\(vm.id!.uuidString)/snapshots") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try encode(&req)
+                } afterResponse: {
+                    response = $0
+                }
+                return try #require(response)
             }
+
+            let unplaced = try await capture()
+            #expect(unplaced.status == .conflict)
+            #expect(unplaced.body.string.contains("not placed on any agent"))
+
+            // There is no machine state to capture.
+            try await placeOnCapableAgent(app: app, vm: vm, status: .shutdown)
+            let stopped = try await capture()
+            #expect(stopped.status == .conflict)
+            #expect(stopped.body.string.contains("running or paused"))
+
+            vm.setStatus(.running)
+            vm.desiredStatus = .running
+            try await vm.save(on: app.db)
+            // Rejected instead of defaulted.
+            let malformed = try await capture { try $0.content.encode(["name": ["not", "a", "string"]]) }
+            #expect(malformed.status == .badRequest)
+            let negativeTTL = try await capture {
+                try $0.content.encode(CreateVMSnapshotRequest(name: "bad", description: nil, ttlSeconds: -1))
+            }
+            #expect(negativeTTL.status == .badRequest)
+
             #expect(try await VMSnapshot.query(on: app.db).count() == 0)
         }
     }
 
-    @Test("Checkpointing a stopped VM is refused: there is no machine state to capture")
-    func createRefusesStoppedVM() async throws {
-        try await withCheckpointTestApp { app, _, _, vm, token in
-            try await placeOnCapableAgent(app: app, vm: vm, status: .shutdown)
-
-            try await app.test(.POST, "/api/vms/\(vm.id!.uuidString)/snapshots") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-                #expect(res.body.string.contains("running or paused"))
-            }
-        }
-    }
-
-    @Test("Checkpointing via an agent without snapshot support is refused")
-    func createRefusesIncapableAgent() async throws {
-        try await withCheckpointTestApp { app, _, _, vm, token in
-            // A QEMU-less (or pre-v22) agent drops the frame undecoded, so the
-            // request would burn its whole budget against silence.
+    /// An agent on a host with no usable QEMU can neither converge a capture nor
+    /// apply a restore nonce, so admitting either would surface as a `degraded`
+    /// condition half an hour later instead of a `409` naming the remedy.
+    @Test("An agent without a snapshot backend refuses both a checkpoint and a restore")
+    func incapableAgentRefusesCheckpointAndRestore() async throws {
+        try await withCheckpointTestApp { app, user, _, vm, token in
             try await placeOnCapableAgent(app: app, vm: vm, supportsSnapshots: false)
 
             try await app.test(.POST, "/api/vms/\(vm.id!.uuidString)/snapshots") { req in
@@ -145,6 +161,17 @@ final class VMSnapshotTests {
                 #expect(res.status == .conflict)
                 #expect(res.body.string.contains("snapshot backend is unavailable"))
             }
+
+            let snapshot = try await insertReadyCheckpoint(app: app, vm: vm, user: user)
+            try await app.test(
+                .POST, "/api/vms/\(vm.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)/restore"
+            ) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .conflict)
+                #expect(res.body.string.contains("snapshot backend"))
+            }
+            #expect(try await VM.find(vm.id, on: app.db)?.restoreGeneration == 0)
         }
     }
 
@@ -171,11 +198,11 @@ final class VMSnapshotTests {
     /// whole capture when a writable disk is in any other format (STR-161).
     /// Refused here, with the volume named, instead of accepted into a desired
     /// state the agent could only report back as degraded.
-    @Test("Checkpointing a VM with a writable raw data volume is refused and names the volume")
-    func createRefusesWritableRawVolume() async throws {
+    @Test("A writable raw data volume refuses the checkpoint by name, and a read-only one does not block it")
+    func rawDataVolumeBlocksOnlyWhenWritable() async throws {
         try await withCheckpointTestApp { app, user, _, vm, token in
             try await placeOnCapableAgent(app: app, vm: vm)
-            _ = try await attachVolume(to: vm, user: user, name: "scratch-raw", format: .raw, on: app)
+            let volume = try await attachVolume(to: vm, user: user, name: "scratch-raw", format: .raw, on: app)
 
             try await app.test(.POST, "/api/vms/\(vm.id!.uuidString)/snapshots") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
@@ -186,6 +213,16 @@ final class VMSnapshotTests {
                 #expect(!res.body.string.contains("Ceph"))
             }
             #expect(try await VMSnapshot.query(on: app.db).count() == 0)
+
+            // libvirt leaves a read-only disk out of a snapshot by default, so
+            // it does not stand in a checkpoint's way.
+            volume.readonly = true
+            try await volume.save(on: app.db)
+            try await app.test(.POST, "/api/vms/\(vm.id!.uuidString)/snapshots") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .accepted)
+            }
         }
     }
 
@@ -207,38 +244,6 @@ final class VMSnapshotTests {
                 #expect(res.body.string.contains("cannot hold one"))
                 #expect(!res.body.string.contains("Detach"))
             }
-        }
-    }
-
-    /// libvirt leaves a read-only disk out of a snapshot by default, so a
-    /// read-only raw volume does not stand in a checkpoint's way.
-    @Test("A read-only raw volume does not block a checkpoint")
-    func createAllowsReadonlyRawVolume() async throws {
-        try await withCheckpointTestApp { app, user, _, vm, token in
-            try await placeOnCapableAgent(app: app, vm: vm)
-            _ = try await attachVolume(
-                to: vm, user: user, name: "reference-raw", format: .raw, readonly: true, on: app)
-
-            try await app.test(.POST, "/api/vms/\(vm.id!.uuidString)/snapshots") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .accepted)
-            }
-        }
-    }
-
-    @Test("A malformed checkpoint request body is rejected instead of defaulted")
-    func createRejectsMalformedBody() async throws {
-        try await withCheckpointTestApp { app, _, _, vm, token in
-            try await placeOnCapableAgent(app: app, vm: vm)
-
-            try await app.test(.POST, "/api/vms/\(vm.id!.uuidString)/snapshots") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(["name": ["not", "a", "string"]])
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-            #expect(try await VMSnapshot.query(on: app.db).count() == 0)
         }
     }
 
@@ -327,27 +332,6 @@ final class VMSnapshotTests {
         }
     }
 
-    /// The "operation already pending" mutex is gone with the operation row
-    /// (STR-147, extended to artifacts here). Overlapping captures are safe:
-    /// each is its own artifact with its own generation, and a replayed sync
-    /// cannot re-capture one that already exists.
-    @Test("A second checkpoint while one is converging is accepted, not refused")
-    func createAllowsConcurrentCaptures() async throws {
-        try await withCheckpointTestApp { app, _, _, vm, token in
-            try await placeOnCapableAgent(app: app, vm: vm)
-
-            for name in ["first", "second"] {
-                try await app.test(.POST, "/api/vms/\(vm.id!.uuidString)/snapshots") { req in
-                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                    try req.content.encode(["name": name])
-                } afterResponse: { res in
-                    #expect(res.status == .accepted)
-                }
-            }
-            #expect(try await VMSnapshot.query(on: app.db).count() == 2)
-        }
-    }
-
     /// Retention is the answer durable artifact objects need and
     /// fire-and-forget RPCs never raised (`SnapshotRetention`).
     @Test("A requested TTL becomes an absolute expiry; zero keeps it forever")
@@ -367,6 +351,8 @@ final class VMSnapshotTests {
             let expiresAt = try #require(expiring.expiresAt)
             #expect(expiresAt.timeIntervalSinceNow > 3000)
 
+            // Accepted while the first is still converging: each checkpoint is
+            // its own artifact with its own generation (STR-147).
             try await app.test(.POST, "/api/vms/\(vm.id!.uuidString)/snapshots") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
                 try req.content.encode(
@@ -377,22 +363,6 @@ final class VMSnapshotTests {
             let kept = try #require(
                 await VMSnapshot.query(on: app.db).filter(\.$name == "kept").first())
             #expect(kept.expiresAt == nil)
-        }
-    }
-
-    @Test("A negative TTL is rejected")
-    func createRejectsNegativeTTL() async throws {
-        try await withCheckpointTestApp { app, _, _, vm, token in
-            try await placeOnCapableAgent(app: app, vm: vm)
-
-            try await app.test(.POST, "/api/vms/\(vm.id!.uuidString)/snapshots") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateVMSnapshotRequest(name: "bad", description: nil, ttlSeconds: -1))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-            #expect(try await VMSnapshot.query(on: app.db).count() == 0)
         }
     }
 
@@ -411,36 +381,43 @@ final class VMSnapshotTests {
                 #expect(res.status == .ok)
                 let page = try res.content.decode(PagedResponse<VMSnapshotResponse>.self)
                 #expect(page.total == 2)
-                #expect(Set(page.items.map(\.name)) == ["first", "second"])
+                #expect(page.items.map(\.name) == ["second", "first"])
             }
         }
     }
 
     // MARK: - Delete
 
-    @Test("DELETE marks the checkpoint absent and keeps the row until an agent confirms")
+    /// A checkpoint still capturing is not refused: deletion is level-triggered
+    /// and the agent's teardown is idempotent, so there is no half-finished
+    /// capture a delete could interrupt into an inconsistent state.
+    @Test("DELETE marks a ready or capturing checkpoint absent and keeps the row until an agent confirms")
     func deleteAcceptsAndMarksAbsent() async throws {
         try await withCheckpointTestApp { app, user, _, vm, token in
             try await placeOnCapableAgent(app: app, vm: vm)
-            let snapshot = try await insertReadyCheckpoint(app: app, vm: vm, user: user)
+            for status in [VMSnapshotStatus.ready, .creating] {
+                let snapshot = try await insertReadyCheckpoint(app: app, vm: vm, user: user, name: "ckpt-\(status)")
+                snapshot.status = status
+                try await snapshot.save(on: app.db)
 
-            try await app.test(
-                .DELETE, "/api/vms/\(vm.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)"
-            ) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .accepted)
+                try await app.test(
+                    .DELETE, "/api/vms/\(vm.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)"
+                ) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == .accepted, "\(status)")
+                }
+
+                // The row outlives the request. This is the whole durability
+                // property the imperative path could not offer: an RPC whose reply
+                // was lost left a row marked `.deleting` with nothing to retry it,
+                // where this one is re-driven by every level-triggered sync until
+                // the agent's report omits the artifact.
+                let after = try #require(await VMSnapshot.find(snapshot.id, on: app.db), "\(status)")
+                #expect(after.desiredStatus == .absent, "\(status)")
+                #expect(after.finalizers == [ResourceFinalizer.agentAbsent.rawValue], "\(status)")
+                #expect(after.generation > snapshot.generation, "\(status)")
             }
-
-            // The row outlives the request. This is the whole durability
-            // property the imperative path could not offer: an RPC whose reply
-            // was lost left a row marked `.deleting` with nothing to retry it,
-            // where this one is re-driven by every level-triggered sync until
-            // the agent's report omits the artifact.
-            let after = try #require(await VMSnapshot.find(snapshot.id, on: app.db))
-            #expect(after.desiredStatus == .absent)
-            #expect(after.finalizers == [ResourceFinalizer.agentAbsent.rawValue])
-            #expect(after.generation > snapshot.generation)
         }
     }
 
@@ -472,28 +449,6 @@ final class VMSnapshotTests {
                 try await Task.sleep(for: .milliseconds(50))
             }
             #expect(removed)
-        }
-    }
-
-    /// The `.creating` refusal is gone with the operation row that owned the
-    /// checkpoint's resolution. Deletion is level-triggered and the agent's
-    /// teardown is idempotent, so there is no half-finished capture a delete
-    /// could interrupt into an inconsistent state.
-    @Test("A checkpoint still capturing can be deleted")
-    func deleteAcceptsCreatingCheckpoint() async throws {
-        try await withCheckpointTestApp { app, user, _, vm, token in
-            try await placeOnCapableAgent(app: app, vm: vm)
-            let snapshot = try await insertReadyCheckpoint(app: app, vm: vm, user: user)
-            snapshot.status = .creating
-            try await snapshot.save(on: app.db)
-
-            try await app.test(
-                .DELETE, "/api/vms/\(vm.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)"
-            ) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .accepted)
-            }
         }
     }
 
@@ -575,66 +530,31 @@ final class VMSnapshotTests {
         }
     }
 
-    /// The second of the two signals issue #415 established. A v34 agent on a
-    /// host with no usable QEMU reads the nonce and can do nothing with it, so
-    /// admitting the restore would surface as a `degraded` condition half an
-    /// hour later instead of a `409` naming the remedy. The capture path checks
-    /// the same pair, so admission stays symmetric.
-    @Test("Restore is refused when the agent advertises no checkpoint backend")
-    func restoreRefusesAgentWithoutCheckpointCapability() async throws {
-        try await withCheckpointTestApp { app, user, _, vm, token in
-            try await placeOnCapableAgent(app: app, vm: vm, supportsSnapshots: false)
-            let snapshot = try await insertReadyCheckpoint(app: app, vm: vm, user: user)
-
-            try await app.test(
-                .POST, "/api/vms/\(vm.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)/restore"
-            ) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-                #expect(res.body.string.contains("snapshot backend"))
-            }
-
-            #expect(try await VM.find(vm.id, on: app.db)?.restoreGeneration == 0)
-        }
-    }
-
-    @Test("Restoring a checkpoint that is not ready is refused")
-    func restoreRefusesUnreadyCheckpoint() async throws {
+    @Test("Restoring a checkpoint that is not ready, or was taken on another agent, is refused")
+    func restoreRefusals() async throws {
         try await withCheckpointTestApp { app, user, _, vm, token in
             try await placeOnCapableAgent(app: app, vm: vm)
             let snapshot = try await insertReadyCheckpoint(app: app, vm: vm, user: user)
+            func expectRefused(_ reason: String) async throws {
+                try await snapshot.save(on: app.db)
+                try await app.test(
+                    .POST, "/api/vms/\(vm.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)/restore"
+                ) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == .conflict)
+                    #expect(res.body.string.contains(reason))
+                }
+            }
+
             snapshot.status = .error
-            try await snapshot.save(on: app.db)
+            try await expectRefused("cannot be restored in status 'error'")
 
-            try await app.test(
-                .POST, "/api/vms/\(vm.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)/restore"
-            ) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-            }
-        }
-    }
-
-    @Test("Restoring a checkpoint taken on another agent is refused")
-    func restoreRefusesCrossAgent() async throws {
-        try await withCheckpointTestApp { app, user, _, vm, token in
-            try await placeOnCapableAgent(app: app, vm: vm)
-            let snapshot = try await insertReadyCheckpoint(app: app, vm: vm, user: user)
             // The machine state lives inside disks on the agent that took it,
             // so a VM that moved cannot load it.
+            snapshot.status = .ready
             snapshot.agentId = UUID().uuidString
-            try await snapshot.save(on: app.db)
-
-            try await app.test(
-                .POST, "/api/vms/\(vm.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)/restore"
-            ) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-                #expect(res.body.string.contains("cannot move between hosts"))
-            }
+            try await expectRefused("cannot move between hosts")
         }
     }
 

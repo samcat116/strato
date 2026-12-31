@@ -259,9 +259,9 @@ struct SandboxForkBatchTests {
         }
     }
 
-    @Test(
-        "A malformed batch is refused before anything is created",
-        arguments: [
+    @Test("A malformed batch is refused before anything is created")
+    func malformedBatches() async throws {
+        let malformed = [
             Body(),
             Body(count: 2, forks: [.init()]),
             Body(count: 0),
@@ -269,29 +269,14 @@ struct SandboxForkBatchTests {
             Body(count: SandboxCreationWorkflow.maxForksPerRequest + 1),
             Body(forks: [.init(name: "ok"), .init(env: ["NOT=A=KEY": "x"])]),
             Body(count: 1, ttlSeconds: 0),
-        ])
-    func malformedBatches(body: Body) async throws {
+        ]
         try await withFixture { fixture in
-            let response = try await fixture.fork(body)
-            #expect(response.status == .badRequest)
-            let created = try await fixture.storedForks()
-            #expect(created.isEmpty)
-        }
-    }
-
-    @Test("Repeating a batch with its idempotency key returns the same forks")
-    func idempotentReplay() async throws {
-        try await withFixture { fixture in
-            let key = UUID().uuidString
-            let first = try await fixture.fork(Body(count: 2), idempotencyKey: key)
-            let second = try await fixture.fork(Body(count: 2), idempotencyKey: key)
-            #expect(first.status == .accepted)
-            #expect(second.status == .accepted)
-            let ids = try [first, second].map {
-                try $0.content.decode(ForkSandboxSnapshotResponse.self).forks.map(\.resource.id)
+            for body in malformed {
+                let response = try await fixture.fork(body)
+                #expect(response.status == .badRequest, "\(body)")
+                let created = try await fixture.storedForks()
+                #expect(created.isEmpty, "\(body)")
             }
-            #expect(ids[0] == ids[1])
-            #expect(try await fixture.storedForks().count == 2)
         }
     }
 
@@ -333,6 +318,8 @@ struct SandboxForkBatchTests {
             #expect(!second[0].resource.envValuesHidden)
             #expect(second[1].resource.env == first[1].resource.env.mapValues { _ in "" })
             #expect(second[1].resource.envValuesHidden)
+            // The replay made no third fork.
+            #expect(try await fixture.storedForks().map(\.name) == ["renamed"])
         }
     }
 

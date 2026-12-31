@@ -190,34 +190,22 @@ struct ImageFetchRedirectTests {
         }
     }
 
-    @Test("A 302 to the real image is followed and the image becomes ready")
-    func testFetchFollowsRedirect() async throws {
-        try await withFetchApp { app, port in
+    @Test("A redirect, or a chain of them, is followed to an image with the expected checksum", arguments: [1, 3])
+    func testFetchFollowsRedirects(hops: Int) async throws {
+        let checksum = ImageValidationService.computeChecksum(from: ByteBuffer(bytes: Self.qcow2Bytes()))
+        try await withFetchApp(redirectHops: hops) { app, port in
             let ids = try await makePendingImage(
-                app: app, sourceURL: "http://127.0.0.1:\(port)/redirect")
+                app: app, sourceURL: "http://127.0.0.1:\(port)/redirect", expectedChecksum: checksum)
 
             try await app.imageFetchService.startArtifactFetch(artifactId: ids.artifactID)
             let (image, artifact) = try await waitForTerminalStatus(app: app, imageID: ids.imageID)
 
             #expect(image.status == .ready)
             #expect(artifact.errorMessage == nil)
+            #expect(artifact.checksum == checksum)
             #expect(artifact.format == .qcow2)
             #expect(artifact.size == Int64(Self.qcow2Bytes().count))
             #expect(artifact.virtualSize == Int64(10 * 1024 * 1024 * 1024))
-        }
-    }
-
-    @Test("A redirect chain is followed to the image")
-    func testFetchFollowsRedirectChain() async throws {
-        try await withFetchApp(redirectHops: 3) { app, port in
-            let ids = try await makePendingImage(
-                app: app, sourceURL: "http://127.0.0.1:\(port)/redirect")
-
-            try await app.imageFetchService.startArtifactFetch(artifactId: ids.artifactID)
-            let (image, artifact) = try await waitForTerminalStatus(app: app, imageID: ids.imageID)
-
-            #expect(image.status == .ready)
-            #expect(artifact.format == .qcow2)
         }
     }
 
@@ -277,25 +265,6 @@ struct ImageFetchRedirectTests {
             #expect(image.status == .ready)
             #expect(artifact.format == .qcow2)
             #expect(artifact.size == Int64(Self.qcow2Bytes().count))
-        }
-    }
-
-    @Test("A redirected download accepts a matching checksum")
-    func testRedirectedFetchAcceptsMatchingChecksum() async throws {
-        let expected = ImageValidationService.computeChecksum(
-            from: ByteBuffer(bytes: Self.qcow2Bytes()))
-
-        try await withFetchApp { app, port in
-            let ids = try await makePendingImage(
-                app: app,
-                sourceURL: "http://127.0.0.1:\(port)/redirect",
-                expectedChecksum: expected)
-
-            try await app.imageFetchService.startArtifactFetch(artifactId: ids.artifactID)
-            let (image, artifact) = try await waitForTerminalStatus(app: app, imageID: ids.imageID)
-
-            #expect(image.status == .ready)
-            #expect(artifact.checksum == expected)
         }
     }
 }

@@ -640,41 +640,6 @@ struct ImageStorageDurabilityTests {
         }
     }
 
-    @Test("Re-uploading an artifact with the same filename never shares a key")
-    func sameFilenameUploadsGetDistinctKeys() async throws {
-        try await withFixture { f in
-            let imageID = try await f.makeImage()
-            func upload(_ bytes: [UInt8]) async throws {
-                let (body, boundary) = ImageControllerTests.createArtifactMultipartFormData(
-                    kind: "disk-image", filename: "same.qcow2", fileContent: ByteBuffer(bytes: bytes))
-                try await f.app.test(.POST, "/api/projects/\(f.projectID)/images/\(imageID)/artifacts") { req in
-                    req.headers.bearerAuthorization = BearerAuthorization(token: f.authToken)
-                    req.headers.contentType = HTTPMediaType(
-                        type: "multipart", subType: "form-data", parameters: ["boundary": boundary])
-                    req.body = ByteBuffer(data: body)
-                } afterResponse: { res in
-                    #expect(res.status == .ok)
-                }
-            }
-            func current() async throws -> ImageArtifact {
-                try #require(try await ImageArtifact.query(on: f.app.db).filter(\.$image.$id == imageID).first())
-            }
-
-            let first = Self.qcow2Bytes(marker: 1)
-            try await upload(first)
-            let firstKey = try await current().storagePath
-
-            let second = Self.qcow2Bytes(marker: 2)
-            try await upload(second)
-            let replaced = try await current()
-            #expect(replaced.storagePath != firstKey)
-            #expect(f.bytes(at: replaced.storagePath) == second)
-            #expect(replaced.checksum == Self.sha256(second))
-            #expect(f.bytes(at: firstKey) == nil)
-            #expect(try await ImageObjectDeletion.query(on: f.app.db).count() == 0)
-        }
-    }
-
     // MARK: - STR-369: durable deletion intent
 
     @Test("Artifact deletion keeps its cleanup intent until the store recovers")

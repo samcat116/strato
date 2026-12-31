@@ -111,20 +111,14 @@ final class VMCPUTypeTests {
     func create() async throws {
         try await withLab { lab in
             try await lab.expectCreated(nil, as: .portable(.v3))
+            // The type is stored as plain text.
+            let sql = try #require(lab.app.db as? any SQLDatabase)
+            let stored = try await sql.raw("SELECT cpu_type FROM vms").all(decodingColumn: "cpu_type", as: String.self)
+            #expect(stored == ["x86-64-v3"])
             try await lab.expectCreated("host", as: .host)
             try await lab.expectCreated("EPYC-Milan", as: .model("EPYC-Milan"))
             // No host has this one. The placement says so, not the request.
             try await lab.expectCreated("x86-64-v4", as: .portable(.v4))
-        }
-    }
-
-    @Test("The type is stored as plain text")
-    func storage() async throws {
-        try await withLab { lab in
-            try await lab.create(nil)
-            let sql = try #require(lab.app.db as? any SQLDatabase)
-            let stored = try await sql.raw("SELECT cpu_type FROM vms").all(decodingColumn: "cpu_type", as: String.self)
-            #expect(stored == ["x86-64-v3"])
         }
     }
 

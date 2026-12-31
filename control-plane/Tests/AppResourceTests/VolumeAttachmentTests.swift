@@ -310,9 +310,9 @@ struct VolumeAttachmentTests {
 
     // MARK: - Deleting a VM
 
-    @Test("Deleting a VM detaches its volumes instead of stranding them")
+    @Test("Deleting a VM detaches its volumes, which can then be attached to another VM")
     func deletingAVMDetachesItsVolumes() async throws {
-        try await withAttachmentApp { app, _, admin, project, vm, _ in
+        try await withAttachmentApp { app, builder, admin, project, vm, token in
             let volume = try await makeVolume(
                 named: "reaped-vm-volume", attachedTo: vm, deviceName: "disk0", bootOrder: 0,
                 on: app, user: admin, project: project)
@@ -348,19 +348,6 @@ struct VolumeAttachmentTests {
             // `status` is observed, so the control plane does not move it — the
             // agent's next report does.
             #expect(reloaded.status == .attached)
-        }
-    }
-
-    @Test("A volume detached from a deleted VM is attachable again")
-    func aReleasedVolumeCanBeReattached() async throws {
-        try await withAttachmentApp { app, builder, admin, project, vm, token in
-            let volume = try await makeVolume(
-                named: "reusable-volume", attachedTo: vm, on: app, user: admin, project: project)
-
-            vm.finalizers = []
-            vm.setFixtureDesiredStatus(.absent)
-            try await vm.save(on: app.db)
-            try await ResourceFinalizerService.clear(.agentAbsent, from: vm, on: app.db, app: app)
 
             // A fresh VM, and the volume goes back to work: the attach is
             // accepted rather than refused as still attached to the VM that no
@@ -394,41 +381,34 @@ struct VolumeAttachmentTests {
 
     // MARK: - Device names
 
-    @Test("An attach naming a device that is already taken on the VM is refused")
-    func duplicateDeviceNameIsRefused() async throws {
+    @Test("An attach with a device name or boot order that is taken or illegal is refused, and writes nothing")
+    func conflictingAttachIsRefused() async throws {
         try await withAttachmentApp { app, _, admin, project, vm, token in
             try await attachBootVolume(to: vm, on: nil, using: app.db)
             try await makeVolume(
-                named: "first-volume", attachedTo: vm, deviceName: "disk1",
+                named: "first-volume", attachedTo: vm, deviceName: "disk1", bootOrder: 1,
                 on: app, user: admin, project: project)
-            let second = try await makeVolume(
+            let volume = try await makeVolume(
                 named: "second-volume", on: app, user: admin, project: project)
 
             try await attach(
-                second, to: vm, deviceName: "disk1", token: token, on: app,
+                volume, to: vm, deviceName: "disk1", token: token, on: app,
                 expecting: .conflict, reason: "already in use on this VM")
-
-            // Refused before anything was written.
-            let reloaded = try #require(try await Volume.find(second.id, on: app.db))
-            #expect(reloaded.status == .available)
-            #expect(reloaded.$vm.id == nil)
-        }
-    }
-
-    @Test("An attach naming a device a hypervisor would refuse is rejected at the boundary")
-    func illegalDeviceNameIsRejected() async throws {
-        try await withAttachmentApp { app, _, admin, project, vm, token in
-            try await attachBootVolume(to: vm, on: nil, using: app.db)
-            let volume = try await makeVolume(
-                named: "illegal-name-volume", on: app, user: admin, project: project)
-
+            // Names that a hypervisor would refuse.
             for name in ["disk 1", "", "/var/lib/strato/disk", "-disk"] {
                 try await attach(
                     volume, to: vm, deviceName: name, token: token, on: app,
                     expecting: .badRequest, reason: "Invalid device name")
             }
+            try await attach(
+                volume, to: vm, deviceName: "disk2", bootOrder: 1, token: token, on: app,
+                expecting: .conflict, reason: "Boot order 1 is already in use")
+            try await attach(
+                volume, to: vm, bootOrder: -1, token: token, on: app,
+                expecting: .badRequest, reason: "must not be negative")
 
             let reloaded = try #require(try await Volume.find(volume.id, on: app.db))
+            #expect(reloaded.status == .available)
             #expect(reloaded.deviceName == nil)
             #expect(reloaded.$vm.id == nil)
         }
@@ -627,8 +607,8 @@ struct VolumeAttachmentTests {
         }
     }
 
-    @Test("The database refuses two volumes claiming one device name on a VM")
-    func theDatabaseRefusesDuplicateDeviceNames() async throws {
+    @Test("The database refuses an attached volume whose device name is taken or missing")
+    func theDatabaseRefusesInvalidDeviceNames() async throws {
         try await withAttachmentApp { app, _, admin, project, vm, _ in
             try await makeVolume(
                 named: "index-first", attachedTo: vm, deviceName: "disk0",
@@ -642,60 +622,25 @@ struct VolumeAttachmentTests {
                     named: "index-second", attachedTo: vm, deviceName: "disk0",
                     on: app, user: admin, project: project)
             }
-        }
-    }
 
-    @Test("The database refuses an attached volume that names no device")
-    func theDatabaseRefusesANamelessAttachment() async throws {
-        try await withAttachmentApp { app, _, admin, project, vm, _ in
-            let volume = Volume(
+            let nameless = Volume(
                 name: "nameless-attachment", description: "",
                 projectID: try project.requireID(), environment: "development", size: 1 << 30, status: .attached,
                 createdByID: try admin.requireID())
-            volume.$vm.id = try vm.requireID()
-
+            nameless.$vm.id = try vm.requireID()
             await #expect(throws: (any Error).self) {
-                try await volume.save(on: app.db)
+                try await nameless.save(on: app.db)
             }
         }
     }
 
     // MARK: - Boot order
 
-    @Test("An attach reusing a boot order already on the VM is refused")
-    func duplicateBootOrderIsRefused() async throws {
-        try await withAttachmentApp { app, _, admin, project, vm, token in
-            try await attachBootVolume(to: vm, on: nil, using: app.db)
-            try await makeVolume(
-                named: "boot-first", attachedTo: vm, deviceName: "disk1", bootOrder: 1,
-                on: app, user: admin, project: project)
-            let second = try await makeVolume(
-                named: "boot-second", on: app, user: admin, project: project)
-
-            try await attach(
-                second, to: vm, deviceName: "disk2", bootOrder: 1, token: token, on: app,
-                expecting: .conflict, reason: "Boot order 1 is already in use")
-        }
-    }
-
-    @Test("A negative boot order is rejected")
-    func negativeBootOrderIsRejected() async throws {
-        try await withAttachmentApp { app, _, admin, project, vm, token in
-            try await attachBootVolume(to: vm, on: nil, using: app.db)
-            let volume = try await makeVolume(
-                named: "negative-boot-order", on: app, user: admin, project: project)
-
-            try await attach(
-                volume, to: vm, bootOrder: -1, token: token, on: app,
-                expecting: .badRequest, reason: "must not be negative")
-        }
-    }
-
     // MARK: - Sweep backstop
 
-    @Test("The sweep detaches a volume left pointing at nothing")
+    @Test("The sweep detaches a volume left pointing at nothing, and leaves a healthy attachment alone")
     func sweepRecoversAStrandedAttachment() async throws {
-        try await withAttachmentApp { app, _, admin, project, _, _ in
+        try await withAttachmentApp { app, _, admin, project, vm, _ in
             // The shape a pre-fix VM delete left behind, which a replica running
             // an older build can still produce mid-rollout.
             let volume = try await makeVolume(
@@ -707,6 +652,9 @@ struct VolumeAttachmentTests {
             volume.attachedAgentId = "agent-a"
             try await volume.save(on: app.db)
             let generationBefore = volume.generation
+            let healthy = try await makeVolume(
+                named: "healthy-attachment", attachedTo: vm, deviceName: "disk0", bootOrder: 0,
+                on: app, user: admin, project: project)
             let repairInstant = ClusterInstant.testing(
                 Date(timeIntervalSince1970: 2_000_000_000))
 
@@ -726,23 +674,11 @@ struct VolumeAttachmentTests {
             // `status` is the agent's observation, so the sweep does not invent
             // one — it repairs the attachment and lets the next report speak.
             #expect(swept.status == .attached)
-        }
-    }
 
-    @Test("The sweep leaves a healthy attachment alone")
-    func sweepIgnoresAHealthyAttachment() async throws {
-        try await withAttachmentApp { app, _, admin, project, vm, _ in
-            let volume = try await makeVolume(
-                named: "healthy-attachment", attachedTo: vm, deviceName: "disk0", bootOrder: 0,
-                on: app, user: admin, project: project)
-            let generationBefore = volume.generation
-
-            await app.agentMaintenance.sweepStrandedVolumeAttachments()
-
-            let swept = try #require(try await Volume.find(volume.id, on: app.db))
-            #expect(swept.deviceName == "disk0")
-            #expect(swept.$vm.id == vm.id)
-            #expect(swept.generation == generationBefore)
+            let untouched = try #require(try await Volume.find(healthy.id, on: app.db))
+            #expect(untouched.deviceName == "disk0")
+            #expect(untouched.$vm.id == vm.id)
+            #expect(untouched.generation == healthy.generation)
         }
     }
 }

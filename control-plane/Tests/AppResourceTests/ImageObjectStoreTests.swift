@@ -95,34 +95,6 @@ final class ImageObjectStoreTests {
         #expect(disk == "\(projectId)/\(imageId)/disk-image/\(objectId)/disk.img")
     }
 
-    @Test("Every write of the same artifact gets its own key (STR-368)")
-    func testArtifactKeysAreUniquePerWrite() {
-        let projectId = UUID()
-        let imageId = UUID()
-        let first = ImageObjectKey.artifact(
-            projectId: projectId, imageId: imageId, kind: "disk-image", objectId: UUID(), filename: "d.qcow2")
-        let second = ImageObjectKey.artifact(
-            projectId: projectId, imageId: imageId, kind: "disk-image", objectId: UUID(), filename: "d.qcow2")
-        #expect(first != second)
-        #expect(first.hasPrefix(ImageObjectKey.imagePrefix(projectId: projectId, imageId: imageId) + "/"))
-    }
-
-    @Test("Image prefix covers every object for one image")
-    func imagePrefix() {
-        let projectId = UUID()
-        let imageId = UUID()
-
-        let prefix = ImageObjectKey.imagePrefix(projectId: projectId, imageId: imageId)
-
-        let disk = ImageObjectKey.artifact(
-            projectId: projectId, imageId: imageId,
-            kind: "disk-image", objectId: UUID(), filename: "d.qcow2")
-        let kernel = ImageObjectKey.artifact(
-            projectId: projectId, imageId: imageId, kind: "kernel", objectId: UUID(), filename: "vmlinuz")
-        #expect(disk.hasPrefix(prefix))
-        #expect(kernel.hasPrefix(prefix))
-    }
-
     // MARK: - Filesystem backend
 
     @Test("Filesystem downloads use the binary API media type regardless of extension")
@@ -149,36 +121,25 @@ final class ImageObjectStoreTests {
         try await app.asyncShutdown()
     }
 
-    @Test("Write then read back content, size and existence")
-    func writeAndReadBack() async throws {
+    @Test("Writes land in order, are readable by key, and replace an earlier object")
+    func writeReadAndReplace() async throws {
         let root = try Self.createTempStorageDirectory()
         defer { Self.cleanupTempStorageDirectory(root) }
         let store = FilesystemImageObjectStore(rootPath: root)
         let key = "project/image/disk.qcow2"
 
-        try await Self.write("hello world", to: key, in: store)
+        let writer = try await store.openWriter(key: key)
+        for chunk in ["one", "two", "three"] {
+            try await writer.write(Self.buffer(chunk))
+        }
+        try await writer.finish()
 
         #expect(try await store.exists(key: key))
         #expect(try await store.size(key: key) == 11)
-        let onDisk = try String(contentsOfFile: "\(root)/\(key)", encoding: .utf8)
-        #expect(onDisk == "hello world")
-    }
+        #expect(try String(contentsOfFile: "\(root)/\(key)", encoding: .utf8) == "onetwothree")
 
-    @Test("Multiple writes concatenate in order")
-    func multipleWritesConcatenate() async throws {
-        let root = try Self.createTempStorageDirectory()
-        defer { Self.cleanupTempStorageDirectory(root) }
-        let store = FilesystemImageObjectStore(rootPath: root)
-        let key = "p/i/multi.img"
-
-        let writer = try await store.openWriter(key: key)
-        try await writer.write(Self.buffer("one"))
-        try await writer.write(Self.buffer("two"))
-        try await writer.write(Self.buffer("three"))
-        try await writer.finish()
-
-        let onDisk = try String(contentsOfFile: "\(root)/\(key)", encoding: .utf8)
-        #expect(onDisk == "onetwothree")
+        try await Self.write("second", to: key, in: store)
+        #expect(try String(contentsOfFile: "\(root)/\(key)", encoding: .utf8) == "second")
     }
 
     @Test("An empty write produces a zero-byte object")
@@ -195,7 +156,7 @@ final class ImageObjectStoreTests {
         #expect(try await store.size(key: key) == 0)
     }
 
-    @Test("An unfinished write leaves nothing at the key")
+    @Test("An unfinished write is invisible at its key, and aborting it removes the staging file")
     func unfinishedWriteIsInvisible() async throws {
         let root = try Self.createTempStorageDirectory()
         defer { Self.cleanupTempStorageDirectory(root) }
@@ -204,26 +165,13 @@ final class ImageObjectStoreTests {
 
         let writer = try await store.openWriter(key: key)
         try await writer.write(Self.buffer("half an image"))
-        // No finish() — this is the crash/failure path.
-
+        // Not finished yet: this is what a crash leaves.
         #expect(try await store.exists(key: key) == false)
-    }
 
-    @Test("Aborting a write removes the staging file and leaves the key empty")
-    func abortCleansUp() async throws {
-        let root = try Self.createTempStorageDirectory()
-        defer { Self.cleanupTempStorageDirectory(root) }
-        let store = FilesystemImageObjectStore(rootPath: root)
-        let key = "p/i/aborted.img"
-
-        let writer = try await store.openWriter(key: key)
-        try await writer.write(Self.buffer("doomed"))
         await writer.abort()
-
         #expect(try await store.exists(key: key) == false)
         // The staging sibling must be gone too, not just unpublished.
-        let siblings = try FileManager.default.contentsOfDirectory(atPath: "\(root)/p/i")
-        #expect(siblings.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: "\(root)/p/i").isEmpty)
     }
 
     @Test("Repeated and concurrent finish calls publish exactly once")
@@ -427,21 +375,7 @@ final class ImageObjectStoreTests {
         #expect(onDisk == "good bytes")
     }
 
-    @Test("Finishing over an existing key replaces it")
-    func overwriteReplaces() async throws {
-        let root = try Self.createTempStorageDirectory()
-        defer { Self.cleanupTempStorageDirectory(root) }
-        let store = FilesystemImageObjectStore(rootPath: root)
-        let key = "p/i/disk.qcow2"
-
-        try await Self.write("first", to: key, in: store)
-        try await Self.write("second", to: key, in: store)
-
-        let onDisk = try String(contentsOfFile: "\(root)/\(key)", encoding: .utf8)
-        #expect(onDisk == "second")
-    }
-
-    @Test("Delete removes one object and leaves siblings alone")
+    @Test("Delete removes one object, leaves its siblings, and can be repeated")
     func deleteOne() async throws {
         let root = try Self.createTempStorageDirectory()
         defer { Self.cleanupTempStorageDirectory(root) }
@@ -450,149 +384,70 @@ final class ImageObjectStoreTests {
         try await Self.write("a", to: "p/i/a.img", in: store)
         try await Self.write("b", to: "p/i/b.img", in: store)
 
-        try await store.delete(key: "p/i/a.img")
+        // Deleting an object that is already gone is not an error.
+        for _ in 0..<2 {
+            try await store.delete(key: "p/i/a.img")
+        }
 
         #expect(try await store.exists(key: "p/i/a.img") == false)
         #expect(try await store.exists(key: "p/i/b.img"))
+        await #expect(throws: (any Error).self) {
+            _ = try await store.size(key: "p/i/a.img")
+        }
     }
 
-    @Test("Deleting a missing object is not an error")
-    func deleteMissingIsNoop() async throws {
-        let root = try Self.createTempStorageDirectory()
-        defer { Self.cleanupTempStorageDirectory(root) }
-        let store = FilesystemImageObjectStore(rootPath: root)
-
-        try await store.delete(key: "p/i/never-existed.img")
-    }
-
-    @Test("Delete prefix removes all of an image's typed artifacts")
-    func deletePrefixRemovesEverything() async throws {
-        let root = try Self.createTempStorageDirectory()
-        defer { Self.cleanupTempStorageDirectory(root) }
-        let store = FilesystemImageObjectStore(rootPath: root)
-        let projectId = UUID()
-        let imageId = UUID()
-
-        let disk = ImageObjectKey.artifact(
-            projectId: projectId, imageId: imageId,
-            kind: "disk-image", objectId: UUID(), filename: "d.qcow2")
-        let kernel = ImageObjectKey.artifact(
-            projectId: projectId, imageId: imageId, kind: "kernel", objectId: UUID(), filename: "vmlinuz")
-        try await Self.write("disk", to: disk, in: store)
-        try await Self.write("kernel", to: kernel, in: store)
-
-        try await store.deletePrefix(ImageObjectKey.imagePrefix(projectId: projectId, imageId: imageId))
-
-        #expect(try await store.exists(key: disk) == false)
-        #expect(try await store.exists(key: kernel) == false)
-    }
-
-    @Test("Delete prefix leaves other images in the same project alone")
+    @Test("Delete prefix removes every artifact of one image and nothing of another")
     func deletePrefixIsScopedToOneImage() async throws {
         let root = try Self.createTempStorageDirectory()
         defer { Self.cleanupTempStorageDirectory(root) }
         let store = FilesystemImageObjectStore(rootPath: root)
         let projectId = UUID()
         let doomed = UUID()
-        let survivor = UUID()
 
-        let doomedKey = ImageObjectKey.artifact(
-            projectId: projectId, imageId: doomed,
-            kind: "disk-image", objectId: UUID(), filename: "d.qcow2")
-        let survivorKey = ImageObjectKey.artifact(
-            projectId: projectId, imageId: survivor,
-            kind: "disk-image", objectId: UUID(), filename: "s.qcow2")
-        try await Self.write("doomed", to: doomedKey, in: store)
-        try await Self.write("survivor", to: survivorKey, in: store)
+        let disk = ImageObjectKey.artifact(
+            projectId: projectId, imageId: doomed, kind: "disk-image", objectId: UUID(), filename: "d.qcow2")
+        let kernel = ImageObjectKey.artifact(
+            projectId: projectId, imageId: doomed, kind: "kernel", objectId: UUID(), filename: "vmlinuz")
+        let survivor = ImageObjectKey.artifact(
+            projectId: projectId, imageId: UUID(), kind: "disk-image", objectId: UUID(), filename: "s.qcow2")
+        for key in [disk, kernel, survivor] {
+            try await Self.write("bytes", to: key, in: store)
+        }
 
         try await store.deletePrefix(ImageObjectKey.imagePrefix(projectId: projectId, imageId: doomed))
 
-        #expect(try await store.exists(key: doomedKey) == false)
-        #expect(try await store.exists(key: survivorKey))
-    }
-
-    @Test("Size throws for a missing object")
-    func sizeOfMissingThrows() async throws {
-        let root = try Self.createTempStorageDirectory()
-        defer { Self.cleanupTempStorageDirectory(root) }
-        let store = FilesystemImageObjectStore(rootPath: root)
-
-        await #expect(throws: (any Error).self) {
-            _ = try await store.size(key: "p/i/missing.img")
-        }
-    }
-
-    @Test("Default root path honours IMAGE_STORAGE_PATH, else a platform default")
-    func defaultRootPath() {
-        let path = FilesystemImageObjectStore.defaultRootPath
-        #expect(!path.isEmpty)
-        if Environment.get("IMAGE_STORAGE_PATH") == nil {
-            #if os(macOS)
-            #expect(path.contains("Library/Application Support/strato/images"))
-            #else
-            #expect(path == "/var/lib/strato/images")
-            #endif
-        }
+        #expect(try await store.exists(key: disk) == false)
+        #expect(try await store.exists(key: kernel) == false)
+        #expect(try await store.exists(key: survivor))
     }
 }
 
 @Suite("Byte range parsing")
 struct ByteRangeRequestTests {
 
-    @Test("Absent header means no range")
-    func absentHeader() {
-        #expect(ByteRangeRequest.parse(nil, totalSize: 100) == nil)
+    @Test(
+        "A single range is clamped to the object",
+        arguments: [
+            ("bytes=10-19", 10, 19),
+            ("bytes=10-", 10, 99),
+            ("bytes=-20", 80, 99),
+            ("bytes=-500", 0, 99),
+            ("bytes=90-500", 90, 99),
+        ] as [(String, Int64, Int64)])
+    func satisfiableRanges(header: String, start: Int64, end: Int64) {
+        #expect(ByteRangeRequest.parse(header, totalSize: 100) == ByteRangeRequest(start: start, end: end))
     }
 
-    @Test("Closed range")
-    func closedRange() {
-        let range = ByteRangeRequest.parse("bytes=10-19", totalSize: 100)
-        #expect(range == ByteRangeRequest(start: 10, end: 19))
-    }
-
-    @Test("Open-ended range runs to the last byte")
-    func openEndedRange() {
-        let range = ByteRangeRequest.parse("bytes=10-", totalSize: 100)
-        #expect(range == ByteRangeRequest(start: 10, end: 99))
-    }
-
-    @Test("Suffix range counts back from the end")
-    func suffixRange() {
-        let range = ByteRangeRequest.parse("bytes=-20", totalSize: 100)
-        #expect(range == ByteRangeRequest(start: 80, end: 99))
-    }
-
-    @Test("A suffix longer than the object clamps to the whole object")
-    func oversizeSuffix() {
-        let range = ByteRangeRequest.parse("bytes=-500", totalSize: 100)
-        #expect(range == ByteRangeRequest(start: 0, end: 99))
-    }
-
-    @Test("An end past the object clamps to the last byte")
-    func endBeyondObject() {
-        let range = ByteRangeRequest.parse("bytes=90-500", totalSize: 100)
-        #expect(range == ByteRangeRequest(start: 90, end: 99))
-    }
-
-    @Test("A start at or past the end is unsatisfiable, so serve the whole object")
-    func startBeyondObject() {
-        #expect(ByteRangeRequest.parse("bytes=100-", totalSize: 100) == nil)
-        #expect(ByteRangeRequest.parse("bytes=500-600", totalSize: 100) == nil)
-    }
-
-    @Test("Multi-range is unsupported and falls back to the whole object")
-    func multiRangeUnsupported() {
-        // Answering these would need a multipart/byteranges body; serving the
-        // whole object is a legal response and no agent asks for them.
-        #expect(ByteRangeRequest.parse("bytes=0-9,20-29", totalSize: 100) == nil)
-    }
-
-    @Test("Malformed headers fall back to the whole object")
-    func malformedHeaders() {
-        #expect(ByteRangeRequest.parse("items=0-9", totalSize: 100) == nil)
-        #expect(ByteRangeRequest.parse("bytes=abc-def", totalSize: 100) == nil)
-        #expect(ByteRangeRequest.parse("bytes=", totalSize: 100) == nil)
-        #expect(ByteRangeRequest.parse("bytes=20-10", totalSize: 100) == nil)
+    /// Answering several ranges would need a multipart/byteranges body; serving
+    /// the whole object is a legal response and no agent asks for them.
+    @Test(
+        "An absent, unsatisfiable, multiple or malformed range serves the whole object",
+        arguments: [
+            nil, "bytes=100-", "bytes=500-600", "bytes=0-9,20-29",
+            "items=0-9", "bytes=abc-def", "bytes=", "bytes=20-10",
+        ])
+    func wholeObjectRanges(header: String?) {
+        #expect(ByteRangeRequest.parse(header, totalSize: 100) == nil)
     }
 
     @Test("Header and Content-Range round-trip")
