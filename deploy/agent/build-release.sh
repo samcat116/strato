@@ -25,10 +25,8 @@ enum CompiledBuildInfo {
 EOF
 xml_dir="$PWD/agent/.build/static-xml"
 bash deploy/agent/build-static-xml.sh "$xml_dir"
-# Swift 6.4.0's default backend dropped Foundation's static dependencies:
+# The native backend links Foundation's static dependencies:
 # https://github.com/swiftlang/swift-build/issues/1764
-# 6.4.4 links the runtime probe with it; the agent stays on native until its
-# own release build is proven there.
 swift build --package-path agent -c release --product StratoAgent --static-swift-stdlib \
   --build-system native -j 4 --cache-path "$SWIFTPM_CACHE_PATH" \
   -Xlinker "-L$xml_dir"
