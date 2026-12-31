@@ -21,39 +21,21 @@ struct URLSessionClientTransportTests {
         #expect(!detail.isEmpty)
     }
 
-    private func request(path: String) -> HTTPRequest {
-        HTTPRequest(method: .get, scheme: nil, authority: nil, path: path)
-    }
-
-    @Test("Joins the server URL with the operation's path and query")
-    func testPlainServerURL() throws {
+    @Test(
+        "The operation's path and query join the server URL, whose own prefix and query stay",
+        arguments: [
+            ("https://strato.example.com", "/api/vms?limit=500", "https://strato.example.com/api/vms?limit=500"),
+            ("https://example.com/strato", "/api/vms", "https://example.com/strato/api/vms"),
+            ("https://strato.example.com/", "/api/vms", "https://strato.example.com/api/vms"),
+            (
+                "https://strato.example.com/?tenant=acme", "/api/vms?limit=500",
+                "https://strato.example.com/api/vms?tenant=acme&limit=500"
+            ),
+        ])
+    func operationURL(server: String, path: String, expected: String) throws {
         let url = try URLSessionClientTransport.url(
-            baseURL: URL(string: "https://strato.example.com")!,
-            request: request(path: "/api/vms?limit=500"))
-        #expect(url.absoluteString == "https://strato.example.com/api/vms?limit=500")
-    }
-
-    @Test("A server URL mounted under a path prefix keeps that prefix")
-    func testPrefixedServerURL() throws {
-        let url = try URLSessionClientTransport.url(
-            baseURL: URL(string: "https://example.com/strato")!,
-            request: request(path: "/api/vms"))
-        #expect(url.absoluteString == "https://example.com/strato/api/vms")
-    }
-
-    @Test("A trailing slash on the server URL does not double up")
-    func testTrailingSlash() throws {
-        let url = try URLSessionClientTransport.url(
-            baseURL: URL(string: "https://strato.example.com/")!,
-            request: request(path: "/api/vms"))
-        #expect(url.absoluteString == "https://strato.example.com/api/vms")
-    }
-
-    @Test("A query string on the server URL is kept alongside the operation's")
-    func testServerURLQueryIsPreserved() throws {
-        let url = try URLSessionClientTransport.url(
-            baseURL: URL(string: "https://strato.example.com/?tenant=acme")!,
-            request: request(path: "/api/vms?limit=500"))
-        #expect(url.absoluteString == "https://strato.example.com/api/vms?tenant=acme&limit=500")
+            baseURL: try #require(URL(string: server)),
+            request: HTTPRequest(method: .get, scheme: nil, authority: nil, path: path))
+        #expect(url.absoluteString == expected)
     }
 }

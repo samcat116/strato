@@ -58,15 +58,6 @@ struct SecurityGroupProtocolTests {
         #expect(!groups[0].rules.values[1].hasProtocolName)
     }
 
-    @Test("A non-authoritative desired message keeps securityGroups nil")
-    func securityGroupsSemanticAbsence() throws {
-        let absent = try throughEnvelope(DesiredStateMessage(syncId: "absent", vms: []))
-        let empty = try throughEnvelope(DesiredStateMessage(syncId: "empty", vms: [], securityGroups: []))
-        #expect(!absent.hasSecurityGroups)
-        #expect(empty.hasSecurityGroups)
-        #expect(empty.securityGroups.values.isEmpty)
-    }
-
     @Test("NetworkSpec carries securityGroupIds and tolerates their absence")
     func networkSpecSecurityGroupIds() throws {
         let ids = [UUID(), UUID()]

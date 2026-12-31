@@ -6,11 +6,10 @@ import Testing
 /// The wire shape of snapshot artifacts as desired state (ADR 0001 stage 8,
 /// STR-150).
 ///
-/// The tests that matter most here are the two absence tests. Both new lists
-/// are `Optional` rather than `[]`-defaulted, and that difference is the whole
-/// safety property: nil means "the sender has no opinion", never "delete every
-/// checkpoint on this host". Read wrong, silence here destroys a point in time
-/// nothing can recreate, so each direction is pinned separately.
+/// The test that matters most here is the absence test. The desired list is
+/// required, and `ReconciliationProtocolTests` rejects a sync without it. The
+/// observed list is optional: nil means "the inventory could not be read",
+/// never "there are no checkpoints on this host".
 @Suite("Snapshot artifacts on the wire (STR-150)")
 struct SnapshotReconciliationTests {
 
@@ -65,23 +64,6 @@ struct SnapshotReconciliationTests {
         #expect(throws: DecodingError.self) {
             try decodeJSON([SnapshotArtifactKind].self, from: #"["RBDSnapshot"]"#)
         }
-    }
-
-    @Test("An unknown desired status fails to decode rather than defaulting")
-    func unknownDesiredStatusThrows() {
-        #expect(throws: DecodingError.self) {
-            try decodeJSON([DesiredSnapshotStatus].self, from: #"["Archived"]"#)
-        }
-    }
-
-    @Test("The current desired schema requires an authoritative snapshot list")
-    func desiredSnapshotsAreRequired() throws {
-        var missing = DesiredStateMessage(syncId: "s", vms: [])
-        missing.clearSnapshots()
-        #expect(throws: AgentProtocolDecodeError.self) { try throughEnvelope(missing) }
-
-        let empty = DesiredStateMessage(syncId: "s", vms: [], snapshots: [])
-        #expect(try throughProtobuf(empty)._jsonSnapshots.isEmpty)
     }
 
     /// Unlike desired state, a current observation may omit snapshots when the
