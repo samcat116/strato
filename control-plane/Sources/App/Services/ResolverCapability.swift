@@ -1,4 +1,6 @@
 import Fluent
+import SQLKit
+import StratoShared
 import Vapor
 
 /// Who can run the per-network DNS resolver, and why a network's guests might
@@ -28,13 +30,7 @@ enum ResolverCapability {
     static func incapableAgentNames(inSite siteID: UUID, on db: any Database) async throws
         -> [String]
     {
-        let instant = try await ClusterClock.read(on: db)
-        return try await Agent.query(on: db)
-            .filter(\.$site.$id == siteID)
-            .all()
-            .filter { !$0.effectiveResolverCapable(at: instant) }
-            .map(\.name)
-            .sorted()
+        return try await incapableAgents(inSite: siteID, on: db).map(\.name).sorted()
     }
 
     /// Every resolver-incapable agent in the fleet, grouped for repeated asking.
@@ -42,18 +38,61 @@ enum ResolverCapability {
     /// One query, so listing N networks costs one round trip rather than N. The
     /// common case materializes zero rows.
     static func index(on db: any Database) async throws -> Index {
-        let instant = try await ClusterClock.read(on: db)
-        return Index(
-            incapable: try await Agent.query(on: db)
-                .all()
-                .filter { !$0.effectiveResolverCapable(at: instant) })
+        return Index(incapable: try await incapableAgents(on: db))
+    }
+
+    /// An agent that cannot run the resolver, and the site it withholds it from.
+    struct IncapableAgent: Decodable, Sendable {
+        let siteID: UUID
+        let name: String
+
+        enum CodingKeys: String, CodingKey {
+            case siteID = "site_id"
+            case name
+        }
+    }
+
+    /// `Agent.effectiveResolverCapable` as SQL; change the two together.
+    ///
+    /// PostgreSQL decides because every agent's desired-state poll asks this
+    /// about its whole site. Loading those rows made the control plane decode
+    /// every agent of a site for each of them, so a site twice the size cost
+    /// four times the work.
+    ///
+    /// The age of an agent's report is measured with the clock of this query.
+    /// An instant read beforehand would be older than a report that arrived in
+    /// between, and a report from the future counts as unusable.
+    private static func incapableAgents(inSite siteID: UUID? = nil, on db: any Database) async throws
+        -> [IncapableAgent]
+    {
+        let usableStates = [NodeDependencyFunctionalState.healthy, .degraded].map(\.protocolValue)
+        let affectsResolver = "[\"\(NodeCapability.networkResolver.protocolValue)\"]"
+        var query: SQLQueryString = """
+            SELECT site_id, name FROM \(ident: Agent.schema)
+            WHERE (
+                resolver_capable
+                AND dependency_observations_received_at <= clock_timestamp()
+                AND dependency_observations_received_at
+                    >= clock_timestamp() - make_interval(secs => \(bind: Agent.dependencyObservationStaleAfter))
+                AND (
+                    SELECT bool_and(
+                        observation->>'desiredState' = \(bind: NodeDependencyDesiredState.required.protocolValue)
+                        AND observation->>'compatibility' = \(bind: NodeDependencyCompatibility.compatible.protocolValue)
+                        AND observation->>'functionalState' = ANY(\(bind: usableStates)))
+                    FROM unnest(dependency_observations) AS observation
+                    WHERE observation->'affectedCapabilities' @> \(bind: affectsResolver)::text::jsonb
+                )
+            ) IS NOT TRUE
+            """
+        if let siteID { query += " AND site_id = \(bind: siteID)" }
+        return try await db.requireSQL().raw(query).all(decoding: IncapableAgent.self)
     }
 
     /// A fleet-wide snapshot of which sites are holding the resolver back.
     struct Index: Sendable {
         private let bySite: [UUID: [String]]
-        init(incapable: [Agent]) {
-            self.bySite = Dictionary(grouping: incapable) { $0.$site.id }
+        init(incapable: [IncapableAgent]) {
+            self.bySite = Dictionary(grouping: incapable) { $0.siteID }
                 .mapValues { $0.map(\.name).sorted() }
         }
 

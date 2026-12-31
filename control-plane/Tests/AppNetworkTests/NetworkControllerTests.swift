@@ -1176,18 +1176,10 @@ final class NetworkControllerTests {
     func capabilityIndexScopesBySite() {
         let siteA = UUID()
         let siteB = UUID()
-        func incapableAgent(named name: String, site: UUID) -> Agent {
-            let agent = Agent(
-                name: name, hostname: name, version: "1.0", siteID: site,
-                resources: AgentResources(
-                    totalCPU: 1, availableCPU: 1, totalMemory: 1, availableMemory: 1,
-                    totalDisk: 1, availableDisk: 1))
-            return agent
-        }
         let index = ResolverCapability.Index(incapable: [
-            incapableAgent(named: "old-b", site: siteB),
-            incapableAgent(named: "old-a2", site: siteA),
-            incapableAgent(named: "old-a1", site: siteA),
+            .init(siteID: siteB, name: "old-b"),
+            .init(siteID: siteA, name: "old-a2"),
+            .init(siteID: siteA, name: "old-a1"),
         ])
 
         #expect(index.incapableAgentNames(forSite: siteA) == ["old-a1", "old-a2"])

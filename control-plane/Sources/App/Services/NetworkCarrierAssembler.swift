@@ -74,9 +74,8 @@ extension DesiredStateAssembler {
     func resolverCapableSiteWide(site: Site, on db: any Database) async throws -> Bool {
         let siteID = try site.requireID()
         // One query returning the offending names rather than a count plus a
-        // second lookup on failure: the common answer materializes zero rows, so
-        // this costs the hot path nothing, and the names are what makes the
-        // withholding actionable. The predicate itself lives on
+        // second lookup on failure: the common answer returns zero rows, and the
+        // names are what makes the withholding actionable. The predicate itself lives on
         // `ResolverCapability`, shared with the API surface that has to report
         // the same verdict (STR-201).
         let names = try await ResolverCapability.incapableAgentNames(inSite: siteID, on: db)
@@ -85,7 +84,9 @@ extension DesiredStateAssembler {
                 "Withholding the per-network DNS resolver: not every agent in the site can run it",
                 metadata: [
                     "siteId": .string(siteID.uuidString),
-                    "incapableAgents": .string(names.joined(separator: ",")),
+                    "incapableAgentCount": .stringConvertible(names.count),
+                    // Every poll of every agent in the site logs this line.
+                    "incapableAgents": .string(names.prefix(20).joined(separator: ",")),
                     "remedy": .string(
                         "install CoreDNS on these hosts and restart their agents, "
                             + "or delete the rows of any that are decommissioned"),

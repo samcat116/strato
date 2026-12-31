@@ -864,6 +864,8 @@ extension Agent {
         sandboxNetworkingCapable && dependencyAllows(.sandboxNetworking, at: instant)
     }
 
+    /// `ResolverCapability` asks the same of a whole site in SQL; change the two
+    /// together.
     func effectiveResolverCapable(at instant: ClusterInstant) -> Bool {
         resolverCapable && dependencyAllows(.networkResolver, at: instant)
     }
