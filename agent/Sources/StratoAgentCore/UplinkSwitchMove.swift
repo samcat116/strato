@@ -60,11 +60,14 @@ public struct UplinkProbeTarget: Hashable, Sendable {
     public let mac: String
     /// The workload port whose host answers. Nil when the router's gateway does.
     public let logicalPort: String?
+    /// Whether this is the router port's own address, not one that it translates.
+    public let isRouterPort: Bool
 
-    public init(address: String, mac: String, logicalPort: String? = nil) {
+    public init(address: String, mac: String, logicalPort: String? = nil, isRouterPort: Bool = false) {
         self.address = address
         self.mac = mac
         self.logicalPort = logicalPort
+        self.isRouterPort = isRouterPort
     }
 }
 
@@ -97,7 +100,7 @@ public enum UplinkSwitchMove {
     /// first, then its floating IPs.
     public static func probeTargets(for router: DesiredRouter, uplinkAddress: String) -> [UplinkProbeTarget] {
         guard let routerMAC = OVNNaming.routerPortMAC(gateway: uplinkAddress) else { return [] }
-        return [UplinkProbeTarget(address: uplinkAddress, mac: routerMAC)]
+        return [UplinkProbeTarget(address: uplinkAddress, mac: routerMAC, isRouterPort: true)]
             + router.dnatRules.map {
                 UplinkProbeTarget(
                     address: $0.externalIP, mac: $0.externalMAC ?? routerMAC,
@@ -108,6 +111,11 @@ public enum UplinkSwitchMove {
 
 /// ARP probes (RFC 5227): requests from `0.0.0.0`, so that nobody stores the
 /// sender. They go to the owner's MAC address instead of to everyone.
+///
+/// OVN answers for a router port's own address only when the sender is in the
+/// port's subnet, unless IPv4 source NAT uses the address too. A project with only
+/// IPv6 has none (#2282). So a request for such an address names that address as
+/// its sender, the one that the router never looks up.
 ///
 /// A request can carry a VLAN tag. Answers come without one, because the kernel
 /// takes it off before it hands a frame to a socket.
@@ -124,7 +132,7 @@ public enum ARPProbe {
         guard let address = IPv4Address(target.address), let mac = MACAddress(target.mac) else { return nil }
         var frame = bytes(mac) + bytes(source)
         if let vlan { frame += [0x81, 0x00, UInt8(vlan >> 8 & 0x0f), UInt8(vlan & 0xff)] }
-        frame += header + [0x00, 0x01] + bytes(source) + [0, 0, 0, 0]
+        frame += header + [0x00, 0x01] + bytes(source) + (target.isRouterPort ? bytes(address) : [0, 0, 0, 0])
         frame += [UInt8](repeating: 0, count: 6) + bytes(address)
         return frame
     }

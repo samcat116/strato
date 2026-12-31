@@ -78,7 +78,7 @@ struct NAT64Tests {
         #expect(hasDefault)
         #expect(links == ["wan0", "wan1", "wan2"])
         let rules = try NAT64.firewall(ingress: "br-ex", addresses: [], links: links)
-        let service = NAT64.service(binary: "/usr/local/bin/tayga", lan: false, links: links)
+        let service = NAT64.service(binary: "/usr/local/bin/tayga", ingress: "br-ex", links: links)
         for link in links {
             #expect(rules.contains("\"\(link)\""))
             #expect(service.contains("/proc/sys/net/ipv4/conf/\(link)/forwarding"))
@@ -87,7 +87,7 @@ struct NAT64Tests {
 
     @Test("Stopping turns off forwarding where Strato turned it on, also on a link that is no uplink anymore")
     func restoresForwarding() throws {
-        let service = NAT64.service(binary: "/usr/local/bin/tayga", lan: false, links: ["bond0"])
+        let service = NAT64.service(binary: "/usr/local/bin/tayga", ingress: "br-ex", links: ["bond0"])
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("nat64-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         func setting(_ link: String) -> URL { root.appendingPathComponent("conf/\(link)/forwarding") }
@@ -135,6 +135,36 @@ struct NAT64Tests {
         #expect(routing.ownAddresses(bridge: "br-ex", site: site).isEmpty)
     }
 
+    @Test("A host reports a public address on its loopback device, and no other one from there")
+    func loopbackInventory() {
+        let routing = HostRouting(addresses: [
+            .init(device: "lo", cidr: "127.0.0.1/8"), .init(device: "lo", cidr: "::1/128"),
+            .init(device: "lo", cidr: "198.51.100.7/32"), .init(device: "eth0", cidr: "192.0.2.3/24"),
+        ])
+        #expect(routing.ownAddresses(bridge: "br-ex").map(\.ip) == ["198.51.100.7", "192.0.2.3"])
+    }
+
+    @Test("Without the firewall's mark, what guests send to the prefix is refused", arguments: [NAT64.bridge, "br-ex"])
+    func failsClosed(ingress: String) throws {
+        let rules = try NAT64.firewall(ingress: ingress, addresses: [])
+        #expect(rules.contains("iifname \"\(ingress)\" ip6 daddr \(NAT64.prefix) meta mark set meta mark | 0x10000000"))
+        let unit = NAT64.service(binary: "/usr/local/bin/tayga", ingress: ingress)
+        let rule = try #require(
+            unit.range(
+                of: "ExecStartPre=/usr/sbin/ip -6 rule add iif \(ingress) to \(NAT64.prefix) fwmark 0/0x10000000 "
+                    + "priority 101 unreachable\n"))
+        let route = try #require(unit.range(of: "ip -6 route add \(NAT64.prefix)"))
+        #expect(rule.lowerBound < route.lowerBound)
+    }
+
+    @Test("Stopping doesn't need Tayga's program")
+    func stopWithoutProgram() {
+        let unit = NAT64.service(binary: "/usr/local/bin/tayga", ingress: NAT64.bridge)
+        let stop = unit.split(separator: "\n").filter { $0.hasPrefix("ExecStopPost=") }
+        #expect(stop.contains("ExecStopPost=-/usr/sbin/ip link delete dev strato64"))
+        #expect(!stop.contains { $0.contains("tayga ") })
+    }
+
     @Test("Overlaps include host routes and site pools but skip the translator's own routes")
     func conflict() {
         var host = HostRouting(routes: [
@@ -158,7 +188,7 @@ struct NAT64Tests {
             #expect(script.contains("ip saddr \(NAT64.pool) masquerade"))
         }
         #expect(throws: HostFirewallError.self) { try NAT64.firewall(ingress: "br\"*\n", addresses: []) }
-        let unit = NAT64.service(binary: "/usr/local/bin/tayga", lan: true)
+        let unit = NAT64.service(binary: "/usr/local/bin/tayga", ingress: NAT64.bridge)
         #expect(unit.contains("Requires=strato-nat64-firewall.service"))
         let load = try #require(unit.range(of: "nft -f"))
         let route = try #require(unit.range(of: "route add"))

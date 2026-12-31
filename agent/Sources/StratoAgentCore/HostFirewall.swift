@@ -59,6 +59,8 @@ public protocol HostFirewallHosting: Sendable {
     func changes() async throws -> AsyncStream<Void>
     /// Withdraw dependent services while their protection is unavailable.
     func protectionFailed() async throws
+    /// Bring back what `protectionFailed` withdrew.
+    func protectionRestored() async throws
 }
 
 /// Keeps the rules of a `HostFirewallTable` loaded (STR-444).
@@ -76,6 +78,7 @@ public actor HostFirewall {
     private var listing: String?
     private var watcher: Task<Void, Never>?
     private var tail: Task<Void, Never>?
+    private var isWithdrawn = false
 
     public init(
         host: any HostFirewallHosting, retryDelay: Duration = .seconds(5),
@@ -88,7 +91,11 @@ public actor HostFirewall {
     }
 
     /// A failed restore must not trigger a health check restart of a dependent service.
-    public var isProtected: Bool { watcher != nil && listing != nil }
+    /// Waits for a restore that is under way, which says nothing yet.
+    public func isProtected() async -> Bool {
+        await tail?.value
+        return watcher != nil && listing != nil
+    }
 
     /// Takes over the rules of an earlier agent process, without waiting for the
     /// control plane to answer.
@@ -148,10 +155,22 @@ public actor HostFirewall {
         // Set first, so that the watcher keeps trying when this fails.
         script = new
         listing = nil
-        try await host.load()
-        guard let loaded = try await host.listing() else { throw HostFirewallError.notKept }
-        listing = loaded
+        // A restart of nftables clears the tables twice, so rules that are loaded
+        // in between are gone right away.
+        for attempt in 0..<4 where listing == nil {
+            if attempt > 0 { try await Task.sleep(for: settleDelay) }
+            try await host.load()
+            listing = try await host.listing()
+        }
+        guard listing != nil else { throw HostFirewallError.notKept }
         if isChange { logger.info("Loaded the firewall rules") }
+        guard isWithdrawn else { return }
+        do {
+            try await host.protectionRestored()
+            isWithdrawn = false
+        } catch {
+            logger.error("Cannot start the service again that needs the firewall: \(error)")
+        }
     }
 
     private func watchEnded() async {
@@ -163,6 +182,7 @@ public actor HostFirewall {
 
     private func withdraw() async {
         listing = nil
+        isWithdrawn = true
         do { try await host.protectionFailed() } catch {
             logger.error("Cannot stop the service after losing its firewall: \(error)")
         }
