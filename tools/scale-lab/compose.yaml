@@ -1,0 +1,98 @@
+# A throwaway control plane for fleets of simulated agents. It is separate from any
+# other Strato on the machine: own project name, own loopback ports, data in memory
+# or in its own volumes. `docker compose down --volumes` removes everything.
+name: strato-scale
+services:
+  db:
+    image: postgres:16-alpine
+    # Defaults, as in deploy/compose, plus statement statistics.
+    command: [postgres, -c, shared_preload_libraries=pg_stat_statements, -c, pg_stat_statements.max=10000]
+    environment: {POSTGRES_DB: strato, POSTGRES_USER: strato, POSTGRES_PASSWORD: strato}
+    volumes: [db:/var/lib/postgresql/data]
+    shm_size: 256m
+    mem_limit: ${DB_MEMORY:-3g}
+    cpus: ${DB_CPUS:-0}
+    healthcheck: {test: [CMD-SHELL, pg_isready -U strato -d strato], interval: 1s, retries: 60}
+
+  valkey:
+    image: valkey/valkey:8.0-alpine
+    command: [valkey-server, --save, ""]
+    healthcheck: {test: [CMD, valkey-cli, ping], interval: 1s, retries: 60}
+
+  # Owns the network that the control plane and Envoy share, as in deploy/compose.
+  netns:
+    image: alpine
+    command: [sleep, infinity]
+    init: true
+    networks: {default: {aliases: [control-plane]}}
+    ports: ["127.0.0.1:${STRATO_PORT:-18080}:8080", "127.0.0.1:${ENVOY_STATS_PORT:-19902}:9902"]
+
+  # The simulated agents, in a box of their own with a memory limit. See fleet.sh.
+  fleet:
+    # This image has the libraries that the agent needs.
+    image: ${CONTROL_PLANE_IMAGE:-ghcr.io/samcat116/strato-control-plane:${STRATO_VERSION}}
+    entrypoint: [sleep, infinity]
+    user: "0:0"
+    init: true
+    mem_limit: ${FLEET_MEMORY:-6g}
+    cpus: ${FLEET_CPUS:-0}
+    pids_limit: -1
+    volumes: ["./:/lab", "fleet:/lab/state/fleet"]
+    working_dir: /lab
+
+  control-plane: &control-plane
+    image: ${CONTROL_PLANE_IMAGE:-ghcr.io/samcat116/strato-control-plane:${STRATO_VERSION}}
+    network_mode: service:netns
+    environment:
+      DATABASE_HOST: db
+      DATABASE_PORT: 5432
+      DATABASE_NAME: strato
+      DATABASE_USERNAME: strato
+      DATABASE_PASSWORD: strato
+      DATABASE_TLS: disable
+      DATABASE_POOL_SIZE: ${DATABASE_POOL_SIZE:-16}
+      VALKEY_HOST: valkey
+      VALKEY_PORT: 6379
+      BASE_URL: http://localhost:${STRATO_PORT:-18080}
+      WEBAUTHN_RELYING_PARTY_ID: localhost
+      WEBAUTHN_RELYING_PARTY_ORIGIN: http://localhost:${STRATO_PORT:-18080}
+      IMAGE_STORAGE_BACKEND: filesystem
+      IMAGE_STORAGE_PATH: /tmp/images
+      SPIRE_ENABLED: "true"
+      SPIRE_TRUST_DOMAIN: strato.local
+      # As in deploy/compose: checks the certificate that Envoy passes on again.
+      SPIRE_TRUST_BUNDLE_PATH: /certs/ca.pem
+      OUTBOUND_FETCH_ALLOW_PRIVATE_HOSTS: "true"
+      RELEASE_CHECK_ENABLED: "false"
+      WEBHOOK_DELIVERY_ENABLED: "false"
+      RATE_LIMIT_ENABLED: "false"
+      OTEL_METRICS_ENABLED: "false"
+      OTEL_LOGS_ENABLED: "false"
+      OTEL_TRACES_ENABLED: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ulimits: {nofile: {soft: "${CONTROL_PLANE_FILES:-20000}", hard: "${CONTROL_PLANE_FILES:-20000}"}}
+    cpus: ${CONTROL_PLANE_CPUS:-0}
+    mem_limit: ${CONTROL_PLANE_MEMORY:-4g}
+    volumes: ["./state/certs:/certs:ro"]
+    depends_on: {netns: {condition: service_started}, db: {condition: service_healthy}, valkey: {condition: service_healthy}}
+    healthcheck: {test: [CMD, curl, -fsS, "http://localhost:8080/health/ready"], interval: 2s, retries: 90}
+
+  # The proxy of a real deployment, with certificates from files and not from SPIRE.
+  envoy:
+    image: envoyproxy/envoy:v1.40.2
+    command: [-c, /etc/envoy/envoy.yaml, --log-level, warn]
+    network_mode: service:netns
+    user: "0:0"
+    volumes: ["./${ENVOY_CONFIG:-envoy.yaml}:/etc/envoy/envoy.yaml:ro", "./state/certs:/certs:ro"]
+    depends_on: {control-plane: {condition: service_healthy}}
+
+  files:
+    image: nginx:alpine
+    volumes: ["./state/files:/usr/share/nginx/html:ro"]
+
+  bootstrap:
+    <<: *control-plane
+    profiles: [bootstrap]
+    healthcheck: {disable: true}
+    command: [bootstrap, --env, production, --admin-email, admin@example.com, --username, admin]
+volumes: {db: {}, fleet: {}}

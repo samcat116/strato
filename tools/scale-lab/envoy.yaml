@@ -1,0 +1,249 @@
+# Envoy mTLS front for the Strato control plane (compose SPIFFE deployment).
+#
+# Containerized topology: Envoy shares the control plane's network
+# namespace, so the upstream is loopback; SDS is served by the control-plane-side
+# SPIRE agent over the shared workload socket. Terminates
+# agent mTLS on :8443, re-forwards the client cert as XFCC so the control plane
+# can re-verify the SPIFFE identity.
+node:
+  id: strato-control-plane
+  cluster: strato-control-plane
+
+static_resources:
+  listeners:
+    - name: agent_mtls_listener
+      address:
+        socket_address:
+          address: 0.0.0.0
+          port_value: 8443
+      filter_chains:
+        - transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              require_client_certificate: true
+              common_tls_context:
+                # Offer hybrid post-quantum key exchange first. Agents dial with
+                # swift-nio-ssl >= 2.37.1, whose default group list leads with
+                # X25519MLKEM768, so the control channel gets ML-KEM-768
+                # confidentiality against "harvest now, decrypt later" while the
+                # classical X25519 half keeps it safe if ML-KEM is ever broken.
+                # Not the CNSA compliance_policies presets: those mandate
+                # ML-KEM-1024, which swift-nio-ssl does not implement.
+                tls_params:
+                  tls_minimum_protocol_version: TLSv1_2
+                  ecdh_curves:
+                    - X25519MLKEM768
+                    - X25519
+                    - P-256
+                tls_certificates:
+                  - certificate_chain: {filename: /certs/control-plane.pem}
+                    private_key: {filename: /certs/control-plane.key}
+                validation_context:
+                  trusted_ca: {filename: /certs/ca.pem}
+          filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: agent_mtls
+                codec_type: AUTO
+                upgrade_configs:
+                  - upgrade_type: websocket
+                forward_client_cert_details: SANITIZE_SET
+                set_current_client_cert_details:
+                  uri: true
+                  cert: true
+                  chain: true
+                  dns: false
+                  subject: true
+                route_config:
+                  name: agent_route
+                  virtual_hosts:
+                    - name: control_plane
+                      domains: ["*"]
+                      routes:
+                        # Image/artifact downloads (issue #493): agents fetch
+                        # base-image bytes here with their SVID as the client
+                        # cert; the control plane re-verifies the forwarded
+                        # identity (XFCC) and serves the object. Same RBAC
+                        # shape as /ingest/* — restricted to agent identities
+                        # so e.g. a telemetry workload's SVID cannot pull
+                        # tenant images. Timeout 0: image bodies are tens of
+                        # GB and stream for longer than any fixed budget.
+                        - match:
+                            safe_regex:
+                              regex: "^/api/projects/[^/]+/images/[^/]+/download$"
+                          route:
+                            cluster: control_plane_upstream
+                            timeout: 0s
+                          typed_per_filter_config:
+                            envoy.filters.http.rbac:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute
+                              rbac:
+                                rules:
+                                  action: ALLOW
+                                  policies:
+                                    agents-only:
+                                      permissions:
+                                        - any: true
+                                      principals:
+                                        - authenticated:
+                                            principal_name:
+                                              safe_regex:
+                                                # Single-quoted: YAML does no escape processing
+                                                # there, so the backslashes reach RE2 intact.
+                                                regex: 'spiffe://strato\.local/agent/.+'
+                        # Sandbox snapshot artifact transfer (issue #428):
+                        # agents PUT exported checkpoint artifacts up during
+                        # an export and GET them back for cross-agent
+                        # restore/fork, authenticated by their SVID exactly
+                        # like image downloads. Timeout 0: memory files are
+                        # guest-RAM-sized and stream for longer than any
+                        # fixed budget.
+                        - match:
+                            safe_regex:
+                              regex: "^/api/sandboxes/[^/]+/snapshots/[^/]+/artifacts/[^/]+$"
+                          route:
+                            cluster: control_plane_upstream
+                            timeout: 0s
+                          typed_per_filter_config:
+                            envoy.filters.http.rbac:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute
+                              rbac:
+                                rules:
+                                  action: ALLOW
+                                  policies:
+                                    agents-only:
+                                      permissions:
+                                        - any: true
+                                      principals:
+                                        - authenticated:
+                                            principal_name:
+                                              safe_regex:
+                                                # Single-quoted: YAML does no escape processing
+                                                # there, so the backslashes reach RE2 intact.
+                                                regex: 'spiffe://strato\.local/agent/.+'
+                        # The agent control channel: the WebSocket at
+                        # /agent/ws and the desired-state long-poll at
+                        # /agent/desired-state (STR-146). Timeout 0: both are
+                        # long-lived by design — the socket for the agent's
+                        # lifetime, and a poll for as long as the control plane
+                        # parks it with nothing to say.
+                        #
+                        # Note that `timeout: 0s` is the *route* timeout only.
+                        # The connection manager's stream_idle_timeout (5 min by
+                        # default, unset here) still applies to a stream with no
+                        # bytes flowing, which is exactly what a parked poll is.
+                        # The 45s hold window in AgentDesiredStateController is
+                        # deliberately well under it; raise that and this needs
+                        # an explicit per-route idle_timeout.
+                        - match:
+                            prefix: "/agent/"
+                          route:
+                            cluster: control_plane_upstream
+                            timeout: 0s
+                        - match:
+                            prefix: "/"
+                          route:
+                            cluster: control_plane_upstream
+                http_filters:
+                  # No listener-level rules: everything is allowed unless a
+                  # route overrides via typed_per_filter_config (the /ingest/*
+                  # and image-download routes above). Control-plane routes keep
+                  # their existing model — the control plane re-verifies the
+                  # forwarded client cert (XFCC) itself.
+                  #
+                  # Those overrides admit agent SVIDs only. Envoy string
+                  # matchers are full matches, hence the trailing `/agent/.+`:
+                  # another trust domain, or an empty agent name, does not
+                  # match.
+                  #
+                  # Note the shape: because the catch-all "/" route below
+                  # carries no RBAC, a path that misses a guarded route's
+                  # matcher is allowed through, not denied. For the image
+                  # download that is deliberate but not load-bearing — the
+                  # control plane independently re-verifies the XFCC identity
+                  # and requires an agent SVID before serving bytes, so this
+                  # RBAC is defense in depth, not the gate. Do not remove the
+                  # in-handler check on the strength of this config.
+                  - name: envoy.filters.http.rbac
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+    # Read-only metrics for Prometheus. The admin interface can also stop Envoy
+    # and dump its config, so it stays on loopback and only this path is exposed.
+    - name: stats_listener
+      address:
+        socket_address:
+          address: 0.0.0.0
+          port_value: 9902
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: stats
+                route_config:
+                  name: stats_route
+                  virtual_hosts:
+                    - name: stats
+                      domains: ["*"]
+                      routes:
+                        - match:
+                            path: "/stats/prometheus"
+                            headers:
+                              - name: ":method"
+                                string_match:
+                                  exact: GET
+                          route:
+                            cluster: envoy_admin
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+  clusters:
+    # Envoy runs as a sidecar sharing the control plane's network
+    # namespace (network_mode: service:control-plane-netns), so the upstream is
+    # loopback. The control plane only trusts the forwarded client-cert (XFCC)
+    # header from a loopback peer — proof the request passed through Envoy's
+    # mTLS verification rather than being spoofed by a direct caller.
+    - name: control_plane_upstream
+      connect_timeout: 5s
+      type: STATIC
+      lb_policy: ROUND_ROBIN
+      load_assignment:
+        cluster_name: control_plane_upstream
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: 127.0.0.1
+                      port_value: 8080
+
+    # Envoy's own admin interface, for the stats listener.
+    - name: envoy_admin
+      connect_timeout: 1s
+      type: STATIC
+      load_assignment:
+        cluster_name: envoy_admin
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: 127.0.0.1
+                      port_value: 9901
+
+# Admin binds loopback only. Envoy runs in the control plane's network
+# namespace (network_mode: service:control-plane-netns), so 0.0.0.0 here would expose
+# admin on the compose network to every other container.
+admin:
+  address:
+    socket_address:
+      address: 127.0.0.1
+      port_value: 9901

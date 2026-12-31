@@ -1,0 +1,2 @@
+#!/bin/sh
+cd "$(dirname "$0")" && exec docker compose exec -T ${AGENT_LOG_LEVEL:+-e AGENT_LOG_LEVEL=$AGENT_LOG_LEVEL} fleet bash /lab/fleet.sh "$@"

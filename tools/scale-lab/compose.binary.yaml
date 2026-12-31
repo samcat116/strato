@@ -1,0 +1,5 @@
+# Test an own build of the control plane. APP_DIR is the folder of a Swift release build on Ubuntu 24.04.
+# Use with COMPOSE_FILE=compose.yaml:compose.binary.yaml
+services:
+  control-plane: {volumes: &own ["${APP_DIR}/App:/app/App:ro", "${APP_DIR}/strato_App.bundle:/app/strato_App.bundle:ro"]}
+  bootstrap: {volumes: *own}
