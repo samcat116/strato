@@ -47,15 +47,15 @@ struct AgentTelemetryTests {
         }
     }
 
-    /// Applies one sync that asks for a running VM and returns what was
-    /// measured once the pass has been published.
+    /// Applies one sync and waits for its work, including any immediate retry.
     @discardableResult
     private func measureOnePass(
         _ host: Host, vmID: UUID = UUID(), trace: WorkloadRequestTrace? = nil
-    ) async throws -> TestMetrics {
+    ) async -> TestMetrics {
         let metrics = TestMetrics()
+        let queue = SerialTaskQueue()
         let reconciler = Reconciler(
-            actuator: host, queue: SerialTaskQueue(), logger: Logger(label: "test"),
+            actuator: host, queue: queue, logger: Logger(label: "test"),
             metadataStore: MetadataStore())
         let vm = DesiredVMState(
             vmId: vmID, hypervisorType: .qemu,
@@ -63,11 +63,15 @@ struct AgentTelemetryTests {
             desiredStatus: .running, generation: 1)
         var message = DesiredStateMessage(vms: [vm])
         if let trace { message.requestTraces.values = [trace] }
-        await withMetricsFactory(metrics) { await reconciler.apply(message) }
-        for _ in 0..<12_000 where !metrics.timers.contains(where: { $0.label == AgentTelemetry.reconcileDuration }) {
-            try await Task.sleep(for: .milliseconds(5))
+        await withMetricsFactory(metrics) {
+            await reconciler.apply(message)
+            // Creating the VM before a blocked boot schedules a replan, which
+            // queues another boot. Both closures hold the reconciler weakly.
+            await queue.waitForQueuedWork(key: vm.vmID)
+            await queue.waitForQueuedWork(key: MessageEnvelope.reconcileLane)
+            await queue.waitForQueuedWork(key: vm.vmID)
         }
-        // A VM that waits is planned again at once, so there may be more already.
+        #expect(await reconciler.inFlightWorkloads(kind: .vm).isEmpty)
         #expect(await host.finishedPasses >= 1)
         return metrics
     }
@@ -76,19 +80,9 @@ struct AgentTelemetryTests {
         try metrics.expectGauge(AgentTelemetry.reconcileItems, [("kind", kind), ("state", state)]).lastValue
     }
 
-    /// The gauges are published right after the pass is timed. One that waits is
-    /// planned again at once, so its gauge can have moved on by the next look.
-    private func waitForItems(_ metrics: TestMetrics, _ state: String, toReach count: Double) async throws {
-        for _ in 0..<12_000 {
-            if try items(metrics, state) == count { return }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        Issue.record("No \(count) VMs \(state)")
-    }
-
     @Test("A VM that converges is timed as a whole, per step and in the queue")
     func convergedPass() async throws {
-        let metrics = try await measureOnePass(Host())
+        let metrics = await measureOnePass(Host())
 
         let pass = try metrics.expectTimer(
             AgentTelemetry.reconcileDuration, [("kind", "vm"), ("outcome", "ok")])
@@ -101,7 +95,6 @@ struct AgentTelemetryTests {
         let queued = try metrics.expectTimer(AgentTelemetry.reconcileQueueDuration, [("kind", "vm")])
         #expect(queued.values.count == 1)
 
-        try await waitForItems(metrics, "running", toReach: 0)
         // Kinds with no work report zero too, so a graph never shows a gap
         // where it should show an idle host.
         for kind in ["vm", "sandbox", "volume", "volume_snapshot", "vm_checkpoint", "sandbox_snapshot"] {
@@ -114,7 +107,7 @@ struct AgentTelemetryTests {
     @Test("A failed step is counted by its kind of failure, and the VM as failing")
     func failedPass() async throws {
         struct Broken: Error {}
-        let metrics = try await measureOnePass(Host(failing: .boot, with: Broken()))
+        let metrics = await measureOnePass(Host(failing: .boot, with: Broken()))
 
         _ = try metrics.expectTimer(
             AgentTelemetry.reconcileStepDuration, [("kind", "vm"), ("step", "create"), ("outcome", "ok")])
@@ -122,18 +115,19 @@ struct AgentTelemetryTests {
             AgentTelemetry.reconcileStepDuration, [("kind", "vm"), ("step", "boot"), ("outcome", "transient")])
         _ = try metrics.expectTimer(
             AgentTelemetry.reconcileDuration, [("kind", "vm"), ("outcome", "transient")])
-        try await waitForItems(metrics, "failing", toReach: 1)
+        #expect(try items(metrics, "failing") == 1)
         #expect(try items(metrics, "running") == 0)
     }
 
     @Test("A VM that waits for another component is waiting, not failing")
     func waitingPass() async throws {
-        let metrics = try await measureOnePass(
+        let metrics = await measureOnePass(
             Host(failing: .boot, with: ConvergenceError.sourceNotReady("the switch does not exist yet")))
 
-        _ = try metrics.expectTimer(
+        let passes = try metrics.expectTimer(
             AgentTelemetry.reconcileDuration, [("kind", "vm"), ("outcome", "waiting")])
-        try await waitForItems(metrics, "waiting", toReach: 1)
+        #expect(passes.values.count == 2)
+        #expect(try items(metrics, "waiting") == 1)
         #expect(try items(metrics, "failing") == 0)
     }
 
@@ -174,7 +168,7 @@ struct AgentTelemetryTests {
         let tracer = TestTracer.shared
         let vmID = UUID()
         let traceID = makeTraceID()
-        try await measureOnePass(Host(), vmID: vmID, trace: trace(of: vmID, generation: 1, traceID: traceID))
+        await measureOnePass(Host(), vmID: vmID, trace: trace(of: vmID, generation: 1, traceID: traceID))
 
         let spans = tracer.spans(inTrace: traceID)
         let pass = try #require(spans.first { $0.operationName == "reconcile vm" })
@@ -199,7 +193,7 @@ struct AgentTelemetryTests {
         let vmID = UUID()
         let traceID = makeTraceID()
         // The request behind an older generation is not what this work is for.
-        try await measureOnePass(Host(), vmID: vmID, trace: trace(of: vmID, generation: 0, traceID: traceID))
+        await measureOnePass(Host(), vmID: vmID, trace: trace(of: vmID, generation: 0, traceID: traceID))
 
         #expect(tracer.spans(inTrace: traceID).isEmpty)
         let pass = try #require(
@@ -216,7 +210,7 @@ struct AgentTelemetryTests {
         let vmID = UUID()
         let traceID = makeTraceID()
         let tracer = TestTracer.shared
-        try await measureOnePass(
+        await measureOnePass(
             Host(failing: .boot, with: Broken()), vmID: vmID,
             trace: trace(of: vmID, generation: 1, traceID: traceID))
 
