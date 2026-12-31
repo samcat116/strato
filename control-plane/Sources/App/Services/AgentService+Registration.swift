@@ -91,35 +91,31 @@ extension AgentService {
         await afterCapturingInventorySession?()
         let targetAgentID = capturedAgentID ?? UUID()
         let session = inventorySessionID ?? UUID()
-        let result: RegistrationPersistence = try await withCheckedThrowingContinuation { continuation in
-            enqueueInventoryOperation(for: agentKey) {
-                do {
-                    let result = try await InventorySessionFence.withLock(
-                        agentID: targetAgentID, on: db, logger: self.app.logger
-                    ) { connection in
-                        try await connection.transaction { tx in
-                            try await self.persistAgentRegistration(
-                                message, identity: identity,
-                                siteID: siteID, organizationScope: organizationScope,
-                                targetAgentID: targetAgentID, capturedAgentID: capturedAgentID,
-                                expectation: registrationExpectation, session: session,
-                                afterCheckingRegistrationPredecessor: afterCheckingRegistrationPredecessor, on: tx)
-                        }
+        let result: RegistrationPersistence
+        do {
+            result = try await inInventoryOrder(for: agentKey) {
+                let result = try await InventorySessionFence.withLock(
+                    agentID: targetAgentID, on: db, logger: self.app.logger
+                ) { connection in
+                    try await connection.transaction { tx in
+                        try await self.persistAgentRegistration(
+                            message, identity: identity,
+                            siteID: siteID, organizationScope: organizationScope,
+                            targetAgentID: targetAgentID, capturedAgentID: capturedAgentID,
+                            expectation: registrationExpectation, session: session,
+                            afterCheckingRegistrationPredecessor: afterCheckingRegistrationPredecessor, on: tx)
                     }
-                    await self.activateRegistrationSession(session, for: agentKey)
-                    continuation.resume(returning: result)
-                } catch
-                    where DatabaseTransactionFailure.uniqueConstraint(error)
-                    == "uq:agents.trust_domain+agents.name"
-                {
-                    // The first registration of a new agent, which it sent to
-                    // another replica at the same time, won.
-                    continuation.resume(
-                        throwing: Abort(.conflict, reason: "The agent has just registered on another connection"))
-                } catch {
-                    continuation.resume(throwing: error)
                 }
+                await self.activateRegistrationSession(session, for: agentKey)
+                return result
             }
+        } catch
+            where DatabaseTransactionFailure.uniqueConstraint(error)
+            == "uq:agents.trust_domain+agents.name"
+        {
+            // The first registration of a new agent, which it sent to
+            // another replica at the same time, won.
+            throw Abort(.conflict, reason: "The agent has just registered on another connection")
         }
         let agent = result.agent
         let agentUUID = targetAgentID
@@ -174,8 +170,8 @@ extension AgentService {
         if let local = app.websocketManager.agentId(agentKey: agentKey) {
             return local
         }
-        guard let identity = AgentIdentity(key: agentKey) else { return nil }
-        let agent = try? await Agent.query(on: app.db)
+        guard let identity = AgentIdentity(key: agentKey), let db = app.liveDB else { return nil }
+        let agent = try? await Agent.query(on: db)
             .filter(\.$trustDomain == identity.trustDomain)
             .filter(\.$name == identity.name)
             .first()
@@ -372,7 +368,8 @@ extension AgentService {
     ///
     /// A socket that closes before it registers never put the agent online, and
     /// leaves its row alone. The stale-heartbeat sweep covers an agent whose
-    /// earlier connection died without a close.
+    /// earlier connection died without a close, and one whose cleanup a shutdown
+    /// cuts short.
     func removeAgent(_ agentKey: String, inventorySession session: UUID) async {
         Telemetry.agentDisconnected(reason: "connection_closed")
 
@@ -391,8 +388,13 @@ extension AgentService {
             if let agentID = agent.id?.uuidString {
                 Telemetry.removeGuestIdentityHealth(agentID: agentID)
             }
+            guard let db = app.liveDB else { return }
             await WebhookEvents.emitAgentPresence(
-                agent: agent, connected: false, reason: "connection_closed", on: app.db, logger: app.logger)
+                agent: agent, connected: false, reason: "connection_closed", on: db, logger: app.logger)
+        } catch is CancellationError {
+            app.logger.debug(
+                "Shutdown cut short the cleanup after a closed connection",
+                metadata: ["strato.agent.identity": .string(agentKey)])
         } catch {
             app.logger.error("Failed to update agent offline status in database: \(error)")
         }
@@ -407,16 +409,9 @@ extension AgentService {
     private func endConnection(
         session: UUID, for agentKey: String, clearingPresence: Bool
     ) async throws -> Agent? {
-        try await withCheckedThrowingContinuation { continuation in
-            enqueueInventoryOperation(for: agentKey) {
-                do {
-                    let agent = try await self.endQueuedInventorySession(
-                        session: session, for: agentKey, reason: clearingPresence ? .unregister : .closed)
-                    continuation.resume(returning: agent)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await inInventoryOrder(for: agentKey) {
+            try await self.endQueuedInventorySession(
+                session: session, for: agentKey, reason: clearingPresence ? .unregister : .closed)
         }
     }
 
@@ -437,7 +432,8 @@ extension AgentService {
             }
         }
         guard let id = await agentId(forKey: agentKey), let agentID = UUID(uuidString: id) else { return nil }
-        return try await InventorySessionFence.withLock(agentID: agentID, on: app.db, logger: app.logger) { db in
+        guard let database = app.liveDB else { throw CancellationError() }
+        return try await InventorySessionFence.withLock(agentID: agentID, on: database, logger: app.logger) { db in
             // Registration takes the same lock, so no successor can commit
             // between this check and the write below.
             guard try await InventorySessionFence.current(agentID: agentID, on: db) == session else { return nil }

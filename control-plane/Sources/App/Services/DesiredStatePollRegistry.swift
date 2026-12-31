@@ -33,6 +33,18 @@ actor DesiredStatePollRegistry {
     /// `waitForAnyRing`, it closes the gap between reading state and parking.
     private(set) var ringCount: UInt64 = 0
 
+    /// Deliveries of rings so far. Read before assembling and passed to
+    /// `wait(agentKey:until:after:)`, it closes the same gap for one agent.
+    ///
+    /// Counts deliveries and not rings, because a ring that is still held back
+    /// by `coalesceWindow` wakes the poll that parks in the meantime anyway.
+    /// Counting it here too would spend one assembly per ring on a burst.
+    private(set) var deliveryCount: UInt64 = 0
+
+    /// The delivery that last concerned each agent alone, and all of them.
+    private var lastDelivery: [String: UInt64] = [:]
+    private var lastDeliveryToAll: UInt64 = 0
+
     /// Rings waiting to be delivered, and the task that will deliver them.
     /// See `coalesceWindow`.
     private var pendingKeys: Set<String> = []
@@ -72,18 +84,50 @@ actor DesiredStatePollRegistry {
     /// Whether a `wait` actually parked. `refused` means the per-agent cap was
     /// already reached — the caller must idle rather than answer immediately,
     /// or the excess polls turn into a hot loop.
+    ///
+    /// `stopping` means the replica is about to close its database: answer now
+    /// and without it. The agent's next poll goes to a replica that stays.
     enum ParkOutcome: Sendable, Equatable {
         case parked
         case refused
+        case stopping
+    }
+
+    /// Requests that wait without listening for a doorbell (`idle(until:)`).
+    /// Not a legal agent key either.
+    private static let idleKey = "idle"
+
+    private(set) var isStopping = false
+
+    /// Ends every wait, and every new one at once, so that shutdown doesn't have
+    /// to sit out the hold window of each parked poll.
+    func stop() {
+        isStopping = true
+        wake(waiters)
+        waiters.removeAll()
+    }
+
+    /// Waits until `deadline` whatever rings, or until `stop()`.
+    func idle(until deadline: ContinuousClock.Instant) async {
+        while !isStopping, !Task.isCancelled, ContinuousClock.now < deadline {
+            _ = await wait(agentKey: Self.idleKey, until: deadline, limit: .max)
+        }
     }
 
     /// Park until the doorbell rings for `agentKey`, `deadline` passes, or the
     /// calling request is cancelled (client hung up). Never throws: every
     /// outcome is "go re-assemble and decide", and the caller distinguishes
     /// them by re-checking the clock.
+    ///
+    /// Returns at once if a ring for this agent was delivered since
+    /// `deliveryCount` was `count`. Such a ring found no parked poll to wake,
+    /// and the state that the caller has assembled may predate it.
     @discardableResult
-    func wait(agentKey: String, until deadline: ContinuousClock.Instant) async -> ParkOutcome {
-        await wait(agentKey: agentKey, until: deadline, limit: Self.maxParkedPollsPerAgent)
+    func wait(
+        agentKey: String, until deadline: ContinuousClock.Instant, after count: UInt64
+    ) async -> ParkOutcome {
+        guard isStopping || max(lastDelivery[agentKey] ?? 0, lastDeliveryToAll) <= count else { return .parked }
+        return await wait(agentKey: agentKey, until: deadline, limit: Self.maxParkedPollsPerAgent)
     }
 
     /// Park until the doorbell rings for any agent, or return at once if it has
@@ -91,13 +135,14 @@ actor DesiredStatePollRegistry {
     func waitForAnyRing(
         after count: UInt64, until deadline: ContinuousClock.Instant, limit: Int
     ) async -> ParkOutcome {
-        guard ringCount == count else { return .parked }
+        guard isStopping || ringCount == count else { return .parked }
         return await wait(agentKey: Self.anyAgentKey, until: deadline, limit: limit)
     }
 
     private func wait(
         agentKey: String, until deadline: ContinuousClock.Instant, limit: Int
     ) async -> ParkOutcome {
+        guard !isStopping else { return .stopping }
         guard (waiters[agentKey]?.count ?? 0) < limit else {
             return .refused
         }
@@ -128,7 +173,13 @@ actor DesiredStatePollRegistry {
         } onCancel: {
             Task { await self.resume(agentKey: agentKey, id: id) }
         }
-        return .parked
+        return isStopping ? .stopping : .parked
+    }
+
+    private func wake(_ parked: [String: [UUID: CheckedContinuation<Void, Never>]]) {
+        for continuations in parked.values {
+            for continuation in continuations.values { continuation.resume() }
+        }
     }
 
     /// Wake every poll parked for `agentKey`. Contentless: a woken poll
@@ -166,18 +217,17 @@ actor DesiredStatePollRegistry {
         let keys = pendingKeys
         pendingAll = false
         pendingKeys.removeAll()
+        deliveryCount += 1
 
         if all {
-            let parked = waiters
+            lastDeliveryToAll = deliveryCount
+            lastDelivery.removeAll()
+            wake(waiters)
             waiters.removeAll()
-            for continuations in parked.values {
-                for continuation in continuations.values {
-                    continuation.resume()
-                }
-            }
             return
         }
         for key in keys {
+            if key != Self.anyAgentKey { lastDelivery[key] = deliveryCount }
             guard let parked = waiters.removeValue(forKey: key) else { continue }
             for continuation in parked.values {
                 continuation.resume()
@@ -191,6 +241,9 @@ actor DesiredStatePollRegistry {
     var parkedAgentKeys: Set<String> {
         Set(waiters.filter { !$0.value.isEmpty }.keys)
     }
+
+    /// Requests waiting now, the idling ones included. Test seam too.
+    var parkedCount: Int { waiters.values.reduce(0) { $0 + $1.count } }
 
     private func resume(agentKey: String, id: UUID) {
         guard let continuation = waiters[agentKey]?.removeValue(forKey: id) else { return }

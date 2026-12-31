@@ -338,7 +338,8 @@ is not monotonic, and nothing transfers these zones.
   every agent registered to the site reports
   `AgentRegisterMessage.resolverCapable`. The DHCP option is one row per network,
   while the process runs per host, so one host without CoreDNS would break
-  resolution for VMs placed there. Offline agents count.
+  resolution for VMs placed there. Offline agents count, with their last report
+  however old it is: a host that falls silent takes nothing from its neighbors.
 
 ### Forwarding
 

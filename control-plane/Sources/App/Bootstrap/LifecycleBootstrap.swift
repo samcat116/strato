@@ -45,8 +45,8 @@ extension Application {
         // cancels it at shutdown.
         lifecycle.use(WebhookDeliveryLifecycleHandler())
 
-        // Before every handler above, which stop what open sockets use.
-        lifecycle.use(OpenWebSocketsLifecycle())
+        // Before every handler above, which stop what open connections use.
+        lifecycle.use(ConnectionsLifecycle())
 
         // Blue/green drain: flip `/health/ready` to 503 on SIGTERM so a load
         // balancer pulls this replica before Vapor stops accepting connections.

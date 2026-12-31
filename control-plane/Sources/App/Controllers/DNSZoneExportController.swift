@@ -56,8 +56,9 @@ struct DNSZoneExportController: RouteCollection {
             if clock.now < deadline {
                 let outcome = await registry.waitForAnyRing(
                     after: ringCount, until: deadline, limit: Self.maxParkedPolls)
-                if outcome == .refused {
-                    try? await Task.sleep(until: deadline, clock: clock)
+                if outcome == .refused { await registry.idle(until: deadline) }
+                if await registry.isStopping {
+                    return Self.stamped(Response(status: .notModified), etag: etag)
                 }
                 try? await Task.sleep(until: min(deadline, renderedAt + Self.renderInterval), clock: clock)
             }

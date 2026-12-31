@@ -11,6 +11,9 @@ import Metrics
 
 actor AgentService {
     let app: Application
+    /// Held here because work that a late caller queues after shutdown would no
+    /// longer find it in the application.
+    let backgroundTasks: BackgroundTaskRegistry
     nonisolated let maintenance: AgentMaintenanceLoop
     nonisolated let placement: WorkloadPlacementService
 
@@ -64,6 +67,7 @@ actor AgentService {
 
     init(app: Application, heartbeatInterval: Duration = .seconds(30)) {
         self.app = app
+        self.backgroundTasks = app.backgroundTasksIfConfigured ?? BackgroundTaskRegistry()
         self.maintenance = AgentMaintenanceLoop(app: app, interval: heartbeatInterval)
         self.placement = WorkloadPlacementService(app: app)
         // Start heartbeat monitoring and the replica's pub/sub subscriptions
