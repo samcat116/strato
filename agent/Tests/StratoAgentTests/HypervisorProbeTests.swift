@@ -1,4 +1,5 @@
 import Foundation
+import StratoAgentTestSupport
 import Testing
 import StratoShared
 @testable import StratoAgentCore
@@ -130,10 +131,7 @@ struct HypervisorProbeTests {
     func firecrackerVersionParsesOutput() async throws {
         // A stand-in binary printing Firecracker's version banner.
         let scriptPath = NSTemporaryDirectory() + "fake-firecracker-\(UUID().uuidString)"
-        try "#!/bin/sh\necho \"Firecracker v1.7.0\"\n".write(
-            toFile: scriptPath, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o755], ofItemAtPath: scriptPath)
+        try installScript("#!/bin/sh\necho \"Firecracker v1.7.0\"\n", at: scriptPath)
         defer { try? FileManager.default.removeItem(atPath: scriptPath) }
 
         let version = await HypervisorProbe.firecrackerVersion(binaryPath: scriptPath)
@@ -165,8 +163,7 @@ struct HypervisorProbeTests {
         // lock, a stalled mount) would otherwise hang registration and every
         // reconnect after it (issue #428 review).
         let script = NSTemporaryDirectory() + "hanging-firecracker-\(UUID().uuidString)"
-        try "#!/bin/sh\nsleep 60\n".write(toFile: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
+        try installScript("#!/bin/sh\nsleep 60\n", at: script)
         defer { try? FileManager.default.removeItem(atPath: script) }
 
         let started = Date()

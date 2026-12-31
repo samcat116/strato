@@ -1,4 +1,5 @@
 import Foundation
+import StratoAgentTestSupport
 import Testing
 
 @testable import StratoAgentCore
@@ -16,9 +17,7 @@ struct LibvirtProbeTests {
     /// the probe's own PATH lookup and subprocess handling are exercised rather
     /// than mocked.
     private func writeStubVirsh(in directory: String, script: String) throws {
-        let path = "\(directory)/virsh"
-        try "#!/bin/sh\n\(script)\n".write(toFile: path, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+        try installScript("#!/bin/sh\n\(script)\n", at: "\(directory)/virsh")
     }
 
     // MARK: - Version parsing and ordering

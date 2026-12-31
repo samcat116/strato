@@ -1,5 +1,6 @@
 import Foundation
 import NIOConcurrencyHelpers
+import StratoAgentTestSupport
 import StratoShared
 import Testing
 
@@ -584,14 +585,9 @@ struct HostPackageUpdateTests {
     func policyDelegates() throws {
         let directory = try makePolicy()
         defer { try? FileManager.default.removeItem(atPath: directory) }
-        let own = directory + "/policy-rc.d.before-strato"
-        try "#!/bin/sh\n[ \"$1 $2\" = \"ssh restart\" ] && exit 104\n".write(
-            toFile: own + ".source", atomically: true, encoding: .utf8)
-        // Another process writes the one that runs. A test that forks while this one
-        // holds it open for writing makes executing it fail with ETXTBSY.
-        let install = try Process.run(
-            URL(fileURLWithPath: "/usr/bin/install"), arguments: ["-m", "755", own + ".source", own])
-        install.waitUntilExit()
+        try installScript(
+            "#!/bin/sh\n[ \"$1 $2\" = \"ssh restart\" ] && exit 104\n",
+            at: directory + "/policy-rc.d.before-strato")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["\(directory)/policy", "ssh", "restart"]

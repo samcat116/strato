@@ -1,5 +1,6 @@
 import Foundation
 import Logging
+import StratoAgentTestSupport
 import Synchronization
 import Testing
 @testable import StratoAgentCore
@@ -35,8 +36,7 @@ struct SubprocessBudgetTests {
     }
 
     private func script(_ text: String, at path: String) throws {
-        try Data(("#!/bin/sh\n" + text).utf8).write(to: URL(fileURLWithPath: path))
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
+        try installScript("#!/bin/sh\n" + text, at: path)
     }
 
     @Test func imageBudgetsScaleAndCapWithoutOverflow() {
