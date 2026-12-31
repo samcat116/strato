@@ -390,7 +390,7 @@ struct AgentWebSocketIntegrationTests {
         }
     }
 
-    @Test("Registration refuses older and future wire contracts before state exchange")
+    @Test("Registration refuses older, future and missing wire contracts before state exchange")
     func registrationRefusesSkewedProtocolVersions() async throws {
         try await withRunningApp { app, port in
             self.enableSPIRE(on: app)
@@ -399,7 +399,8 @@ struct AgentWebSocketIntegrationTests {
             for (agentName, version) in [
                 ("agent-legacy", Int(AgentProtocolCompatibility.major) - 1),
                 ("agent-future", Int(AgentProtocolCompatibility.major) + 1),
-            ] {
+                ("agent-missing-version", nil),
+            ] as [(String, Int?)] {
                 let enrollment = AgentEnrollment(
                     agentName: agentName,
                     spiffeID: "spiffe://strato.local/agent/\(agentName)",
@@ -410,49 +411,21 @@ struct AgentWebSocketIntegrationTests {
                 let client = try await AgentTestClient.connect(
                     app: app, port: port, name: agentName,
                     headers: self.xfccHeaders(agentName: agentName))
-                let registration = try encodeRegister(agentName: agentName, protocolVersion: version)
-                client.send(registration)
+                client.send(
+                    try version.map { try encodeRegister(agentName: agentName, protocolVersion: $0) }
+                        ?? encodeRegisterOmittingProtocolVersion(agentName: agentName))
 
                 let envelope = try await client.nextEnvelope()
-                #expect(envelope.type == .error)
+                #expect(envelope.type == .error, "\(agentName)")
 
                 let error = try envelope.decode(as: ErrorMessage.self)
-                #expect(error.code == ErrorMessage.ErrorCode.unsupportedProtocolVersion)
+                #expect(error.code == ErrorMessage.ErrorCode.unsupportedProtocolVersion, "\(agentName)")
                 #expect(error.error.contains("protocol major"))
 
                 try await client.close()
             }
 
             #expect(try await Agent.query(on: app.db).count() == 0)
-        }
-    }
-
-    @Test("Registration refuses a missing wire version explicitly")
-    func registrationRefusesMissingProtocolVersion() async throws {
-        try await withRunningApp { app, port in
-            self.enableSPIRE(on: app)
-            let agentName = "agent-missing-version"
-            let org = try await self.makeOrg(app: app)
-            let enrollment = AgentEnrollment(
-                agentName: agentName,
-                spiffeID: "spiffe://strato.local/agent/\(agentName)",
-                expirationHours: 1,
-                organizationScope: .organization(try org.requireID()))
-            try await enrollment.save(on: app.db)
-
-            let client = try await AgentTestClient.connect(
-                app: app, port: port, name: agentName,
-                headers: self.xfccHeaders(agentName: agentName))
-            client.send(try encodeRegisterOmittingProtocolVersion(agentName: agentName))
-
-            let envelope = try await client.nextEnvelope()
-            let error = try envelope.decode(as: ErrorMessage.self)
-            #expect(envelope.type == .error)
-            #expect(error.code == ErrorMessage.ErrorCode.unsupportedProtocolVersion)
-            #expect(error.error.contains("protocol major"))
-            #expect(try await Agent.query(on: app.db).count() == 0)
-
-            try await client.close()
         }
     }
 
@@ -730,15 +703,6 @@ private final class AgentTestClient: Sendable {
         return try WireProtocol.decodeEnvelope(data)
     }
 
-    func expectNoEnvelope(for duration: Duration) async throws {
-        do {
-            let envelope = try await nextEnvelope(timeout: duration)
-            Issue.record("Unexpected WebSocket frame while agent was clean: \(envelope.type)")
-        } catch is TimeoutError {
-            // Expected: no desired-state frame was pushed over the WebSocket.
-        }
-    }
-
     func close() async throws {
         try await ws.close().get()
     }
@@ -807,29 +771,6 @@ private actor FrameCollector {
 }
 
 private struct TimeoutError: Error {}
-
-private actor SlowRegistryClient: RegistryClientProtocol {
-    private let delay: Duration
-    private(set) var resolveCallCount = 0
-
-    init(delay: Duration) {
-        self.delay = delay
-    }
-
-    func resolveDigest(
-        for ref: OCIImageReference, credential: RegistryBasicCredential?
-    ) async throws -> String? {
-        resolveCallCount += 1
-        try await Task.sleep(for: delay)
-        return nil
-    }
-
-    func mintPullToken(
-        for ref: OCIImageReference, credential: RegistryBasicCredential?
-    ) async throws -> RegistryPullToken? {
-        nil
-    }
-}
 
 /// Race an async operation against a deadline, throwing `TimeoutError` if the
 /// operation does not finish first. Keeps a hung handshake from stalling the

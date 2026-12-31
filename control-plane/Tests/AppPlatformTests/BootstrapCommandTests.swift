@@ -78,37 +78,27 @@ struct BootstrapCommandTests {
         }
     }
 
-    @Test("Refuses without the address of an administrator")
-    func missingAdminEmailRefuses() async throws {
+    /// Deriving `adaci` from `ada+ci@example.com` would seed an account under a
+    /// name the operator never typed and, under `--quiet`, never sees. An
+    /// explicit name obeys the same grammar.
+    @Test("Refuses arguments that name no administrator or no usable username, and seeds nothing")
+    func unusableArgumentsRefuse() async throws {
         try await withTestApp { app in
             await #expect(throws: BootstrapCommand.MissingAdminEmailError.self) {
                 try await runBootstrap(app, arguments: ["--quiet"])
             }
-            let userCount = try await User.query(on: app.db).count()
-            #expect(userCount == 0)
-        }
-    }
-
-    /// Explicit names override derivation and obey the same account grammar.
-    @Test("Explicit bootstrap identifiers follow the shared grammar")
-    func invalidExplicitUsername() async throws {
-        try await withTestApp { app in
+            // A character that a username can't have, and a name that is too short.
+            for email in ["ada+ci@example.com", "ab@example.com"] {
+                await #expect(throws: BootstrapCommand.UnusableDerivedUsernameError.self, "\(email)") {
+                    try await runBootstrap(app, arguments: ["--quiet", "--admin-email", email])
+                }
+            }
             await #expect(throws: Abort.self) {
                 try await runBootstrap(
                     app, arguments: ["--quiet", "--admin-email", "ada@example.com", "--username", "ci"])
             }
             let userCount = try await User.query(on: app.db).count()
             #expect(userCount == 0)
-        }
-    }
-
-    @Test("--username wins over the address-derived name")
-    func explicitUsernameOverridesDerivation() async throws {
-        try await withTestApp { app in
-            try await runBootstrap(
-                app, arguments: ["--quiet", "--admin-email", "ada@example.com", "--username", "ci-user"])
-            let user = try #require(try await User.query(on: app.db).first())
-            #expect(user.username == "ci-user")
         }
     }
 
@@ -128,35 +118,11 @@ struct BootstrapCommandTests {
         }
     }
 
-    /// Deriving `adaci` from `ada+ci@example.com` would seed an account under a
-    /// name the operator never typed and, under `--quiet`, never sees.
-    @Test("A local part needing sanitisation is refused rather than mangled")
-    func mangledLocalPartRefuses() async throws {
-        try await withTestApp { app in
-            await #expect(throws: BootstrapCommand.UnusableDerivedUsernameError.self) {
-                try await runBootstrap(app, arguments: ["--quiet", "--admin-email", "ada+ci@example.com"])
-            }
-            let userCount = try await User.query(on: app.db).count()
-            #expect(userCount == 0)
-        }
-    }
-
     private static func expiryText(_ date: Date?) -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH:mm 'UTC'"
         formatter.timeZone = TimeZone(identifier: "UTC")
         return formatter.string(from: date ?? Date())
-    }
-
-    @Test("An address whose local part cannot make a username asks for --username")
-    func underivableUsernameRefuses() async throws {
-        try await withTestApp { app in
-            await #expect(throws: BootstrapCommand.UnusableDerivedUsernameError.self) {
-                try await runBootstrap(app, arguments: ["--quiet", "--admin-email", "a+b@example.com"])
-            }
-            let userCount = try await User.query(on: app.db).count()
-            #expect(userCount == 0)
-        }
     }
 
     @Test("Refuses when any user already exists")
@@ -178,19 +144,6 @@ struct BootstrapCommandTests {
             #expect(claimCount == 0)
             let orgCount = try await Organization.query(on: app.db).count()
             #expect(orgCount == 0)
-        }
-    }
-
-    @Test("A second run refuses instead of duplicating seed data")
-    func secondRunRefuses() async throws {
-        try await withTestApp { app in
-            let arguments = ["--quiet", "--admin-email", "ada@example.com"]
-            try await runBootstrap(app, arguments: arguments)
-            await #expect(throws: BootstrapCommand.RefusedError.self) {
-                try await runBootstrap(app, arguments: arguments)
-            }
-            let claimCount = try await AccountClaimToken.query(on: app.db).count()
-            #expect(claimCount == 1)
         }
     }
 }

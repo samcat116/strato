@@ -1,6 +1,5 @@
 import AppTestSupport
 import Fluent
-import FluentPostgresDriver
 import Foundation
 import SQLKit
 import StratoShared
@@ -250,43 +249,23 @@ struct StorageDeviceInventoryReconcilerTests {
     }
 
     private func withStorageSchema(
-        _ test: @escaping @Sendable (any Database, Agent) async throws -> Void
+        _ test: (any Database, Agent) async throws -> Void
     ) async throws {
-        var environment = Environment.testing
-        environment.arguments = ["vapor"]
-        let app = try await Application.make(
-            environment,
-            .shared(PostgresTestDatabases.appEventLoopGroup))
-        let databaseName = Environment.get("DATABASE_NAME") ?? "strato_test"
-        await (try PostgresFixtureScope.requireCurrent()).register(app)
-        app.databases.use(
-            .postgres(configuration: PostgresTestDatabases.configuration(database: databaseName)),
-            as: .psql)
-        let schemaName = "storage_reconcile_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
-
+        let app = try await Application.makeForBareDatabaseTesting()
         do {
-            let rootSQL = try #require(app.db as? any SQLDatabase)
-            try await rootSQL.raw("CREATE SCHEMA \(ident: schemaName)").run()
-            try await app.db.withConnection { database in
-                let sql = try #require(database as? any SQLDatabase)
-                try await sql.raw("SET search_path TO \(ident: schemaName)").run()
-                try await sql.raw("CREATE TABLE agents (id uuid PRIMARY KEY)").run()
-                try await CreateStorageDevices().prepare(on: database)
-                try await sql.raw("ALTER TABLE storage_devices ADD COLUMN stable_path text").run()
-                try await sql.raw("ALTER TABLE storage_devices ADD COLUMN failed_at timestamptz").run()
-                let agentID = UUID()
-                try await sql.raw("INSERT INTO agents (id) VALUES (\(bind: agentID))").run()
-                try await test(database, agent(id: agentID))
-            }
-            try await rootSQL.raw("DROP SCHEMA \(ident: schemaName) CASCADE").run()
+            let sql = try #require(app.db as? any SQLDatabase)
+            try await sql.raw("CREATE TABLE agents (id uuid PRIMARY KEY)").run()
+            try await CreateStorageDevices().prepare(on: app.db)
+            try await sql.raw("ALTER TABLE storage_devices ADD COLUMN stable_path text").run()
+            try await sql.raw("ALTER TABLE storage_devices ADD COLUMN failed_at timestamptz").run()
+            let agentID = UUID()
+            try await sql.raw("INSERT INTO agents (id) VALUES (\(bind: agentID))").run()
+            try await test(app.db, agent(id: agentID))
         } catch {
-            if let sql = app.db as? any SQLDatabase {
-                try? await sql.raw("DROP SCHEMA IF EXISTS \(ident: schemaName) CASCADE").run()
-            }
-            try? await app.asyncShutdown()
+            try? await app.shutdownForTesting()
             throw error
         }
-        try await app.asyncShutdown()
+        try await app.shutdownForTesting()
     }
 
     private func agent(id: UUID) -> Agent {

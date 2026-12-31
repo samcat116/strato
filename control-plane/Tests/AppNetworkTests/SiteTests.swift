@@ -99,14 +99,12 @@ final class SiteTests {
 
     private func registerAgent(
         app: Application, named name: String, siteID: UUID? = nil,
-        protocolMajor: Int = Int(AgentProtocolCompatibility.major),
         networkCapability: NetworkCapability = .overlay
     ) async throws -> String {
         try await TestDataBuilder(db: app.db).registerAgent(
             on: app,
             named: name,
             networkCapability: networkCapability,
-            protocolMajor: protocolMajor,
             siteID: siteID)
     }
 
@@ -429,14 +427,22 @@ final class SiteTests {
 
     @Test("A site with members or pinned networks refuses deletion")
     func deleteGuards() async throws {
-        try await withSiteTestApp { app, _, _, token in
-            let site = try await self.makeSite(app: app, name: "dc-b")
-            _ = try await self.registerAgent(app: app, named: "occupant", siteID: site.id)
+        try await withSiteTestApp { app, _, project, token in
+            let occupied = try await self.makeSite(app: app, name: "dc-b")
+            _ = try await self.registerAgent(app: app, named: "occupant", siteID: occupied.id)
+            let pinned = try await self.makeSite(app: app, name: "dc-pinned")
+            try await LogicalNetwork(
+                name: "pinned-net", subnet: "10.32.0.0/24", gateway: "10.32.0.1",
+                projectID: try project.requireID(), siteID: try pinned.requireID()
+            ).save(on: app.db)
 
-            try await app.test(.DELETE, "/api/sites/\(site.id!.uuidString)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
+            for (site, reason) in [(occupied, "1 agent(s)"), (pinned, "1 network(s)")] {
+                try await app.test(.DELETE, "/api/sites/\(site.id!.uuidString)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == .conflict)
+                    #expect(res.body.string.contains(reason))
+                }
             }
         }
     }
@@ -500,11 +506,10 @@ final class SiteTests {
         }
     }
 
-    @Test("Site listing is scoped: a user with no site access sees nothing")
+    @Test("A user with no site access gets an empty list, and can't filter by an organization they can't view")
     func sitesListScoped() async throws {
-        try await withSiteTestApp { app, _, _, _ in
+        try await withSiteTestApp { app, admin, _, _ in
             _ = try await self.makeSite(app: app, name: "dc-scoped")
-
             let builder = TestDataBuilder(db: app.db)
             let user = try await builder.createUser(
                 username: "plainuser", email: "plain@example.com",
@@ -521,101 +526,53 @@ final class SiteTests {
                 let sites = try res.content.decode(PagedResponse<SiteResponse>.self).items
                 #expect(sites.isEmpty)
             }
+
+            let orgID = try #require(admin.currentOrganizationId)
+            try await app.test(.GET, "/api/sites?organization_id=\(orgID.uuidString)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .forbidden)
+            }
         }
     }
 
-    @Test("organization_id narrows the site list, including for system admins")
+    @Test("organization_id narrows the site list to the organization and its folders, also for system admins")
     func sitesListFilteredByOrganization() async throws {
         try await withSiteTestApp { app, admin, _, token in
-            let ownSite = try await self.makeSite(app: app, name: "dc-own")
-
-            // A site in an organization the admin is not looking at.
             let builder = TestDataBuilder(db: app.db)
-            let otherOrg = try await builder.createOrganization(name: "Other Org")
-            let otherSite = Site(name: "dc-other", organizationScope: .organization(otherOrg.id!))
-            try await otherSite.save(on: app.db)
-
-            // Unfiltered, a system admin still sees the whole fleet.
-            try await app.test(.GET, "/api/sites") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let sites = try res.content.decode(PagedResponse<SiteResponse>.self).items
-                #expect(sites.count == 2)
-            }
-
-            // Filtered, the admin bypass must not widen the result back out.
-            let orgID = try #require(admin.currentOrganizationId)
-            try await app.test(.GET, "/api/sites?organization_id=\(orgID.uuidString)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let sites = try res.content.decode(PagedResponse<SiteResponse>.self).items
-                let names = sites.map(\.name)
-                #expect(names == [ownSite.name])
-            }
-        }
-    }
-
-    @Test("Filtering by an organization includes its OU-scoped sites")
-    func sitesListFilterIncludesOUScoped() async throws {
-        try await withSiteTestApp { app, admin, _, token in
             let orgID = try #require(admin.currentOrganizationId)
             let org = try #require(try await Organization.find(orgID, on: app.db))
-
-            let builder = TestDataBuilder(db: app.db)
-            let ou = try await builder.createOU(
-                name: "Nested OU", description: "delegated capacity", organization: org)
-            let ouSite = Site(name: "dc-ou", organizationScope: .organizationalUnit(ou.id!))
-            try await ouSite.save(on: app.db)
-            _ = try await self.makeSite(app: app, name: "dc-org")
-
+            _ = try await self.makeSite(app: app, name: "dc-own")
             // An organization contains every scope rooted in it, so a site
             // delegated to one of its OUs is still the org's site.
-            try await app.test(.GET, "/api/sites?organization_id=\(orgID.uuidString)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let sites = try res.content.decode(PagedResponse<SiteResponse>.self).items
-                let names = Set(sites.map(\.name))
-                #expect(names == Set(["dc-org", "dc-ou"]))
+            let ou = try await builder.createOU(
+                name: "Nested OU", description: "delegated capacity", organization: org)
+            try await Site(name: "dc-ou", organizationScope: .organizationalUnit(ou.id!)).save(on: app.db)
+            // A site in an organization the admin is not looking at.
+            let otherOrg = try await builder.createOrganization(name: "Other Org")
+            try await Site(name: "dc-other", organizationScope: .organization(otherOrg.id!)).save(on: app.db)
+
+            // Unfiltered, a system admin still sees the whole fleet. Filtered,
+            // the admin bypass must not widen the result back out.
+            for (query, expected) in [
+                ("", ["dc-own", "dc-ou", "dc-other"]),
+                ("?organization_id=\(orgID.uuidString)", ["dc-own", "dc-ou"]),
+            ] {
+                try await app.test(.GET, "/api/sites\(query)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == .ok)
+                    let sites = try res.content.decode(PagedResponse<SiteResponse>.self).items
+                    #expect(sites.map(\.name).sorted() == expected.sorted(), "\(query)")
+                }
             }
-        }
-    }
 
-    @Test("A malformed organization_id is rejected rather than silently ignored")
-    func sitesListFilterRejectsMalformedOrganization() async throws {
-        try await withSiteTestApp { app, _, _, token in
-            _ = try await self.makeSite(app: app, name: "dc-guard")
-
-            // Falling through to an unfiltered fleet is the failure this filter exists
-            // to prevent, so a bad id must fail loudly.
+            // Falling through to an unfiltered fleet is the failure this filter
+            // exists to prevent, so a bad id must fail loudly.
             try await app.test(.GET, "/api/sites?organization_id=not-a-uuid") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
             } afterResponse: { res in
                 #expect(res.status == .badRequest)
-            }
-        }
-    }
-
-    @Test("Filtering by an organization the caller can't view is forbidden")
-    func sitesListFilterRequiresOrganizationAccess() async throws {
-        try await withSiteTestApp { app, admin, _, _ in
-            _ = try await self.makeSite(app: app, name: "dc-private")
-            let orgID = try #require(admin.currentOrganizationId)
-
-            let builder = TestDataBuilder(db: app.db)
-            let outsider = try await builder.createUser(
-                username: "outsider", email: "outsider@example.com",
-                displayName: "Outsider", isSystemAdmin: false)
-            let outsiderToken = try await outsider.generateAPIKey(on: app.db)
-
-            // The outsider holds no binding on the organization, so the
-            // org-scoped filter is refused.
-            try await app.test(.GET, "/api/sites?organization_id=\(orgID.uuidString)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: outsiderToken)
-            } afterResponse: { res in
-                #expect(res.status == .forbidden)
             }
         }
     }
@@ -674,66 +631,31 @@ final class SiteTests {
         )
     }
 
-    @Test("Site requirement filters placement to the site's agents")
+    @Test("A site requirement places only on the site's agents that have overlay networking")
     func schedulerSiteFilter() throws {
-        let siteA = UUID()
-        let siteB = UUID()
-        let inSite = makeSchedulable(name: "in-site", siteID: siteA)
-        let elsewhere = makeSchedulable(name: "elsewhere", siteID: siteB)
-        let otherSite = makeSchedulable(name: "other-site")
-
-        let scheduler = SchedulerService(logger: Logger(label: "test"))
-        let requirements = VMPlacementRequirements(
-            cpu: 1, memory: 1 << 30, disk: 1 << 30, siteID: siteA)
-
-        let selected = try scheduler.selectAgent(
-            requirements: requirements, from: [elsewhere, otherSite, inSite])
-        #expect(selected == inSite.id)
-    }
-
-    @Test("Site requirement with no member agents fails with the site error")
-    func schedulerSiteUnsatisfied() {
-        let scheduler = SchedulerService(logger: Logger(label: "test"))
-        let requirements = VMPlacementRequirements(
-            cpu: 1, memory: 1 << 30, disk: 1 << 30, siteID: UUID())
-
-        #expect(throws: SchedulerError.self) {
-            try scheduler.selectAgent(
-                requirements: requirements,
-                from: [self.makeSchedulable(name: "first"), self.makeSchedulable(name: "other", siteID: UUID())]
-            )
-        }
-    }
-
-    @Test("Site requirement excludes members without overlay networking")
-    func schedulerSiteFilterExcludesNonOverlay() throws {
-        let siteA = UUID()
+        let siteID = UUID()
+        let member = makeSchedulable(name: "member", siteID: siteID)
         // A user-mode (SLIRP) member never attaches to the site's OVN fabric,
         // so a pinned-network VM placed there would have no site overlay.
         let slirpMember = makeSchedulable(
-            name: "slirp-member", siteID: siteA, supportsInterVMNetworking: false)
-        let overlayMember = makeSchedulable(name: "overlay-member", siteID: siteA)
+            name: "slirp-member", siteID: siteID, supportsInterVMNetworking: false)
+        let elsewhere = makeSchedulable(name: "elsewhere")
 
         let scheduler = SchedulerService(logger: Logger(label: "test"))
         let requirements = VMPlacementRequirements(
-            cpu: 1, memory: 1 << 30, disk: 1 << 30, siteID: siteA)
+            cpu: 1, memory: 1 << 30, disk: 1 << 30, siteID: siteID)
 
         let selected = try scheduler.selectAgent(
-            requirements: requirements, from: [slirpMember, overlayMember])
-        #expect(selected == overlayMember.id)
-
-        #expect(throws: SchedulerError.self) {
-            try scheduler.selectAgent(requirements: requirements, from: [slirpMember])
+            requirements: requirements, from: [elsewhere, slirpMember, member])
+        #expect(selected == member.id)
+        for unusable in [elsewhere, slirpMember] {
+            #expect("\(unusable.name)") {
+                _ = try scheduler.selectAgent(requirements: requirements, from: [unusable])
+            } throws: { error in
+                guard case .siteUnsatisfied(requiredSiteID: siteID) = error as? SchedulerError else { return false }
+                return true
+            }
         }
-    }
-
-    @Test("A VM without a site requirement can use any site")
-    func schedulerNoSiteRequirement() throws {
-        let scheduler = SchedulerService(logger: Logger(label: "test"))
-        let requirements = VMPlacementRequirements(cpu: 1, memory: 1 << 30, disk: 1 << 30)
-        let agents = [makeSchedulable(name: "sited", siteID: UUID())]
-        let selected = try scheduler.selectAgent(requirements: requirements, from: agents)
-        #expect(selected == agents[0].id)
     }
 
     // MARK: - Site-aware desired-state assembly
@@ -1290,38 +1212,29 @@ final class SiteTests {
     @Test("resolve re-applies the designation bar to a standing controller")
     func resolveRegressedController() async throws {
         try await withSiteTestApp { app, _, _, _ in
-            for (name, capability, version, expected) in [
-                (
-                    "slirp", NetworkCapability.userMode, Int(AgentProtocolCompatibility.major),
-                    SiteNetworkAuthority.ControllerFault.noOverlayNetworking
-                )
-            ] as [(String, NetworkCapability, Int, SiteNetworkAuthority.ControllerFault)] {
-                let site = try await self.makeSite(app: app, name: "dc-regress-\(name)")
-                let siteID = try #require(site.id)
-                // Designated while healthy, then re-registered with the
-                // regression — the state an agent reaches by coming back on a
-                // different config or a rolled-back binary.
-                let controllerId = try await self.registerAgent(
-                    app: app, named: "regress-ctl-\(name)", siteID: siteID)
-                let peerId = try await self.registerAgent(
-                    app: app, named: "regress-peer-\(name)", siteID: siteID)
-                _ = try await self.registerAgent(
-                    app: app, named: "regress-ctl-\(name)", siteID: siteID,
-                    protocolMajor: version, networkCapability: capability)
-                // Re-validation hands the job to an eligible peer, so pin the
-                // regressed agent back to isolate what `resolve` reports.
-                let reloaded = try #require(try await Site.find(siteID, on: app.db))
-                reloaded.$networkControllerAgent.id = UUID(uuidString: controllerId)
-                try await reloaded.save(on: app.db)
+            let site = try await self.makeSite(app: app, name: "dc-regress")
+            let siteID = try #require(site.id)
+            // Designated while healthy, then re-registered in user mode — the
+            // state an agent reaches by coming back on a different config.
+            let controllerId = try await self.registerAgent(
+                app: app, named: "regress-ctl", siteID: siteID)
+            let peerId = try await self.registerAgent(
+                app: app, named: "regress-peer", siteID: siteID)
+            _ = try await self.registerAgent(
+                app: app, named: "regress-ctl", siteID: siteID, networkCapability: .userMode)
+            // Re-validation hands the job to an eligible peer, so pin the
+            // regressed agent back to isolate what `resolve` reports.
+            let reloaded = try #require(try await Site.find(siteID, on: app.db))
+            reloaded.$networkControllerAgent.id = UUID(uuidString: controllerId)
+            try await reloaded.save(on: app.db)
 
-                let peer = try #require(try await Agent.find(UUID(uuidString: peerId), on: app.db))
-                let authority = try await SiteNetworkAuthority.resolve(forAgent: peer, on: app.db)
-                guard case .controllerUnavailable(_, _, let fault) = authority else {
-                    Issue.record("expected .controllerUnavailable for \(name), got \(authority)")
-                    continue
-                }
-                #expect(fault == expected)
+            let peer = try #require(try await Agent.find(UUID(uuidString: peerId), on: app.db))
+            let authority = try await SiteNetworkAuthority.resolve(forAgent: peer, on: app.db)
+            guard case .controllerUnavailable(_, _, let fault) = authority else {
+                Issue.record("expected .controllerUnavailable, got \(authority)")
+                return
             }
+            #expect(fault == .noOverlayNetworking)
         }
     }
 

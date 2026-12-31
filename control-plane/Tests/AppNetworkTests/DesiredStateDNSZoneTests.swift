@@ -43,13 +43,11 @@ final class DesiredStateDNSZoneTests {
         app: Application,
         named name: String,
         siteID: UUID? = nil,
-        protocolMajor: Int = Int(AgentProtocolCompatibility.major),
         resolverCapable: Bool = false
     ) async throws -> String {
         try await TestDataBuilder(db: app.db).registerAgent(
             on: app,
             named: name,
-            protocolMajor: protocolMajor,
             resolverCapable: resolverCapable,
             siteID: siteID)
     }
@@ -415,14 +413,14 @@ final class DesiredStateDNSZoneTests {
         }
     }
 
-    @Test("resolverEnabled reaches the network state and every NIC spec")
-    func resolverReachesBothCarriers() async throws {
+    @Test("The network's resolver setting reaches the network state and every NIC spec", arguments: [true, false])
+    func resolverReachesBothCarriers(enabled: Bool) async throws {
         try await withDNSSyncApp { app, _, project in
             let agentId = try await self.registerAgent(
                 app: app, named: "res-solo", resolverCapable: true)
             let network = try await TestDataBuilder(db: app.db).createNetwork(
                 name: "res-solo-net", project: project, subnet: "10.72.0.0/24", gateway: "10.72.0.1")
-            network.resolverEnabled = true
+            network.resolverEnabled = enabled
             try await network.save(on: app.db)
             try await self.placeVM(
                 app: app, project: project, named: "vm", hostname: "vm", onAgent: agentId,
@@ -431,10 +429,10 @@ final class DesiredStateDNSZoneTests {
             let sync = try await app.desiredStateAssembler.assemble(agentId: agentId)
             // Both halves, and they must agree: the network carrier authors the
             // localport and the DHCP row, the per-NIC copy reaches the chassis.
-            #expect(sync.networks.values.first.map { $0.hasResolverEnabled && $0.resolverEnabled == true } == true)
+            #expect(sync.networks.values.first.map { $0.hasResolverEnabled && $0.resolverEnabled == enabled } == true)
             #expect(
                 sync.vms.values.first?.spec.networks.values.first.map {
-                    $0.hasResolverEnabled && $0.resolverEnabled == true
+                    $0.hasResolverEnabled && $0.resolverEnabled == enabled
                 } == true)
         }
     }
@@ -466,30 +464,8 @@ final class DesiredStateDNSZoneTests {
                 network: network, ipv4: "10.73.0.5")
 
             let sync = try await app.desiredStateAssembler.assemble(agentId: controller)
-            // False, not nil: the agent speaks v37, so the control plane has an
-            // opinion — and that opinion is "not yet".
-            #expect(sync.networks.values.first.map { $0.hasResolverEnabled && $0.resolverEnabled == false } == true)
-            #expect(
-                sync.vms.values.first?.spec.networks.values.first.map {
-                    $0.hasResolverEnabled && $0.resolverEnabled == false
-                } == true)
-        }
-    }
-
-    @Test("Turning the network's resolver off reaches both carriers as false")
-    func resolverOptOutIsHonored() async throws {
-        try await withDNSSyncApp { app, _, project in
-            let agentId = try await self.registerAgent(
-                app: app, named: "res-off", resolverCapable: true)
-            let network = try await TestDataBuilder(db: app.db).createNetwork(
-                name: "res-off-net", project: project, subnet: "10.75.0.0/24", gateway: "10.75.0.1")
-            network.resolverEnabled = false
-            try await network.save(on: app.db)
-            try await self.placeVM(
-                app: app, project: project, named: "vm", hostname: "vm", onAgent: agentId,
-                network: network, ipv4: "10.75.0.5")
-
-            let sync = try await app.desiredStateAssembler.assemble(agentId: agentId)
+            // False, not absent: the control plane has an opinion — and that
+            // opinion is "not yet".
             #expect(sync.networks.values.first.map { $0.hasResolverEnabled && $0.resolverEnabled == false } == true)
             #expect(
                 sync.vms.values.first?.spec.networks.values.first.map {
@@ -500,9 +476,9 @@ final class DesiredStateDNSZoneTests {
 
     @Test("A record's TTL travels, and moves the zone's hash")
     func recordTTLTravelsAndHashes() async throws {
-        // v36 dropped the TTL because an OVN row has nowhere to put it; a zone
-        // file writes one per RRset, so a TTL-only edit has to reach the
-        // resolver — which means it has to move the hash the agent skips on.
+        // An OVN row has nowhere to put a TTL, but a zone file writes one per
+        // RRset, so a TTL-only edit has to reach the resolver — which means it
+        // has to move the hash the agent skips on.
         try await withDNSSyncApp { app, _, project in
             let agentId = try await self.registerAgent(app: app, named: "ttl-agent")
             let network = try await TestDataBuilder(db: app.db).createNetwork(

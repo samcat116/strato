@@ -16,22 +16,6 @@ final class FloatingIPControllerTests {
 
     fileprivate static let fixtureSiteID = UUID(uuidString: "00000000-0000-4000-8000-000000000344")!
 
-    private static func healthyOverlayObservation(at checkedAt: Date = Date())
-        -> NodeDependencyObservation
-    {
-        NodeDependencyObservation(
-            id: .ovnOvs,
-            role: .networking,
-            desiredState: .required,
-            ownership: .observeOnly,
-            supervisorState: .active,
-            compatibility: .compatible,
-            functionalState: .healthy,
-            checkedAt: checkedAt,
-            lastHealthyAt: checkedAt,
-            affectedCapabilities: [.overlayNetworking])
-    }
-
     private func withFloatingIPTestApp(
         _ test: (Application, User, Organization, Project, String) async throws -> Void
     ) async throws {
@@ -95,7 +79,7 @@ final class FloatingIPControllerTests {
     }
 
     /// A project VM with one NIC on `network` carrying a fixed IPv4 address,
-    /// placed on a fresh current-protocol agent (attach refuses unplaced VMs).
+    /// placed on a fresh agent (attach refuses unplaced VMs).
     private func createVMWithNIC(
         app: Application, org: Organization, project: Project, network: LogicalNetwork, fixedIP: String
     ) async throws -> (VM, VMNetworkInterface) {
@@ -110,9 +94,7 @@ final class FloatingIPControllerTests {
             interfaceID: nic.id!, logicalNetworkID: try network.requireID(), family: .ipv4,
             address: fixedIP, prefixLength: 24, gateway: network.gateway
         ).save(on: app.db)
-        try await placeVM(
-            vm, app: app, org: org, protocolMajor: Int(AgentProtocolCompatibility.major),
-            named: "agent-\(UUID().uuidString.prefix(8))")
+        try await placeVM(vm, app: app, org: org)
         return (vm, nic)
     }
 
@@ -536,33 +518,18 @@ final class FloatingIPControllerTests {
         }
     }
 
-    /// Registers an agent at the given wire protocol version and places the
-    /// VM on it, so attach hits the realizing-agent version gate.
-    private func placeVM(
-        _ vm: VM, app: Application, org: Organization, protocolMajor: Int, named: String = "fip-agent"
-    ) async throws {
-        let message = AgentRegisterMessage(
-            agentId: named,
-            hostname: "fip-host",
-            version: "1.0.0",
-            resources: AgentResources(
-                totalCPU: 8, availableCPU: 8,
-                totalMemory: 1 << 33, availableMemory: 1 << 33,
-                totalDisk: 1 << 39, availableDisk: 1 << 39
-            ),
-            networkCapability: .overlay,
-            protocolOffer: .with { $0.major = UInt32(protocolMajor) },
-            dependencyObservations: [Self.healthyOverlayObservation()]
-        )
-        let agentUUID = try await app.agentService.registerAgent(
-            message, agentName: named, siteID: Self.fixtureSiteID,
+    /// Places the VM on a fresh agent at the fixture's site, which becomes the
+    /// site's network controller if it has none.
+    private func placeVM(_ vm: VM, app: Application, org: Organization) async throws {
+        let agentID = try await TestDataBuilder(db: app.db).registerAgent(
+            on: app, named: "agent-\(UUID().uuidString.prefix(8))", siteID: Self.fixtureSiteID,
             organizationScope: .organization(org.id!))
         let site = try #require(try await Site.find(Self.fixtureSiteID, on: app.db))
         if site.$networkControllerAgent.id == nil {
-            site.$networkControllerAgent.id = agentUUID
+            site.$networkControllerAgent.id = UUID(uuidString: agentID)
             try await site.save(on: app.db)
         }
-        vm.hypervisorId = agentUUID.uuidString
+        vm.hypervisorId = agentID
         try await vm.save(on: app.db)
     }
 
@@ -577,8 +544,8 @@ final class FloatingIPControllerTests {
             let (vm, _) = try await self.createVMWithNIC(
                 app: app, org: org, project: project, network: network, fixedIP: "10.85.0.5")
             // Simulate a scheduling-pending (or failed-placement) VM: the
-            // scheduler has no floating-IP capability requirement, so an
-            // attach accepted now could land on a pre-v12 agent later.
+            // scheduler has no floating-IP requirement, so an attach accepted
+            // now could land on a host whose site realizes no NAT.
             vm.hypervisorId = nil
             try await vm.save(on: app.db)
 
@@ -633,7 +600,7 @@ final class FloatingIPControllerTests {
                 #expect(res.status == .conflict)
             }
 
-            // Designating the (current-protocol) host as controller unblocks it.
+            // Designating the host as controller unblocks it.
             site.$networkControllerAgent.id = agent.id
             try await site.save(on: app.db)
             try await app.test(.POST, "/api/floating-ips/\(fipId!)/attach") { req in
@@ -666,19 +633,10 @@ final class FloatingIPControllerTests {
             host.$site.id = try site.requireID()
             try await host.save(on: app.db)
 
-            let controllerUUID = try await app.agentService.registerAgent(
-                AgentRegisterMessage(
-                    agentId: "fip-offline-ctl", hostname: "fip-offline-ctl-host", version: "1.0.0",
-                    resources: AgentResources(
-                        totalCPU: 8, availableCPU: 8, totalMemory: 1 << 33, availableMemory: 1 << 33,
-                        totalDisk: 1 << 39, availableDisk: 1 << 39),
-                    networkCapability: .overlay,
-                    protocolOffer: .with { $0.major = UInt32(Int(AgentProtocolCompatibility.major)) },
-                    dependencyObservations: [Self.healthyOverlayObservation()]),
-                agentName: "fip-offline-ctl", siteID: site.id,
-                organizationScope: .organization(org.id!))
-            let controller = try #require(try await Agent.find(controllerUUID, on: app.db))
-            site.$networkControllerAgent.id = controllerUUID
+            let controllerID = try await TestDataBuilder(db: app.db).registerAgent(
+                on: app, named: "fip-offline-ctl", siteID: site.id, organizationScope: .organization(org.id!))
+            let controller = try #require(try await Agent.find(UUID(uuidString: controllerID), on: app.db))
+            site.$networkControllerAgent.id = controller.id
             try await site.save(on: app.db)
             controller.lastHeartbeat = Date().addingTimeInterval(
                 -(SiteNetworkAuthority.controllerOfflineGrace + 600))

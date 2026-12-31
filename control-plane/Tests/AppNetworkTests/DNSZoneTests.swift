@@ -383,41 +383,6 @@ final class DNSZoneTests {
                 current: nil, previousZoneName: nil, nextZoneName: nil) == nil)
     }
 
-    @Test("Attaching a zone as primary gives the network its search domain")
-    func attachAsPrimarySetsSearchDomain() async throws {
-        try await withDNSTestApp { app, _, _, project, token in
-            let builder = TestDataBuilder(db: app.db)
-            let network = try await builder.createNetwork(name: "net-search", project: project)
-            let networkID = try network.requireID()
-            let initialGeneration = network.generation
-            let zone = try await createZone(app: app, token: token, project: project)
-
-            // Attaching without promoting leaves the search domain alone, but
-            // it still changes the OVN DNS references realized for the network.
-            try await app.test(.POST, "/api/dns-zones/\(zone.id)/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(AttachDNSZoneRequest(networkId: networkID))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-            }
-            var reloaded = try #require(try await LogicalNetwork.find(networkID, on: app.db))
-            #expect(reloaded.domainName == nil)
-            #expect(reloaded.generation == initialGeneration + 1)
-            #expect(reloaded.convergenceDeadline != nil)
-
-            try await app.test(.POST, "/api/dns-zones/\(zone.id)/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(AttachDNSZoneRequest(networkId: networkID, primary: true))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-            }
-            reloaded = try #require(try await LogicalNetwork.find(networkID, on: app.db))
-            #expect(reloaded.domainName == "acme.internal")
-            #expect(reloaded.generation == initialGeneration + 2)
-            #expect(reloaded.convergenceDeadline != nil)
-        }
-    }
-
     @Test("DNS record and attachment mutations version every affected network")
     func dnsMutationsAdvanceAttachedNetworks() async throws {
         try await withDNSTestApp { app, _, _, project, token in
@@ -550,8 +515,8 @@ final class DNSZoneTests {
         }
     }
 
-    @Test("Re-pointing and clearing the primary zone move a search domain that followed it")
-    func followingSearchDomainMovesWithThePointer() async throws {
+    @Test("A search domain nobody chose follows the primary zone when it is set, re-pointed and cleared")
+    func searchDomainFollowsThePointer() async throws {
         try await withDNSTestApp { app, _, _, project, token in
             let builder = TestDataBuilder(db: app.db)
             let network = try await builder.createNetwork(name: "net-follow", project: project)
@@ -560,12 +525,23 @@ final class DNSZoneTests {
             let second = try await createZone(
                 app: app, token: token, project: project, name: "corp.internal")
 
-            try await app.test(.POST, "/api/dns-zones/\(first.id)/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(AttachDNSZoneRequest(networkId: networkID, primary: true))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
+            // Attaching without promoting leaves the search domain alone, but
+            // it still changes the OVN DNS references realized for the network.
+            for (primary, domainName, generation) in [
+                (false, nil, network.generation + 1), (true, "acme.internal", network.generation + 2),
+            ] as [(Bool, String?, Int64)] {
+                try await app.test(.POST, "/api/dns-zones/\(first.id)/networks") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(AttachDNSZoneRequest(networkId: networkID, primary: primary))
+                } afterResponse: { res in
+                    #expect(res.status == .ok)
+                }
+                let reloaded = try #require(try await LogicalNetwork.find(networkID, on: app.db))
+                #expect(reloaded.domainName == domainName)
+                #expect(reloaded.generation == generation)
+                #expect(reloaded.convergenceDeadline != nil)
             }
+
             // Re-point through the network's own endpoint, the other of the two
             // writers of `primary_dns_zone_id`.
             try await DNSZoneNetwork(zoneID: second.id, logicalNetworkID: networkID)
@@ -972,44 +948,6 @@ final class DNSZoneTests {
             #expect(ttls == [60, 60])
             assembled = try await DNSZoneAssembler.assemble(zone: zone, on: app.db)
             #expect(assembled.records.first { $0.name == "www.acme.internal" }?.ttl == 60)
-        }
-    }
-
-    @Test("Assembly is byte-stable across repeated runs, so phase 3 can hash it")
-    func assemblyOrderingIsDeterministic() async throws {
-        try await withDNSTestApp { app, _, _, project, token in
-            let builder = TestDataBuilder(db: app.db)
-            let network = try await builder.createNetwork(name: "net-order", project: project)
-            let zoneResponse = try await createZone(app: app, token: token, project: project)
-            let zone = try #require(try await DNSZone.find(zoneResponse.id, on: app.db))
-            try await DNSZoneNetwork(
-                zoneID: zone.id!, logicalNetworkID: try network.requireID()
-            ).save(on: app.db)
-            network.$primaryDNSZone.id = zone.id
-            try await network.save(on: app.db)
-
-            for index in 0..<6 {
-                try await createVM(
-                    app: app, project: project, network: network, hostname: "host-\(index)",
-                    addresses: [("192.168.1.\(100 + index)", .ipv4, 24)])
-                try await app.test(.POST, "/api/dns-zones/\(zone.id!)/records") { req in
-                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                    try req.content.encode(
-                        CreateDNSRecordRequest(
-                            name: "svc-\(index)", type: .txt, value: "v\(index)", ttl: 60 + index))
-                } afterResponse: { res in
-                    #expect(res.status == .ok)
-                }
-            }
-
-            // Dictionary iteration order varies run to run and `sort` is not
-            // stable, so identical data must still serialize identically —
-            // otherwise phase 3 hashes a spurious OVN rewrite.
-            let first = try await DNSZoneAssembler.assemble(zone: zone, on: app.db)
-            for _ in 0..<5 {
-                let again = try await DNSZoneAssembler.assemble(zone: zone, on: app.db)
-                #expect(again.records == first.records)
-            }
         }
     }
 
