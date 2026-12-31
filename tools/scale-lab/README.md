@@ -18,10 +18,59 @@ limits, so it can run beside another Strato on the machine.
 To test an own build: APP_DIR=<release build folder> COMPOSE_FILE=compose.yaml:compose.binary.yaml
 
 Limits: FLEET_MEMORY, FLEET_CPUS, CONTROL_PLANE_CPUS, CONTROL_PLANE_MEMORY, DB_CPUS, DB_MEMORY,
-DATABASE_POOL_SIZE. An agent needs about 8 MB. Results are added to state/results.jsonl.
+DATABASE_POOL_SIZE, LAB_CPUSET (the CPUs that all of it may use, for example 0-11,16-27). An agent needs
+about 8 MB on 4 cores and 10 to 11 MB on 24 threads. Results are added to state/results.jsonl.
+
+`/health/live` is asked with the token and therefore waits for the database; `/health/live#anonymous` is
+asked without it, as a container's health check does.
 
 Not like a real fleet: simulated agents can't run the metadata service or the DNS resolver, so the
 networks here have both off; no SPIRE; agents on one machine have no network delay.
+
+## Results on a 32-thread machine, 2026-12-31
+
+Control plane of main 61939ead (with PR 2261), agents of main-c5c87dc1ab9d, one run each, on a machine that
+also ran another Strato. PostgreSQL had 4 cores and a pool of 16 connections. Envoy's limit was raised to
+20,000 connections, except in the first table. All agents counted as able to run the DNS resolver.
+The /health/live times include a sign-in check in the database, because the probe sends a token.
+
+Envoy's default limit of 1,024 connections, one site, idle, 4 cores for the control plane:
+
+| Agents | Control plane cores | /health/live p50 / p95 | Refused connections in Envoy | Requests waiting there |
+| --- | --- | --- | --- | --- |
+| 300 | 0.51 | 2.9 / 4.3 ms | 0 | 0 |
+| 500 | 0.86 | 2.7 / 43 ms | 1,542 | 67 |
+| 600 | 1.06 | 2.5 / 3.8 ms | 8,047 | 228 |
+
+Idle agents with Envoy's limit raised:
+
+| Agents | Sites | Cores allowed | Control plane cores | PostgreSQL cores | /health/live p50 / p95 | Agent list p50 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100 | 1 | 4 | 0.20 | 0.12 | 3 / 4 ms | 0.13 s |
+| 500 | 1 | 4 | 0.80 | 0.34 | 2 / 4 ms | 0.46 s |
+| 1,000 | 1 | 4 | 1.86 | 0.76 | 2 / 24 ms | 1.1 s |
+| 1,250 | 1 | 4 | 2.83 | 1.10 | 3 / 213 ms | 2.0 s |
+| 1,500 | 1 | 4 | 3.75 | 1.38 | 32 / 924 ms | 3.6 s |
+| 1,500 | 10 | 4 | 3.7 | 1.2 | 42 / 1,722 ms | 6.2 s |
+| 1,500 | 1 | 16 | 3.1 | 1.3 | 2.6 / 3.6 ms | 1.7 s |
+
+The CPU of the control plane gives out first: at 1,500 agents it was at its 4-core limit about 70 % of the
+time, with at most 10 of 16 database connections in use and no waits for locks. Memory ended the test at
+1,500 agents, so there is no upper limit for 16 cores.
+
+With VMs, 4 cores:
+
+| Test | 750 agents, one site | 100 agents, 2,000 VMs |
+| --- | --- | --- |
+| Create VMs | 2.0 / 1.9 / 2.0 per second with 1 / 8 / 32 at once | 4.1 per second |
+| Start | 600 VMs, all running, 56 of them after 35 to 55 s | |
+| One firewall rule | all agents after 4 to 6 s, 7 to 12 s with 600 VMs | 1.2 s |
+| Control plane restart | 38 s to stop and start, all agents back 32 s later | all agents back after 15 s |
+| Valkey away for 60 s | 85 agents shown as offline for a short time | |
+| Kill 75 agents | all shown as offline after 2 s | |
+| At rest | | 1.8 control plane cores, 0.2 without VMs |
+
+Skipped: 12 minutes at one size, a larger database pool, 1,250 agents at 10 sites, less than 1,000 with 16 cores.
 
 ## First results: cloud container, 4 cores for everything, main-969d524ed7cf, 2026-12-31
 
