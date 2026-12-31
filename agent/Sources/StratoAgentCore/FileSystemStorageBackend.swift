@@ -656,19 +656,14 @@ public actor FileSystemStorageBackend: StorageBackend {
             requiredBytes: snapshot.actualSize, destinationPath: volume.path,
             destinationDirectory: volumeStoragePath, operation: "restore a snapshot")
 
-        // An adopted disk has a second name, which the rename would leave on the
-        // old data. It is removed first and made again after, so that a retry
-        // can tell a missing name from a file that an operator put there.
-        let legacyPath = try? String(contentsOfFile: legacyPathRecord(volumeId: volumeId), encoding: .utf8)
-        if let legacyPath,
-            let managed = try? FileManager.default.attributesOfItem(atPath: volume.path),
-            let legacy = try? FileManager.default.attributesOfItem(atPath: legacyPath),
-            Self.sameFile(managed, legacy)
-        {
-            try FileManager.default.removeItem(atPath: legacyPath)
+        let legacyPath: String?
+        do {
+            legacyPath = try String(contentsOfFile: legacyPathRecord(volumeId: volumeId), encoding: .utf8)
+        } catch  where FileSystemError.isFileNotFound(error) {
+            legacyPath = nil
         }
 
-        try await publishAtomically(to: volume.path) { stagingPath in
+        try await publishAtomically(to: volume.path, preservingLinkAt: legacyPath) { stagingPath in
             let copy = try await self.runQemuImg(
                 [
                     "convert", "-f", "qcow2", "-O", volume.format.protocolValue, snapshotPath, stagingPath,
@@ -686,9 +681,6 @@ public actor FileSystemStorageBackend: StorageBackend {
                     output: resize.combinedOutput, context: "qemu-img resize restore",
                     fallback: StorageBackendError.restoreFailed)
             }
-        }
-        if let legacyPath, !FileManager.default.fileExists(atPath: legacyPath) {
-            try FileManager.default.linkItem(atPath: volume.path, toPath: legacyPath)
         }
         try DurableFileWriter().write(Data("\(generation)".utf8), to: restoreRecord(volumeId: volumeId))
         logger.info(
@@ -1012,17 +1004,50 @@ public actor FileSystemStorageBackend: StorageBackend {
     /// volumes and snapshots published by this build. Without the file and
     /// directory synchronization, power loss could leave a canonical name
     /// pointing at incomplete or stale bytes.
-    private func publishAtomically(to path: String, _ write: (String) async throws -> Void) async throws {
+    private func publishAtomically(
+        to path: String, preservingLinkAt legacyPath: String? = nil, _ write: (String) async throws -> Void
+    ) async throws {
         let stagingPath = path + ".partial." + UUID().uuidString.lowercased()
         do {
             try await write(stagingPath)
-            try DurableFileWriter().publish(stagingPath: stagingPath, to: path)
+            if let legacyPath {
+                try publishAdoptedDisk(stagingPath: stagingPath, to: path, legacyPath: legacyPath)
+            } else {
+                try publishItem(stagingPath, path)
+            }
         } catch {
             if !SubprocessBudget.preserveStaging(after: error) {
                 try? FileManager.default.removeItem(atPath: stagingPath)
             }
             throw error
         }
+    }
+
+    /// Keep the VM's original name throughout conversion and resizing. Only
+    /// detach it once staging succeeds, and only if it still names this disk.
+    private func publishAdoptedDisk(stagingPath: String, to path: String, legacyPath: String) throws {
+        let files = FileManager.default
+        let legacy: [FileAttributeKey: Any]?
+        do {
+            legacy = try files.attributesOfItem(atPath: legacyPath)
+        } catch  where FileSystemError.isFileNotFound(error) {
+            // A previous restore may have stopped between unlink and relink.
+            legacy = nil
+        }
+        if let legacy {
+            guard Self.sameFile(try files.attributesOfItem(atPath: path), legacy) else {
+                // An operator has replaced the old path. Leave their file alone.
+                try publishItem(stagingPath, path)
+                return
+            }
+            try files.removeItem(atPath: legacyPath)
+        }
+
+        // A sync failure can happen on either side of rename. Reconnect the
+        // name to whichever inode is canonical before surfacing that failure.
+        let publication = Result { try publishItem(stagingPath, path) }
+        try files.linkItem(atPath: path, toPath: legacyPath)
+        try publication.get()
     }
 
     // MARK: - QEMU block capabilities

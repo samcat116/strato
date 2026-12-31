@@ -336,6 +336,94 @@ struct FileSystemStorageBackendTests {
         #expect(!FileManager.default.fileExists(atPath: legacyPath))
     }
 
+    @Test("Failed restore staging leaves both names of an adopted disk intact", arguments: ["convert", "resize"])
+    func failedRestorePreservesAdoptedDisk(failingStep: String) async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = SubprocessRecorder()
+        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2", virtualSize: 4096))
+        let backend = makeBackend(root: root, recorder: recorder)
+        let legacyPath = "\(root)/legacy-vm-disk.qcow2"
+        let original = Data("original".utf8)
+        try original.write(to: URL(fileURLWithPath: legacyPath))
+        let id = UUID().uuidString
+        let disk = try await backend.adoptVolume(volumeId: id, existingPath: legacyPath, format: .qcow2)
+        _ = try await backend.createSnapshot(volumeId: id, snapshotId: "snap", attachment: disk)
+        await recorder.stub(
+            subcommand: failingStep,
+            result: ProcessResult(
+                terminationStatus: 1, standardOutput: Data(), standardError: Data("I/O error".utf8)))
+
+        await #expect(throws: StorageBackendError.self) {
+            try await backend.restoreSnapshot(
+                volumeId: id, snapshotId: "snap", attachment: disk, sizeBytes: 8192, generation: 1)
+        }
+
+        #expect(try await backend.restoredGeneration(volumeId: id) == 0)
+        #expect(FileManager.default.contents(atPath: disk.filePath) == original)
+        #expect(FileManager.default.contents(atPath: legacyPath) == original)
+    }
+
+    @Test("A failed publication reconnects both names before or after rename", arguments: [false, true])
+    func failedRestorePublicationPreservesBothNames(afterRename: Bool) async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = SubprocessRecorder()
+        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2", virtualSize: 4096))
+        let backend = makeBackend(
+            root: root, recorder: recorder,
+            publishItem: { staged, path in
+                if path.hasSuffix("/volume.qcow2") {
+                    if afterRename { try DurableFileWriter().publish(stagingPath: staged, to: path) }
+                    throw POSIXError(.EIO)
+                }
+                try DurableFileWriter().publish(stagingPath: staged, to: path)
+            })
+        let id = UUID().uuidString
+        let legacyPath = "\(root)/legacy-vm-disk.qcow2"
+        let original = Data("original".utf8)
+        try original.write(to: URL(fileURLWithPath: legacyPath))
+        let disk = try await backend.adoptVolume(volumeId: id, existingPath: legacyPath, format: .qcow2)
+        let snapshot = try await backend.createSnapshot(volumeId: id, snapshotId: "snap", attachment: disk)
+        let restored = try #require(FileManager.default.contents(atPath: snapshot))
+        let expected = afterRename ? restored : original
+
+        await #expect(throws: POSIXError.self) {
+            try await backend.restoreSnapshot(
+                volumeId: id, snapshotId: "snap", attachment: disk, sizeBytes: 4096, generation: 1)
+        }
+
+        #expect(try await backend.restoredGeneration(volumeId: id) == 0)
+        #expect(FileManager.default.contents(atPath: disk.filePath) == expected)
+        #expect(FileManager.default.contents(atPath: legacyPath) == expected)
+    }
+
+    @Test("Restoring an adopted disk updates only a link that still belongs to the VM", arguments: [false, true])
+    func restoreRespectsReplacedLegacyPath(replaced: Bool) async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = SubprocessRecorder()
+        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2", virtualSize: 4096))
+        let backend = makeBackend(root: root, recorder: recorder)
+        let id = UUID().uuidString
+        let legacyPath = "\(root)/legacy-vm-disk.qcow2"
+        try Data("original".utf8).write(to: URL(fileURLWithPath: legacyPath))
+        let disk = try await backend.adoptVolume(volumeId: id, existingPath: legacyPath, format: .qcow2)
+        let snapshot = try await backend.createSnapshot(volumeId: id, snapshotId: "snap", attachment: disk)
+        let restored = try #require(FileManager.default.contents(atPath: snapshot))
+        let replacement = Data("operator replacement".utf8)
+        if replaced { try replacement.write(to: URL(fileURLWithPath: legacyPath), options: .atomic) }
+
+        try await backend.restoreSnapshot(
+            volumeId: id, snapshotId: "snap", attachment: disk, sizeBytes: 4096, generation: 1)
+
+        #expect(try await backend.restoredGeneration(volumeId: id) == 1)
+        #expect(FileManager.default.contents(atPath: disk.filePath) == restored)
+        #expect(FileManager.default.contents(atPath: legacyPath) == (replaced ? replacement : restored))
+        try await backend.deleteVolume(volumeId: id)
+        #expect(FileManager.default.fileExists(atPath: legacyPath) == replaced)
+    }
+
     @Test(
         arguments: [
             ("qemu-img: vol: No space left on device", .blocked),
