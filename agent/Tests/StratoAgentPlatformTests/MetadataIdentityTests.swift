@@ -373,6 +373,11 @@ struct MetadataIdentityTests {
         #expect(try await Self.mint(hostOffset: 15, lifetime: 10, ttlSeconds: 10).token == "token")
     }
 
+    @Test("A one-second token is served when it arrives at once", arguments: [-5, 0, 0.9, 5])
+    func oneSecondTokenIsServed(hostOffset: TimeInterval) async throws {
+        #expect(try await Self.mint(hostOffset: hostOffset, lifetime: 1, ttlSeconds: 1).token == "token")
+    }
+
     @Test("A token that lives longer than requested is refused whatever the clocks say", arguments: [-5, 0, 5])
     func longLifetimeIsRefusedWithClockOffset(hostOffset: TimeInterval) async {
         await #expect(throws: GuestIdentityMintingError.invalidResponse) {
@@ -391,8 +396,8 @@ struct MetadataIdentityTests {
         let ahead = await #expect(throws: GuestIdentityMintingError.self) {
             try await Self.mint(hostOffset: 401)
         }
-        #expect(ahead == .clockMismatch(hostOffset: 400))
-        #expect(ahead.map { "\($0)" }?.contains("400.0 seconds ahead of the control plane's") == true)
+        #expect(ahead == .clockMismatch(hostOffset: 401))
+        #expect(ahead.map { "\($0)" }?.contains("401.0 seconds ahead of the control plane's") == true)
     }
 
     @Test("A cached token refreshes at half-life and expires by the host's clock", arguments: [-30, 31])

@@ -155,10 +155,11 @@ public actor GuestIdentityTokenCache {
     ///
     /// The token was issued between the request and its answer, so an issue time
     /// outside that span shows that the clocks differ. Where in the span it was
-    /// issued is unknown, so the request counts as the issue time: a slow answer
-    /// then ends the cached token early, never late. A host that is ahead by
-    /// more than the tolerance still gets the token while it has time left after
-    /// the largest correction.
+    /// issued is unknown, so the times returned here, which limit reuse from the
+    /// cache, count from the request: a slow answer ends the cached token early,
+    /// never late. A fresh token is refused only when it must have expired. A
+    /// host that is ahead by more than the tolerance still gets the token while
+    /// it has time left after the largest correction.
     private static func hostWindow(
         issuedAt: Date, lifetime: TimeInterval, requestedAt: Date, completedAt: Date
     ) throws -> (issuedAt: Date, expiresAt: Date) {
@@ -166,18 +167,17 @@ public actor GuestIdentityTokenCache {
         guard behind <= clockTolerance else {
             throw GuestIdentityMintingError.clockMismatch(hostOffset: -behind)
         }
-        // SPIRE cuts times down to whole seconds, so the issue time can be up to
-        // a second before the request on clocks that agree.
-        let ahead = requestedAt.timeIntervalSince(issuedAt) - 1
-        let correction = min(ahead, clockTolerance)
-        let hostIssuedAt = issuedAt.addingTimeInterval(correction)
-        let hostExpiresAt = hostIssuedAt.addingTimeInterval(lifetime)
-        guard hostExpiresAt > completedAt else {
+        let ahead = requestedAt.timeIntervalSince(issuedAt)
+        let freshUntil = issuedAt.addingTimeInterval(min(max(0, ahead), clockTolerance) + lifetime)
+        guard freshUntil > completedAt else {
             throw ahead > clockTolerance
                 ? GuestIdentityMintingError.clockMismatch(hostOffset: ahead)
                 : GuestIdentityMintingError.invalidResponse
         }
-        return (hostIssuedAt, hostExpiresAt)
+        // SPIRE cuts times down to whole seconds, so the issue time can be up to
+        // a second before the request on clocks that agree.
+        let hostIssuedAt = issuedAt.addingTimeInterval(min(ahead - 1, clockTolerance))
+        return (hostIssuedAt, hostIssuedAt.addingTimeInterval(lifetime))
     }
 
     /// Drop credentials and work that no longer match the authoritative policy.
