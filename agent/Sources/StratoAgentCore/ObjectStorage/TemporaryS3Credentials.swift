@@ -71,7 +71,7 @@ public actor BucketCredentials {
     static let interval: Duration = .seconds(60)
     /// A guest that keeps asking doesn't make the host ask the gateway each time.
     static let pause: TimeInterval = 5
-    private static let maxAtOnce = 8
+    static let maxAtOnce = 8
 
     /// Gets a VM's identity token for `InstanceBucketAccess.audience`.
     public typealias TokenSource = @Sendable (_ vmID: UUID) async throws -> String
@@ -146,17 +146,20 @@ public actor BucketCredentials {
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<Self.maxAtOnce {
                 guard let id = due.popFirst() else { break }
-                group.addTask { _ = try? await self.fetch(id) }
+                group.addTask { _ = try? await self.fetch(id, renewingBy: end) }
             }
             while await group.next() != nil {
                 guard let id = due.popFirst(), !Task.isCancelled else { continue }
-                group.addTask { _ = try? await self.fetch(id) }
+                group.addTask { _ = try? await self.fetch(id, renewingBy: end) }
             }
         }
     }
 
     /// Requests that arrive meanwhile share one exchange.
-    private func fetch(_ id: UUID) async throws -> TemporaryS3Credentials {
+    private func fetch(_ id: UUID, renewingBy deadline: Date? = nil) async throws -> TemporaryS3Credentials {
+        // A request from the VM or another sweep can finish while this VM
+        // waits for a worker. Check again on the actor before starting work.
+        if let deadline, let current = known[id], current.expiresAt > deadline { return current }
         if let running = fetches[id] { return try await running.task.value }
         guard let access = wanted[id] else { throw GuestIdentityMintingError.unavailable }
         let task = Task { [token, makeTransport] in

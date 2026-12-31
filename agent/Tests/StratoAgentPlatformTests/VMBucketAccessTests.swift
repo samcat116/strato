@@ -198,6 +198,48 @@ struct BucketCredentialsTests {
         await credentials.stop()
     }
 
+    @Test("A queued renewal skips a VM already refreshed on demand", .timeLimit(.minutes(1)))
+    func demandOvertakesRenewal() async throws {
+        let workers = BucketCredentials.maxAtOnce
+        let roles = Dictionary(uniqueKeysWithValues: (0...workers).map { _ in (UUID(), access) })
+        let (started, notify) = AsyncStream<UUID>.makeStream()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        defer {
+            notify.finish()
+            release.finish()
+        }
+        let hold = Mutex(false)
+        let credentials = BucketCredentials(
+            token: { id in
+                if hold.withLock({ $0 }) {
+                    notify.yield(id)
+                    for await _ in gate {}
+                }
+                return "token-of-\(id.uuidString)"
+            }, makeTransport: { [service] _ in service },
+            now: { [service] in service.clock.withLock { $0 } }, logger: Logger(label: "test"))
+        await credentials.update(roles)
+        await credentials.renew()
+        let initial = service.requests.withLock { $0.count }
+        service.clock.withLock { $0 += 3600 }
+
+        // Occupy every worker. The remaining VM asks for a refresh before
+        // the sweep can reach it, regardless of dictionary iteration order.
+        hold.withLock { $0 = true }
+        let sweep = Task { await credentials.renew() }
+        var queued = Set(roles.keys)
+        for await id in started.prefix(workers) { queued.remove(id) }
+        hold.withLock { $0 = false }
+        try #require(queued.count == 1)
+        let last = try #require(queued.first)
+        _ = try await credentials.credentials(for: last)
+        release.finish()
+        await sweep.value
+        let requests = service.requests.withLock { $0.count } - initial
+        #expect(requests == roles.count)
+        await credentials.stop()
+    }
+
     @Test("A VM without its role has no credentials, and another role has others")
     func roles() async throws {
         let credentials = credentials()
