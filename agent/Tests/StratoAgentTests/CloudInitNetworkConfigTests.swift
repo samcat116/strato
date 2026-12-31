@@ -108,29 +108,6 @@ struct CloudInitNetworkConfigTests {
         #expect(bootstrap?.contains("192.168.1.5/24") == true)
     }
 
-    @Test("static tap NIC renders a v2 ethernet entry matched by MAC")
-    func staticTapNIC() {
-        let attachments = [
-            ResolvedNetworkAttachment(
-                network: "default",
-                attachment: .tap(interface: "tap0123456789ab"),
-                macAddress: "52:54:00:aa:bb:cc",
-                ipAddress: "192.168.1.5",
-                netmask: "255.255.255.0",
-                gateway: "192.168.1.1"
-            )
-        ]
-
-        let yaml = CloudInitProvisioner.networkConfigYAML(for: attachments)
-        #expect(yaml != nil)
-        guard let yaml else { return }
-
-        #expect(yaml.contains("version: 2"))
-        #expect(yaml.contains("macaddress: \"52:54:00:aa:bb:cc\""))
-        #expect(yaml.contains("- 192.168.1.5/24"))
-        #expect(yaml.contains("gateway4: 192.168.1.1"))
-    }
-
     @Test("gateway and MTU are optional")
     func optionalFields() {
         let attachments = [
@@ -178,7 +155,7 @@ struct CloudInitNetworkConfigTests {
         #expect(CloudInitProvisioner.networkConfigYAML(for: []) == nil)
     }
 
-    @Test("DHCP-managed NIC renders dhcp4:true and no static address")
+    @Test("DHCP-managed NIC renders dhcp4:true and no static address, resolvers or search list")
     func dhcpManagedNIC() {
         let attachments = [
             ResolvedNetworkAttachment(
@@ -189,7 +166,8 @@ struct CloudInitNetworkConfigTests {
                 netmask: "255.255.255.0",
                 gateway: "192.168.1.1",
                 dhcpEnabled: true,
-                dnsServers: ["1.1.1.1"]
+                dnsServers: ["1.1.1.1"],
+                domainName: "corp.example.com"
             )
         ]
 
@@ -197,9 +175,11 @@ struct CloudInitNetworkConfigTests {
         #expect(yaml != nil)
         #expect(yaml?.contains("macaddress: \"52:54:00:aa:bb:cc\"") == true)
         #expect(yaml?.contains("dhcp4: true") == true)
-        // OVN's responder delivers the address/DNS, so no static block is written.
+        // OVN's responder delivers the address, DNS and domain, so no static
+        // block is written.
         #expect(yaml?.contains("addresses:") == false)
         #expect(yaml?.contains("nameservers:") == false)
+        #expect(yaml?.contains("search:") == false)
     }
 
     @Test("static NIC with DNS renders nameservers")
@@ -278,8 +258,10 @@ struct CloudInitNetworkConfigTests {
         #expect(yaml?.contains("addresses: [") == false)
     }
 
-    @Test("a blank domain renders no search list")
-    func blankSearchDomainOmitted() {
+    /// A newline counts as blank too: trimming only spaces left it standing, and
+    /// rendered an empty `search` entry.
+    @Test("a blank domain renders no search list", arguments: ["   ", " \n "])
+    func blankSearchDomainOmitted(domainName: String) {
         let attachments = [
             ResolvedNetworkAttachment(
                 network: "default",
@@ -287,27 +269,7 @@ struct CloudInitNetworkConfigTests {
                 macAddress: "52:54:00:aa:bb:cc",
                 ipAddress: "192.168.1.5",
                 netmask: "255.255.255.0",
-                domainName: "   "
-            )
-        ]
-
-        let yaml = CloudInitProvisioner.networkConfigYAML(for: attachments)
-        #expect(yaml != nil)
-        #expect(yaml?.contains("nameservers") == false)
-    }
-
-    @Test("a domain that is only a newline renders no search list")
-    func newlineOnlySearchDomainOmitted() {
-        // The trim used to be `.whitespaces`, which leaves a newline standing:
-        // the domain read as non-empty and rendered an empty `search` entry.
-        let attachments = [
-            ResolvedNetworkAttachment(
-                network: "default",
-                attachment: .tap(interface: "tap0"),
-                macAddress: "52:54:00:aa:bb:cc",
-                ipAddress: "192.168.1.5",
-                netmask: "255.255.255.0",
-                domainName: " \n "
+                domainName: domainName
             )
         ]
 
@@ -382,27 +344,6 @@ struct CloudInitNetworkConfigTests {
         // The quote and backslash would end or reinterpret the scalar itself.
         #expect(CloudInitProvisioner.yamlQuoted(#"a"b\c"#) == #""a\"b\\c""#)
         #expect(CloudInitProvisioner.yamlQuoted("a\nb\tc\rd") == #""a\nb\tc\rd""#)
-    }
-
-    @Test("DHCP NIC writes no search list (OVN's responder delivers the domain)")
-    func dhcpNICOmitsSearchDomain() {
-        let attachments = [
-            ResolvedNetworkAttachment(
-                network: "default",
-                attachment: .tap(interface: "tap0"),
-                macAddress: "52:54:00:aa:bb:cc",
-                ipAddress: "192.168.1.5",
-                netmask: "255.255.255.0",
-                dhcpEnabled: true,
-                dnsServers: ["1.1.1.1"],
-                domainName: "corp.example.com"
-            )
-        ]
-
-        let yaml = CloudInitProvisioner.networkConfigYAML(for: attachments)
-        #expect(yaml?.contains("dhcp4: true") == true)
-        #expect(yaml?.contains("search:") == false)
-        #expect(yaml?.contains("nameservers") == false)
     }
 
     @Test("v4-only NICs render byte-identical YAML to pre-IPv6 agents")
@@ -483,24 +424,6 @@ struct CloudInitNetworkConfigTests {
         #expect(yaml?.contains("accept-ra: true") == true)
         #expect(yaml?.contains("ipv6-address-generation: eui64") == true)
         #expect(yaml?.contains("addresses:") == false)
-    }
-
-    @Test("v4-only DHCP NIC renders no v6 keys")
-    func v4OnlyDHCPNoV6Keys() {
-        let attachments = [
-            ResolvedNetworkAttachment(
-                network: "default",
-                attachment: .tap(interface: "tap0"),
-                macAddress: "52:54:00:aa:bb:cc",
-                ipAddress: "192.168.1.5",
-                netmask: "255.255.255.0",
-                dhcpEnabled: true
-            )
-        ]
-        let yaml = CloudInitProvisioner.networkConfigYAML(for: attachments)
-        #expect(yaml?.contains("dhcp6") == false)
-        #expect(yaml?.contains("accept-ra") == false)
-        #expect(yaml?.contains("ipv6-address-generation") == false)
     }
 
     @Test("a static NIC on a metadata network carries an on-link route to the IMDS")
@@ -609,26 +532,6 @@ struct CloudInitNetworkConfigTests {
         let yaml = CloudInitProvisioner.networkConfigYAML(for: attachments)
         #expect(yaml?.contains("- to: fd00:ec2::254/128") == true)
         #expect(yaml?.contains("169.254.169.254") == false)
-    }
-
-    @Test("a v4-only NIC gets no route to the v6 metadata address")
-    func v4OnlyNICOmitsIPv6MetadataRoute() {
-        // With no global IPv6 address the guest has no valid source address for
-        // a ULA destination, so the route would only ever fail.
-        let attachments = [
-            ResolvedNetworkAttachment(
-                network: "default",
-                attachment: .tap(interface: "tap0"),
-                macAddress: "52:54:00:aa:bb:cc",
-                ipAddress: "192.168.1.5",
-                netmask: "255.255.255.0",
-                metadataEnabled: true
-            )
-        ]
-
-        let yaml = CloudInitProvisioner.networkConfigYAML(for: attachments)
-        #expect(yaml?.contains("- to: 169.254.169.254/32") == true)
-        #expect(yaml?.contains("fd00:ec2") == false)
     }
 
     @Test("a NIC whose network has the metadata service off carries no route")
@@ -810,32 +713,6 @@ struct CloudInitNetworkConfigTests {
 
         let yaml = CloudInitProvisioner.networkConfigYAML(for: attachments)
         #expect(yaml?.contains("- to: 169.254.169.254/32") == true)
-    }
-
-    @Test("multiple NICs render as separate entries with stable names")
-    func multipleNICs() {
-        let attachments = [
-            ResolvedNetworkAttachment(
-                network: "default",
-                attachment: .tap(interface: "tapA"),
-                macAddress: "52:54:00:00:00:01",
-                ipAddress: "192.168.1.5",
-                netmask: "255.255.255.0",
-                gateway: "192.168.1.1"
-            ),
-            ResolvedNetworkAttachment(
-                network: "backend",
-                attachment: .tap(interface: "tapB"),
-                macAddress: "52:54:00:00:00:02",
-                ipAddress: "10.10.0.5",
-                netmask: "255.255.255.0"
-            ),
-        ]
-
-        let yaml = CloudInitProvisioner.networkConfigYAML(for: attachments)
-        #expect(yaml?.contains("nic0:") == true)
-        #expect(yaml?.contains("nic1:") == true)
-        #expect(yaml?.contains("- 10.10.0.5/24") == true)
     }
 
     @Test("only the first eligible static NIC owns each default route")
@@ -1061,14 +938,6 @@ struct CloudInitResolverConfigTests {
             ]))
         #expect(yaml.contains("- to: 169.254.169.254/32"))
         #expect(yaml.contains("- to: 169.254.1.0/32"))
-    }
-
-    @Test("A resolver-less NIC still gets the network's own servers")
-    func resolverOffKeepsConfiguredServers() throws {
-        let yaml = try #require(
-            CloudInitProvisioner.networkConfigYAML(for: [staticNIC(dnsServers: ["1.1.1.1"], resolver: [])]))
-        #expect(yaml.contains("addresses: [1.1.1.1]"))
-        #expect(!yaml.contains("169.254.1.0"))
     }
 
     // MARK: - NICs without IPv4

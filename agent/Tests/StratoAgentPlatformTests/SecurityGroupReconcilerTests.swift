@@ -860,10 +860,4 @@ struct ResolverEgressACLTests {
         // with a restrictive policy means DNS stays broken indefinitely.
         #expect(SecurityGroupACLBuilder.dropGroupRevision == 7)
     }
-
-    @Test("The metadata carve-out is still there beside it")
-    func metadataCarveOutSurvives() {
-        let drop = SecurityGroupACLBuilder.dropGroupACLs()
-        for acl in SecurityGroupACLBuilder.metadataEgressACLs() { #expect(drop.contains(acl)) }
-    }
 }

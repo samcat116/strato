@@ -199,6 +199,8 @@ struct DNSZoneRealizationTests {
         #expect(writes.count == 1)
         #expect(writes[0].existingUUID == "row-1")
         #expect(writes[0].rewriteRecords)
+        // The stamp asked for it, so it isn't reported as drift.
+        #expect(!writes[0].healsDrift)
         #expect(writes[0].attach.isEmpty)
         #expect(writes[0].detach.isEmpty)
     }
@@ -218,17 +220,6 @@ struct DNSZoneRealizationTests {
         // which is what an OVSDB value that does not round-trip identically
         // would look like — shows up in the logs instead of being silent.
         #expect(writes[0].healsDrift)
-    }
-
-    @Test("A rewrite the stamp asked for is not reported as drift")
-    func stampDrivenRewriteIsNotDrift() throws {
-        let plans = try DNSZoneReconciler.plan(zones: [
-            zone(records: [record("web.acme.internal", "A", ["10.0.0.6"])], hash: "hash-2")
-        ])
-        let observed = ObservedDNSZone(
-            uuid: "row-1", zoneId: zoneID, recordsHash: "hash-1", zoneName: "acme.internal",
-            records: ["web.acme.internal": "10.0.0.5"], switchNames: [switchName])
-        #expect(!DNSZoneReconciler.writes(desired: plans, observed: [observed])[0].healsDrift)
     }
 
     @Test("A row written before stamping is rewritten rather than trusted")

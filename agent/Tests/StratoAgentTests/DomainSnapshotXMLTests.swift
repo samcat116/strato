@@ -42,13 +42,6 @@ struct DomainSnapshotXMLTests {
                 """)
     }
 
-    /// Naming no disks lets libvirt capture every disk it can — the selection
-    /// a QMP-driven capture's block-node rules spent their effort arriving at.
-    @Test("the document names no disks")
-    func documentSelectsNoDisks() {
-        #expect(!DomainSnapshotXML.document(name: "strato-x", includesMemory: true).contains("<disks"))
-    }
-
     // MARK: - Reading the result back
 
     static let capturedSnapshot = """

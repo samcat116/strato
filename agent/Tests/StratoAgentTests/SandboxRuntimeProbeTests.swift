@@ -23,20 +23,7 @@ struct SandboxRuntimeProbeTests {
     private let presentPath = "/bin/ls"
     private let missingPath = "/nonexistent/sandbox/guest"
 
-    @Test("the runtime (issue #421) has landed: the build gate no longer forces the capability off")
-    func buildGateOpenWithRuntime() throws {
-        // With every host prerequisite satisfied the probe reports capable.
-        // The reconciler drives desired sandboxes on every current build.
-        let dir = try makeGuestImage(capabilities: [])
-        defer { try? FileManager.default.removeItem(atPath: dir) }
-        let report = SandboxRuntimeProbe.probe(
-            firecracker: firecrackerAvailable, guestImagePath: dir)
-
-        #expect(report.capable)
-        #expect(report.unavailabilityReason == nil)
-    }
-
-    @Test("capable when Firecracker is usable and the guest image is present")
+    @Test("capable when Firecracker is usable and the guest image is present, with networking off unless asked for")
     func capableWithAllPrerequisites() throws {
         let dir = try makeGuestImage(capabilities: [])
         defer { try? FileManager.default.removeItem(atPath: dir) }
@@ -45,6 +32,7 @@ struct SandboxRuntimeProbeTests {
 
         #expect(report.capable)
         #expect(report.unavailabilityReason == nil)
+        #expect(!report.networkingCapable)
     }
 
     @Test("not capable when the guest image is for another CPU")
@@ -67,16 +55,6 @@ struct SandboxRuntimeProbeTests {
 
         #expect(!report.capable)
         #expect(report.unavailabilityReason?.contains("artifact missing: \(dir)/\(missing)") == true)
-    }
-
-    @Test("a directory with a current manifest satisfies the guest image check")
-    func directoryCountsAsPresent() throws {
-        let dir = try makeGuestImage(capabilities: [])
-        defer { try? FileManager.default.removeItem(atPath: dir) }
-        let report = SandboxRuntimeProbe.probe(
-            firecracker: firecrackerAvailable, guestImagePath: dir)
-
-        #expect(report.capable)
     }
 
     @Test("not capable when Firecracker is unavailable, carrying its reason")
@@ -247,15 +225,5 @@ struct SandboxRuntimeProbeTests {
         #expect(!report.capable)
         #expect(!report.networkingCapable)
         #expect(report.networkingUnavailabilityReason?.contains("/dev/kvm not present") == true)
-    }
-
-    @Test("networking is off by default, so a caller that asks nothing never over-claims")
-    func networkingDefaultsOff() throws {
-        let dir = try makeGuestImage(capabilities: [])
-        defer { try? FileManager.default.removeItem(atPath: dir) }
-        let report = SandboxRuntimeProbe.probe(
-            firecracker: firecrackerAvailable, guestImagePath: dir)
-        #expect(report.capable)
-        #expect(!report.networkingCapable)
     }
 }

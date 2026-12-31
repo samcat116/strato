@@ -28,9 +28,7 @@ final class OVNRouterAdvertisementTests {
     /// A router with the ports `lrp-a` and `lrp-b`, which advertise, and `lrp-v4`,
     /// which doesn't. `lrp-operator` advertises too, but isn't Strato's.
     private func withRouter(_ body: (NetworkServiceLinux, OVNManager) async throws -> Void) async throws {
-        let northbound = try RealNorthbound(group: group)
-        do {
-            try northbound.start()
+        try await RealNorthbound.withServer(on: group) { northbound in
             let manager = try await northbound.manager()
             _ = try await manager.createLogicalRouter(OVNLogicalRouter(name: "lr"))
             let managed = [NetworkServiceLinux.managedKey: NetworkServiceLinux.managedValue]
@@ -47,11 +45,7 @@ final class OVNRouterAdvertisementTests {
                     onRouter: "lr")
             }
             try await body(try await northbound.agent(), manager)
-        } catch {
-            await northbound.shutDown()
-            throw error
         }
-        await northbound.shutDown()
     }
 
     /// The refresh value of each port that has one.

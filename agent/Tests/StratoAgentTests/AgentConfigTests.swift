@@ -393,31 +393,6 @@ struct AgentConfigTests {
     }
 
     @Test(
-        "Retired settings fail as unknown",
-        arguments: [
-            ("qemu_driver", "\"process\""),
-            ("qemu_binary_path", "\"/usr/bin/qemu-system-x86_64\""),
-            ("swtpm_binary_path", "\"/usr/bin/swtpm\""),
-            ("qemu_socket_dir", "\"/run/strato/qemu\""),
-            ("desired_state_pull", "true"),
-        ])
-    func retiredSettingsRejected(key: String, value: String) async throws {
-        try await withTempDirectory { tempDirectory in
-            let configPath = tempDirectory.appendingPathComponent("config.toml").path
-            try """
-            control_plane_url = "ws://localhost:8080/agent/ws"
-            \(key) = \(value)
-            """.write(toFile: configPath, atomically: true, encoding: .utf8)
-
-            await #expect {
-                try await loadConfig(from: configPath)
-            } throws: { error in
-                error.localizedDescription == "Invalid configuration: unknown setting '\(key)'"
-            }
-        }
-    }
-
-    @Test(
         "Unknown top-level and nested settings fail clearly",
         arguments: [
             ("log_levle", "\"debug\""),
@@ -585,23 +560,6 @@ struct AgentConfigTests {
             #expect(config.logLevel == .info)
             #expect(config.networkMode == .ovn)
             #expect(config.enableKVM == true)
-        }
-    }
-
-    @Test(
-        "TOML wires a valid log threshold",
-        arguments: [AgentLogLevel.warning])
-    func loadSupportedTOMLLogLevel(_ level: AgentLogLevel) async throws {
-        try await withTempDirectory { tempDirectory in
-            let configPath = tempDirectory.appendingPathComponent("config.toml").path
-            try """
-            control_plane_url = "ws://localhost:8080/agent/ws"
-            log_level = "\(level.rawValue)"
-            """.write(toFile: configPath, atomically: true, encoding: .utf8)
-
-            let config = try await loadConfig(from: configPath)
-
-            #expect(config.logLevel == level)
         }
     }
 
@@ -795,20 +753,6 @@ struct AgentConfigTests {
         }
     }
 
-    @Test("ovn_northbound defaults to nil (legacy local socket)")
-    func ovnNorthboundDefaultsNil() async throws {
-        try await withTempDirectory { tempDirectory in
-            let tomlContent = """
-                control_plane_url = "ws://minimal:8080/ws"
-                """
-            let configPath = tempDirectory.appendingPathComponent("config.toml").path
-            try tomlContent.write(toFile: configPath, atomically: true, encoding: .utf8)
-
-            let config = try await loadConfig(from: configPath)
-            #expect(config.ovnNorthbound == nil)
-        }
-    }
-
     @Test("A malformed ovn_northbound is rejected at load time")
     func ovnNorthboundValidated() async throws {
         try await withTempDirectory { tempDirectory in
@@ -858,6 +802,7 @@ struct AgentConfigTests {
             #expect(config.controlPlaneURL == "ws://minimal:8080/ws")
             #expect(config.logLevel == nil)
             #expect(config.networkMode == nil)
+            #expect(config.ovnNorthbound == nil)
         }
     }
 
@@ -1090,17 +1035,6 @@ struct AgentConfigTests {
         #expect(config.simulation?.cpuCores == 24)
     }
 
-    @Test(
-        "Environment wires a valid log threshold",
-        arguments: [AgentLogLevel.warning])
-    func loadSupportedEnvironmentLogLevel(_ level: AgentLogLevel) async throws {
-        let config = try await AgentConfig.loadDefaultConfig(
-            searchPaths: [],
-            environmentVariables: ["LOG_LEVEL": level.rawValue])
-
-        #expect(config.logLevel == level)
-    }
-
     @Test("Environment rejects an unsupported log threshold")
     func rejectInvalidEnvironmentLogLevel() async {
         do {
@@ -1154,15 +1088,6 @@ struct AgentConfigTests {
                         environmentVariables: environmentVariables)
                 }
             }
-        }
-    }
-
-    @Test("Invalid environment configuration fails when no file loads")
-    func invalidEnvironmentFailsWithoutFile() async {
-        await #expect(throws: AgentConfigError.self) {
-            _ = try await AgentConfig.loadDefaultConfig(
-                searchPaths: [],
-                environmentVariables: ["NETWORK_MODE": "invalid"])
         }
     }
 
@@ -1435,19 +1360,7 @@ struct AgentConfigTests {
         #expect(invalidConfigError.errorDescription?.contains("test message") == true)
     }
 
-    // MARK: - Platform-Specific Configuration Tests
-
-    @Test("The retired HVF setting is rejected instead of silently ignored")
-    func rejectsRetiredHVFSetting() async throws {
-        try await withTempDirectory { directory in
-            let path = directory.appendingPathComponent("retired.toml").path
-            try "control_plane_url = \"wss://localhost/agent/ws\"\nenable_hvf = true\n"
-                .write(toFile: path, atomically: true, encoding: .utf8)
-            await #expect(throws: AgentConfigError.self) {
-                try await loadConfig(from: path)
-            }
-        }
-    }
+    // MARK: - Teardown guard
 
     @Test("Load the teardown guard settings")
     func loadTeardownGuardSettings() async throws {

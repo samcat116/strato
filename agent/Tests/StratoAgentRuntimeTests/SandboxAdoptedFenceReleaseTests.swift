@@ -14,21 +14,6 @@ import Testing
 struct SandboxAdoptedFenceReleaseTests {
     enum ProbeCase: CaseIterable, Sendable { case idle, legacy, wrongIdentity }
 
-    @Test func fixtureShutdownInterruptsAccept() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let fixture = try AdoptedGuestSocketFixture(path: root.path + "/guest.sock", replies: [Data()])
-        fixture.closeListener()
-        // Shutdown wakes accept rather than waiting for the poll
-        // timeout, even if serving has not yet been scheduled.
-        await #expect(throws: AdoptedGuestSocketFixture.Failure.socket) {
-            try await fixture.requests.value
-        }
-        // Closing after the worker finished must not close a reused descriptor.
-        fixture.closeListener()
-    }
-
     @Test(arguments: ProbeCase.allCases)
     func pausedAdoptionLearnsActualCapabilityBeforeRelease(probe: ProbeCase) async throws {
         let version = probe == .legacy ? 4 : 5

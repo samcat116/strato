@@ -41,11 +41,10 @@ struct SingleFlightTests {
             }
         }
 
-        // Let every caller reach the actor and join the flight before it finishes.
-        while await recorder.executions == 0 {
+        // A caller that joined after the release would start a flight of its own.
+        while await flight.waiterCount(key: "same") < 8 {
             await Task.yield()
         }
-        try await Task.sleep(for: .milliseconds(50))
         await recorder.release()
 
         for caller in callers {
@@ -121,10 +120,9 @@ struct SingleFlightTests {
             }
         }
 
-        while await recorder.executions == 0 {
+        while await flight.waiterCount(key: "same") < 2 {
             await Task.yield()
         }
-        try await Task.sleep(for: .milliseconds(50))
 
         cancelled.cancel()
         let cancelledResult = await cancelled.result
@@ -154,10 +152,9 @@ struct SingleFlightTests {
             }
         }
 
-        while await recorder.executions == 0 {
+        while await flight.waiterCount(key: "same") < 4 {
             await Task.yield()
         }
-        try await Task.sleep(for: .milliseconds(50))
         await recorder.release()
 
         for caller in callers {

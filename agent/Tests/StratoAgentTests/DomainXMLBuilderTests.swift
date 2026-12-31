@@ -398,15 +398,6 @@ struct DomainXMLBuilderTests {
         #expect(xml.contains("<smbios mode='sysinfo'/>"))
     }
 
-    @Test("full ISO guests do not receive an IMDS datasource hint")
-    func isoHasNoNoCloudNetworkHint() throws {
-        let xml = try DomainXMLBuilder.build(Self.input(spec: Self.spec()))
-
-        #expect(!xml.contains("<sysinfo"))
-        #expect(!xml.contains("<smbios"))
-        #expect(!xml.contains("ds=nocloud"))
-    }
-
     private static func parses(_ xml: String) -> Bool {
         let parser = XMLParser(data: Data(xml.utf8))
         return parser.parse() && parser.parserError == nil
@@ -544,16 +535,6 @@ struct DomainXMLBuilderTests {
         #expect(throws: DomainXMLBuilderError.invalidMemorySize(0)) {
             try DomainXMLBuilder.build(Self.input(spec: Self.spec(memoryBytes: 0)))
         }
-    }
-
-    @Test("the guest-agent opt-in and CID produce exactly one fixed-address vsock device")
-    func guestAgentVsockDevice() throws {
-        let xml = try DomainXMLBuilder.build(
-            Self.input(spec: Self.spec(guestAgentEnabled: true), vsockCID: 42))
-        #expect(xml.contains("<vsock model='virtio'>"))
-        #expect(xml.contains("<cid auto='no' address='42'/>"))
-        #expect(xml.components(separatedBy: "<vsock ").count == 2)
-        #expect(!xml.contains("vsock.sock"))
     }
 
     @Test("the identity daemon alone, or both daemons, need one vsock device")

@@ -186,13 +186,6 @@ struct VsockCIDAllocatorTests {
         #expect(allocator.count == 3)
     }
 
-    @Test("Exhaustion is reported with the number of CIDs in use")
-    func exhaustionErrorDescribesItself() {
-        let error = VsockCIDAllocator.AllocationError.exhausted(inUse: 12)
-        #expect(error.description.contains("12"))
-        #expect(error == .exhausted(inUse: 12))
-    }
-
     /// The reconciler records `error.localizedDescription`, which for a bare
     /// Swift error is Foundation's placeholder rather than the message above —
     /// so the operator would see nothing useful for the one failure this type
@@ -200,7 +193,7 @@ struct VsockCIDAllocatorTests {
     @Test("Exhaustion's message survives localizedDescription")
     func exhaustionErrorIsLocalized() {
         let error: any Error = VsockCIDAllocator.AllocationError.exhausted(inUse: 12)
-        #expect(error.localizedDescription.contains("exhausted"))
+        #expect(error.localizedDescription.contains("exhausted (12 in use)"))
         #expect(!error.localizedDescription.contains("The operation couldn't be completed"))
     }
 
@@ -210,7 +203,6 @@ struct VsockCIDAllocatorTests {
     func exhaustionIsBlocked() {
         let error = VsockCIDAllocator.AllocationError.exhausted(inUse: 3)
         #expect((error as any ClassifiableError).failureClassification == .blocked)
-        #expect((error as? any ClassifiableError)?.failureClassification == .blocked)
     }
 
     // MARK: - Leases (the create path's rollback rule)

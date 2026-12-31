@@ -16,7 +16,7 @@ struct ServicePortRateLimitTests {
 
         /// `failures` is how many times Open vSwitch deletes the discipline just
         /// before the filter is added to it, as it did on cloudy (STR-581).
-        init(failures: Int = 0) throws {
+        init(failures: Int = 0) async throws {
             directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("fake-tc-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -46,8 +46,7 @@ struct ServicePortRateLimitTests {
                     touch "$4.filter" ;;
                 esac
                 """
-            try Data(script.utf8).write(to: URL(fileURLWithPath: path))
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+            try await installScript(script, at: path)
         }
 
         deinit { try? FileManager.default.removeItem(at: directory) }
@@ -68,7 +67,7 @@ struct ServicePortRateLimitTests {
 
     @Test("A discipline that Open vSwitch deletes during setup is added again")
     func retriesLostDiscipline() async throws {
-        let tc = try FakeTC(failures: 1)
+        let tc = try await FakeTC(failures: 1)
         await service(tc).apply(
             IngressRateLimit(device: "rsv0", ratePPS: 1024, tcBinaryPath: tc.path), to: "rsv0")
         #expect(tc.has("rsv0.ingress"))
@@ -77,7 +76,7 @@ struct ServicePortRateLimitTests {
 
     @Test("A limit that can't be set is given up on")
     func givesUp() async throws {
-        let tc = try FakeTC(failures: .max)
+        let tc = try await FakeTC(failures: .max)
         await service(tc).apply(
             IngressRateLimit(device: "rsv0", ratePPS: 1024, tcBinaryPath: tc.path), to: "rsv0")
         #expect(!tc.has("rsv0.filter"))
@@ -86,7 +85,7 @@ struct ServicePortRateLimitTests {
 
     @Test("Only the ports that lost their limit get it back")
     func restoresLostLimits() async throws {
-        let tc = try FakeTC()
+        let tc = try await FakeTC()
         let service = service(tc)
         try Data().write(to: tc.directory.appendingPathComponent("rsv0.ingress"))
         await service.restoreResolverRateLimits(on: ["rsv0", "rsv1"])
@@ -100,7 +99,7 @@ struct ServicePortRateLimitTests {
 
     @Test("A port that serves the S3 gateway gets a limit that leaves it out, once")
     func leavesOutGateway() async throws {
-        let tc = try FakeTC()
+        let tc = try await FakeTC()
         let service = service(tc)
         try Data().write(to: tc.directory.appendingPathComponent("rsv0.ingress"))
         await service.restoreResolverRateLimits(on: ["rsv0"], gatewayPorts: ["rsv0": 443])
@@ -118,7 +117,7 @@ struct ServicePortRateLimitTests {
 
     @Test("A filter that failed is tried again on the next pass, though its discipline is there")
     func retriesFailedFilter() async throws {
-        let tc = try FakeTC()
+        let tc = try await FakeTC()
         let service = service(tc)
         let refuse = tc.directory.appendingPathComponent("refuse")
         try Data().write(to: refuse)
@@ -145,7 +144,7 @@ struct ServicePortRateLimitTests {
 
     @Test("Without a limit in the configuration, tc isn't run")
     func noLimitConfigured() async throws {
-        let tc = try FakeTC()
+        let tc = try await FakeTC()
         await service(tc, ratePPS: 0).restoreResolverRateLimits(on: ["rsv0"])
         #expect(!tc.has("log"))
     }

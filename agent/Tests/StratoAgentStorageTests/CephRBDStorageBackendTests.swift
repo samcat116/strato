@@ -1411,7 +1411,7 @@ struct CephRBDStorageBackendTests {
         try await first.value
     }
 
-    @Test("Revocation deny-lists a credential before waiting for in-flight work")
+    @Test("Revocation deny-lists a credential before waiting for in-flight work", .timeLimit(.minutes(5)))
     func revocationStopsInflightBackendFromRewritingCredential() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("ceph-revoke-race-\(UUID().uuidString)").path
@@ -1447,17 +1447,10 @@ struct CephRBDStorageBackendTests {
                 activeStorages: [], activeAttachments: [])
         }
 
-        var registryDeniedReuse = false
-        for _ in 0..<100 {
-            await Task.yield()
-            do {
-                _ = try await registry.backend(for: .ceph(configuration))
-            } catch {
-                registryDeniedReuse = true
-                break
-            }
+        // The create is still held here, so only the deny-list can refuse this.
+        while (try? await registry.backend(for: .ceph(configuration))) != nil {
+            try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(registryDeniedReuse)
         await runner.releaseCreate()
         do {
             _ = try await create.value

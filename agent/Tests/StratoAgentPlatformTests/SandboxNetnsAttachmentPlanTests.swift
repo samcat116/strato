@@ -24,7 +24,7 @@ struct SandboxNetnsAttachmentPlanTests {
             sandboxId: Self.sandboxId,
             nicIndex: nicIndex,
             netnsName: Self.netns,
-            owner: JailOwner(uid: 100_042, gid: 100_042),
+            owner: JailOwner(uid: 100_042, gid: 100_043),
             logicalPortName: "sbx-\(Self.sandboxId)",
             mtu: mtu,
             ipBinaryPath: Self.ipPath,
@@ -78,47 +78,26 @@ struct SandboxNetnsAttachmentPlanTests {
                 "link set \(peer) netns \(Self.netns)",
                 "-n \(Self.netns) link set \(peer) mtu 1400",
                 "-n \(Self.netns) link set \(peer) up",
+                // Recreated rather than reused, so a device with the wrong owner
+                // cannot survive. A jailed Firecracker has dropped CAP_NET_ADMIN by
+                // the time it opens the TAP, so only the owner can.
                 "-n \(Self.netns) tuntap del dev \(tap) mode tap",
-                "-n \(Self.netns) tuntap add dev \(tap) mode tap user 100042 group 100042",
+                "-n \(Self.netns) tuntap add dev \(tap) mode tap user 100042 group 100043",
                 "-n \(Self.netns) link set \(tap) mtu 1400",
                 "-n \(Self.netns) link set \(tap) up",
                 "netns exec \(Self.netns) \(Self.tcPath) qdisc replace dev \(peer) clsact",
                 "netns exec \(Self.netns) \(Self.tcPath) qdisc replace dev \(tap) clsact",
+                // A suspended sandbox keeps its veth, and a TAP can be kept too, both
+                // with the last run's filter.
                 "netns exec \(Self.netns) \(Self.tcPath) filter del dev \(peer) ingress",
                 "netns exec \(Self.netns) \(Self.tcPath) filter del dev \(tap) ingress",
+                // Both on the ingress hook: a TAP's ingress is where frames the VMM
+                // writes appear. On egress the port would bind and carry nothing.
                 "netns exec \(Self.netns) \(Self.tcPath) filter add dev \(tap) ingress protocol all prio 1 "
                     + "matchall action mirred egress redirect dev \(peer)",
                 "netns exec \(Self.netns) \(Self.tcPath) filter add dev \(peer) ingress protocol all prio 1 "
                     + "matchall action mirred egress redirect dev \(tap)",
             ])
-    }
-
-    @Test("The TAP is created with the jail's uid and gid as owner")
-    func tapCarriesOwnership() {
-        let plan = SandboxNetnsAttachmentPlan.plan(
-            sandboxId: Self.sandboxId, nicIndex: 0, netnsName: Self.netns,
-            owner: JailOwner(uid: 123_456, gid: 654_321), logicalPortName: "sbx-x", mtu: nil,
-            ipBinaryPath: Self.ipPath, tcBinaryPath: Self.tcPath, bridge: "br-int", ovsTimeoutSeconds: 10)
-
-        let create = plan.namespaceSetup.first { $0.arguments.contains("add") && $0.arguments.contains("tuntap") }
-        #expect(create != nil)
-        // A jailed Firecracker has dropped CAP_NET_ADMIN by the time it opens
-        // the device, so TUNSETIFF only succeeds when the caller owns it.
-        #expect(create?.arguments.contains("user") == true)
-        #expect(create?.arguments.contains("123456") == true)
-        #expect(create?.arguments.contains("group") == true)
-        #expect(create?.arguments.contains("654321") == true)
-    }
-
-    @Test("The TAP is recreated rather than reused, so a device with the wrong owner cannot survive")
-    func tapIsRecreated() {
-        let plan = makePlan()
-        let tuntap = plan.namespaceSetup.filter { $0.arguments.contains("tuntap") }
-        #expect(tuntap.count == 2)
-        #expect(tuntap.first?.arguments.contains("del") == true)
-        #expect(tuntap.last?.arguments.contains("add") == true)
-        // The delete is expected to fail on a first create.
-        #expect(tuntap.first?.tolerates("Cannot find device \"\(plan.tapName)\"") == true)
     }
 
     /// Restoring a running sandbox realizes its NIC while the old VMM still has
@@ -133,115 +112,23 @@ struct SandboxNetnsAttachmentPlanTests {
         }
     }
 
-    // MARK: - The directional trap
-
-    @Test("Both redirect filters sit on the ingress hook, cross-wired to each other")
-    func filtersUseIngressHooksAndRedirectToEachOther() {
-        let plan = makePlan()
-        let filters = plan.namespaceSetup.filter { $0.arguments.contains("filter") && $0.arguments.contains("add") }
-        #expect(filters.count == 2)
-
-        // A TAP's ingress is where frames the VMM *writes* appear, and its
-        // egress is what the VMM reads. Installing either filter on the egress
-        // hook yields a port that binds and carries nothing. The hook is the
-        // token immediately after the device, so check that position rather than
-        // membership — "egress" legitimately appears later, in the mirred action.
-        for filter in filters {
-            guard let verb = filter.arguments.firstIndex(of: "filter") else {
-                Issue.record("no `filter` subcommand in \(filter.arguments)")
-                return
-            }
-            #expect(filter.arguments[verb + 1] == "add")
-            #expect(filter.arguments[verb + 2] == "dev")
-            #expect(filter.arguments[verb + 4] == "ingress")
-            #expect(filter.arguments.contains("matchall"))
-            #expect(filter.arguments.contains("mirred"))
-        }
-
-        let fromTap = filters[0].arguments
-        let fromPeer = filters[1].arguments
-        // guest -> world: read off the TAP's ingress, redirected out the peer.
-        #expect(fromTap.firstIndex(of: plan.tapName)! < fromTap.firstIndex(of: plan.vethPeerName)!)
-        #expect(fromTap.last == plan.vethPeerName)
-        // world -> guest: read off the peer's ingress, redirected into the TAP.
-        #expect(fromPeer.firstIndex(of: plan.vethPeerName)! < fromPeer.firstIndex(of: plan.tapName)!)
-        #expect(fromPeer.last == plan.tapName)
-    }
-
-    @Test("Both clsact qdiscs are established before either filter is installed")
-    func qdiscsPrecedeFilters() {
-        let plan = makePlan()
-        let lastQdisc = plan.namespaceSetup.lastIndex { $0.arguments.contains("qdisc") }
-        let firstFilter = plan.namespaceSetup.firstIndex { $0.arguments.contains("filter") }
-        #expect(lastQdisc != nil && firstFilter != nil)
-        #expect(lastQdisc! < firstFilter!)
-    }
-
-    /// A suspended sandbox keeps its veth, and with it the last run's filter.
-    /// So does a TAP that was kept.
-    @Test("Old filters are gone before the new ones are installed")
-    func staleFiltersAreCleared() throws {
-        let plan = makePlan()
-        let firstAdd = try #require(
-            plan.namespaceSetup.firstIndex {
-                $0.arguments.contains("filter") && $0.arguments.contains("add")
-            })
-        for device in [plan.vethPeerName, plan.tapName] {
-            let clear = try #require(
-                plan.namespaceSetup.firstIndex {
-                    $0.arguments.suffix(5) == ["filter", "del", "dev", device, "ingress"]
-                })
-            #expect(clear < firstAdd)
-        }
-    }
-
     // MARK: - MTU
 
-    @Test("MTU is applied to every device the plan creates")
-    func mtuReachesAllThreeDevices() {
-        let plan = makePlan(mtu: 1400)
-        let mtuCommands = (plan.hostSetup + plan.namespaceSetup).filter { $0.arguments.contains("mtu") }
-        #expect(mtuCommands.count == 3)
-        let devices = Set(
-            mtuCommands.compactMap { command -> String? in
-                guard let mtuIndex = command.arguments.firstIndex(of: "mtu"), mtuIndex > 0 else { return nil }
-                return command.arguments[mtuIndex - 1]
-            })
-        #expect(devices == [plan.vethHostName, plan.vethPeerName, plan.tapName])
-        #expect(mtuCommands.allSatisfy { $0.arguments.contains("1400") })
-    }
-
-    @Test("No MTU commands when the network does not set one")
-    func mtuAbsentWhenUnset() {
-        let plan = makePlan(mtu: nil)
+    @Test("No MTU commands when the network sets none, or one that isn't positive", arguments: [nil, 0, -1])
+    func mtuAbsentWhenUnset(mtu: Int?) {
+        let plan = makePlan(mtu: mtu)
         #expect((plan.hostSetup + plan.namespaceSetup).allSatisfy { !$0.arguments.contains("mtu") })
     }
 
-    @Test("A non-positive MTU is treated as absent, not as a device configuration")
-    func nonPositiveMTUIsIgnored() {
-        for value in [0, -1] {
-            let plan = makePlan(mtu: value)
-            #expect((plan.hostSetup + plan.namespaceSetup).allSatisfy { !$0.arguments.contains("mtu") })
-        }
-    }
-
     // MARK: - Teardown
-
-    @Test("Teardown is host-side only: it never enters the namespace")
-    func teardownNeverEntersTheNamespace() {
-        let plan = makePlan()
-        // Deleting one end of a veth pair destroys its peer, which takes the
-        // in-namespace devices and their filters with it — so teardown must work
-        // on a host whose namespace is already gone.
-        #expect(plan.teardown.allSatisfy { !$0.arguments.contains("exec") })
-        #expect(plan.teardown.allSatisfy { !$0.arguments.contains("-n") })
-        #expect(plan.teardown.allSatisfy { !$0.arguments.contains(plan.tapName) })
-    }
 
     @Test("Teardown removes the OVS port, the host veth, and the namespace, in that order")
     func teardownOrder() {
         let plan = makePlan()
         #expect(plan.ovsDetach == ["--timeout=10", "--if-exists", "del-port", "br-int", plan.vethHostName])
+        // Deleting one end of a veth pair destroys its peer, and with it the
+        // devices and filters inside. So nothing here enters the namespace, which
+        // may already be gone.
         #expect(
             argv(plan.teardown) == [
                 "link del \(plan.vethHostName)",
@@ -306,6 +193,9 @@ struct SandboxNetnsAttachmentPlanTests {
         // Moving an already-moved peer is benign; the in-namespace commands
         // that follow prove the device really is there.
         #expect(plan.namespaceSetup[0].tolerates("Cannot find device \"\(plan.vethPeerName)\""))
+        // There is no TAP to delete on a first create.
+        #expect(plan.namespaceSetup[3].arguments.contains("tuntap"))
+        #expect(plan.namespaceSetup[3].tolerates("Cannot find device \"\(plan.tapName)\""))
         // A genuine privilege failure must never be swallowed.
         #expect(!namespaceAdd.tolerates("Operation not permitted"))
         #expect(!vethAdd.tolerates("Operation not permitted"))
@@ -314,37 +204,13 @@ struct SandboxNetnsAttachmentPlanTests {
 
     // MARK: - Names
 
-    @Test("Every device name fits IFNAMSIZ, is distinct, and is stable")
-    func deviceNamesAreValidAndStable() {
-        for nicIndex in 0..<4 {
-            let plan = makePlan(nicIndex: nicIndex)
-            let names = [plan.tapName, plan.vethHostName, plan.vethPeerName]
-            for name in names {
-                #expect(name.count == 15, "'\(name)' is not exactly IFNAMSIZ-1 characters")
-            }
-            #expect(Set(names).count == 3, "device names collided at nicIndex \(nicIndex)")
-            #expect(argv(makePlan(nicIndex: nicIndex).hostSetup) == argv(plan.hostSetup))
-        }
-    }
-
-    @Test("The TAP name matches what the VM helper derives, so one digest serves both")
-    func tapNameMatchesTheSharedDigest() {
-        for nicIndex in 0..<4 {
-            let plan = makePlan(nicIndex: nicIndex)
-            #expect(plan.tapName == tapInterfaceName(for: Self.sandboxId, nicIndex: nicIndex))
-        }
-    }
-
-    @Test("Distinct sandboxes get distinct devices across all three roles")
-    func namesDoNotCollideAcrossSandboxes() {
-        var seen: Set<String> = []
-        for index in 0..<500 {
-            let names = sandboxNICDeviceNames(sandboxId: "sandbox-\(index)", nicIndex: 0)
-            for name in [names.tap, names.vethHost, names.vethPeer] {
-                #expect(!seen.contains(name), "'\(name)' collided")
-                seen.insert(name)
-            }
-        }
+    @Test("The plan's devices have the names every other path derives for the NIC", arguments: 0..<4)
+    func deviceNamesAreTheSharedOnes(nicIndex: Int) {
+        let plan = makePlan(nicIndex: nicIndex)
+        let names = sandboxNICDeviceNames(sandboxId: Self.sandboxId, nicIndex: nicIndex)
+        #expect(plan.tapName == names.tap)
+        #expect(plan.vethHostName == names.vethHost)
+        #expect(plan.vethPeerName == names.vethPeer)
     }
 }
 

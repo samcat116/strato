@@ -76,6 +76,9 @@ struct UEFIVarstoreTests {
 
     private let logger = Logger(label: "test")
 
+    /// The exact arguments matter: the input format is deliberately not named.
+    /// It is raw on Debian/Ubuntu and qcow2 on Fedora/RHEL, and a `-f` would be
+    /// a claim about the host that this code is in no position to make.
     @Test("The template is converted to qcow2 at the VM's varstore path")
     func convertsTemplateToQcow2() async throws {
         try await withTemporaryDirectory { directory in
@@ -96,22 +99,6 @@ struct UEFIVarstoreTests {
         }
     }
 
-    /// The input format is deliberately not named: raw on Debian/Ubuntu, qcow2
-    /// on Fedora/RHEL, and the agent should not have to know which. A `-f`
-    /// here would be a claim about the host that this code is in no position
-    /// to make.
-    @Test("The source format is left for qemu-img to detect")
-    func doesNotPinTheSourceFormat() async throws {
-        try await withTemporaryDirectory { directory in
-            let recorder = Recorder()
-            let varstore = UEFIVarstore(logger: logger, runSubprocess: recorder.runner)
-            try await varstore.materialize(
-                at: VMDirectoryLayout.nvram(vmDirectory: directory), from: "/vars.fd")
-            let arguments = try #require(await recorder.invocations.first)
-            #expect(!arguments.contains("-f"))
-        }
-    }
-
     /// Idempotence is a correctness property here, not a nicety: this file is
     /// where the guest keeps its UEFI boot entries and its enrolled Secure Boot
     /// keys. A create replayed by a level-triggered sync must not roll them
@@ -128,8 +115,11 @@ struct UEFIVarstoreTests {
 
             try await varstore.materialize(at: path, from: "/vars.fd")
 
-            // Its format is read; nothing is written. `convert` is the only
+            // Its format is read, sharing the file with a QEMU that may hold its
+            // lock (STR-193); nothing is written. `convert` is the only
             // invocation that could touch the bytes.
+            let info = try #require(await recorder.invocations.first { $0.first == "info" })
+            #expect(info.contains("-U"))
             #expect(await recorder.converts.isEmpty)
             #expect(FileManager.default.contents(atPath: path) == guestVariables)
         }
@@ -161,24 +151,6 @@ struct UEFIVarstoreTests {
             // owns is a cutover decision, not a side effect of a create.
             #expect(await recorder.converts.isEmpty)
             #expect(FileManager.default.contents(atPath: path) == Data("a raw varstore".utf8))
-        }
-    }
-
-    /// The probe is read-only, and a varstore can be open elsewhere; `-U` is
-    /// what stops a lock held by a running QEMU turning a read into a failed
-    /// create (the STR-193 rule, applied to the one call that inspects).
-    @Test("The format probe forces sharing rather than failing on a held lock")
-    func formatProbeForcesSharing() async throws {
-        try await withTemporaryDirectory { directory in
-            let recorder = Recorder()
-            let varstore = UEFIVarstore(logger: logger, runSubprocess: recorder.runner)
-            let path = VMDirectoryLayout.nvram(vmDirectory: directory)
-            FileManager.default.createFile(atPath: path, contents: Data("varstore".utf8))
-
-            try await varstore.materialize(at: path, from: "/vars.fd")
-
-            let info = try #require(await recorder.invocations.first { $0.first == "info" })
-            #expect(info.contains("-U"))
         }
     }
 

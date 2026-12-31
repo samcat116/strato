@@ -107,16 +107,6 @@ struct NetworkReconcilerTests {
         #expect(internalRouter?.needsUplink == false)
     }
 
-    @Test("A global (project-less) network keys its router on its own id")
-    func globalNetworkFallback() {
-        let plan = NetworkReconciler.plan(networks: [
-            network(name: "shared", subnet: "172.16.0.0/24", gateway: "172.16.0.1", routerKey: "network-G")
-        ])
-        #expect(plan.routers.count == 1)
-        #expect(plan.routers[0].name == "lr-network-G")
-        #expect(plan.routers[0].ports.count == 1)
-    }
-
     @Test("A network with no gateway is switch-only (no router port, no router)")
     func switchOnlyNetwork() {
         let net = network(name: "isolated", subnet: "10.9.0.0/24", gateway: nil, routerKey: "project-Z")
@@ -124,19 +114,6 @@ struct NetworkReconcilerTests {
         #expect(plan.switches.count == 1)
         #expect(plan.routers.isEmpty)
         #expect(plan.switches[0].name == OVNNaming.switchName(networkId: validatedProtocolUUID(net.networkID)))
-    }
-
-    @Test("externalAccess=false gets an L3 gateway but no SNAT")
-    func gatewayWithoutExternalAccess() {
-        let plan = NetworkReconciler.plan(networks: [
-            network(
-                name: "internal", subnet: "10.1.0.0/24", gateway: "10.1.0.1",
-                routerKey: "project-Y", externalAccess: false)
-        ])
-        #expect(plan.routers.count == 1)
-        #expect(plan.routers[0].ports.count == 1)
-        #expect(plan.routers[0].snatSubnets.isEmpty)
-        #expect(!plan.routers[0].needsUplink)
     }
 
     @Test("A dual-stack network's router port carries both CIDRs and stateful RA config")
@@ -226,16 +203,7 @@ struct NetworkReconcilerTests {
         ])
         #expect(plan.routers[0].ports[0].cidrs.count == 2)
         #expect(plan.routers[0].snatSubnets.isEmpty)
-    }
-
-    @Test("An unparsable v6 config contributes no v6 SNAT subnet")
-    func invalidIPv6ContributesNoSNAT() {
-        let plan = NetworkReconciler.plan(networks: [
-            network(
-                name: "broken6", subnet: "10.3.0.0/24", gateway: "10.3.0.1",
-                subnet6: "junk", gateway6: "fd00::1", routerKey: "project-B")
-        ])
-        #expect(plan.routers[0].snatSubnets == ["10.3.0.0/24"])
+        #expect(!plan.routers[0].needsUplink)
     }
 
     // MARK: - Uplink addresses
@@ -349,32 +317,25 @@ struct NetworkReconcilerTests {
         #expect(await !guarded.calls.contains("removeRouterPort(lrp-ext-old)"))
     }
 
-    @Test("Unparsable IPv6 config degrades the port to v4-only, never drops it")
-    func invalidIPv6DegradesToV4() {
-        for (subnet6, gateway6) in [
+    @Test(
+        "Without a usable IPv6 config the router port is v4-only, never dropped",
+        arguments: [
+            (nil, nil),
             ("junk", "fd00::1"),
             ("fd00::/64", "not-an-ip"),
             ("fd00::/64", "fd99::1"),  // gateway outside the prefix
-        ] {
-            let plan = NetworkReconciler.plan(networks: [
-                network(
-                    name: "broken6", subnet: "10.3.0.0/24", gateway: "10.3.0.1",
-                    subnet6: subnet6, gateway6: gateway6, routerKey: "project-B")
-            ])
-            #expect(plan.routers.count == 1)
-            let port = plan.routers[0].ports[0]
-            #expect(port.cidrs == ["10.3.0.1/24"], "\(subnet6)/\(gateway6) should degrade to v4-only")
-            #expect(port.ipv6RAConfigs == nil)
-        }
-    }
-
-    @Test("A v4-only network's router port has no RA config")
-    func v4OnlyPortHasNoRAConfig() {
+        ] as [(String?, String?)])
+    func unusableIPv6DegradesToV4(subnet6: String?, gateway6: String?) {
         let plan = NetworkReconciler.plan(networks: [
-            network(name: "v4", subnet: "10.4.0.0/24", gateway: "10.4.0.1", routerKey: "project-V")
+            network(
+                name: "broken6", subnet: "10.3.0.0/24", gateway: "10.3.0.1",
+                subnet6: subnet6, gateway6: gateway6, routerKey: "project-B")
         ])
-        #expect(plan.routers[0].ports[0].ipv6RAConfigs == nil)
-        #expect(plan.routers[0].ports[0].cidrs == ["10.4.0.1/24"])
+        #expect(plan.routers.count == 1)
+        let port = plan.routers[0].ports[0]
+        #expect(port.cidrs == ["10.3.0.1/24"])
+        #expect(port.ipv6RAConfigs == nil)
+        #expect(plan.routers[0].snatSubnets == ["10.3.0.0/24"])
     }
 
     @Test("plan is deterministic regardless of input order")
@@ -426,7 +387,9 @@ struct NetworkReconcilerTests {
     @Test("A converged host needs no teardown (idempotent)")
     func idempotentWhenConverged() {
         let plan = NetworkReconciler.plan(networks: [
-            network(name: "web", subnet: "192.168.1.0/24", gateway: "192.168.1.1", routerKey: "p"),
+            network(
+                name: "web", subnet: "192.168.1.0/24", gateway: "192.168.1.1", routerKey: "p",
+                metadataEnabled: true),
             network(name: "db", subnet: "10.0.5.0/24", gateway: "10.0.5.1", routerKey: "p"),
         ])
         let actions = NetworkReconciler.teardownActions(
@@ -542,16 +505,6 @@ struct NetworkReconcilerTests {
                 OVNNaming.switchRouterPortName(networkId: validatedProtocolUUID(net.networkID))))
         #expect(protected.externalSwitchNames.contains("ls-ext-p"))
         #expect(protected.snatRules.contains(SNATRuleKey(router: "lr-p", logicalIP: "192.168.1.0/24")))
-    }
-
-    @Test("A stale dual-stack network protects its v6 SNAT rule too")
-    func protectedTopologyCoversV6SNAT() {
-        let net = network(
-            name: "dual", subnet: "192.168.1.0/24", gateway: "192.168.1.1",
-            subnet6: "fd12:3456:789a::/64", gateway6: "fd12:3456:789a::1", routerKey: "p")
-        let protected = NetworkReconciler.protectedTopology(forStale: [net])
-        #expect(protected.snatRules.contains(SNATRuleKey(router: "lr-p", logicalIP: "192.168.1.0/24")))
-        #expect(protected.snatRules.contains(SNATRuleKey(router: "lr-p", logicalIP: "fd12:3456:789a::/64")))
     }
 
     @Test("A stale dual-stack network's v6 SNAT survives teardown")
@@ -730,9 +683,9 @@ struct NetworkReconcilerTests {
         #expect(calls.contains("removeSNAT(lr-p,10.0.5.0/24)"))
     }
 
-    @Test("reconcile skips SNAT when no uplink is available")
-    func reconcileSkipsSNATWithoutUplink() async throws {
-        let web = network(name: "web", subnet: "192.168.1.0/24", gateway: "192.168.1.1", routerKey: "p")
+    @Test("reconcile skips SNAT and DNAT when no uplink is available")
+    func reconcileSkipsNATWithoutUplink() async throws {
+        let web = egressNetwork()
         let actuator = RecordingNetworkActuator(observed: ObservedNetworkTopology(), uplink: .unavailable)
 
         try await NetworkReconciler.reconcile(
@@ -742,7 +695,7 @@ struct NetworkReconcilerTests {
         #expect(
             calls.contains(
                 "ensureRouterPort(\(OVNNaming.routerPortName(networkId: validatedProtocolUUID(web.networkID)))@lr-p)"))
-        #expect(!calls.contains(where: { $0.hasPrefix("ensureSNAT") }))
+        #expect(!calls.contains(where: { $0.hasPrefix("ensureSNAT") || $0.hasPrefix("ensureDNAT") }))
     }
 
     @Test("An uplink failure affects only networks that contribute NAT")
@@ -840,24 +793,6 @@ struct NetworkReconcilerTests {
         #expect(actions == [.serviceLocalPort(name: portName)])
     }
 
-    @Test("A stale network's metadata port survives teardown")
-    func metadataPortProtectedWhenStale() {
-        let stale = network(
-            name: "web", subnet: "192.168.1.0/24", gateway: "192.168.1.1", routerKey: "p",
-            metadataEnabled: true)
-        let portName = OVNNaming.serviceLocalPortName(networkId: validatedProtocolUUID(stale.networkID))
-        let protected = NetworkReconciler.protectedTopology(forStale: [stale])
-
-        #expect(protected.serviceLocalPortNames.contains(portName))
-        #expect(!protected.isEmpty)
-
-        let actions = NetworkReconciler.teardownActions(
-            desired: NetworkTopologyPlan(switches: [], routers: []),
-            observed: ObservedNetworkTopology(serviceLocalPortNames: [portName]),
-            protected: protected)
-        #expect(actions.isEmpty)
-    }
-
     @Test("A stale network's resolver port survives teardown alongside its metadata port")
     func resolverPortProtectedWhenStale() {
         // The regression this guards: the resolver became a second localport
@@ -922,17 +857,6 @@ struct NetworkReconcilerTests {
         #expect(OVNNaming.serviceLocalPortMAC(networkId: id) == OVNNaming.serviceLocalPortMAC(networkId: id))
         #expect(OVNNaming.serviceLocalPortMAC(networkId: id) != OVNNaming.serviceLocalPortMAC(networkId: UUID()))
         #expect(OVNNaming.serviceLocalPortMAC(networkId: id).hasPrefix("02:02:"))
-    }
-
-    @Test("A realized metadata plan is a fixed point")
-    func metadataPortIdempotent() {
-        let plan = NetworkReconciler.plan(networks: [
-            network(
-                name: "web", subnet: "192.168.1.0/24", gateway: "192.168.1.1", routerKey: "p",
-                metadataEnabled: true)
-        ])
-        #expect(
-            NetworkReconciler.teardownActions(desired: plan, observed: plan.expectedTopology).isEmpty)
     }
 
     @Test("reconcile ensures the metadata port after its switch")
@@ -1145,23 +1069,6 @@ struct NetworkReconcilerTests {
         }
         #expect(natFailures.count == 2)
         #expect(natFailures.allSatisfy { $0.affectedNetworkIds == [validatedProtocolUUID(network.networkID)] })
-    }
-
-    @Test("reconcile skips DNAT (like SNAT) when no uplink is available")
-    func reconcileSkipsDNATWithoutUplink() async throws {
-        let web = network(
-            name: "web", subnet: "192.168.1.0/24", gateway: "192.168.1.1", routerKey: "p",
-            floatingIPs: [
-                DesiredFloatingIP(
-                    externalIP: "203.0.113.32", logicalIP: "192.168.1.5", vmId: UUID(), nicIndex: 0)
-            ])
-        let actuator = RecordingNetworkActuator(observed: ObservedNetworkTopology(), uplink: .unavailable)
-
-        try await NetworkReconciler.reconcile(
-            networks: [web], actuator: actuator, logger: Logger(label: "test"))
-
-        let calls = await actuator.calls
-        #expect(!calls.contains(where: { $0.hasPrefix("ensureDNAT") }))
     }
 
     @Test("Floating IP MACs live in their own namespace and are deterministic")

@@ -54,19 +54,6 @@ struct DomainBootOrderTests {
             })
     }
 
-    @Test("request order 30, 10, 20 becomes a dense persistent total order")
-    func denseTotalOrder() throws {
-        let rewritten = try #require(
-            try DomainRedefinition.applyingBootOrder(
-                toInactiveDomainXML: Self.inactiveDomain,
-                orderedVolumeIds: [Self.root, Self.order10, Self.order20, Self.order30]))
-        let bootByTarget = try Self.bootOrdersByTarget(in: rewritten)
-        #expect(bootByTarget["vda"] == "1")
-        #expect(bootByTarget["vdc"] == "4")
-        #expect(bootByTarget["vdd"] == "2")
-        #expect(bootByTarget["vde"] == "3")
-    }
-
     @Test("dense orders are stable across a second persistent-definition pass")
     func idempotentAcrossRestartPass() throws {
         let ordered = [Self.root, Self.order10, Self.order20, Self.order30]

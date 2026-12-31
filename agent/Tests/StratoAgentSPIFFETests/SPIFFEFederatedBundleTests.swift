@@ -76,23 +76,12 @@ struct SPIFFEFederatedBundleTests {
 
     // MARK: - Root selection
 
-    @Test("roots(forTrustDomain:) picks the SVID's own bundle for its own domain")
-    func rootsForOwnDomain() throws {
-        let svid = try FederationTestPKI().orgAgentSVID
-        let roots = svid.roots(forTrustDomain: Self.orgTrustDomain)
-        #expect(roots == svid.trustBundle)
-    }
-
-    @Test("roots(forTrustDomain:) picks the federated bundle for a federated domain")
-    func rootsForFederatedDomain() throws {
+    @Test("roots(forTrustDomain:) picks the own bundle, the federated one, or nothing for an unknown domain")
+    func rootsFollowTheTrustDomain() throws {
         let pki = try FederationTestPKI()
-        let roots = pki.orgAgentSVID.roots(forTrustDomain: Self.platformTrustDomain)
-        #expect(roots == [pki.platformCAPEM])
-    }
-
-    @Test("roots(forTrustDomain:) returns nil for a domain the SVID knows nothing about")
-    func rootsForUnknownDomain() throws {
-        let svid = try FederationTestPKI().orgAgentSVID
+        let svid = pki.orgAgentSVID
+        #expect(svid.roots(forTrustDomain: Self.orgTrustDomain) == [pki.orgCAPEM])
+        #expect(svid.roots(forTrustDomain: Self.platformTrustDomain) == [pki.platformCAPEM])
         #expect(svid.roots(forTrustDomain: "org-deadbeefdeadbeef.strato.local") == nil)
     }
 

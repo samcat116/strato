@@ -32,14 +32,11 @@ struct SandboxLostMicroVMTests {
         try await withRuntime(jailed: false) { runtime, root in
             let id = UUID().uuidString
             try await runtime.seedLostForTest(id)
-            let process = try Process.run(
-                URL(fileURLWithPath: "/bin/sh"),
-                arguments: [
-                    "-c", "while :; do sleep 0.1; done", "firecracker", "--api-sock", root.path + "/api", "--id", id,
-                ])
+            let process = try startUnreachableVMM(apiSocket: root.path + "/api", id: id)
             let lostWhileLive = await runtime.hasLostMicroVM(sandboxId: id)
-            process.terminate()
-            process.waitUntilExit()
+            process.killIfRunning()
+            let exited = await process.exits(within: .seconds(10))
+            try #require(exited)
             #expect(!lostWhileLive)
             #expect(await runtime.sandboxes[id]?.processConfirmedGone == false)
             try #require(await runtime.hasLostMicroVM(sandboxId: id))
@@ -249,8 +246,7 @@ struct SandboxLostMicroVMTests {
         let logger = Logger(label: "lost-microvm-test")
         let binary = root.path + "/firecracker"
         if !jailed {
-            try fakeFirecrackerScript.write(toFile: binary, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary)
+            try await installScript(fakeFirecrackerScript, at: binary)
         }
         let sockets = root.path + "/sockets"
         let runtime = try FirecrackerSandboxRuntime(

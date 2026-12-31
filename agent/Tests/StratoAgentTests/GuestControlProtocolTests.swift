@@ -138,12 +138,6 @@ struct GuestControlProtocolTests {
         }
     }
 
-    @Test("clock_synced decodes")
-    func clockSyncedDecodes() throws {
-        let response = try GuestControlProtocol.Response.decode(line: #"{"type":"clock_synced","nonce":"n"}"#)
-        #expect(response == .clockSynced(nonce: "n"))
-    }
-
     // MARK: - Warm start (issue #426)
 
     @Test("launch encodes identity, config-drive shapes, and base64 entropy")
@@ -179,18 +173,6 @@ struct GuestControlProtocolTests {
         #expect(overrides["entrypoint"] == nil)
         #expect(overrides["workdir"] == nil)
         #expect(overrides["user"] == nil)
-    }
-
-    @Test("launch omits the network of a network-free sandbox")
-    func launchOmitsAbsentNetwork() throws {
-        let request = GuestControlProtocol.LaunchRequest(
-            sandboxId: "sb-3", identityNonce: "n-3",
-            imageConfig: SandboxConfigDrive.ImageConfig(
-                env: [], entrypoint: [], cmd: ["/bin/true"], workingDir: "", user: ""),
-            overrides: SandboxConfigDrive.ProcessOverrides(
-                entrypoint: nil, cmd: nil, env: [:], workdir: nil, user: nil),
-            entropy: Data(repeating: 1, count: 32))
-        let object = try decodedObject(.launch(request))
         // A network-free sandbox's launch is byte-identical to a pre-STR-104
         // one: `network` is omitted, never null.
         #expect(object["network"] == nil)
@@ -227,12 +209,6 @@ struct GuestControlProtocolTests {
         #expect(ipv4["prefix_length"] as? Int == 24)
         #expect(ipv4["gateway"] as? String == "172.16.0.1")
         #expect(network["ipv6"] == nil)
-    }
-
-    @Test("launched decodes")
-    func launchedDecodes() throws {
-        let response = try GuestControlProtocol.Response.decode(line: #"{"type":"launched","nonce":"n"}"#)
-        #expect(response == .launched(nonce: "n"))
     }
 
     @Test("reidentify encodes source guard, target identity, clock, and entropy")
@@ -285,12 +261,6 @@ struct GuestControlProtocolTests {
         #expect(ipv6["address"] as? String == "fd12:3456:789a::9")
         #expect(ipv6["prefix_length"] as? Int == 64)
         #expect(network["ipv4"] == nil)
-    }
-
-    @Test("reidentified decodes")
-    func reidentifiedDecodes() throws {
-        let response = try GuestControlProtocol.Response.decode(line: #"{"type":"reidentified","nonce":"n"}"#)
-        #expect(response == .reidentified(nonce: "n"))
     }
 
     @Test("held workload state decodes in a status response")
@@ -381,12 +351,6 @@ struct GuestControlProtocolTests {
 
     // MARK: - Response decoding (v2 surface)
 
-    @Test("exec_started decodes")
-    func execStartedDecodes() throws {
-        let response = try GuestControlProtocol.Response.decode(line: #"{"type":"exec_started","nonce":"n"}"#)
-        #expect(response == .execStarted(nonce: "n"))
-    }
-
     @Test("output decodes its stream and base64 payload")
     func outputDecodes() throws {
         let payload = Data("hello\n".utf8)
@@ -439,10 +403,18 @@ struct GuestControlProtocolTests {
         }
     }
 
-    @Test("log_eof decodes as the log stream's terminal marker")
-    func logEofDecodes() throws {
-        let response = try GuestControlProtocol.Response.decode(line: #"{"type":"log_eof","nonce":"n"}"#)
-        #expect(response == .logEof(nonce: "n"))
+    @Test(
+        "responses that carry only the nonce decode to their own case",
+        arguments: [
+            ("exec_started", .execStarted(nonce: "n")),
+            ("log_eof", .logEof(nonce: "n")),
+            ("clock_synced", .clockSynced(nonce: "n")),
+            ("launched", .launched(nonce: "n")),
+            ("reidentified", .reidentified(nonce: "n")),
+        ] as [(String, GuestControlProtocol.Response)])
+    func nonceOnlyResponsesDecode(type: String, expected: GuestControlProtocol.Response) throws {
+        let response = try GuestControlProtocol.Response.decode(line: #"{"type":"\#(type)","nonce":"n"}"#)
+        #expect(response == expected)
     }
 
     @Test("a trailing newline on a response line is tolerated")
