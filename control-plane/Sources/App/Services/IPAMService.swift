@@ -1,5 +1,6 @@
 import Fluent
 import Foundation
+import SQLKit
 import StratoShared
 import Vapor
 
@@ -116,6 +117,18 @@ enum IPAMService {
             .object(.floatingIPPool, id: poolID), on: db)
     }
 
+    /// The addresses `query` selects, in one array rather than one row each. An
+    /// allocation holds the network's lock while it reads them, and a network
+    /// can have thousands, so building a model for every one makes all other
+    /// allocations on the network wait.
+    private static func usedAddresses(_ query: SQLQueryString, on db: any Database) async throws -> [String] {
+        let row = try await db.requireSQL().raw(
+            "SELECT array_agg(used.address) AS addresses FROM (\(query)) AS used (address)"
+        ).first()
+        // The aggregate over no rows is NULL.
+        return try row?.decode(column: "addresses", as: [String]?.self) ?? []
+    }
+
     /// Allocates the lowest free host address in `network`'s IPv4 subnet, or nil
     /// when the network has only IPv6.
     static func allocateIP(for network: LogicalNetwork, on db: Database) async throws -> Allocation? {
@@ -129,25 +142,22 @@ enum IPAMService {
         let network = try await lockAndReload(network, on: db)
         guard let subnet = network.subnet else { return nil }
         let networkID = try network.requireID()
-        let usedVM = try await VMInterfaceAddress.query(on: db)
-            .filter(\.$logicalNetwork.$id == networkID)
-            .filter(\.$family == IPFamily.ipv4.protocolValue)
-            .all()
-            .compactMap { parseIPv4($0.address) }
-        let usedSandbox = try await SandboxInterfaceAddress.query(on: db)
-            .filter(\.$logicalNetwork.$id == networkID)
-            .filter(\.$family == IPFamily.ipv4.protocolValue)
-            .all()
-            .compactMap { parseIPv4($0.address) }
         // Load-balancer VIPs are first-class allocations from this same
         // subnet (STR-28). They participate under the same advisory lock so a
         // VM, sandbox and load balancer created concurrently cannot receive
         // the same address even though they live in three tables.
-        let usedLoadBalancers = try await LoadBalancer.query(on: db)
-            .filter(\.$logicalNetwork.$id == networkID)
-            .all()
-            .compactMap { parseIPv4($0.vip) }
-        let used = Set(usedVM).union(usedSandbox).union(usedLoadBalancers)
+        let used = Set(
+            try await usedAddresses(
+                """
+                SELECT address FROM vm_interface_addresses
+                WHERE logical_network_id = \(bind: networkID) AND family = \(bind: IPFamily.ipv4.protocolValue)
+                UNION ALL
+                SELECT address FROM sandbox_interface_addresses
+                WHERE logical_network_id = \(bind: networkID) AND family = \(bind: IPFamily.ipv4.protocolValue)
+                UNION ALL
+                SELECT vip FROM load_balancers WHERE logical_network_id = \(bind: networkID)
+                """, on: db
+            ).compactMap(parseIPv4))
 
         do {
             let allocation = try allocateIP(
@@ -209,23 +219,23 @@ enum IPAMService {
         guard let subnet6 = network.subnet6 else { return nil }
         if let mtu, mtu < 1_280 { throw IPAMError.mtuTooSmall(network: network.name) }
         let networkID = try network.requireID()
-        let usedVM = try await VMInterfaceAddress.query(on: db)
-            .filter(\.$logicalNetwork.$id == networkID)
-            .filter(\.$family == IPFamily.ipv6.protocolValue)
-            .all()
-            .compactMap { IPv6Address($0.address)?.lo }
-        let usedSandbox = try await SandboxInterfaceAddress.query(on: db)
-            .filter(\.$logicalNetwork.$id == networkID)
-            .filter(\.$family == IPFamily.ipv6.protocolValue)
-            .all()
-            .compactMap { IPv6Address($0.address)?.lo }
+        let used = Set(
+            try await usedAddresses(
+                """
+                SELECT address FROM vm_interface_addresses
+                WHERE logical_network_id = \(bind: networkID) AND family = \(bind: IPFamily.ipv6.protocolValue)
+                UNION ALL
+                SELECT address FROM sandbox_interface_addresses
+                WHERE logical_network_id = \(bind: networkID) AND family = \(bind: IPFamily.ipv6.protocolValue)
+                """, on: db
+            ).compactMap { IPv6Address($0)?.lo })
 
         do {
             let allocation = try allocateIPv6(
                 networkName: network.name,
                 subnet6: subnet6,
                 gateway6: network.gateway6,
-                usedInterfaceIDs: Set(usedVM).union(usedSandbox)
+                usedInterfaceIDs: used
             )
             Telemetry.ipamAllocated(family: "ipv6")
             return allocation
@@ -290,10 +300,9 @@ enum IPAMService {
         guard let pool = try await FloatingIPPool.find(poolID, on: db) else {
             throw Abort(.notFound, reason: "Floating IP pool no longer exists")
         }
-        let used = try await FloatingIP.query(on: db)
-            .filter(\.$pool.$id == poolID)
-            .all()
-            .compactMap { parseIPv4($0.address) }
+        let used = try await usedAddresses(
+            "SELECT address FROM floating_ips WHERE pool_id = \(bind: poolID)", on: db
+        ).compactMap(parseIPv4)
         // The site's uplink range may lie inside the pool, and belongs to the
         // project routers. Its gateway may too.
         try await AdvisoryLock.acquireTransactionLock(

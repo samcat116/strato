@@ -507,60 +507,84 @@ extension DesiredStateAssembler {
         forAgentIDs agentIDs: Set<String>, networkIDs: Set<UUID>, on db: any Database
     ) async throws -> [UUID: [DesiredFloatingIP]] {
         guard !agentIDs.isEmpty, !networkIDs.isEmpty else { return [:] }
-        let attached = try await FloatingIP.query(on: db)
-            .filter(\.$interface.$id != nil)
-            .with(\.$interface)
-            .all()
-
-        // Load the owning VMs (scoped to the covered agents) with their NIC
-        // address rows. The NAT target uses each row's stable `orderIndex`,
-        // which is also the slot encoded in its OVN logical-port name.
-        let vmIDs = Set(attached.compactMap { $0.interface?.$vm.id })
-        let vmsByID = try await Dictionary(
-            VM.query(on: db)
-                .filter(\.$id ~~ vmIDs)
-                .filter(\.$hypervisorId ~~ agentIDs)
-                .with(\.$networkInterfaces) { $0.with(\.$addresses) }
-                .all()
-                .compactMap { vm in vm.id.map { ($0, vm) } },
-            uniquingKeysWith: { first, _ in first }
-        )
+        // Filtered in SQL: every site's controller asks for its own on every
+        // poll, so reading all sites' floating IPs here would multiply them by
+        // the number of sites. A NIC that is being detached gets no rule. The
+        // rule uses the NIC's stable `order_index`, which is also the slot
+        // encoded in its OVN logical-port name.
+        let sql = try db.requireSQL()
+        let attached = try await sql.raw(
+            """
+            SELECT f.address AS external_ip, n.logical_network_id AS network_id, n.vm_id, n.order_index,
+                CASE WHEN n.detach_generation IS NULL THEN (
+                    SELECT a.address FROM vm_interface_addresses a
+                    WHERE a.interface_id = n.id AND a.family = \(bind: IPFamily.ipv4.protocolValue)
+                    LIMIT 1
+                ) END AS logical_ip
+            FROM vms v
+            JOIN vm_network_interfaces n ON n.vm_id = v.id
+            JOIN floating_ips f ON f.interface_id = n.id
+            WHERE v.hypervisor_id = ANY(\(bind: Array(agentIDs)))
+            """
+        ).all(decoding: AttachedFloatingIP.self)
 
         var byNetwork: [UUID: [DesiredFloatingIP]] = [:]
         for floatingIP in attached {
-            guard let interface = floatingIP.interface,
-                let vm = vmsByID[interface.$vm.id],
-                let vmId = vm.id
-            else { continue }
-            guard let desiredInterface = vm.networkInterfaces.first(where: { $0.id == interface.id }),
-                desiredInterface.detachGeneration == nil,
-                let logicalIP = desiredInterface.ipv4Address?.address
-            else {
+            guard let logicalIP = floatingIP.logicalIP else {
                 app.logger.warning(
                     "Floating IP attached to a NIC without an IPv4 address; skipping its NAT rule",
-                    metadata: ["address": .string(floatingIP.address)])
+                    metadata: ["address": .string(floatingIP.externalIP)])
                 continue
             }
-            byNetwork[desiredInterface.logicalNetworkID, default: []].append(
+            byNetwork[floatingIP.networkID, default: []].append(
                 DesiredFloatingIP(
-                    externalIP: floatingIP.address,
+                    externalIP: floatingIP.externalIP,
                     logicalIP: logicalIP,
-                    vmId: vmId,
-                    nicIndex: desiredInterface.orderIndex))
+                    vmId: floatingIP.vmID,
+                    nicIndex: floatingIP.orderIndex))
         }
-        let loadBalancerFloatingIPs = try await FloatingIP.query(on: db)
-            .filter(\.$loadBalancer.$id != nil)
-            .with(\.$loadBalancer)
-            .all()
+        let loadBalancerFloatingIPs = try await sql.raw(
+            """
+            SELECT f.address AS external_ip, l.logical_network_id AS network_id, l.vip
+            FROM load_balancers l
+            JOIN floating_ips f ON f.load_balancer_id = l.id
+            WHERE l.logical_network_id = ANY(\(bind: Array(networkIDs)))
+            """
+        ).all(decoding: LoadBalancerFloatingIP.self)
         for floatingIP in loadBalancerFloatingIPs {
-            guard let loadBalancer = floatingIP.loadBalancer,
-                networkIDs.contains(loadBalancer.$logicalNetwork.id)
-            else { continue }
-            byNetwork[loadBalancer.$logicalNetwork.id, default: []].append(
-                DesiredFloatingIP(
-                    externalIP: floatingIP.address,
-                    logicalIP: loadBalancer.vip))
+            byNetwork[floatingIP.networkID, default: []].append(
+                DesiredFloatingIP(externalIP: floatingIP.externalIP, logicalIP: floatingIP.vip))
         }
         return byNetwork.mapValues { $0.sorted { $0.externalIp < $1.externalIp } }
+    }
+}
+
+/// A floating IP on a VM's NIC. `logicalIP` is nil when the NIC can't take the
+/// NAT rule: it has no IPv4 address, or it is being detached.
+private struct AttachedFloatingIP: Decodable {
+    let externalIP: String
+    let networkID: UUID
+    let vmID: UUID
+    let orderIndex: Int
+    let logicalIP: String?
+
+    enum CodingKeys: String, CodingKey {
+        case externalIP = "external_ip"
+        case networkID = "network_id"
+        case vmID = "vm_id"
+        case orderIndex = "order_index"
+        case logicalIP = "logical_ip"
+    }
+}
+
+private struct LoadBalancerFloatingIP: Decodable {
+    let externalIP: String
+    let networkID: UUID
+    let vip: String
+
+    enum CodingKeys: String, CodingKey {
+        case externalIP = "external_ip"
+        case networkID = "network_id"
+        case vip
     }
 }

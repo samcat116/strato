@@ -1,6 +1,7 @@
 import Crypto
 import Fluent
 import Foundation
+import SQLKit
 import StratoShared
 import Vapor
 
@@ -75,7 +76,7 @@ enum DNSZoneAssembler {
     /// The desired-state sync assembles every zone attached to a site's
     /// networks on *every* poll of the topology authority, so the per-zone
     /// shape this replaces was O(zones) round trips against tables whose rows
-    /// are O(VMs). Batching is four queries whether there is one zone or fifty.
+    /// are O(VMs). Batching is two queries whether there is one zone or fifty.
     ///
     /// The single-zone entry point delegates here rather than the other way
     /// around, so there stays exactly one implementation of what a zone
@@ -116,11 +117,22 @@ enum DNSZoneAssembler {
         try await derivedRecords(forZones: [zoneID: zoneName], on: db)[zoneID] ?? []
     }
 
+    /// One address a VM registers under its hostname.
+    private struct RegisteredAddress: Decodable {
+        let zoneID: UUID
+        let hostname: String
+        let family: String
+        let address: String
+
+        enum CodingKeys: String, CodingKey {
+            case zoneID = "zone_id"
+            case hostname, family, address
+        }
+    }
+
     /// The derived records of several zones at once, keyed by zone.
     ///
-    /// Three queries regardless of how many zones are asked for: the networks
-    /// registering into any of them, those networks' NICs with their addresses,
-    /// and the NICs' VMs. Grouping is by `(zone, fqdn)`, so a VM with NICs on
+    /// One query regardless of how many zones are asked for. Grouping is by `(zone, fqdn)`, so a VM with NICs on
     /// two networks that share a primary zone still publishes one name — and a
     /// VM on two networks with *different* primary zones lands in both, each
     /// carrying only the addresses that zone's networks allocated.
@@ -128,48 +140,32 @@ enum DNSZoneAssembler {
         forZones zones: [UUID: String], on db: any Database
     ) async throws -> [UUID: [AssembledDNSRecord]] {
         guard !zones.isEmpty else { return [:] }
-        var zoneByNetwork: [UUID: UUID] = [:]
-        for network in try await LogicalNetwork.query(on: db)
-            .filter(\.$primaryDNSZone.$id ~~ Array(zones.keys))
-            .all()
-        {
-            guard let networkID = network.id, let zoneID = network.$primaryDNSZone.id else { continue }
-            zoneByNetwork[networkID] = zoneID
-        }
-        guard !zoneByNetwork.isEmpty else { return [:] }
-
-        let interfaces = try await VMNetworkInterface.query(on: db)
-            .filter(\.$logicalNetwork.$id ~~ Array(zoneByNetwork.keys))
-            .with(\.$addresses)
-            .all()
-        guard !interfaces.isEmpty else { return [:] }
-
-        let vmIDs = Array(Set(interfaces.map { $0.$vm.id }))
-        var hostnames: [UUID: String] = [:]
-        for vm in try await VM.query(on: db).filter(\.$id ~~ vmIDs)
-            .filter(\.$hypervisorType != .appleVirtualization).all()
-        {
-            guard let id = vm.id, let hostname = vm.hostname else { continue }
-            hostnames[id] = hostname
-        }
+        // Only the columns a record is made of. This runs for every zone of a
+        // site on every poll, so whole VM and NIC rows are too expensive here.
+        let addresses = try await db.requireSQL().raw(
+            """
+            SELECT l.primary_dns_zone_id AS zone_id, v.hostname, a.family, a.address
+            FROM logical_networks l
+            JOIN vm_network_interfaces n ON n.logical_network_id = l.id
+            JOIN vms v ON v.id = n.vm_id
+            JOIN vm_interface_addresses a ON a.interface_id = n.id
+            WHERE l.primary_dns_zone_id = ANY(\(bind: Array(zones.keys)))
+                AND v.hostname IS NOT NULL
+                AND v.hypervisor_type <> \(bind: HypervisorType.appleVirtualization.protocolValue)
+            """
+        ).all(decoding: RegisteredAddress.self)
 
         // Group by (zone, fqdn, family) so a multi-NIC VM's addresses land in
         // one RRset, then emit the matching PTR for each address.
         var forward: [UUID: [DNSRecordType: [String: Set<String>]]] = [:]
         var reverse: [UUID: [String: Set<String>]] = [:]
-        for interface in interfaces {
-            guard let hostname = hostnames[interface.$vm.id],
-                let zoneID = zoneByNetwork[interface.logicalNetworkID],
-                let zoneName = zones[zoneID]
-            else { continue }
-            let fqdn = DNSName.qualified(name: hostname, inZone: zoneName)
-            for address in interface.allocatedAddresses {
-                guard let family = address.ipFamily else { continue }
-                let type: DNSRecordType = family == .ipv6 ? .aaaa : .a
-                forward[zoneID, default: [:]][type, default: [:]][fqdn, default: []].insert(address.address)
-                if let reverseName = DNSName.reverseName(forAddress: address.address) {
-                    reverse[zoneID, default: [:]][reverseName, default: []].insert(fqdn)
-                }
+        for row in addresses {
+            guard let zoneName = zones[row.zoneID], let family = IPFamily(rawValue: row.family) else { continue }
+            let fqdn = DNSName.qualified(name: row.hostname, inZone: zoneName)
+            let type: DNSRecordType = family == .ipv6 ? .aaaa : .a
+            forward[row.zoneID, default: [:]][type, default: [:]][fqdn, default: []].insert(row.address)
+            if let reverseName = DNSName.reverseName(forAddress: row.address) {
+                reverse[row.zoneID, default: [:]][reverseName, default: []].insert(fqdn)
             }
         }
 

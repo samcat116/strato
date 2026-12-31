@@ -929,6 +929,61 @@ final class FloatingIPControllerTests {
         }
     }
 
+    @Test("Each site's topology carries only its own floating IPs")
+    func floatingIPsAreScopedToTheSite() async throws {
+        try await withFloatingIPTestApp { app, _, org, project, token in
+            let pool = try await self.createPool(app: app, org: org, token: token)
+            let projectID = try project.requireID()
+            let assembler = app.desiredStateAssembler
+
+            // Two hosts, each with a VM and a load balancer on its own network.
+            var scopes: [(agentID: String, networkID: UUID)] = []
+            for index in 1...2 {
+                let network = LogicalNetwork(
+                    name: "scoped-\(index)", subnet: "10.8\(index).0.0/24", gateway: "10.8\(index).0.1",
+                    projectID: projectID, externalAccess: true)
+                try await network.save(on: app.db)
+                let networkID = try network.requireID()
+                let (vm, nic) = try await self.createVMWithNIC(
+                    app: app, org: org, project: project, network: network, fixedIP: "10.8\(index).0.5")
+                let agentID = try #require(vm.hypervisorId)
+                try await FloatingIP(
+                    poolID: pool.id, address: "203.0.113.\(2 * index)", projectID: projectID,
+                    interfaceID: try nic.requireID()
+                ).save(on: app.db)
+                let loadBalancer = LoadBalancer(
+                    name: "scoped-\(index)", projectID: projectID, logicalNetworkID: networkID,
+                    vip: "10.8\(index).0.6", protocolName: .tcp)
+                try await loadBalancer.save(on: app.db)
+                try await FloatingIP(
+                    poolID: pool.id, address: "203.0.113.\(2 * index + 1)", projectID: projectID,
+                    loadBalancerID: try loadBalancer.requireID()
+                ).save(on: app.db)
+                scopes.append((agentID, networkID))
+            }
+
+            for (offset, scope) in scopes.enumerated() {
+                let index = offset + 1
+                let byNetwork = try await assembler.desiredFloatingIPs(
+                    forAgentIDs: [scope.agentID], networkIDs: [scope.networkID], on: app.db)
+                #expect(Set(byNetwork.keys) == [scope.networkID])
+                let floatingIPs = byNetwork[scope.networkID] ?? []
+                #expect(floatingIPs.map(\.externalIp) == ["203.0.113.\(2 * index)", "203.0.113.\(2 * index + 1)"])
+                #expect(floatingIPs.map(\.logicalIp) == ["10.8\(index).0.5", "10.8\(index).0.6"])
+            }
+
+            // A NIC that is being detached loses its rule; the load balancer keeps its own.
+            let detaching = try #require(
+                try await VMNetworkInterface.query(on: app.db)
+                    .filter(\.$logicalNetwork.$id == scopes[0].networkID).first())
+            detaching.detachGeneration = 1
+            try await detaching.save(on: app.db)
+            let remaining = try await assembler.desiredFloatingIPs(
+                forAgentIDs: [scopes[0].agentID], networkIDs: [scopes[0].networkID], on: app.db)
+            #expect(remaining[scopes[0].networkID]?.map(\.externalIp) == ["203.0.113.3"])
+        }
+    }
+
     @Test("Moving a pool between sites is refused while addresses are attached")
     func poolSiteMoveGuard() async throws {
         try await withFloatingIPTestApp { app, _, org, project, token in
