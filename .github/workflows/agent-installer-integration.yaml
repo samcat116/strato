@@ -31,8 +31,8 @@ permissions:
 
 concurrency:
   # A main build that a newer merge cancelled also starts a run, which does nothing.
-  # In a group with the others it would cancel a test that is under way.
-  group: agent-installer-integration-${{ github.event.workflow_run.id || github.ref }}
+  # So none of these runs shares a group, or it would cancel a test that is under way.
+  group: agent-installer-integration-${{ github.event_name == 'workflow_run' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
