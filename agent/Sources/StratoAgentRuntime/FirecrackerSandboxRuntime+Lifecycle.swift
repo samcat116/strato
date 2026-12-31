@@ -1181,7 +1181,8 @@ extension FirecrackerSandboxRuntime {
     }
 
     /// Three attempts, because one lost request would leave the old random state
-    /// in use on a guest whose kernel doesn't reseed by itself.
+    /// in use on a guest whose kernel doesn't reseed by itself. They are short, as
+    /// a restore waits for them and the guest has already answered a ping.
     func sendClockAndRandomness(udsPath: String) async throws {
         let syncId = UUID()
         var attempt = 1
@@ -1191,7 +1192,7 @@ extension FirecrackerSandboxRuntime {
                 _ = try await sendControl(
                     .syncClock(
                         unixNanos: unixNanos, entropy: Self.freshEntropy(), syncId: syncId, attempt: attempt),
-                    udsPath: udsPath, timeout: 5)
+                    udsPath: udsPath, timeout: 2)
                 return
             } catch {
                 guard attempt < 3 else { throw error }

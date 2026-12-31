@@ -797,10 +797,20 @@ fn sync_after_restore(
 fn set_clock_in_order(unix_nanos: i64, attempt: Option<SyncAttempt>) -> Result<(), String> {
     static LAST: Mutex<Option<SyncAttempt>> = Mutex::new(None);
     let mut last = LAST.lock().expect("clock order poisoned");
-    if attempt.as_ref().is_some_and(|a| a.is_superseded_by(&last)) {
-        return Ok(());
+    apply_in_order(&mut last, attempt, || set_realtime_clock(unix_nanos))
+}
+
+fn apply_in_order(
+    last: &mut Option<SyncAttempt>,
+    attempt: Option<SyncAttempt>,
+    set: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if let (Some(last), Some(attempt)) = (last.as_ref(), attempt.as_ref()) {
+        if last.sync_id == attempt.sync_id && last.number > attempt.number {
+            return Ok(());
+        }
     }
-    set_realtime_clock(unix_nanos)?;
+    set()?;
     *last = attempt;
     Ok(())
 }
@@ -808,13 +818,6 @@ fn set_clock_in_order(unix_nanos: i64, attempt: Option<SyncAttempt>) -> Result<(
 struct SyncAttempt {
     sync_id: String,
     number: u32,
-}
-
-impl SyncAttempt {
-    fn is_superseded_by(&self, last: &Option<SyncAttempt>) -> bool {
-        last.as_ref()
-            .is_some_and(|last| last.sync_id == self.sync_id && last.number > self.number)
-    }
 }
 
 /// Set CLOCK_REALTIME (issue #426): a guest restored from a snapshot resumes
@@ -929,16 +932,30 @@ mod tests {
 
     #[test]
     fn a_timed_out_clock_sync_does_not_undo_its_retry() {
-        let attempt = |sync_id: &str, number| SyncAttempt {
-            sync_id: sync_id.to_string(),
-            number,
+        let mut last = None;
+        let mut sets_clock = |sync: Option<(&str, u32)>, works: bool| {
+            let attempt = sync.map(|(sync_id, number)| SyncAttempt {
+                sync_id: sync_id.to_string(),
+                number,
+            });
+            let mut ran = false;
+            let result = apply_in_order(&mut last, attempt, || {
+                ran = true;
+                works.then_some(()).ok_or_else(|| "refused".to_string())
+            });
+            assert_eq!(result.is_ok(), works);
+            ran
         };
-        let last = Some(attempt("restore-a", 2));
-        assert!(attempt("restore-a", 1).is_superseded_by(&last));
-        assert!(!attempt("restore-a", 3).is_superseded_by(&last));
+        // A failed attempt doesn't count, so an earlier one may still run.
+        assert!(sets_clock(Some(("restore-a", 3)), false));
+        assert!(sets_clock(Some(("restore-a", 2)), true));
+        assert!(!sets_clock(Some(("restore-a", 1)), true));
+        assert!(sets_clock(Some(("restore-a", 3)), true));
         // Another restore counts from 1 again.
-        assert!(!attempt("restore-b", 1).is_superseded_by(&last));
-        assert!(!attempt("restore-a", 1).is_superseded_by(&None));
+        assert!(sets_clock(Some(("restore-b", 1)), true));
+        // Hosts that don't number their attempts always set the clock.
+        assert!(sets_clock(None, true));
+        assert!(sets_clock(Some(("restore-b", 0)), true));
     }
 
     // Use TCP loopback to exercise the same accept4 path without AF_VSOCK.
