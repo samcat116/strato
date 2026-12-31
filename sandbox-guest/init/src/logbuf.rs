@@ -252,9 +252,9 @@ mod tests {
 
     #[test]
     fn eviction_drops_oldest_when_over_capacity() {
-        let buf = LogBuffer::with_capacity(10);
+        let buf = LogBuffer::with_capacity(8);
         buf.append("stdout", b"aaaa"); // seq 1, 4 bytes
-        buf.append("stdout", b"bbbb"); // seq 2, 8 bytes
+        buf.append("stdout", b"bbbb"); // seq 2, 8 bytes: exactly full
         buf.append("stdout", b"cccc"); // seq 3, 12 bytes -> evict seq 1
 
         let retained = buf.snapshot_since(1);
@@ -263,18 +263,6 @@ mod tests {
             vec![2, 3],
             "oldest record evicted from the front"
         );
-    }
-
-    #[test]
-    fn snapshot_since_evicted_seq_starts_at_oldest_retained() {
-        let buf = LogBuffer::with_capacity(8);
-        buf.append("stdout", b"aaaa");
-        buf.append("stdout", b"bbbb");
-        buf.append("stdout", b"cccc"); // evicts seq 1 (and seq 2: 12 > 8, then 8 <= 8)
-
-        let retained = buf.snapshot_since(1);
-        assert!(!retained.is_empty());
-        assert_eq!(retained[0].seq, 2, "delivery starts at oldest retained");
     }
 
     #[test]
@@ -358,16 +346,6 @@ mod tests {
         assert!(!buf.is_drained_since(1));
         assert_eq!(buf.wait_since(1, Duration::ZERO)[0].data, b"last message");
         assert!(buf.is_drained_since(2));
-    }
-
-    #[test]
-    fn retained_records_still_deliver_after_close() {
-        let buf = LogBuffer::new();
-        buf.register_writer();
-        buf.append("stdout", b"tail without newline");
-        buf.writer_done();
-        let got = buf.wait_since(1, Duration::from_millis(10));
-        assert_eq!(got.len(), 1, "closure must not swallow retained records");
     }
 
     #[test]

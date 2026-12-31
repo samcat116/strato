@@ -46,14 +46,18 @@ afterEach(() => {
 });
 
 describe("QuotaDialog", () => {
-  it("sends only the limits that were changed", async () => {
+  it.each([
+    { label: "Max VMs", from: 10, to: 12, data: { maxVMs: 12 } },
+    { label: "Max Sandboxes", from: 20, to: 30, data: { maxSandboxes: 30 } },
+  ])("sends only the limit that was changed: $label", async ({ label, from, to, data }) => {
     update.mockResolvedValue(undefined);
     const onOpenChange = edit();
-    fireEvent.change(screen.getByLabelText("Max VMs"), { target: { value: "12" } });
+    expect(screen.getByLabelText(label)).toHaveValue(from);
+    fireEvent.change(screen.getByLabelText(label), { target: { value: String(to) } });
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(update).toHaveBeenCalledWith({ quotaId: "q-1", data: { maxVMs: 12 } });
+    expect(update).toHaveBeenCalledWith({ quotaId: "q-1", data });
   });
 
   it("asks for the volume limit to be removed when it is blanked", async () => {
@@ -92,18 +96,6 @@ describe("QuotaDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
     await waitFor(() =>
       expect(update).toHaveBeenLastCalledWith({ quotaId: "q-1", data: { maxObjectStorageGB: 0 } })
-    );
-  });
-
-  it("raises only the sandbox limit", async () => {
-    update.mockResolvedValue(undefined);
-    edit();
-    expect(screen.getByLabelText("Max Sandboxes")).toHaveValue(20);
-    fireEvent.change(screen.getByLabelText("Max Sandboxes"), { target: { value: "30" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-
-    await waitFor(() =>
-      expect(update).toHaveBeenCalledWith({ quotaId: "q-1", data: { maxSandboxes: 30 } })
     );
   });
 

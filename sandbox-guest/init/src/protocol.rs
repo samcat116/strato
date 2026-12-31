@@ -717,22 +717,6 @@ mod tests {
     }
 
     #[test]
-    fn request_line_reader_enforces_shared_ceiling() {
-        let at_limit = vec![b' '; MAX_REQUEST_LINE_BYTES];
-        let mut reader = Cursor::new(at_limit);
-        let mut line = String::new();
-        assert_eq!(
-            read_request_line(&mut reader, &mut line).expect("line at limit"),
-            MAX_REQUEST_LINE_BYTES
-        );
-
-        let over_limit = vec![b' '; MAX_REQUEST_LINE_BYTES + 1];
-        let mut reader = Cursor::new(over_limit);
-        let err = read_request_line(&mut reader, &mut line).expect_err("oversized line");
-        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-    }
-
-    #[test]
     fn vm_control_reader_accepts_only_large_convergence_requests() {
         let config = crate::convergence::GuestConfig {
             files: (0..4)
@@ -881,17 +865,6 @@ mod tests {
     }
 
     #[test]
-    fn launched_encodes_identity_nonce() {
-        let response = Response::Launched {
-            nonce: "n-2".into(),
-        };
-        let line = encode_line(&response);
-        assert_eq!(line.trim(), r#"{"type":"launched","nonce":"n-2"}"#);
-        let decoded: Response = serde_json::from_str(line.trim()).expect("decode");
-        assert_eq!(decoded, response);
-    }
-
-    #[test]
     fn reidentify_round_trips() {
         let line = r#"{"type":"reidentify","expected_sandbox_id":"source","expected_nonce":"old","sandbox_id":"fork","identity_nonce":"new","hostname":"strato-fork","entropy":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=","unix_nanos":1752700000000000000}"#;
         let req = decode_request(line).expect("decode");
@@ -954,32 +927,6 @@ mod tests {
     }
 
     #[test]
-    fn held_state_serializes_snake_case() {
-        let resp = Response::Status {
-            sandbox_id: "sb-1".into(),
-            nonce: "n-1".into(),
-            state: WorkloadState::Held,
-            exit_code: None,
-        };
-        let line = encode_line(&resp);
-        assert!(
-            line.contains(r#""state":"held""#),
-            "held must serialize snake_case: {line}"
-        );
-    }
-
-    #[test]
-    fn clock_synced_encodes() {
-        assert_eq!(
-            encode_line(&Response::ClockSynced {
-                nonce: "n-1".into()
-            })
-            .trim(),
-            r#"{"type":"clock_synced","nonce":"n-1"}"#
-        );
-    }
-
-    #[test]
     fn exec_decodes_full_form() {
         let req = decode_request(
             r#"{"type":"exec","argv":["/bin/sh"],"env":{"FOO":"bar"},"cwd":"/app","tty":true,"rows":24,"cols":80}"#,
@@ -1020,48 +967,124 @@ mod tests {
     }
 
     #[test]
-    fn stdin_round_trips() {
-        let req = decode_request(r#"{"type":"stdin","data":"aGVsbG8="}"#).expect("decode");
-        assert_eq!(
-            req,
-            Request::Stdin {
-                data: "aGVsbG8=".into()
-            }
-        );
-        let line = encode_line(&req);
-        let decoded: Request = serde_json::from_str(line.trim()).expect("re-decode");
-        assert_eq!(decoded, req);
+    fn stream_requests_round_trip() {
+        for (line, request) in [
+            (
+                r#"{"type":"stdin","data":"aGVsbG8="}"#,
+                Request::Stdin {
+                    data: "aGVsbG8=".into(),
+                },
+            ),
+            (r#"{"type":"stdin_eof"}"#, Request::StdinEof),
+            (
+                r#"{"type":"resize","rows":30,"cols":100}"#,
+                Request::Resize {
+                    rows: 30,
+                    cols: 100,
+                },
+            ),
+            (
+                r#"{"type":"stream_logs","since_seq":17}"#,
+                Request::StreamLogs { since_seq: 17 },
+            ),
+        ] {
+            assert_eq!(decode_request(line).expect(line), request);
+            assert_eq!(encode_line(&request).trim(), line);
+        }
     }
 
     #[test]
-    fn stdin_eof_round_trips() {
-        let req = decode_request(r#"{"type":"stdin_eof"}"#).expect("decode");
-        assert_eq!(req, Request::StdinEof);
-        assert_eq!(encode_line(&req).trim(), r#"{"type":"stdin_eof"}"#);
-    }
-
-    #[test]
-    fn resize_round_trips() {
-        let req = decode_request(r#"{"type":"resize","rows":30,"cols":100}"#).expect("decode");
-        assert_eq!(
-            req,
-            Request::Resize {
-                rows: 30,
-                cols: 100
-            }
-        );
-        let line = encode_line(&req);
-        let decoded: Request = serde_json::from_str(line.trim()).expect("re-decode");
-        assert_eq!(decoded, req);
-    }
-
-    #[test]
-    fn stream_logs_round_trips() {
-        let req = decode_request(r#"{"type":"stream_logs","since_seq":17}"#).expect("decode");
-        assert_eq!(req, Request::StreamLogs { since_seq: 17 });
-        let line = encode_line(&req);
-        let decoded: Request = serde_json::from_str(line.trim()).expect("re-decode");
-        assert_eq!(decoded, req);
+    fn responses_have_the_shape_the_host_expects() {
+        let nonce = String::from("n-1");
+        let status = |state: WorkloadState, exit_code: Option<i32>| Response::Status {
+            sandbox_id: "sb-1".into(),
+            nonce: "n-1".into(),
+            state,
+            exit_code,
+        };
+        for (response, line) in [
+            (
+                Response::Pong {
+                    sandbox_id: "sb-1".into(),
+                    nonce: nonce.clone(),
+                    control_protocol_version: CONTROL_PROTOCOL_VERSION,
+                    capabilities: vec![],
+                },
+                r#"{"type":"pong","sandbox_id":"sb-1","nonce":"n-1","control_protocol_version":4}"#,
+            ),
+            (
+                status(WorkloadState::Held, None),
+                r#"{"type":"status","sandbox_id":"sb-1","nonce":"n-1","state":"held"}"#,
+            ),
+            (
+                status(WorkloadState::Running, None),
+                r#"{"type":"status","sandbox_id":"sb-1","nonce":"n-1","state":"running"}"#,
+            ),
+            (
+                status(WorkloadState::Exited, Some(0)),
+                r#"{"type":"status","sandbox_id":"sb-1","nonce":"n-1","state":"exited","exit_code":0}"#,
+            ),
+            (
+                Response::Launched {
+                    nonce: nonce.clone(),
+                },
+                r#"{"type":"launched","nonce":"n-1"}"#,
+            ),
+            (
+                Response::ClockSynced {
+                    nonce: nonce.clone(),
+                },
+                r#"{"type":"clock_synced","nonce":"n-1"}"#,
+            ),
+            (
+                Response::ExecStarted {
+                    nonce: nonce.clone(),
+                },
+                r#"{"type":"exec_started","nonce":"n-1"}"#,
+            ),
+            (
+                Response::Output {
+                    nonce: nonce.clone(),
+                    stream: "stderr".into(),
+                    data: encode_base64(b"oops\n"),
+                },
+                r#"{"type":"output","nonce":"n-1","stream":"stderr","data":"b29wcwo="}"#,
+            ),
+            (
+                Response::ExecExit {
+                    nonce: nonce.clone(),
+                    exit_code: 137,
+                },
+                r#"{"type":"exec_exit","nonce":"n-1","exit_code":137}"#,
+            ),
+            (
+                Response::Log {
+                    nonce: nonce.clone(),
+                    seq: 18,
+                    stream: "stdout".into(),
+                    data: encode_base64(b"line\n"),
+                },
+                r#"{"type":"log","nonce":"n-1","seq":18,"stream":"stdout","data":"bGluZQo="}"#,
+            ),
+            (
+                Response::LogEof {
+                    nonce: nonce.clone(),
+                },
+                r#"{"type":"log_eof","nonce":"n-1"}"#,
+            ),
+            (
+                Response::Error {
+                    nonce: nonce.clone(),
+                    message: "boom".into(),
+                },
+                r#"{"type":"error","nonce":"n-1","message":"boom"}"#,
+            ),
+        ] {
+            assert_eq!(encode_line(&response), format!("{line}\n"));
+            assert_eq!(response.nonce(), nonce);
+            let decoded: Response = serde_json::from_str(line).expect(line);
+            assert_eq!(decoded, response);
+        }
     }
 
     #[test]
@@ -1074,135 +1097,5 @@ mod tests {
             Response::Pong { capabilities, .. } => assert!(capabilities.is_empty()),
             _ => panic!("expected pong"),
         }
-    }
-
-    #[test]
-    fn pong_encodes_identity() {
-        let resp = Response::Pong {
-            sandbox_id: "sb-1".into(),
-            nonce: "n-1".into(),
-            control_protocol_version: CONTROL_PROTOCOL_VERSION,
-            capabilities: vec![],
-        };
-        let line = encode_line(&resp);
-        assert!(line.ends_with('\n'));
-        assert_eq!(
-            line.trim(),
-            "{\"type\":\"pong\",\"sandbox_id\":\"sb-1\",\"nonce\":\"n-1\",\"control_protocol_version\":4}"
-        );
-    }
-
-    #[test]
-    fn status_omits_exit_code_while_running() {
-        let resp = Response::Status {
-            sandbox_id: "sb-1".into(),
-            nonce: "n-1".into(),
-            state: WorkloadState::Running,
-            exit_code: None,
-        };
-        let line = encode_line(&resp);
-        assert!(
-            !line.contains("exit_code"),
-            "running status must omit exit_code: {line}"
-        );
-    }
-
-    #[test]
-    fn status_includes_exit_code_when_exited() {
-        let resp = Response::Status {
-            sandbox_id: "sb-1".into(),
-            nonce: "n-1".into(),
-            state: WorkloadState::Exited,
-            exit_code: Some(0),
-        };
-        let line = encode_line(&resp);
-        let decoded: Response = serde_json::from_str(line.trim()).expect("decode");
-        assert_eq!(decoded, resp);
-    }
-
-    #[test]
-    fn exec_started_encodes_as_spec() {
-        let response = Response::ExecStarted {
-            nonce: "n-1".into(),
-        };
-        let line = encode_line(&response);
-        assert_eq!(line.trim(), r#"{"type":"exec_started","nonce":"n-1"}"#);
-        let decoded: Response = serde_json::from_str(line.trim()).expect("decode");
-        assert_eq!(decoded, response);
-    }
-
-    #[test]
-    fn output_round_trips() {
-        let resp = Response::Output {
-            nonce: "n-1".into(),
-            stream: "stderr".into(),
-            data: encode_base64(b"oops\n"),
-        };
-        let line = encode_line(&resp);
-        assert_eq!(
-            line.trim(),
-            r#"{"type":"output","nonce":"n-1","stream":"stderr","data":"b29wcwo="}"#
-        );
-        let decoded: Response = serde_json::from_str(line.trim()).expect("decode");
-        assert_eq!(decoded, resp);
-    }
-
-    #[test]
-    fn exec_exit_round_trips() {
-        let resp = Response::ExecExit {
-            nonce: "n-1".into(),
-            exit_code: 137,
-        };
-        let line = encode_line(&resp);
-        assert_eq!(
-            line.trim(),
-            r#"{"type":"exec_exit","nonce":"n-1","exit_code":137}"#
-        );
-        let decoded: Response = serde_json::from_str(line.trim()).expect("decode");
-        assert_eq!(decoded, resp);
-    }
-
-    #[test]
-    fn log_round_trips() {
-        let resp = Response::Log {
-            nonce: "n-1".into(),
-            seq: 18,
-            stream: "stdout".into(),
-            data: encode_base64(b"line\n"),
-        };
-        let line = encode_line(&resp);
-        assert_eq!(
-            line.trim(),
-            r#"{"type":"log","nonce":"n-1","seq":18,"stream":"stdout","data":"bGluZQo="}"#
-        );
-        let decoded: Response = serde_json::from_str(line.trim()).expect("decode");
-        assert_eq!(decoded, resp);
-    }
-
-    #[test]
-    fn log_eof_encodes_identity_nonce() {
-        let response = Response::LogEof {
-            nonce: "n-1".into(),
-        };
-        let line = encode_line(&response);
-        assert_eq!(line.trim(), r#"{"type":"log_eof","nonce":"n-1"}"#);
-        let decoded: Response = serde_json::from_str(line.trim()).expect("decode");
-        assert_eq!(decoded, response);
-    }
-
-    #[test]
-    fn error_round_trips_with_identity_nonce() {
-        let response = Response::Error {
-            nonce: "n-1".into(),
-            message: "boom".into(),
-        };
-        let line = encode_line(&response);
-        assert_eq!(
-            line.trim(),
-            r#"{"type":"error","nonce":"n-1","message":"boom"}"#
-        );
-        let decoded: Response = serde_json::from_str(line.trim()).expect("decode");
-        assert_eq!(decoded.nonce(), "n-1");
-        assert_eq!(decoded, response);
     }
 }

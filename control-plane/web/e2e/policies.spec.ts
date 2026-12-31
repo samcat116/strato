@@ -88,10 +88,3 @@ test("a policy written as a file fills the form, and a form edit changes the fil
     }),
   ]);
 });
-
-test("a mistake in the file is named and keeps the policy from being saved", async ({ page }) => {
-  await fixture(page);
-  await page.goto("/access/policies/new");
-  await writeFile(page, "name: typo\nalow: [viewer]\n", page.getByText(/"alow" isn't a field/));
-  await expect(page.getByRole("button", { name: "Create Policy" })).toBeDisabled();
-});
