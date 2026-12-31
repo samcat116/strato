@@ -453,7 +453,8 @@ buffering off for `/api`, for example with
 users by `id`, `externalId`, `userName`, `displayName`, `emails`, and `active`,
 and groups by `id`, `externalId`, `displayName`, and `members`. Conditions can be
 joined with `and`. Any other filter gets HTTP 400 with `invalidFilter`. Results
-can be sorted by the same attributes, except `emails` and `members`.
+can be sorted by the same attributes, except `members`, and by the parts of
+`name`, `meta.created`, and `meta.lastModified`.
 `/Schemas` lists what Strato stores, and `If-Match` keeps two writers from
 overwriting each other.
 
