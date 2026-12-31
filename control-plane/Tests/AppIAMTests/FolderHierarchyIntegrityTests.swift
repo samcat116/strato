@@ -21,7 +21,8 @@ import AppTestSupport
 final class FolderHierarchyIntegrityTests {
 
     private func withApp(_ test: (Application) async throws -> Void) async throws {
-        let app = try await Application.makeForTesting()
+        // Two moves wait here while a third transaction holds their lock.
+        let app = try await Application.makeForTesting(maxConnectionsPerEventLoop: 4)
         do {
             try await configure(app)
             try await test(app)

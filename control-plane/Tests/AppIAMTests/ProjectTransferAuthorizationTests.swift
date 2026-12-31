@@ -24,7 +24,9 @@ final class ProjectTransferAuthorizationTests {
     private func withFixture(
         orgAdmin: Bool = false, _ test: (Application, Fixture) async throws -> Void
     ) async throws {
-        let app = try await Application.makeForTesting()
+        // A test here holds a transaction, waits for a second one and moves a
+        // folder on a third connection. Two per event loop can run out.
+        let app = try await Application.makeForTesting(maxConnectionsPerEventLoop: 4)
         do {
             try await configure(app)
             let builder = TestDataBuilder(db: app.db)

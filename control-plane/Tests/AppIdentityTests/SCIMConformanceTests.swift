@@ -472,7 +472,7 @@ struct SCIMConformanceTests {
     /// that didn't wait for that would remove a version nobody asked to remove.
     @Test("A deletion waits for a change to the external ID and is then refused", arguments: ["Users", "Groups"])
     func deletionDuringChange(endpoint: String) async throws {
-        try await withTestApp { app in
+        try await withTestApp(maxConnectionsPerEventLoop: 4) { app in
             let directory = try await Directory(app, name: "acme")
             let resource =
                 endpoint == "Users"
