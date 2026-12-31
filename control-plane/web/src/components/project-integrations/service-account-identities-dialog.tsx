@@ -130,6 +130,7 @@ function Registrations({ accountId, canManage }: { accountId: string; canManage:
       {(!query.isError || query.data) && (
         <ResourceTable
           columns={["SPIFFE ID"]}
+          hasActions={canManage}
           isLoading={query.isLoading}
           isEmpty={registrations.length === 0}
           emptyMessage="No SPIFFE IDs registered."
