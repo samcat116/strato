@@ -84,6 +84,9 @@ public struct WarmSnapshotKey: Sendable, Equatable {
             "\(memoryMiB)m",
             "\(configCapacityBytes)cfg",
             jailed ? "jailed" : "flat",
+            // Templates built before guests restarted their random generator
+            // can't be launched safely, so they must never be hits again.
+            "reseed",
         ]
         // Appended only when set, so pre-existing passthrough cache entries
         // keep their names (and stay valid) across the agent upgrade.

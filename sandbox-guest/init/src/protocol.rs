@@ -86,6 +86,11 @@ pub const CONNECT_PORT_CAPABILITY: &str = "connect_port";
 /// Listed in `pong` by a guest that serves [`Request::WriteFiles`] and
 /// [`Request::ReadFiles`].
 pub const FILE_TRANSFER_CAPABILITY: &str = "file_transfer";
+/// Listed in `pong` by a guest whose random generator really starts over when
+/// the host sends entropy. A guest without it only mixes the bytes into a pool
+/// and can repeat another restore's random numbers for up to a minute, so the
+/// host neither forks nor warm-starts from it.
+pub const RNG_RESEED_CAPABILITY: &str = "rng_reseed";
 pub const GUEST_CONFIG_CAPABILITY: &str = "guest_config_convergence";
 
 /// Default for [`Request::Exec`]'s `tty` when the host omits it.
@@ -212,6 +217,18 @@ pub enum Request {
     SyncClock {
         /// Current host wall-clock time as nanoseconds since the Unix epoch.
         unix_nanos: i64,
+        /// Fresh host randomness, base64 encoded; at least 32 bytes. A guest
+        /// restored twice from one checkpoint would otherwise produce the same
+        /// random numbers both times. Absent from older hosts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entropy: Option<String>,
+        /// The same for every attempt at one sync, and counted up by `attempt`,
+        /// so that a timed-out attempt can't move the clock back after a later
+        /// one. Absent from older hosts, which don't retry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sync_id: Option<String>,
+        #[serde(default)]
+        attempt: u32,
     },
     /// Open or close the guest's Workload API socket (v6, STR-170). The host
     /// opens it once it knows which sandbox this guest is, and closes it
@@ -221,8 +238,8 @@ pub enum Request {
     },
     /// Launch the workload in a guest booted with `warm_hold` (v4, issue
     /// #426 warm start). Sent by the host after restoring a warm-template
-    /// snapshot for a new sandbox: the guest mixes the host-supplied
-    /// entropy into the kernel RNG (the snapshot froze the entropy pool),
+    /// snapshot for a new sandbox: the guest replaces the kernel RNG's
+    /// state with host-supplied entropy (the snapshot froze it for everyone),
     /// resolves the process exactly as a cold boot would, execs it, and —
     /// only on success — adopts the delivered identity. Answered with
     /// [`Response::Launched`] (or [`Response::Error`] if the guest is not
@@ -241,11 +258,8 @@ pub enum Request {
         /// The sandbox spec's process overrides, as on the config drive.
         #[serde(default)]
         overrides: Box<ProcessOverrides>,
-        /// base64 random bytes to mix into `/dev/urandom`. Warm launch keeps
-        /// this best-effort; user-checkpoint fork re-identification requires
-        /// the same reseed operation to succeed.
-        #[serde(default)]
-        entropy: Option<String>,
+        /// Fresh host randomness, base64 encoded; at least 32 bytes required.
+        entropy: String,
         /// Hostname the restored-into sandbox boots under (STR-101).
         ///
         /// A template guest set the *template's* hostname (or none) at its own
@@ -782,9 +796,22 @@ mod tests {
         assert_eq!(
             req,
             Request::SyncClock {
-                unix_nanos: 1_752_700_000_000_000_000
+                unix_nanos: 1_752_700_000_000_000_000,
+                entropy: None,
+                sync_id: None,
+                attempt: 0,
             }
         );
+        let seeded = decode_request(r#"{"type":"sync_clock","unix_nanos":1,"entropy":"c2VlZA=="}"#)
+            .expect("decode");
+        assert!(matches!(seeded, Request::SyncClock { entropy: Some(e), .. } if e == "c2VlZA=="));
+        let retried =
+            decode_request(r#"{"type":"sync_clock","unix_nanos":1,"sync_id":"s","attempt":2}"#)
+                .expect("decode");
+        assert!(matches!(
+            retried,
+            Request::SyncClock { sync_id: Some(id), attempt: 2, .. } if id == "s"
+        ));
         let decoded: Request = serde_json::from_str(encode_line(&req).trim()).expect("re-decode");
         assert_eq!(decoded, req);
     }
@@ -807,7 +834,7 @@ mod tests {
                 assert_eq!(identity_nonce, "n-2");
                 assert_eq!(image_config.cmd, vec!["/bin/sh"]);
                 assert_eq!(overrides.env.get("DEBUG").map(String::as_str), Some("1"));
-                assert_eq!(entropy.as_deref(), Some("c2VlZA=="));
+                assert_eq!(entropy, "c2VlZA==");
                 assert_eq!(hostname.as_deref(), Some("strato-sb2"));
                 assert_eq!(
                     network.as_ref().and_then(|n| n.mac_address.as_deref()),
@@ -824,9 +851,11 @@ mod tests {
     /// no key, and the guest keeps whatever it booted with. Likewise `network`:
     /// its absence is a network-free sandbox, not a NIC to leave misconfigured.
     #[test]
-    fn launch_minimal_defaults_config_entropy_and_hostname() {
-        let req = decode_request(r#"{"type":"launch","sandbox_id":"sb-3","identity_nonce":"n-3"}"#)
-            .expect("decode minimal");
+    fn launch_minimal_defaults_config_and_hostname() {
+        let req = decode_request(
+            r#"{"type":"launch","sandbox_id":"sb-3","identity_nonce":"n-3","entropy":"c2VlZA=="}"#,
+        )
+        .expect("decode minimal");
         assert_eq!(
             req,
             Request::Launch {
@@ -834,10 +863,20 @@ mod tests {
                 identity_nonce: "n-3".into(),
                 image_config: Box::default(),
                 overrides: Box::default(),
-                entropy: None,
+                entropy: "c2VlZA==".into(),
                 hostname: None,
                 network: None,
             }
+        );
+    }
+
+    /// Every sandbox launched from a template resumes with the same generator
+    /// state, so a launch that brings no randomness is not a launch.
+    #[test]
+    fn launch_without_entropy_is_refused() {
+        assert!(
+            decode_request(r#"{"type":"launch","sandbox_id":"sb-3","identity_nonce":"n-3"}"#)
+                .is_err()
         );
     }
 

@@ -24,6 +24,13 @@ CONFIG_VIRTIO_NET=y
 CONFIG_HW_RANDOM=y
 CONFIG_HW_RANDOM_VIRTIO=y
 
+# Reseed the random generator the moment a restored snapshot resumes, before the
+# host has even connected (Firecracker's VM generation id, announced over ACPI).
+# VIRT_DRIVERS is the menu around it and is off in defconfig.
+CONFIG_ACPI=y
+CONFIG_VIRT_DRIVERS=y
+CONFIG_VMGENID=y
+
 # vsock guest transport for the control agent
 CONFIG_VSOCKETS=y
 CONFIG_VIRTIO_VSOCKETS=y

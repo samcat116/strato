@@ -444,9 +444,11 @@ extension FirecrackerSandboxRuntime {
             try saveSuspension(record)
         }
 
-        // Best-effort clock resync: the restored guest's wall clock froze at
-        // checkpoint time.
-        await resyncGuestClock(sandboxId: sandboxId, udsPath: managed.vsockUdsPath)
+        // Best-effort: the restored guest's wall clock and random generator
+        // froze at checkpoint time.
+        await resyncRestoredGuest(
+            sandboxId: sandboxId, udsPath: managed.vsockUdsPath,
+            restartsRandomGenerator: response.restartsRandomGenerator)
 
         recordIdleResidency(sandboxId: sandboxId)
         await openGuestStreams(sandboxId: sandboxId)

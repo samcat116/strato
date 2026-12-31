@@ -149,7 +149,7 @@ extension FirecrackerSandboxRuntime {
         let echoedId: String
         let echoedNonce: String
         switch response {
-        case .pong(let id, let nonce, _):
+        case .pong(let id, let nonce, _, _):
             (echoedId, echoedNonce) = (id, nonce)
         case .status(let id, let nonce, _, _):
             (echoedId, echoedNonce) = (id, nonce)

@@ -515,11 +515,12 @@ extension FirecrackerSandboxRuntime {
             try await manager.configureDrive(
                 Drive.dataDrive(id: "config", path: apiPaths.config, readOnly: true))
 
-            // Firecracker's VMGenID already rotates on every snapshot load on
-            // supported kernels; virtio-rng supplies continuing host entropy as
-            // defense in depth. Older Firecracker binaries may reject the
-            // optional device, so explicit guest-side reseeding remains the
-            // load-bearing fork boundary.
+            // virtio-rng supplies continuing host entropy as defense in depth.
+            // It does not separate restores of one snapshot: the guest kernel
+            // only folds it in at its next scheduled reseed. What does is the
+            // reseed the guest forces when the host's launch or reidentify
+            // arrives, and, on x86_64, the kernel's own on Firecracker's VM
+            // generation id. Older Firecracker binaries may reject this device.
             do {
                 try await manager.configureEntropy()
             } catch {
@@ -778,6 +779,11 @@ extension FirecrackerSandboxRuntime {
                 throw GuestControlError.identityMismatch(
                     expected: "\(sourceConfig.sandboxId)/\(sourceConfig.identityNonce)",
                     got: "\(sourceResponse)")
+            }
+            guard sourceResponse.restartsRandomGenerator else {
+                throw SandboxRuntimeError.notForkable(
+                    "its guest is too old to give each fork its own random numbers, so forks could create "
+                        + "identical keys; create a new sandbox with the current guest image and snapshot that")
             }
             let nonce = UUID().uuidString
             let entropy = Self.freshEntropy()
@@ -1064,14 +1070,19 @@ extension FirecrackerSandboxRuntime {
             throw GuestControlError.identityMismatch(
                 expected: "\(expected.templateId)/\(expected.templateNonce)", got: "\(capability)")
         }
+        guard capability.restartsRandomGenerator else {
+            throw SandboxRuntimeError.warmStartFailed(
+                "the held guest is too old to give each sandbox its own random numbers")
+        }
 
         // Clock first, launch second: the workload should start with a sane
         // wall clock. Best-effort, mirroring the restore-in-place flow.
-        await resyncGuestClock(sandboxId: sandboxId, udsPath: managed.vsockUdsPath)
+        await resyncRestoredGuest(
+            sandboxId: sandboxId, udsPath: managed.vsockUdsPath,
+            restartsRandomGenerator: capability.restartsRandomGenerator)
 
-        // Fresh randomness so N sandboxes launched from one template do not
-        // share the snapshot's frozen RNG pool. Warm launch keeps this
-        // best-effort; user-checkpoint fork re-identification requires it.
+        // Fresh randomness, because every sandbox launched from this template
+        // resumes with the same RNG state. The guest refuses to launch without.
         let entropy = Self.freshEntropy()
         let launch = GuestControlProtocol.LaunchRequest(
             sandboxId: sandboxId, identityNonce: drive.identityNonce,
@@ -1150,21 +1161,50 @@ extension FirecrackerSandboxRuntime {
             networkAttachments: managed.networkAttachments)
     }
 
-    /// Best-effort wall-clock resync after a snapshot restore or warm
-    /// launch: the guest's CLOCK_REALTIME froze at snapshot time. Guests
-    /// that predate `sync_clock` answer `error`, which is logged and
-    /// tolerated. Shared by restore-in-place and the warm-launch path.
-    func resyncGuestClock(sandboxId: String, udsPath: String) async {
-        let unixNanos = Int64(Date().timeIntervalSince1970 * 1_000_000_000)
+    /// Resync after a snapshot restore or warm launch: the guest's
+    /// CLOCK_REALTIME and its random generator froze at snapshot time, so
+    /// restoring one checkpoint twice would replay the same random numbers.
+    /// Shared by restore-in-place and the warm-launch path, whose `launch`
+    /// reseeds strictly.
+    ///
+    /// A failure is only logged: the workload is already running again, and
+    /// stopping it would undo nothing.
+    func resyncRestoredGuest(sandboxId: String, udsPath: String, restartsRandomGenerator: Bool) async {
         do {
-            _ = try await sendControl(.syncClock(unixNanos: unixNanos), udsPath: udsPath, timeout: 5)
+            try await sendClockAndRandomness(udsPath: udsPath, restartsRandomGenerator: restartsRandomGenerator)
         } catch {
-            logger.warning(
-                "Guest did not accept clock resync (older guest image?)",
+            logger.error(
+                "Guest did not accept the clock and randomness resync; it may repeat random numbers",
                 metadata: [
                     "strato.sandbox.id": .string(sandboxId),
                     "error": .string(error.localizedDescription),
                 ])
+        }
+    }
+
+    /// Three attempts, because one lost request would leave the old random state
+    /// in use on a guest whose kernel doesn't reseed by itself. They are short, as
+    /// a restore waits for them and the guest has already answered a ping.
+    ///
+    /// An older guest gets one longer attempt: it has no reseed to lose, and it
+    /// doesn't know attempt numbers, so a late one could move its clock back.
+    func sendClockAndRandomness(udsPath: String, restartsRandomGenerator: Bool) async throws {
+        let (attempts, timeout): (Int, TimeInterval) = restartsRandomGenerator ? (3, 2) : (1, 5)
+        let syncId = UUID()
+        var attempt = 1
+        while true {
+            do {
+                let unixNanos = Int64(Date().timeIntervalSince1970 * 1_000_000_000)
+                _ = try await sendControl(
+                    .syncClock(
+                        unixNanos: unixNanos, entropy: Self.freshEntropy(), syncId: syncId, attempt: attempt),
+                    udsPath: udsPath, timeout: timeout)
+                return
+            } catch {
+                guard attempt < attempts else { throw error }
+                attempt += 1
+                try await Task.sleep(for: .milliseconds(200))
+            }
         }
     }
 

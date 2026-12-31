@@ -878,8 +878,9 @@ archive (for a jailed sandbox the whole chroot is rebuilt; kernel/initramfs
 are deliberately absent — a snapshot load never reads the boot source) →
 spawn a fresh process → `PUT /snapshot/load` (`resume_vm: true`) → guest-agent
 health check (ping + identity nonce, which the checkpointed memory carries) →
-best-effort `sync_clock` over vsock (the restored guest's wall clock froze at
-checkpoint time; PID 1 sets `CLOCK_REALTIME`) → log follow resumes from its
+`sync_clock` over vsock (the restored guest's wall clock and random
+generator froze at checkpoint time; PID 1 sets `CLOCK_REALTIME` and
+[reseeds](#clone-safety-policy)) → log follow resumes from its
 seq checkpoint. The restored device topology re-binds the original vsock UDS
 path, and a NIC comes back the same way: its TAP name derives from the sandbox
 id, which a restore in place does not change, so the checkpoint already names a
@@ -1008,11 +1009,13 @@ template identity recorded in the cache meta** (so a workload can never be
 launched into some other process answering on the deterministic UDS); it
 then sends `sync_clock` and the `launch` control request — carrying the
 sandbox id, nonce, image config + overrides (the guest resolves them with
-the identical cold-boot merge rules), 32 bytes of host entropy the
-guest mixes into `/dev/urandom` as best-effort warm-template divergence, and
+the identical cold-boot merge rules), 32 bytes of host entropy, and
 the NIC's L3 configuration for the device the load just remapped — and
-verifies the guest now echoes the new identity. Unlike the entropy and the
-hostname, the network block is **not** best effort: a guest that dropped it
+verifies the guest now echoes the new identity. The guest restarts its random
+generator from the entropy before the workload runs, and refuses the launch if
+it can't: every sandbox of an image on the host shares the template, across
+projects ([Clone-safety policy](#clone-safety-policy)). Unlike the
+hostname, the network block is **not** best effort either: a guest that dropped it
 (one below control protocol v4) would spawn the workload on an unaddressed
 interface and answer healthy, so a networked launch is refused against such a
 guest and the sandbox demotes to a cold boot. The
@@ -1106,7 +1109,7 @@ resumed. It first proves that the resumed guest has the source
 sandbox id + nonce, then sends a one-shot `reidentify` request over the
 restored vsock listener. That request supplies a fresh target nonce,
 hostname, host entropy, wall clock, and — for a networked fork — the target's
-own NIC configuration; PID 1 strictly reseeds `/dev/urandom`,
+own NIC configuration; PID 1 strictly restarts the kernel's random generator,
 rewrites machine-id when the image provides one (scratch/distroless images may
 omit `/etc` entirely), sets the hostname and `CLOCK_REALTIME`, re-addresses the
 NIC, and swaps its reported sandbox identity last. Retained guest log history
@@ -1208,12 +1211,35 @@ pass credentials in step 4 or 5 and not in step 2.
 
 ### Clone-safety policy
 
-Cold-created sandboxes attach Firecracker's entropy device where the running
-VMM supports it, and snapshot resume receives a new VM generation id from
-Firecracker. Fork additionally requires the explicit guest RNG reseed above.
-These measures diverge future randomness, identity, and time, but cannot make
-all duplicated application memory safe: a checkpoint can contain reusable
-tokens, application-generated identifiers, and TCP state. The API/UI therefore
+Guests restored from one snapshot start with the same random generator state, so
+they give out the same "random" bytes until that state is replaced. Writing to
+`/dev/urandom` does not replace it: since Linux 5.18 the bytes wait in a pool
+until the next scheduled reseed, up to a minute later. Two things replace it at
+once:
+
+- **The host's request.** On `launch`, `reidentify` and `sync_clock`, PID 1 adds
+  the host's entropy and forces a reseed (`RNDADDENTROPY`, then
+  `RNDRESEEDCRNG`). A failed reseed fails a launch or a fork. After a restore in
+  place it is tried three times and then logged as an error. Guests older than this
+  are asked once.
+- **The VM generation id.** Firecracker changes it on every snapshot load, and
+  the guest kernel reseeds on it as it resumes, before the host has connected.
+  This covers processes that were already running in a checkpoint. It works on
+  x86_64 only: on aarch64 Linux reads it from 6.10, and the guest kernel is 6.1.
+  There, such processes can still produce identical numbers until `reidentify`
+  arrives, usually within a few hundred milliseconds.
+
+A guest that forces the reseed lists `rng_reseed` in `pong`. The agent does not
+build or launch a warm template without it, so an old guest image means cold
+boots. A checkpoint without it can be restored in place but not forked, because
+the old guest is part of the checkpoint: create a new sandbox with the current
+guest image and snapshot that one. The entropy device that cold-created
+sandboxes attach is only an extra source and does not separate restores.
+
+None of this makes duplicated application memory safe: a checkpoint can contain
+reusable tokens, application-generated identifiers, TCP state, and random
+generators that a program keeps in its own memory, which a kernel reseed does
+not reach. The API/UI therefore
 states that inherited TCP connections are not portable. Operators must
 checkpoint at an application-safe boundary and reconnect external services in
 the fork.

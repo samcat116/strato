@@ -36,8 +36,9 @@ use strato_sandbox_init::identity_forwarder::{dial_host, Forwarder};
 use strato_sandbox_init::logbuf::LogBuffer;
 use strato_sandbox_init::port_forwarder::PortConnections;
 use strato_sandbox_init::protocol::{
-    decode_base64, decode_request, encode_line, read_request_line, PortFailure, Request, Response,
-    WorkloadState, CONNECT_PORT_CAPABILITY, FILE_TRANSFER_CAPABILITY, IDENTITY_PROTOCOL_VERSION,
+    decode_request, encode_line, read_request_line, PortFailure, Request, Response, WorkloadState,
+    CONNECT_PORT_CAPABILITY, FILE_TRANSFER_CAPABILITY, IDENTITY_PROTOCOL_VERSION,
+    RNG_RESEED_CAPABILITY,
 };
 
 use super::exec::{self, ExecRequest, IdleAdmission};
@@ -339,14 +340,26 @@ fn control_response(request: Request, state: &GuestState) -> Response {
         | Request::PrepareIdle { .. }
         | Request::QueryIdle { .. }
         | Request::ReleaseIdle { .. }) => idle_response(req, state),
-        // Clock sync is stateless — no status lock needed.
-        Request::SyncClock { unix_nanos } => match set_realtime_clock(unix_nanos) {
+        // Clock sync doesn't touch the workload's state — no status lock needed.
+        Request::SyncClock {
+            unix_nanos,
+            entropy,
+            sync_id,
+            attempt,
+        } => match sync_after_restore(
+            unix_nanos,
+            entropy.as_deref(),
+            sync_id.map(|sync_id| SyncAttempt {
+                sync_id,
+                number: attempt,
+            }),
+        ) {
             Ok(()) => Response::ClockSynced {
                 nonce: current_nonce(state),
             },
-            Err(e) => Response::Error {
+            Err(message) => Response::Error {
                 nonce: current_nonce(state),
-                message: format!("clock_settime failed: {e}"),
+                message,
             },
         },
         Request::SetIdentityChannel { enabled } => match set_identity_channel(state, enabled) {
@@ -425,6 +438,7 @@ fn control_response(request: Request, state: &GuestState) -> Response {
                 capabilities: vec![
                     CONNECT_PORT_CAPABILITY.to_string(),
                     FILE_TRANSFER_CAPABILITY.to_string(),
+                    RNG_RESEED_CAPABILITY.to_string(),
                 ],
             }
         }
@@ -481,14 +495,14 @@ struct LaunchArgs {
     identity_nonce: String,
     image_config: Box<ImageConfig>,
     overrides: Box<ProcessOverrides>,
-    entropy: Option<String>,
+    entropy: String,
     hostname: Option<String>,
     network: Option<Box<NetworkConfig>>,
 }
 
-/// Handle a warm-start `launch` (issue #426): mix host entropy into the
-/// frozen RNG, take the sandbox's hostname and NIC, resolve the process with
-/// the cold-boot rules, spawn the workload, and only then adopt the
+/// Handle a warm-start `launch` (issue #426): replace the frozen RNG state
+/// with host entropy, take the sandbox's hostname and NIC, resolve the process
+/// with the cold-boot rules, spawn the workload, and only then adopt the
 /// restored-into sandbox's identity.
 /// Only valid in the `held` state; on any failure the guest returns to
 /// `held` still carrying the *template* identity — deferring the identity
@@ -519,16 +533,22 @@ fn handle_launch(state: &GuestState, args: LaunchArgs) -> Response {
         s.state = WorkloadState::Starting;
     }
 
-    // Best-effort, like sync_clock: the workload should not fail to launch
-    // because the reseed did — the proper reseed story is #427.
-    if let Some(b64) = entropy.as_deref() {
-        seed_entropy(b64);
+    // Before anything of the workload runs. Fatal: a template is shared by every
+    // sandbox of its image on this host, so without it their keys would match.
+    // The host falls back to a cold boot.
+    if let Err(e) = super::rng::reseed(&entropy) {
+        let mut s = state.status.lock().expect("status poisoned");
+        s.state = WorkloadState::Held;
+        return Response::Error {
+            nonce: s.nonce.clone(),
+            message: format!("RNG reseed failed: {e}"),
+        };
     }
     // Adopt the restored-into sandbox's hostname before the workload starts,
-    // so it sees the same name a cold boot would have given it. Best effort
-    // for the same reason as the reseed, and applied before the identity swap
-    // below because a failure here must leave the guest recoverably `held`
-    // rather than half-renamed.
+    // so it sees the same name a cold boot would have given it. Best effort: a
+    // wrong name should not keep the workload from starting. Applied before the
+    // identity swap below because a failure here must leave the guest
+    // recoverably `held` rather than half-renamed.
     if let Some(hostname) = hostname.as_deref() {
         if let Err(e) = super::net::set_hostname(hostname) {
             eprintln!("[sandbox-init] could not set hostname '{hostname}' on launch: {e}");
@@ -630,29 +650,6 @@ fn rewrite_resolver_files(state: &GuestState) {
     );
 }
 
-/// Mix host-supplied random bytes into the kernel RNG by writing them to
-/// `/dev/urandom`. Uncredited (no RNDADDENTROPY), which is enough to
-/// diverge the pool contents across clones of one warm snapshot; failures
-/// are logged and non-fatal.
-fn seed_entropy(b64: &str) {
-    if let Err(e) = reseed_entropy(b64) {
-        eprintln!("[sandbox-init] entropy seed: {e}");
-    }
-}
-
-fn reseed_entropy(b64: &str) -> Result<Vec<u8>, String> {
-    let bytes = decode_base64(b64).map_err(|e| format!("bad base64: {e}"))?;
-    if bytes.len() < 32 {
-        return Err("at least 32 bytes of entropy are required".to_string());
-    }
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open("/dev/urandom")
-        .and_then(|mut f| f.write_all(&bytes))
-        .map_err(|e| format!("write /dev/urandom: {e}"))?;
-    Ok(bytes)
-}
-
 /// The `reidentify` request's payload, grouped so the handler takes one
 /// argument rather than eight.
 struct ReidentifyArgs {
@@ -702,7 +699,7 @@ fn handle_reidentify(state: &GuestState, args: ReidentifyArgs) -> Response {
         };
     }
 
-    let entropy_bytes = match reseed_entropy(&entropy) {
+    let entropy_bytes = match super::rng::reseed(&entropy) {
         Ok(bytes) => bytes,
         Err(e) => {
             return Response::Error {
@@ -771,6 +768,56 @@ fn reset_machine_id(entropy: &[u8]) -> Result<(), String> {
         std::path::Path::new("/etc/machine-id"),
         std::path::Path::new("/var/lib/dbus/machine-id"),
     )
+}
+
+/// Bring a guest that was restored as itself up to the present: its clock, and
+/// its random generator, which would otherwise repeat the bytes it already gave
+/// out after the snapshot was taken.
+fn sync_after_restore(
+    unix_nanos: i64,
+    entropy: Option<&str>,
+    attempt: Option<SyncAttempt>,
+) -> Result<(), String> {
+    let reseeded = entropy.map_or(Ok(()), |b64| super::rng::reseed(b64).map(|_| ()));
+    let clock = set_clock_in_order(unix_nanos, attempt);
+    match (reseeded, clock) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(rng), Ok(())) => Err(format!("RNG reseed failed: {rng}")),
+        (Ok(()), Err(clock)) => Err(format!("clock_settime failed: {clock}")),
+        (Err(rng), Err(clock)) => Err(format!(
+            "RNG reseed failed: {rng}; clock_settime failed: {clock}"
+        )),
+    }
+}
+
+/// Set the clock unless a later attempt at the same sync already did. The host
+/// retries a sync that timed out, and each connection has its own thread, so the
+/// timed-out request can still run after its retry and would move the clock back.
+/// Times can't tell the two apart: the host's own clock may have been corrected.
+fn set_clock_in_order(unix_nanos: i64, attempt: Option<SyncAttempt>) -> Result<(), String> {
+    static LAST: Mutex<Option<SyncAttempt>> = Mutex::new(None);
+    let mut last = LAST.lock().expect("clock order poisoned");
+    apply_in_order(&mut last, attempt, || set_realtime_clock(unix_nanos))
+}
+
+fn apply_in_order(
+    last: &mut Option<SyncAttempt>,
+    attempt: Option<SyncAttempt>,
+    set: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if let (Some(last), Some(attempt)) = (last.as_ref(), attempt.as_ref()) {
+        if last.sync_id == attempt.sync_id && last.number > attempt.number {
+            return Ok(());
+        }
+    }
+    set()?;
+    *last = attempt;
+    Ok(())
+}
+
+struct SyncAttempt {
+    sync_id: String,
+    number: u32,
 }
 
 /// Set CLOCK_REALTIME (issue #426): a guest restored from a snapshot resumes
@@ -882,6 +929,34 @@ fn idle_response(request: Request, state: &GuestState) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_timed_out_clock_sync_does_not_undo_its_retry() {
+        let mut last = None;
+        let mut sets_clock = |sync: Option<(&str, u32)>, works: bool| {
+            let attempt = sync.map(|(sync_id, number)| SyncAttempt {
+                sync_id: sync_id.to_string(),
+                number,
+            });
+            let mut ran = false;
+            let result = apply_in_order(&mut last, attempt, || {
+                ran = true;
+                works.then_some(()).ok_or_else(|| "refused".to_string())
+            });
+            assert_eq!(result.is_ok(), works);
+            ran
+        };
+        // A failed attempt doesn't count, so an earlier one may still run.
+        assert!(sets_clock(Some(("restore-a", 3)), false));
+        assert!(sets_clock(Some(("restore-a", 2)), true));
+        assert!(!sets_clock(Some(("restore-a", 1)), true));
+        assert!(sets_clock(Some(("restore-a", 3)), true));
+        // Another restore counts from 1 again.
+        assert!(sets_clock(Some(("restore-b", 1)), true));
+        // Hosts that don't number their attempts always set the clock.
+        assert!(sets_clock(None, true));
+        assert!(sets_clock(Some(("restore-b", 0)), true));
+    }
 
     // Use TCP loopback to exercise the same accept4 path without AF_VSOCK.
     #[test]

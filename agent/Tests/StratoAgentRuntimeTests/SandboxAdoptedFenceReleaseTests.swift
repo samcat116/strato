@@ -63,19 +63,7 @@ struct SandboxAdoptedFenceReleaseTests {
             exchange: { context, request in
                 try await box.exchange(context, request: request)
             }, validate: { _ in })
-        let logger = Logger(label: "adopted-fence-test")
-        let binary = root.path + "/missing-firecracker"
-        let runtime = try FirecrackerSandboxRuntime(
-            logger: logger,
-            client: FirecrackerClient(
-                firecrackerBinaryPath: binary, socketDirectory: root.path + "/sockets", logger: logger),
-            imageService: SandboxImageService(logger: logger, cacheRootPath: root.path + "/images"),
-            socketDirectory: root.path + "/sockets", sandboxStoragePath: root.path,
-            guestImagePath: root.path + "/missing-kernel", firecrackerBinaryPath: binary,
-            jailer: SandboxJailerConfig(
-                jailerBinaryPath: root.path + "/missing-jailer", chrootBaseDir: root.path + "/jails", uidBase: 100000),
-            jailUIDAllocator: SandboxJailUIDAllocator(uidBase: 100000), legacyJailerUIDBase: 100000,
-            jailNewSandboxes: true, warmStartEnabled: false, automaticSuspensionTransport: transport)
+        let runtime = try Self.makeRuntime(root: root, transport: transport)
         await box.install(runtime)
         await runtime.seedAdoptedFenceForTest(record, socketPath: socketPath)
         #expect(await runtime.adoptedCapabilityForTest(id) == nil)
@@ -100,6 +88,59 @@ struct SandboxAdoptedFenceReleaseTests {
             #expect(await runtime.adoptedCapabilityForTest(id) == nil)
             #expect(try await fixture.requests.value == ["ping"])
         }
+    }
+
+    @Test func resyncAfterRestoreRetriesALostRequest() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let socketPath = root.path + "/guest.sock"
+        // The first connection closes without an answer.
+        let fixture = try AdoptedGuestSocketFixture(
+            path: socketPath, replies: [Data(), Data(#"{"type":"clock_synced","nonce":"n"}"#.utf8)])
+        defer { fixture.closeListener() }
+        let transport = SandboxIdleFenceTransport(
+            minimumQuietMilliseconds: 1,
+            exchange: { _, _ in throw SandboxSuspensionGuard.GateError.stale }, validate: { _ in })
+        let runtime = try Self.makeRuntime(root: root, transport: transport)
+        try await runtime.sendClockAndRandomness(udsPath: socketPath, restartsRandomGenerator: true)
+        #expect(try await fixture.requests.value == ["sync_clock", "sync_clock"])
+    }
+
+    @Test func resyncAfterRestoreAsksAnOldGuestOnce() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let socketPath = root.path + "/guest.sock"
+        // It would answer a second attempt, so only a single one can fail.
+        let fixture = try AdoptedGuestSocketFixture(
+            path: socketPath, replies: [Data(), Data(#"{"type":"clock_synced","nonce":"n"}"#.utf8)])
+        defer { fixture.closeListener() }
+        let transport = SandboxIdleFenceTransport(
+            minimumQuietMilliseconds: 1,
+            exchange: { _, _ in throw SandboxSuspensionGuard.GateError.stale }, validate: { _ in })
+        let runtime = try Self.makeRuntime(root: root, transport: transport)
+        await #expect(throws: GuestControlError.self) {
+            try await runtime.sendClockAndRandomness(udsPath: socketPath, restartsRandomGenerator: false)
+        }
+    }
+
+    private static func makeRuntime(
+        root: URL, transport: SandboxIdleFenceTransport
+    ) throws -> FirecrackerSandboxRuntime {
+        let logger = Logger(label: "adopted-fence-test")
+        let binary = root.path + "/missing-firecracker"
+        return try FirecrackerSandboxRuntime(
+            logger: logger,
+            client: FirecrackerClient(
+                firecrackerBinaryPath: binary, socketDirectory: root.path + "/sockets", logger: logger),
+            imageService: SandboxImageService(logger: logger, cacheRootPath: root.path + "/images"),
+            socketDirectory: root.path + "/sockets", sandboxStoragePath: root.path,
+            guestImagePath: root.path + "/missing-kernel", firecrackerBinaryPath: binary,
+            jailer: SandboxJailerConfig(
+                jailerBinaryPath: root.path + "/missing-jailer", chrootBaseDir: root.path + "/jails", uidBase: 100000),
+            jailUIDAllocator: SandboxJailUIDAllocator(uidBase: 100000), legacyJailerUIDBase: 100000,
+            jailNewSandboxes: true, warmStartEnabled: false, automaticSuspensionTransport: transport)
     }
 }
 
@@ -201,7 +242,8 @@ private final class AdoptedGuestSocketFixture: @unchecked Sendable {
                 let type = json["type"] as? String
             else { throw Failure.protocolMismatch }
             kinds.append(type)
-            try Self.writeLine(reply + Data([10]), client)
+            // An empty reply closes the connection without an answer.
+            if !reply.isEmpty { try Self.writeLine(reply + Data([10]), client) }
         }
         return kinds
     }

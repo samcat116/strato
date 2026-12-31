@@ -444,6 +444,10 @@ public enum SandboxRuntimeError: Error, LocalizedError, ClassifiableError, Senda
     /// The sandbox has no state worth checkpointing (never booted), or its
     /// state cannot be captured.
     case notSnapshottable(String)
+    /// The checkpoint can't become a second sandbox, because the guest frozen in
+    /// it can't be given random state of its own. Permanent: the guest is part of
+    /// the checkpoint.
+    case notForkable(String)
     /// Copying or moving snapshot artifacts failed host-side. Transient:
     /// disk pressure or an I/O hiccup a retry can clear.
     case snapshotIOFailed(String)
@@ -461,7 +465,7 @@ public enum SandboxRuntimeError: Error, LocalizedError, ClassifiableError, Senda
     public var failureClassification: FailureClassification {
         switch self {
         case .runtimeUnavailable, .unsupportedStep, .networkingUnsupported, .jailerRequiredUnavailable,
-            .jailIdentityUnavailable, .notSnapshottable, .snapshotNotFound:
+            .jailIdentityUnavailable, .notSnapshottable, .notForkable, .snapshotNotFound:
             return .permanent
         case .sandboxNotFound, .adoptionTargetGone, .execSessionNotFound, .jailSetupFailed,
             .checkpointInProgress, .snapshotIOFailed, .warmStartFailed, .hostCapabilityUnknown:
@@ -495,6 +499,8 @@ public enum SandboxRuntimeError: Error, LocalizedError, ClassifiableError, Senda
             return "snapshot \(snapshotId) of sandbox \(sandboxId) has no artifacts on this host"
         case .notSnapshottable(let reason):
             return "sandbox cannot be checkpointed: \(reason)"
+        case .notForkable(let reason):
+            return "this snapshot cannot be forked: \(reason)"
         case .snapshotIOFailed(let reason):
             return "snapshot artifact I/O failed: \(reason)"
         case .warmStartFailed(let reason):

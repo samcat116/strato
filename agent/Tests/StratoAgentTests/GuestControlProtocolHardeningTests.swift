@@ -389,7 +389,7 @@ struct GuestControlProtocolHardeningTests {
         }
 
         switch response {
-        case .pong(let id, let nonce, let version):
+        case .pong(let id, let nonce, let version, _):
             if let violation = checkIdentity(id, "sandbox_id") ?? checkIdentity(nonce, "nonce") { return violation }
             if id.isEmpty || nonce.isEmpty { return "empty identity" }
             if version != SandboxGuestControlProtocol.currentVersion { return "protocol version \(version)" }
