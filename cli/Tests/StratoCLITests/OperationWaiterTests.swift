@@ -86,12 +86,14 @@ struct OperationWaiterTests {
                     ? .init(statusCode: 429, json: #"{"error":true,"reason":"Rate limit exceeded."}"#)
                     : .init(statusCode: 200, json: pending)
             }
+            // Time enough for the first request on a machine that stalls.
+            let timeout = 5.0
             let longest = Mutex(0.0)
             let waiter = OperationWaiter(
-                pollInterval: 30, timeout: 0.5,
+                pollInterval: 30, timeout: timeout,
                 sleeper: { seconds in
                     longest.withLock { $0 = max($0, seconds) }
-                    try await Task.sleep(for: .seconds(min(seconds, 1)))
+                    try await Task.sleep(for: .seconds(min(seconds, 2 * timeout)))
                 })
 
             await #expect(throws: CLIError.self) {
@@ -99,7 +101,7 @@ struct OperationWaiterTests {
                     for: AcceptedMutation(id: Self.operationID),
                     client: try client(transport: transport, directory: directory))
             }
-            #expect(longest.withLock { $0 } <= 0.5)
+            #expect(longest.withLock { $0 } <= timeout)
             #expect(transport.recordedRequests.count == 1)
         }
     }
