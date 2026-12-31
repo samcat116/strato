@@ -93,17 +93,21 @@ public enum NAT64 {
         return (links.sorted(), hasDefault)
     }
 
-    public static let configuration = """
+    /// Four workers carried almost four times the traffic of one and held up
+    /// under small packets. More would take cores away from VMs (#2156).
+    public static func configuration(cores: Int) -> String {
+        """
         tun-device \(device)
         ipv4-addr 192.168.240.1
         ipv6-addr \(probe)
         prefix \(prefix)
         wkpf-strict yes
-        workers 1
+        workers \(min(max(cores, 1), 4))
         dynamic-pool \(pool)
         data-dir \(directory)
 
         """
+    }
 
     /// Never interpolate arbitrary host names or addresses in a packet filter.
     public static func firewall(ingress: String, addresses: [String], links: [String] = []) throws -> String {
