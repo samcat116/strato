@@ -20,6 +20,8 @@ struct DesiredStateScopeTests {
         let project: Project
         let organizationID: UUID
         let siteA: Site
+        let siteB: Site
+        let siteC: Site
         let front: LogicalNetwork
         let back: LogicalNetwork
         let frontVM: VM
@@ -111,8 +113,9 @@ struct DesiredStateScopeTests {
             try await test(
                 Fixture(
                     app: app, token: owner.token, project: owner.project,
-                    organizationID: owner.organization.requireID(), siteA: #require(sites["a"]), front: networks[0],
-                    back: networks[1], frontVM: vms[0], group: group.requireID(), zone: zone.requireID()))
+                    organizationID: owner.organization.requireID(), siteA: #require(sites["a"]),
+                    siteB: #require(sites["b"]), siteC: #require(sites["c"]), front: networks[0], back: networks[1],
+                    frontVM: vms[0], group: group.requireID(), zone: zone.requireID()))
         }
     }
 
@@ -220,6 +223,39 @@ struct DesiredStateScopeTests {
             try await fixture.expect(["a-controller"], wokenBy: "detached floating IP") {
                 try await fixture.send(.POST, "/api/floating-ips/\(address)/detach")
             }
+        }
+    }
+
+    @Test("A floating IP pool that was moved meanwhile wakes the site it was in last", arguments: [false, true])
+    func poolMovedMeanwhile(deleted: Bool) async throws {
+        try await withFixture { fixture in
+            let pool = FloatingIPPool(
+                name: "public", cidr: "203.0.113.0/24", siteID: try fixture.siteA.requireID(),
+                organizationScope: .organization(fixture.organizationID))
+            try await pool.save(on: fixture.app.db)
+            let id = try pool.requireID()
+            let path = "/api/floating-ip-pools/\(id)"
+            let siteC = try fixture.siteC.requireID().uuidString
+
+            let result = try await WokenHosts.during(on: fixture.app) {
+                let request = try await fixture.app.db.transaction { db in
+                    try await IPAMService.lockFloatingIPPoolAllocation(id, on: db)
+                    let request = Task { () async throws -> Void in
+                        if deleted {
+                            try await fixture.send(.DELETE, path)
+                        } else {
+                            try await fixture.send(.PUT, path, ["siteId": siteC])
+                        }
+                    }
+                    // It read the pool in site `a`, and now waits for the lock.
+                    try await waitForLockWaiters(1, on: fixture.app.db)
+                    try await FloatingIPPool.query(on: db).filter(\.$id == id)
+                        .set(\.$site.$id, to: fixture.siteB.requireID()).update()
+                    return request
+                }
+                try await request.value
+            }
+            #expect(result.woken == (deleted ? ["b-controller", "b-vm"] : ["b-controller", "b-vm", "c-controller"]))
         }
     }
 

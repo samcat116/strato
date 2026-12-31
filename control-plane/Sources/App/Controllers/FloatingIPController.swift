@@ -241,7 +241,7 @@ struct FloatingIPController: RouteCollection {
         }
         let poolID = try pool.requireID()
         let preparedGateway = canonicalGateway
-        let committed = try await req.db.transaction { db -> FloatingIPPool in
+        let (committed, previousSiteID) = try await req.db.transaction { db -> (FloatingIPPool, UUID) in
             // No address may be allocated while the pool changes, because the
             // site decides which ones are free.
             try await IPAMService.lockFloatingIPPoolAllocation(poolID, on: db)
@@ -254,6 +254,7 @@ struct FloatingIPController: RouteCollection {
             guard let current = try await FloatingIPPool.find(poolID, on: db) else {
                 throw Abort(.notFound, reason: "Floating IP pool no longer exists")
             }
+            let previousSiteID = current.$site.id
             var newAddresses = [preparedGateway].compactMap { $0 }
             if siteId != current.$site.id {
                 // A load balancer pins its address to its network's site just
@@ -290,13 +291,13 @@ struct FloatingIPController: RouteCollection {
             current.$site.id = siteId
             try await current.save(on: db)
             try await NetworkAnnouncementService.assertSiteAllowsAnnouncements(siteID: siteId, on: db)
-            return current
+            return (current, previousSiteID)
         }
 
         let count = try await FloatingIP.query(on: req.db)
             .filter(\.$pool.$id == pool.requireID())
             .count()
-        await req.application.agentService.syncDesiredState(of: .sites([pool.$site.id, siteId]))
+        await req.application.agentService.syncDesiredState(of: .sites([previousSiteID, siteId]))
         return try FloatingIPPoolResponse(from: committed, allocatedCount: count)
     }
 
@@ -307,15 +308,20 @@ struct FloatingIPController: RouteCollection {
         try await requirePoolPermission(req, pool: pool, manage: true)
         let poolId = try pool.requireID()
 
-        let allocated = try await FloatingIP.query(on: req.db)
-            .filter(\.$pool.$id == poolId)
-            .count()
-        guard allocated == 0 else {
-            throw Abort(.conflict, reason: "Pool has \(allocated) allocated address(es); release them first")
+        let siteID = try await req.db.transaction { db -> UUID? in
+            // The pool may have moved to another site since it was read.
+            try await IPAMService.lockFloatingIPPoolAllocation(poolId, on: db)
+            let allocated = try await FloatingIP.query(on: db)
+                .filter(\.$pool.$id == poolId)
+                .count()
+            guard allocated == 0 else {
+                throw Abort(.conflict, reason: "Pool has \(allocated) allocated address(es); release them first")
+            }
+            guard let current = try await FloatingIPPool.find(poolId, on: db) else { return nil }
+            try await current.delete(on: db)
+            return current.$site.id
         }
-
-        try await pool.delete(on: req.db)
-        await req.application.agentService.syncDesiredState(of: .sites([pool.$site.id]))
+        if let siteID { await req.application.agentService.syncDesiredState(of: .sites([siteID])) }
 
         return .noContent
     }
