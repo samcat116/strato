@@ -126,8 +126,15 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
           !!saved.staticRoutes.length &&
           JSON.stringify(saved.staticRoutes) !== JSON.stringify(data?.staticRoutes);
         queryClient.setQueryData(queryKey, saved);
+        // Site lists supply the NAT64 hint in the network form. Update only
+        // this site, leaving other sites and their detail queries untouched.
+        queryClient.setQueriesData<Site[]>({ queryKey: ["sites", {}] }, (sites) =>
+          sites?.map((entry) =>
+            entry.id === site.id ? { ...entry, nat64: saved.nat64 ?? "off" } : entry
+          )
+        );
         await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["sites"] }),
+          queryClient.invalidateQueries({ queryKey, exact: true }),
           // A new gateway can move a project off the address it had.
           queryClient.invalidateQueries({ queryKey: ["sites", site.id, "uplink-addresses"] }),
           queryClient.invalidateQueries({ queryKey: ["networks"] }),

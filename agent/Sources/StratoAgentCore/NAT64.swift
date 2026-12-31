@@ -53,13 +53,43 @@ public enum NAT64 {
     }
 
     public static func conflict(_ host: HostRouting, pools: [String]) -> String? {
-        guard let range = IPv4CIDR(pool) else { return pool }
+        guard let range = IPv4CIDR(pool) else { preconditionFailure("Invalid built-in Tayga pool: \(pool)") }
         let routes = host.routes.filter { $0.device != device }.map(\.destination)
         let addresses = host.addresses.filter { $0.device != device }.map(\.cidr)
         return (routes + addresses + pools).first {
             guard let other = IPv4CIDR($0.contains("/") ? $0 : "\($0)/32") else { return false }
             return other.prefix != 0 && range.overlaps(other)
         }
+    }
+
+    // A connected private network alone is not an internet uplink. Do not
+    // enable forwarding on it just because it appears in the main table.
+    private static let localRanges = [
+        "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+        "172.16.0.0/12", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/3",
+    ].compactMap(IPv4CIDR.init)
+
+    /// Use the same set for the firewall and IPv4 return forwarding. Keep the
+    /// default route check separate so a single host route cannot satisfy it.
+    public static func egress(_ host: HostRouting, ingress: String) -> (links: [String], hasDefault: Bool) {
+        var links = Set<String>()
+        var hasDefault = false
+        for route in host.routes where !route.isIPv6 {
+            guard let link = route.device, !["lo", bridge, device, ingress].contains(link),
+                !host.guestDevices.contains(link), !link.hasPrefix(resolverHostInterfacePrefix),
+                !SharedUplinkAddress.devices.contains(link), route.origin != HostNetworkStep.routeOrigin
+            else { continue }
+            let destination = route.destination
+            if destination == "default" || destination == "0.0.0.0/0" {
+                hasDefault = true
+            } else {
+                guard let range = IPv4CIDR(destination.contains("/") ? destination : destination + "/32"),
+                    !localRanges.contains(where: { $0.prefix <= range.prefix && $0.contains(range.base) })
+                else { continue }
+            }
+            links.insert(link)
+        }
+        return (links.sorted(), hasDefault)
     }
 
     public static let configuration = """
@@ -114,7 +144,7 @@ public enum NAT64 {
                     type filter hook forward priority filter - 15; policy accept;
                     ip6 daddr \(prefix) iifname != "\(ingress)" counter drop
                     ip6 daddr \(prefix) oifname != "\(device)" counter drop
-                ip daddr \(pool) ct state { established, related } ct direction reply accept
+                    ip daddr \(pool) ct state { established, related } ct direction reply accept
                     ip daddr \(pool) counter drop
                     iifname "\(device)" ip daddr @hosts4 counter drop
                     iifname "\(device)" ct status dnat counter drop
@@ -130,6 +160,9 @@ public enum NAT64 {
             """
     }
 
+    private static let runtimeName = "strato-tayga"
+    public static let forwardingDirectory = "/run/" + runtimeName
+
     /// A persistent TUN lets systemd configure routes before starting Tayga.
     /// Stop removes the device and all routes that point at it. The service
     /// outlives the agent, and checks the saved firewall again on every start.
@@ -138,10 +171,10 @@ public enum NAT64 {
         // which settings were already enabled, including by the routed uplink.
         let enable = links.map { link in
             "ExecStartPre=/bin/sh -ec 'p=/proc/sys/net/ipv4/conf/\(link)/forwarding; "
-                + "if grep -qx 0 $$p; then touch /run/strato-tayga/\(link); echo 1 > $$p; fi'"
+                + "if grep -qx 0 $$p; then touch \(forwardingDirectory)/\(link); echo 1 > $$p; fi'"
         }.joined(separator: "\n")
         let restore = links.map { link in
-            "ExecStopPost=-/bin/sh -ec 'if test -f /run/strato-tayga/\(link); then "
+            "ExecStopPost=-/bin/sh -ec 'if test -f \(forwardingDirectory)/\(link); then "
                 + "echo 0 > /proc/sys/net/ipv4/conf/\(link)/forwarding; fi'"
         }.joined(separator: "\n")
         let forwarding =
@@ -160,7 +193,7 @@ public enum NAT64 {
             StartLimitIntervalSec=0
 
             [Service]
-            RuntimeDirectory=strato-tayga
+            RuntimeDirectory=\(runtimeName)
             Restart=always
             RestartSec=1s
             ExecStartPre=/usr/sbin/nft -f /var/lib/strato/nat64-firewall.nft

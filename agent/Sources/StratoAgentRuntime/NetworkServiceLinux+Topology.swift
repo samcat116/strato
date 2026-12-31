@@ -449,13 +449,16 @@ extension NetworkServiceLinux: NetworkActuator {
         let routerName = router.name
         let addressed = try resolvedUplink(for: router)
         let uplink = addressed?.uplink
-        // SNAT to the router's external IP of the rule's own address family
-        // (reconcile only calls this after ensureUplink returned .ready, so the
-        // v4 uplink config is present/valid).
         let rules = try await snatRules(onRouter: routerName)
-        let externalIP: String
-        if IPv6CIDR(logicalIP) != nil {
+        let isIPv6 = IPv6CIDR(logicalIP) != nil
+        // The LAN translation port can carry IPv6 even without native IPv6 egress.
+        if isIPv6 {
             try await reconcileTranslationSNAT(router, subnet: logicalIP, rules: rules)
+        }
+
+        // SNAT on the external port uses the uplink address of the subnet's family.
+        let externalIP: String
+        if isIPv6 {
             // An IPv6 uplink is optional and additive, so a dual-stack tenant
             // network on a v4-only uplink is a normal configuration, not an
             // error. Skip the rule rather than throw: reconcile catches per

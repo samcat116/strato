@@ -54,6 +54,47 @@ struct NAT64Tests {
         #expect(!withdrawn.externalSwitchNames.contains(NAT64.switchName))
     }
 
+    @Test("NAT64 uses public IPv4 routes and their next hops without treating an IPv6 default as IPv4")
+    func egress() throws {
+        var host = try HostRouting(
+            addressJSON: "[]",
+            routeJSON: [
+                """
+                [{"dst":"8.8.8.0/24","nexthops":[{"dev":"wan1"},{"dev":"wan2"}]},
+                 {"dst":"1.1.1.1","dev":"wan2"},{"dst":"10.0.0.0/8","dev":"private"},
+                 {"dst":"9.0.0.0/8","dev":"br-ex"},{"dst":"192.168.240.0/20","dev":"strato64"},
+                 {"dst":"1.0.0.1","dev":"guest"},{"dst":"1.0.0.2","dev":"lo"}]
+                """,
+                #"[{"dst":"default","dev":"wan6"},{"dst":"2001:db8::/64","dev":"v6"}]"#,
+            ], ruleJSON: "", devices: [], guestDevices: ["guest"])
+        #expect(!NAT64.egress(host, ingress: "br-ex").hasDefault)
+        host.routes.append(.init(destination: "default", device: "wan0"))
+        let (links, hasDefault) = NAT64.egress(host, ingress: "br-ex")
+        #expect(hasDefault)
+        #expect(links == ["wan0", "wan1", "wan2"])
+        let rules = try NAT64.firewall(ingress: "br-ex", addresses: [], links: links)
+        let service = NAT64.service(binary: "/usr/local/bin/tayga", lan: false, links: links)
+        for link in links {
+            #expect(rules.contains("\"\(link)\""))
+            #expect(service.contains("/proc/sys/net/ipv4/conf/\(link)/forwarding"))
+        }
+    }
+
+    @Test("Only managed LAN translation adds the provider bridge to the host address report")
+    func bridgeInventory() {
+        var site = DesiredSiteUplink(type: .lan, gatewayCIDR: "192.0.2.1/24", addressPools: [], gatewayHosts: [])
+        let routing = HostRouting(addresses: [
+            .init(device: "br-ex", cidr: "192.0.2.3/24"), .init(device: NAT64.bridge, cidr: NAT64.gateway + "/64"),
+        ])
+        #expect(routing.ownAddresses(bridge: "br-ex", site: site).isEmpty)
+        site.translation.managed = false
+        #expect(routing.ownAddresses(bridge: "br-ex", site: site).isEmpty)
+        site.translation.managed = true
+        #expect(routing.ownAddresses(bridge: "br-ex", site: site).map(\.ip) == ["192.0.2.3"])
+        site.uplinkType = .bgp
+        #expect(routing.ownAddresses(bridge: "br-ex", site: site).isEmpty)
+    }
+
     @Test("Overlaps include host routes and site pools but skip the translator's own routes")
     func conflict() {
         var host = HostRouting(routes: [

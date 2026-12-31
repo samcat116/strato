@@ -183,6 +183,29 @@ final class OVNGatewayHostsTests {
         }
     }
 
+    @Test("The next watch pass repairs a NAT64 move that stopped after the external port moved")
+    func retryPartialNAT64Move() async throws {
+        try await withTwoHosts { agent, manager in
+            var settings = site("nc", "b")
+            settings.translation.managed = true
+            await agent.setSiteUplink(settings)
+            try await agent.reconcileTranslationPort(router)
+            let start = ContinuousClock.now
+            try await agent.checkGateways(networkController: "ovn-nc", up: ["ovn-b"], at: start, inUse: { _ in [] })
+
+            // Only the first OVN write took effect. The next pass has no external move left to make.
+            let port = try #require(try await manager.getLogicalRouterPort(named: router.externalRouterPortName))
+            let existing = try await agent.gatewayChassisBindings(of: port)
+            let target = GatewayChassisTarget(chassisName: "ovn-nc", priority: 3, isFromSite: true)
+            try await agent.apply(
+                GatewayChassisPlan.steps(targets: [target], existing: existing), toPort: port.name)
+            #expect(Set(try await manager.getGatewayChassis().map(\.chassis_name)) == ["ovn-nc", "ovn-b"])
+            try await agent.checkGateways(
+                networkController: "ovn-nc", up: [], at: start + .seconds(5), inUse: { _ in [] })
+            #expect(try await manager.getGatewayChassis().map(\.chassis_name) == ["ovn-nc", "ovn-nc"])
+        }
+    }
+
     @Test("NAT64 and external gateway ports follow the same two-host failover")
     func nat64Failover() async throws {
         try await withTwoHosts { agent, manager in

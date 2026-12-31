@@ -7,6 +7,8 @@ import StratoShared
 extension NetworkServiceLinux {
     private static let unitPath = "/etc/systemd/system/" + NAT64.unit
 
+    static var ownsTranslatorUnit: Bool { NAT64.ownsUnit(at: unitPath) }
+
     func translatorHealth() async -> HostUplinkStatus? { translatorStatus }
 
     /// Run even when the desired state hasn't changed, before the read-only dependency inspection.
@@ -68,11 +70,7 @@ extension NetworkServiceLinux {
                 throw NetworkError.invalidConfiguration("NAT64 needs the site's routed bridge")
             }
             let routing = try await observeRouting(guestDevices: [])
-            let defaults = try HostRouting(
-                addressJSON: "[]",
-                routeJSON: [await run("ip", ["-j", "-4", "route", "show", "default"])],
-                ruleJSON: "", devices: [], guestDevices: [])
-            let links = Set(defaults.routes.compactMap(\.device)).sorted()
+            let (links, hasDefault) = NAT64.egress(routing, ingress: ingress)
             // Protect both host interfaces before adding an address or starting a service.
             try await nat64Firewall.install(
                 NAT64.firewall(ingress: ingress, addresses: site.translation.addresses.values, links: links))
@@ -87,14 +85,14 @@ extension NetworkServiceLinux {
             if let conflict = NAT64.conflict(routing, pools: site.addressPools.values) {
                 throw NetworkError.invalidConfiguration("Tayga's pool \(NAT64.pool) overlaps \(conflict)")
             }
-            guard !links.isEmpty
+            guard hasDefault
             else { throw NetworkError.invalidConfiguration("Tayga needs IPv4 internet access and a default route") }
             let binary = NAT64.binary
             guard FileManager.default.isExecutableFile(atPath: binary),
                 binary.allSatisfy({ $0.isLetter || $0.isNumber || "/._-".contains($0) })
             else { throw NetworkError.invalidConfiguration("Install Tayga with the Strato agent installer") }
             if FileManager.default.fileExists(atPath: Self.unitPath) {
-                guard NAT64.ownsUnit(at: Self.unitPath) else {
+                guard Self.ownsTranslatorUnit else {
                     throw NetworkError.invalidConfiguration("A different service already owns \(Self.unitPath)")
                 }
             } else if routing.devices.contains(NAT64.device) {
@@ -133,7 +131,7 @@ extension NetworkServiceLinux {
     }
 
     private func removeTranslator() async throws {
-        guard NAT64.ownsUnit(at: Self.unitPath) else { return }
+        guard Self.ownsTranslatorUnit else { return }
         try await run("systemctl", ["disable", "--now", NAT64.unit])
         try FileManager.default.removeItem(atPath: Self.unitPath)
         try await run("systemctl", ["daemon-reload"])

@@ -201,9 +201,12 @@ public struct HostUplinkPlan: Sendable, Equatable {
     public private(set) var leavesHostAlone = false
     /// The devices that the kernel routes its traffic to and from.
     public private(set) var uplinkDevices: [String] = []
+    /// Once OVS records these devices, Tayga must no longer undo their forwarding.
+    public private(set) var adoptedForwarding: Set<String> = []
 
     public var isEmpty: Bool {
         commands.isEmpty && cardsUp.isEmpty && cardsDown.isEmpty && before.isEmpty && after.isEmpty
+            && adoptedForwarding.isEmpty
     }
 
     /// The arguments for `ovs-vsctl`, without its options.
@@ -211,7 +214,10 @@ public struct HostUplinkPlan: Sendable, Equatable {
 
     /// `read` returns a kernel setting by its path under `/proc/sys`. Only a
     /// routed uplink needs it.
-    public init(target: HostUplinkTarget?, state: HostUplinkState, read: (String) -> String? = { _ in nil }) {
+    public init(
+        target: HostUplinkTarget?, state: HostUplinkState, translatorForwarding: Set<String> = [],
+        read: (String) -> String? = { _ in nil }
+    ) {
         let mappings = OVNBridgeMappings.parse(state.externalIDs["ovn-bridge-mappings"])
         let recorded = OVNBridgeMappings.parse(state.externalIDs[Self.mappingKey]).first
         // The agent's record counts only while the mapping is still as it says.
@@ -261,7 +267,10 @@ public struct HostUplinkPlan: Sendable, Equatable {
             if let reason = network.conflict(with: state.routing) { refused[network.networkID] = reason }
         }
         routed?.announced.removeAll { refused[$0.networkID] != nil }
-        if let routed { uplinkDevices = Self.uplinkDevices(of: routed, bridge: bridge, state: state) }
+        if let routed {
+            uplinkDevices = Self.uplinkDevices(of: routed, bridge: bridge, state: state)
+            adoptedForwarding = translatorForwarding.intersection(uplinkDevices + [bridge].compactMap { $0 })
+        }
         for bridge in kept where bridge.name != self.bridge || routed == nil { undoRouted(bridge, state: state) }
         planForwarding(state: state, read: read)
         planSharedAddress(state: state, read: read)
@@ -496,8 +505,11 @@ public struct HostUplinkPlan: Sendable, Equatable {
                 before.append(.set(key(device), value))
             }
         }
-        // A device that forwarded already is the operator's to turn off.
-        let ours = wanted.filter { marked.contains($0) || read(HostNetworkStep.forwarding($0)) != "1" }
+        // An operator's setting stays theirs. A setting enabled by our translator
+        // transfers to the routed uplink until the latter is removed.
+        let ours = wanted.filter {
+            marked.contains($0) || adoptedForwarding.contains($0) || read(HostNetworkStep.forwarding($0)) != "1"
+        }
         let mark = ours.isEmpty ? nil : ours.joined(separator: ",")
         if mark != state.externalIDs[Self.forwardingKey] { set(Self.forwardingKey, to: mark) }
     }

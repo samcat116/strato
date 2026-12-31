@@ -210,8 +210,13 @@ public struct HostRouting: Sendable, Equatable {
         public let device: String?
         public let gateway: String?
         public let origin: String?
+        /// A default route need not have a gateway, and an IPv4 route may use an IPv6 next hop.
+        public let isIPv6: Bool
 
-        public init(destination: String, device: String?, gateway: String? = nil, origin: String? = nil) {
+        public init(
+            destination: String, device: String?, gateway: String? = nil, origin: String? = nil, isIPv6: Bool? = nil
+        ) {
+            self.isIPv6 = isIPv6 ?? destination.contains(":")
             self.destination = destination
             self.device = device
             self.gateway = gateway
@@ -244,11 +249,15 @@ public struct HostRouting: Sendable, Equatable {
         self.links = links
     }
 
-    /// The addresses by which other hosts can know this one: not those on its
-    /// loopback, on `bridge`, or on devices that lead to VMs.
-    public func ownAddresses(bridge: String?) -> [Address] {
-        addresses.filter { address in
-            !["lo", bridge, NAT64.bridge, NAT64.device].contains(address.device)
+    /// Host addresses visible to peers. Exclude the uplink bridge unless a managed
+    /// LAN translator needs its address for the site firewall.
+    public func ownAddresses(bridge: String?, site: DesiredSiteUplink? = nil) -> [Address] {
+        // A LAN bridge may also have a host address. Report it to managed NAT64
+        // gateways, including on hosts that cannot themselves be gateways.
+        let includeBridge = site?.uplinkType == .lan && site?.translation.managed == true
+        return addresses.filter { address in
+            (includeBridge || address.device != bridge)
+                && !["lo", NAT64.bridge, NAT64.device].contains(address.device)
                 && !SharedUplinkAddress.devices.contains(address.device)
                 && !address.device.hasPrefix(resolverHostInterfacePrefix)
         }
@@ -290,7 +299,7 @@ public struct HostRouting: Sendable, Equatable {
         let action: String?
     }
 
-    /// From `ip -j addr show`, `ip -j route show` for each family, and
+    /// From `ip -j addr show`, `ip -j route show` for IPv4 then IPv6, and
     /// `ip -j -6 rule show`.
     public init(
         addressJSON: String, routeJSON: [String], ruleJSON: String, devices: Set<String>, guestDevices: Set<String>
@@ -309,9 +318,13 @@ public struct HostRouting: Sendable, Equatable {
                 return Address(device: name, cidr: "\(local)/\(length)")
             }
         }
-        let routes = try routeJSON.flatMap { try decode(RouteJSON.self, $0) }.flatMap { route in
-            (route.nexthops ?? [.init(gateway: route.gateway ?? route.via?.host, dev: route.dev)]).map {
-                Route(destination: route.dst, device: $0.dev, gateway: $0.gateway, origin: route.protocol)
+        let routes = try routeJSON.enumerated().flatMap { index, json in
+            try decode(RouteJSON.self, json).flatMap { route in
+                (route.nexthops ?? [.init(gateway: route.gateway ?? route.via?.host, dev: route.dev)]).map {
+                    Route(
+                        destination: route.dst, device: $0.dev, gateway: $0.gateway, origin: route.protocol,
+                        isIPv6: index == 1)
+                }
             }
         }
         self.init(
