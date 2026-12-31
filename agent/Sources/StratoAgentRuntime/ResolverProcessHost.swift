@@ -12,8 +12,9 @@ import Synchronization
 /// to fake anyway.
 struct ResolverProcessHost: ResolverHosting {
     let binaryPath: String
-    let ipBinaryPath: String
     let logger: Logger
+    /// The running agent, also when an update has put another one in its place.
+    var agentBinaryPath = "/proc/self/exe"
 
     // MARK: - Configuration
 
@@ -93,6 +94,7 @@ struct ResolverProcessHost: ResolverHosting {
         // crash-looping child schedules its next backoff without waiting for a
         // desired-state reconciliation.
         let exit = ExitStamp()
+        let program = ResolverProgram(path: binaryPath)
         let spawned = try ProcessRunner.spawn(
             executableURL: URL(fileURLWithPath: binaryPath),
             arguments: ["-conf", "Corefile"],
@@ -103,6 +105,7 @@ struct ResolverProcessHost: ResolverHosting {
                 Task { await onExit() }
             })
         do {
+            try program.write(root: root)
             try Data(String(spawned.processIdentifier).utf8)
                 .write(to: URL(fileURLWithPath: layout.pidFilePath), options: .atomic)
         } catch {
@@ -117,33 +120,58 @@ struct ResolverProcessHost: ResolverHosting {
     /// effective process owner and resolver directory used by spawn. The basename
     /// or a substring in an unrelated process's command line is not ownership.
     func adoptable(root: String) -> AdoptableResolver? {
-        let layout = ResolverDirectoryLayout(root: root)
-        guard let raw = try? String(contentsOfFile: layout.pidFilePath, encoding: .utf8),
-            let pid = Int32(raw.trimmingCharacters(in: .whitespacesAndNewlines)),
-            isAlive(pid: pid, root: root)
-        else { return nil }
-        return AdoptableResolver(pid: pid)
+        guard let pid = recordedPID(root: root), let running = running(pid: pid, root: root) else { return nil }
+        return AdoptableResolver(
+            pid: pid, isOutdated: running.isReplaced || running.program != ResolverProgram(path: binaryPath))
     }
 
-    func isAlive(pid: Int32, root: String) -> Bool {
+    private func recordedPID(root: String) -> Int32? {
+        (try? String(contentsOfFile: ResolverDirectoryLayout(root: root).pidFilePath, encoding: .utf8))
+            .flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
+    func isAlive(pid: Int32, root: String) -> Bool { running(pid: pid, root: root) != nil }
+
+    /// What the process runs, and whether another file has taken its place since.
+    /// Nil if it isn't this host's resolver.
+    private func running(pid: Int32, root: String) -> (program: ResolverProgram, isReplaced: Bool)? {
         let proc = "/proc/\(pid)"
         let ownProc = "/proc/\(ProcessInfo.processInfo.processIdentifier)"
         let files = FileManager.default
-        let expectedExecutable = URL(fileURLWithPath: binaryPath).resolvingSymlinksInPath().path
         guard ProcessRunner.isAlive(pid: pid),
             let owner = try? files.attributesOfItem(atPath: proc)[.ownerAccountID] as? NSNumber,
             let ownOwner = try? files.attributesOfItem(atPath: ownProc)[.ownerAccountID] as? NSNumber,
             owner == ownOwner,
+            let cwd = try? files.destinationOfSymbolicLink(atPath: "\(proc)/cwd"),
+            cwd == URL(fileURLWithPath: root).resolvingSymlinksInPath().path,
             let executable = try? files.destinationOfSymbolicLink(atPath: "\(proc)/exe"),
-            executable == expectedExecutable || executable == expectedExecutable + " (deleted)",
-            let data = FileManager.default.contents(atPath: "/proc/\(pid)/cmdline"),
-            String(decoding: data, as: UTF8.self).split(separator: "\0").map(String.init)
-                == [binaryPath, "-conf", "Corefile"],
-            let cwd = try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/\(pid)/cwd"),
-            cwd == URL(fileURLWithPath: root).resolvingSymlinksInPath().path
-        else { return false }
-        return true
+            let data = files.contents(atPath: "\(proc)/cmdline")
+        else { return nil }
+        let arguments = String(decoding: data, as: UTF8.self).split(separator: "\0").map(String.init)
+        for program in [ResolverProgram(path: binaryPath), ResolverProgram.load(root: root)].compactMap(\.self)
+        where arguments == [program.path, "-conf", "Corefile"] {
+            if executable == program.executable { return (program, false) }
+            // How the kernel names a file that is gone.
+            if executable == program.executable + " (deleted)" { return (program, true) }
+        }
+        return nil
     }
+
+    func handOver(pid: Int32, root: String, latest: TimeInterval?) async throws {
+        try await ResolverHandover.exclusively(root: root) {
+            guard recordedPID(root: root) == pid, let running = running(pid: pid, root: root) else {
+                throw ResolverHandoverError.notRecorded
+            }
+            // Again, because an agent from before this file may have started it.
+            try running.program.write(root: root)
+            let handover = try ResolverHandover.begin(root: root, latest: latest)
+            _ = try ProcessRunner.spawn(
+                executableURL: URL(fileURLWithPath: agentBinaryPath),
+                arguments: ["resolver-expiry", "--directory", root, "--token", handover.token.uuidString])
+        }
+    }
+
+    func claim(root: String) async throws -> TimeInterval? { try await ResolverHandover.claim(root: root) }
 
     /// Recheck ownership before signaling an adopted process, including before
     /// escalation. Rechecking narrows the PID-reuse race; a pidfd-based

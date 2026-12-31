@@ -236,7 +236,7 @@ struct ResolverSupervisorTests {
         await host.kill()
         // Cleared by the healthy run, then incremented by this exit: 1, not 2.
         #expect(await supervisor.failures() == 1)
-        await supervisor.shutdown()
+        await supervisor.handOver()
     }
 
     @Test("Backoff suppresses a restart until its window passes")
@@ -328,59 +328,113 @@ struct ResolverSupervisorTests {
         #expect(host.spawned() == 1)
     }
 
-    @Test("A controlled shutdown stops DNS even when the resolver owner is known, and fences late work")
-    func shutdownFencesLateReconcile() async {
+    // MARK: - Handover
+
+    @Test("An agent that stops leaves DNS running for the next one, and late work changes nothing")
+    func handsOverRunningResolver() async {
         let host = FakeResolverHost()
         let original = supervisor(host: host)
         await original.reconcile(request([a]))
-        host.setAdoptable(AdoptableResolver(pid: 1001))
-        await original.shutdown()
-        #expect(host.terminatedHandles() == 1)
-        #expect(host.removed() == 1)
+        await original.handOver()
+        #expect(host.handedOver() == [1001])
+        #expect(host.terminatedHandles() == 0)
+        #expect(host.removed() == 0)
         await original.reconcile(request([b]))
-        await original.shutdown()
+        await original.reconcile(request([]))
+        await original.claim()
+        await original.handOver()
         #expect(host.spawned() == 1)
         #expect(host.written() == 1)
+        #expect(host.claims() == 1)
+        #expect(host.handedOver() == [1001])
+        #expect(await original.isServing())
+    }
+
+    @Test("DNS is stopped when nothing would stop it later")
+    func stopsWithoutAHandover() async {
+        let host = FakeResolverHost()
+        host.refuseHandovers()
+        let original = supervisor(host: host)
+        await original.reconcile(request([a]))
+        await original.handOver()
         #expect(host.terminatedHandles() == 1)
+        #expect(host.removed() == 1)
         #expect(await !original.isServing())
     }
 
-    @Test("Shutdown fences a scheduled restart even when a failed child is already gone")
-    func shutdownFencesLateRestart() async {
+    @Test("A stop fences a scheduled restart even when a failed child is already gone")
+    func handoverFencesLateRestart() async {
         let host = FakeResolverHost()
         let clock = TestClock()
         let original = supervisor(host: host, clock: clock)
         await original.reconcile(request([a]))
         await host.kill()
         #expect(clock.scheduledCount() == 1)
-        await original.shutdown()
+        await original.handOver()
         #expect(clock.scheduledCount() == 0)
         await clock.advance(by: 300)
         await original.reconcile(request([b]))
         #expect(host.spawned() == 1)
+        #expect(host.handedOver().isEmpty)
         #expect(await !original.isServing())
     }
 
-    @Test("A replacement stopped before its first sync stops the recorded resolver")
-    func stopBeforeFirstSync() async {
+    @Test("An agent stopped before its first sync hands on the resolver it found")
+    func handsOnBeforeFirstSync() async {
         let host = FakeResolverHost()
-        host.setAdoptable(AdoptableResolver(pid: 4242))
+        host.setAdoptable(AdoptableResolver(pid: 4242, isOutdated: true))
         let successor = supervisor(host: host)
-        await successor.shutdown()
-        #expect(host.terminatedPIDs() == [4242])
-        #expect(host.removed() == 1)
+        await successor.handOver()
+        #expect(host.handedOver() == [4242])
+        #expect(host.terminatedPIDs().isEmpty)
     }
 
-    @Test("Shutdown after drain does not restart a resolver")
-    func shutdownAfterDrain() async {
+    @Test("A host that was emptied has no resolver to hand over")
+    func nothingToHandOverAfterDrain() async {
         let host = FakeResolverHost()
         let original = supervisor(host: host)
         await original.reconcile(request([a]))
         await original.reconcile(request([]))
-        await original.shutdown()
+        await original.handOver()
         #expect(host.terminatedHandles() == 1)
         #expect(host.removed() == 1)
         #expect(host.spawned() == 1)
+        #expect(host.handedOver().isEmpty)
+    }
+
+    @Test("An agent that is up without a sync takes over once")
+    func claimsOnce() async {
+        let host = FakeResolverHost()
+        let successor = supervisor(host: host)
+        await successor.claim()
+        await successor.claim()
+        #expect(host.claims() == 1)
+        #expect(host.written() == 0)
+    }
+
+    @Test("An agent takes over before it looks for the resolver that it adopts")
+    func claimsBeforeAdopting() async {
+        let host = FakeResolverHost()
+        host.setAdoptable(AdoptableResolver(pid: 4242))
+        host.stopAdoptableOnClaim()
+        let successor = supervisor(host: host)
+        await successor.reconcile(request([a]))
+        #expect(host.spawned() == 1)
+    }
+
+    @Test(
+        "Only an agent that is rejected before its first sync gives back the time it found",
+        arguments: [(true, false, 700.0), (false, false, nil), (true, true, nil)])
+    func deadlineAfterRejection(rejected: Bool, synced: Bool, latest: TimeInterval?) async {
+        let host = FakeResolverHost()
+        host.setAdoptable(AdoptableResolver(pid: 4242))
+        host.setDeadline(700)
+        let successor = supervisor(host: host)
+        await successor.claim()
+        if synced { await successor.reconcile(request([a])) }
+        await successor.handOver(afterRejection: rejected)
+        #expect(host.handedOver() == [4242])
+        #expect(host.latestDeadline() == latest)
     }
 
     // MARK: - Adoption
@@ -398,6 +452,22 @@ struct ResolverSupervisorTests {
         // Its configuration is rewritten, because what the previous agent wrote
         // is not known to match current desired state.
         #expect(await host.written() == 1)
+    }
+
+    @Test("A resolver that runs a replaced program is started again from the new one")
+    func replacesOutdatedResolver() async {
+        let host = FakeResolverHost()
+        host.setAdoptable(AdoptableResolver(pid: 4242, isOutdated: true))
+        let supervisor = supervisor(host: host)
+
+        await supervisor.reconcile(nil)
+        #expect(host.terminatedPIDs().isEmpty, "a sync with no opinion stops nothing")
+        await supervisor.reconcile(request([a]))
+        await supervisor.reconcile(request([a]))
+        #expect(host.terminatedPIDs() == [4242])
+        #expect(host.spawned() == 1)
+        #expect(await supervisor.failures() == 0)
+        #expect(await supervisor.isServing())
     }
 
     @Test("Stopping an adopted resolver signals it by pid")
@@ -515,28 +585,13 @@ struct ResolverSupervisorTests {
         await supervisor.reconcile(request([a], upstreams: ["9.9.9.9"]))
         #expect(await host.written() == 2)
     }
-
-    // MARK: - Shutdown
-
-    @Test("Shutdown stops every resolver")
-    func shutdownStopsEverything() async {
-        // A draining host must not keep answering for networks it no longer
-        // converges.
-        let host = FakeResolverHost()
-        let supervisor = supervisor(host: host)
-        await supervisor.reconcile(request([a, b]))
-        await supervisor.shutdown()
-
-        #expect(await host.terminatedHandles() == 1)
-        #expect(await !supervisor.isServing())
-    }
 }
 
 // MARK: - Test doubles
 
 /// A clock the supervisor reads instead of the wall, so backoff and the
 /// healthy-runtime floor can be crossed without sleeping.
-private final class TestClock: Sendable {
+final class TestClock: Sendable {
     private struct ScheduledRestart: Sendable {
         let deadline: Date
         let sequence: Int
@@ -588,7 +643,7 @@ private final class TestClock: Sendable {
     }
 }
 
-private struct FakeHandle: ResolverHandle {
+struct FakeHandle: ResolverHandle {
     let processIdentifier: Int32
     let host: FakeResolverHost
 
@@ -605,7 +660,7 @@ private struct WriteRefused: Error {}
 /// `isAlive` are synchronous, and an actor would have to bounce every one of
 /// them through a `Task`, which reorders exactly the sequence these tests are
 /// asserting.
-private final class FakeResolverHost: ResolverHosting, Sendable {
+final class FakeResolverHost: ResolverHosting, Sendable {
     private struct State {
         var writes = 0
         var spawns = 0
@@ -621,6 +676,12 @@ private final class FakeResolverHost: ResolverHosting, Sendable {
         var onExit: (@Sendable () async -> Void)?
         var nextPID: Int32 = 1000
         var clock: TestClock?
+        var handovers: [Int32] = []
+        var refuseHandovers = false
+        var latest: TimeInterval?
+        var claims = 0
+        var deadline: TimeInterval?
+        var stopsOnClaim = false
     }
 
     private let state = Mutex(State())
@@ -635,11 +696,18 @@ private final class FakeResolverHost: ResolverHosting, Sendable {
     func terminatedHandles() -> Int { state.withLock { $0.terminatedByHandle } }
     func terminatedPIDs() -> [Int32] { state.withLock { $0.terminatedByPID } }
     func overlappingSpawns() -> Int { state.withLock { $0.overlappingSpawns } }
+    func handedOver() -> [Int32] { state.withLock { $0.handovers } }
+    func latestDeadline() -> TimeInterval? { state.withLock { $0.latest } }
+    func claims() -> Int { state.withLock { $0.claims } }
     func setClock(_ clock: TestClock) { state.withLock { $0.clock = clock } }
 
     // MARK: Arrangement
 
     func failWrites(_ refuse: Bool) { state.withLock { $0.refuseWrites = refuse } }
+    func refuseHandovers() { state.withLock { $0.refuseHandovers = true } }
+    func setDeadline(_ deadline: TimeInterval) { state.withLock { $0.deadline = deadline } }
+    /// As when the deadline passes just before the agent takes over.
+    func stopAdoptableOnClaim() { state.withLock { $0.stopsOnClaim = true } }
     func setAdoptable(_ resolver: AdoptableResolver?) { state.withLock { $0.adoptableResolver = resolver } }
     func setDead(pids: Set<Int32>) { state.withLock { $0.deadPIDs = pids } }
 
@@ -703,4 +771,20 @@ private final class FakeResolverHost: ResolverHosting, Sendable {
     func isAlive(pid: Int32, root: String) -> Bool { state.withLock { !$0.deadPIDs.contains(pid) } }
 
     func terminate(pid: Int32, root: String) async { state.withLock { $0.terminatedByPID.append(pid) } }
+
+    func handOver(pid: Int32, root: String, latest: TimeInterval?) throws {
+        try state.withLock { state in
+            if state.refuseHandovers { throw ResolverHandoverError.notRecorded }
+            state.handovers.append(pid)
+            state.latest = latest
+        }
+    }
+
+    func claim(root: String) -> TimeInterval? {
+        state.withLock { state in
+            state.claims += 1
+            if state.stopsOnClaim { state.adoptableResolver = nil }
+            return state.deadline
+        }
+    }
 }

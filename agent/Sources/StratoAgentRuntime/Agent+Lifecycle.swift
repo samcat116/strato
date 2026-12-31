@@ -107,12 +107,11 @@ extension Agent {
                     // namespace and needs no `ip` to start, but it binds
                     // addresses that `ip` is what puts on the interface — so
                     // without it there is nothing for the resolver to answer on.
-                    guard let ipBinaryPath, sysctlBinaryPath != nil else { return nil }
+                    guard ipBinaryPath != nil, sysctlBinaryPath != nil else { return nil }
                     return ResolverSupervisor(
                         root: configuration.resolverConfig?.effectiveConfigDirectory
                             ?? NetworkResolverDefaults.configDirectory,
-                        host: ResolverProcessHost(
-                            binaryPath: binaryPath, ipBinaryPath: ipBinaryPath, logger: logger),
+                        host: ResolverProcessHost(binaryPath: binaryPath, logger: logger),
                         logger: logger)
                 }
                 self.resolverSupervisor = resolverSupervisor
@@ -618,12 +617,15 @@ extension Agent {
                     throw AgentError.registrationFailed(
                         "control-plane connection closed during startup registration")
                 }
+                await resolverSupervisor?.claim()
                 return true
             } catch AgentError.registrationRejected(let reason) {
                 updateParticipant?.refuse(reason: "was rejected by the control plane: \(reason)")
                 throw AgentError.registrationRejected(reason)
             } catch {
                 guard !shutdownRequested else { return false }
+                // Not after a rejection: this may not be the host's agent any more.
+                await resolverSupervisor?.claim()
                 logger.warning(
                     "Initial control-plane registration failed; retrying with backoff: \(error)")
                 await client.disconnect()
@@ -650,6 +652,12 @@ extension Agent {
         shutdownContinuation = nil
     }
 
+    /// VMs go on looking up names while this host has no agent, but not forever.
+    func handOverResolver(afterRejection: Bool = false) async {
+        await resolverSupervisor?.handOver(afterRejection: afterRejection)
+        resolverSupervisor = nil
+    }
+
     func stop() async {
         guard !stopStarted else { return }
         stopStarted = true
@@ -657,13 +665,10 @@ extension Agent {
         shutdownRequested = true
         isRunning = false
 
-        // Fence and stop DNS before draining work that might block. The
-        // resolver is a separate process; KillMode=process lets it survive
-        // agent exit. Even a successful binary update does not guarantee a
-        // replacement will run or reach a fresh desired-state reconciliation.
-        // Late work holds the same closed supervisor and cannot respawn it.
-        await resolverSupervisor?.shutdown()
-        resolverSupervisor = nil
+        // Before draining work that might block. The resolver is a separate
+        // process, and KillMode=process lets it survive this one. Late work
+        // holds the same closed supervisor and can't start another.
+        await handOverResolver()
 
         // The group that runs the agent has stopped these already, incoming
         // work first. Only an agent that no group runs still has them.
