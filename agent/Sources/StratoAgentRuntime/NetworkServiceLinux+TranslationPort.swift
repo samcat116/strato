@@ -12,7 +12,7 @@ extension NetworkServiceLinux {
 
     #if os(Linux)
     private static var translationIDs: [String: String] {
-        [managedKey: managedValue, externalRoleKey: "nat64"]
+        [managedKey: managedValue, externalRoleKey: translationRoleValue]
     }
 
     /// The existing uplink decides both priorities and two-host failover.
@@ -36,7 +36,7 @@ extension NetworkServiceLinux {
         let port = NAT64.Port(key: router.routerKey)
         // Remove drifted routes only if they belong to this reconciler.
         let routes = try await staticRoutes(onRouter: router.name).filter {
-            Self.isManaged($0.external_ids) && $0.external_ids?[Self.externalRoleKey] == "nat64"
+            Self.isManaged($0.external_ids) && $0.external_ids?[Self.externalRoleKey] == Self.translationRoleValue
         }
         let keep = routes.first {
             $0.ip_prefix == NAT64.prefix && $0.nexthop == NAT64.gateway && $0.output_port == port.name
@@ -45,7 +45,8 @@ extension NetworkServiceLinux {
             if let uuid = route.uuid { try await ovnManager.deleteStaticRoute(uuid: uuid) }
         }
         if let existing = try await ovnManager.getLogicalSwitch(named: NAT64.switchName) {
-            guard Self.isManaged(existing.external_ids), existing.external_ids?[Self.externalRoleKey] == "nat64"
+            guard Self.isManaged(existing.external_ids),
+                existing.external_ids?[Self.externalRoleKey] == Self.translationRoleValue
             else { throw NetworkError.invalidConfiguration("The OVN switch ls-nat64 is already in use") }
         } else {
             _ = try await ovnManager.createLogicalSwitch(
@@ -53,7 +54,7 @@ extension NetworkServiceLinux {
         }
         try await ensureExternalSwitchPort(
             OVNLogicalSwitchPort(
-                name: "ln-nat64", portType: "localnet",
+                name: NAT64.localnetPortName, portType: "localnet",
                 options: ["network_name": NAT64.physnet], addresses: ["unknown"], external_ids: Self.translationIDs),
             onSwitch: NAT64.switchName)
         try await ensureRouterPort(
@@ -79,7 +80,7 @@ extension NetworkServiceLinux {
         var found = false
         for rule in rules
         where rule.logical_ip == subnet && rule.natType == "snat" && Self.isManaged(rule.external_ids)
-            && rule.external_ids?[Self.externalRoleKey] == "nat64"
+            && rule.external_ids?[Self.externalRoleKey] == Self.translationRoleValue
         {
             if !found, id != nil, rule.gateway_port == id, rule.external_ip == port.address {
                 found = true

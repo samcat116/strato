@@ -80,6 +80,41 @@ struct NAT64Tests {
         }
     }
 
+    @Test("Stopping turns off forwarding where Strato turned it on, also on a link that is no uplink anymore")
+    func restoresForwarding() throws {
+        let service = NAT64.service(binary: "/usr/local/bin/tayga", lan: false, links: ["bond0"])
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nat64-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        func setting(_ link: String) -> URL { root.appendingPathComponent("conf/\(link)/forwarding") }
+        for link in ["eth0", "eth1", "bond0"] {
+            try FileManager.default.createDirectory(
+                at: setting(link).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "1\n".write(to: setting(link), atomically: true, encoding: .utf8)
+        }
+        let markers = root.appendingPathComponent("markers")
+        try FileManager.default.createDirectory(at: markers, withIntermediateDirectories: true)
+        // "gone" is a link that the host no longer has.
+        for link in ["eth0", "bond0", "gone"] {
+            try Data().write(to: markers.appendingPathComponent(link))
+        }
+
+        let line = try #require(
+            service.split(separator: "\n").first { $0.contains("forwarding") && $0.contains("Stop") })
+        let script = try #require(line.split(separator: "'").dropFirst().first)
+            .replacingOccurrences(of: "$$", with: "$")
+            .replacingOccurrences(of: NAT64.forwardingDirectory, with: markers.path)
+            .replacingOccurrences(of: "/proc/sys/net/ipv4/conf", with: root.appendingPathComponent("conf").path)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", script]
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+
+        let values = try ["eth0", "eth1", "bond0"].map { try String(contentsOf: setting($0), encoding: .utf8) }
+        #expect(values == ["0\n", "1\n", "0\n"])
+    }
+
     @Test("Only managed LAN translation adds the provider bridge to the host address report")
     func bridgeInventory() {
         var site = DesiredSiteUplink(type: .lan, gatewayCIDR: "192.0.2.1/24", addressPools: [], gatewayHosts: [])
