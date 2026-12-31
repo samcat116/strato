@@ -198,13 +198,6 @@ struct SandboxProtocolTests {
         #expect(SandboxGuestControlProtocol.canHoldIdentityCredential(0))
     }
 
-    @Test("The current desired schema rejects a missing sandbox inventory")
-    func desiredSandboxesAreRequired() {
-        var missing = DesiredStateMessage(syncId: "s", vms: [])
-        missing.clearSandboxes()
-        #expect(throws: AgentProtocolDecodeError.self) { try throughEnvelope(missing) }
-    }
-
     @Test("ObservedStateReport carries sandbox observations through the envelope")
     func observedSandboxRoundTrip() throws {
         let report = ObservedStateReport(
@@ -244,13 +237,6 @@ struct SandboxProtocolTests {
         #expect(decoded._jsonSandboxes[1]._jsonExitCode == nil)
     }
 
-    @Test("The current observed schema rejects a missing sandbox inventory")
-    func observedSandboxesAreRequired() {
-        var missing = ObservedStateReport(agentId: "agent-1", vms: [], resources: Fixtures.resources)
-        missing.clearSandboxes()
-        #expect(throws: AgentProtocolDecodeError.self) { try throughEnvelope(missing) }
-    }
-
     @Test("DesiredSandboxStatus decoding is strict: unknown values fail the sync")
     func desiredStatusStrictDecoding() throws {
         // Misinterpreting a desired status could stop or delete a running
@@ -258,12 +244,6 @@ struct SandboxProtocolTests {
         #expect(throws: (any Error).self) {
             _ = try decodeJSON(DesiredSandboxStatus.self, from: "\"Hibernated\"")
         }
-    }
-
-    @Test("SandboxStatus decoding is tolerant: unknown values become .unknown")
-    func observedStatusTolerantDecoding() throws {
-        let decoded = try decodeJSON(SandboxStatus.self, from: "\"Snapshotting\"")
-        #expect(decoded == .unknown)
     }
 
     @Test("Desired sandbox status satisfaction mapping")

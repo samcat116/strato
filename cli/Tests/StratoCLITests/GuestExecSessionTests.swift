@@ -8,7 +8,7 @@ import WebSocketKit
 
 @testable import StratoCLICore
 
-@Suite("Guest exec session")
+@Suite("Guest exec session", .timeLimit(.minutes(1)))
 struct GuestExecSessionTests {
     private let baseURL = URL(string: "https://strato.example.com/control-plane")!
 
@@ -74,7 +74,7 @@ struct GuestExecSessionTests {
                     .binary(Data([0x01]) + Data("out".utf8)),
                     .binary(Data([0x02]) + Data("err".utf8)),
                     .text(#"{"type":"exit","exitCode":37}"#),
-                ], delayAfterReady: .milliseconds(50))
+                ], sendsBeforeOutput: 2)
             let connector = FakeGuestExecConnector(sockets: [socket])
             let outputs = Mutex<[GuestExecOutput]>([])
             let session = GuestExecSessionClient(
@@ -169,7 +169,7 @@ struct GuestExecSessionTests {
                     .text(#"{"type":"ready"}"#),
                     .text(#"{"type":"exit","exitCode":0}"#),
                 ],
-                delayAfterReady: .milliseconds(20))
+                sendsBeforeOutput: 1)
             let session = GuestExecSessionClient(
                 serverURL: baseURL,
                 client: authenticated.client,
@@ -202,7 +202,7 @@ struct GuestExecSessionTests {
                     .text(#"{"type":"ready"}"#),
                     .text(#"{"type":"exit","exitCode":0}"#),
                 ],
-                delayAfterReady: .milliseconds(20))
+                sendsBeforeOutput: 1)
             let session = GuestExecSessionClient(
                 serverURL: baseURL,
                 client: authenticated.client,
@@ -769,24 +769,26 @@ private actor FakeGuestExecSocket: GuestExecSocket {
     private var frames: [GuestExecSocketFrame]
     private var sent: [GuestExecSocketFrame] = []
     private var closed = false
-    private var delayAfterReady: Duration?
+    private let sendsBeforeOutput: Int
     private var deliveredReady = false
     private let suspendAfterFrames: Bool
 
+    /// - Parameter sendsBeforeOutput: How many frames the client has to send
+    ///   before anything follows the ready frame. Without it a session that
+    ///   exits at once may end before its input is sent, which is no error.
     init(
         frames: [GuestExecSocketFrame],
-        delayAfterReady: Duration? = nil,
+        sendsBeforeOutput: Int = 0,
         suspendAfterFrames: Bool = false
     ) {
         self.frames = frames
-        self.delayAfterReady = delayAfterReady
+        self.sendsBeforeOutput = sendsBeforeOutput
         self.suspendAfterFrames = suspendAfterFrames
     }
 
     func nextFrame() async throws -> GuestExecSocketFrame? {
-        if deliveredReady, let delayAfterReady {
-            self.delayAfterReady = nil
-            try await Task.sleep(for: delayAfterReady)
+        while deliveredReady, sent.count < sendsBeforeOutput {
+            try await Task.sleep(for: .milliseconds(1))
         }
         if frames.isEmpty, suspendAfterFrames {
             try await Task.sleep(for: .seconds(30))

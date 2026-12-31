@@ -24,11 +24,12 @@ struct ConfigStoreTests {
         }
     }
 
-    @Test("Quoted context names and control characters survive a save without losing other contexts")
-    func testQuotedNames() throws {
+    @Test("Quotes, backslashes and control characters survive a save without losing other contexts")
+    func testQuoting() throws {
         try withTemporaryDirectory { directory in
             let store = ConfigStore(directory: directory)
-            var config = CLIConfig(currentContext: "Montréal", contexts: ["existing": .init(server: "https://x")])
+            var config = CLIConfig(
+                currentContext: "Montréal", contexts: ["existing": .init(server: #"https://x/"quoted"\path"#)])
             for name in ["Montréal", "demo\nwest", "quoted\"name", "a.b", "team blue", "🕊"] {
                 config.contexts[name] = .init(server: "https://y", project: "tab\tcr\r\nnul\u{0}del\u{7F}")
             }
@@ -43,18 +44,6 @@ struct ConfigStoreTests {
             let store = ConfigStore(directory: directory)
             let loaded = try store.load()
             #expect(loaded == CLIConfig())
-        }
-    }
-
-    @Test("Values with quotes and backslashes survive the TOML writer")
-    func testEscaping() throws {
-        try withTemporaryDirectory { directory in
-            let store = ConfigStore(directory: directory)
-            var config = CLIConfig()
-            config.contexts["odd"] = ContextConfig(server: #"https://x/"quoted"\path"#)
-            try store.save(config)
-            let loaded = try store.load()
-            #expect(loaded.contexts["odd"]?.server == #"https://x/"quoted"\path"#)
         }
     }
 }
