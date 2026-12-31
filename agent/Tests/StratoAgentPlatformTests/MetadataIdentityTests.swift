@@ -430,4 +430,37 @@ struct MetadataIdentityTests {
         #expect(await scripted.requestCount == 3)
         await #expect(throws: MintFailure.self) { try await ask(after: 300) }
     }
+
+    @Test(
+        "A slow answer never keeps a cached token past its expiry",
+        arguments: [-30, -5, 0, 30])
+    func slowAnswerDoesNotExtendExpiry(hostOffset: TimeInterval) async throws {
+        let vmId = UUID()
+        let requestedAt = Self.controlPlaneNow.addingTimeInterval(hostOffset)
+        let clock = Mutex(requestedAt)
+        let cache = GuestIdentityTokenCache(currentDate: { clock.withLock { $0 } })
+        let policy = IdentityPolicy(
+            spiffeId: "spiffe://strato.local/vm/\(vmId.uuidString)",
+            audiences: [Self.audience], ttlSeconds: 300)
+        let response = Self.token(
+            "token", vmId: vmId, issuedAt: Self.controlPlaneNow,
+            expiresAt: Self.controlPlaneNow.addingTimeInterval(300))
+
+        // Issued at once, but the answer takes ten seconds to arrive.
+        let first = try await cache.token(
+            vmId: vmId, audience: Self.audience, policy: policy, now: requestedAt,
+            minter: GuestIdentityMinter { _, _, _ in
+                clock.withLock { $0 = requestedAt.addingTimeInterval(10) }
+                return response
+            })
+        #expect(first.token == "token")
+
+        let expiry = requestedAt.addingTimeInterval(300)
+        clock.withLock { $0 = expiry }
+        await #expect(throws: MintFailure.self) {
+            try await cache.token(
+                vmId: vmId, audience: Self.audience, policy: policy, now: expiry,
+                minter: GuestIdentityMinter { _, _, _ in throw MintFailure.unavailable })
+        }
+    }
 }

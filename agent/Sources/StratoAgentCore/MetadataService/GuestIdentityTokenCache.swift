@@ -154,9 +154,11 @@ public actor GuestIdentityTokenCache {
     /// Translates a token's times from the control plane's clock to the host's.
     ///
     /// The token was issued between the request and its answer, so an issue time
-    /// outside that span shows how far the clocks are apart. A host that is
-    /// ahead by more than the tolerance still gets the token while it has time
-    /// left after the largest correction.
+    /// outside that span shows that the clocks differ. Where in the span it was
+    /// issued is unknown, so the request counts as the issue time: a slow answer
+    /// then ends the cached token early, never late. A host that is ahead by
+    /// more than the tolerance still gets the token while it has time left after
+    /// the largest correction.
     private static func hostWindow(
         issuedAt: Date, lifetime: TimeInterval, requestedAt: Date, completedAt: Date
     ) throws -> (issuedAt: Date, expiresAt: Date) {
@@ -164,10 +166,10 @@ public actor GuestIdentityTokenCache {
         guard behind <= clockTolerance else {
             throw GuestIdentityMintingError.clockMismatch(hostOffset: -behind)
         }
-        // SPIRE cuts times down to whole seconds, so an issue time up to a
-        // second before the request says nothing about the clocks.
+        // SPIRE cuts times down to whole seconds, so the issue time can be up to
+        // a second before the request on clocks that agree.
         let ahead = requestedAt.timeIntervalSince(issuedAt) - 1
-        let correction = behind > 0 ? -behind : min(max(0, ahead), clockTolerance)
+        let correction = min(ahead, clockTolerance)
         let hostIssuedAt = issuedAt.addingTimeInterval(correction)
         let hostExpiresAt = hostIssuedAt.addingTimeInterval(lifetime)
         guard hostExpiresAt > completedAt else {
