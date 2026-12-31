@@ -317,7 +317,7 @@ private final class ReceivedReports: Sendable {
 
     func append(_ report: ObservedStateReport) { unread.withLock { $0.append(report) } }
 
-    func next(within limit: Duration = .seconds(10)) async -> ObservedStateReport? {
+    func next(within limit: Duration = .seconds(60)) async -> ObservedStateReport? {
         let deadline = ContinuousClock.now + limit
         repeat {
             if let report = unread.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) { return report }

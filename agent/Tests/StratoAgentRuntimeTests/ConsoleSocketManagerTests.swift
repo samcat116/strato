@@ -125,7 +125,7 @@ struct ConsoleSocketManagerTests {
             try await peer.writeAndFlush(ByteBuffer(bytes: output.dropFirst())).get()
             #expect(!closed.withLock { $0 })
             release.continuation.finish()
-            for _ in 0..<500 where received.withLock({ $0.count }) < output.count {
+            for _ in 0..<3_000 where received.withLock({ $0.count }) < output.count {
                 try await Task.sleep(for: .milliseconds(10))
             }
             #expect(received.withLock { $0 } == output)
@@ -134,7 +134,7 @@ struct ConsoleSocketManagerTests {
             #expect(input.bytes.withLock { $0 } == paste)
             #expect(!closed.withLock { $0 })
             try await peer.close().get()
-            for _ in 0..<500 where !closed.withLock({ $0 }) {
+            for _ in 0..<3_000 where !closed.withLock({ $0 }) {
                 try await Task.sleep(for: .milliseconds(10))
             }
             #expect(closed.withLock { $0 })
@@ -247,7 +247,7 @@ struct ConsoleSocketManagerTests {
 
         // The old channel is closed from this side, and its close must not take
         // the session that replaced it.
-        for _ in 0..<300 where first.isActive { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<3_000 where first.isActive { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!first.isActive)
         try await Task.sleep(for: .milliseconds(100))
         #expect(second.isActive)

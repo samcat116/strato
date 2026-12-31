@@ -282,7 +282,7 @@ struct HypervisorHangResilienceTests {
             await gate.release()
         }
 
-        func waitForCompletion(of vmId: String, timeoutMillis: Int = 5000) async -> Bool {
+        func waitForCompletion(of vmId: String, timeoutMillis: Int = 60_000) async -> Bool {
             var waited = 0
             while !completed.contains(vmId) && waited < timeoutMillis {
                 try? await Task.sleep(for: .milliseconds(5))

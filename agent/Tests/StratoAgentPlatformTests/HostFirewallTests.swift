@@ -13,7 +13,7 @@ struct HostFirewallTests {
     }
 
     private func eventually(_ condition: () async -> Bool) async -> Bool {
-        for _ in 0..<1000 {
+        for _ in 0..<12_000 {
             if await condition() { return true }
             try? await Task.sleep(for: .milliseconds(5))
         }

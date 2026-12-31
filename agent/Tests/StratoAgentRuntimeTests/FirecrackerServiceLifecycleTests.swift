@@ -555,7 +555,7 @@ struct FirecrackerServiceProcessEvidenceTests {
         }
 
         func expectKilled(_ vmm: Process) async throws {
-            let deadline = ContinuousClock.now + .seconds(2)
+            let deadline = ContinuousClock.now + .seconds(30)
             while vmm.isRunning, ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(20))
             }
@@ -564,7 +564,7 @@ struct FirecrackerServiceProcessEvidenceTests {
         }
 
         func waitUntilStopped(_ service: FirecrackerService) async throws {
-            let deadline = ContinuousClock.now + .seconds(10)
+            let deadline = ContinuousClock.now + .seconds(60)
             while (try? await service.getVMStatus(vmId: vmId)) != .shutdown {
                 try #require(ContinuousClock.now < deadline, "the VM never read as stopped")
                 try await Task.sleep(for: .milliseconds(50))

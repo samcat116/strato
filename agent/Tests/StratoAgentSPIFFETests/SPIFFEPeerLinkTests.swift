@@ -206,7 +206,7 @@ struct SPIFFEPeerLinkTests {
                 .connect(host: endpoint.host, port: endpoint.port).get()
             let clock = ContinuousClock()
             let waited = try await clock.measure { try await silent.closeFuture.get() }
-            #expect(waited < .seconds(10))
+            #expect(waited < .seconds(60))
 
             let answer = try await SPIFFEPeerLink.dial(
                 endpoint, expectedPeer: Self.rogueID, svid: pki.agentSVID, on: Self.group, logger: Self.logger

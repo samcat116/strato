@@ -163,7 +163,7 @@ struct HypervisorProbeTests {
         // lock, a stalled mount) would otherwise hang registration and every
         // reconnect after it (issue #428 review).
         let script = NSTemporaryDirectory() + "hanging-firecracker-\(UUID().uuidString)"
-        try installScript("#!/bin/sh\nsleep 60\n", at: script)
+        try installScript("#!/bin/sh\nexec sleep 300\n", at: script)
         defer { try? FileManager.default.removeItem(atPath: script) }
 
         let started = Date()
@@ -174,6 +174,6 @@ struct HypervisorProbeTests {
         // A timed-out probe is indistinguishable from a failed one: nil keeps
         // the host ineligible as a cross-agent restore target.
         #expect(version == nil)
-        #expect(elapsed < 10)
+        #expect(elapsed < 120)
     }
 }

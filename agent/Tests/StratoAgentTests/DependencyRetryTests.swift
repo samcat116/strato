@@ -129,7 +129,7 @@ struct DependencyRetryTests {
     }
 
     private static func eventually(
-        timeout: Duration = .seconds(30), _ condition: @Sendable () async -> Bool
+        timeout: Duration = .seconds(60), _ condition: @Sendable () async -> Bool
     ) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {

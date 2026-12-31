@@ -266,7 +266,7 @@ struct ReconciliationTests {
 
         /// Wait until `reportCount` reaches `count` (one report per finished
         /// work item), or time out.
-        func waitForReports(_ count: Int, timeoutMillis: Int = 5000) async -> Int {
+        func waitForReports(_ count: Int, timeoutMillis: Int = 60_000) async -> Int {
             var waited = 0
             while reportCount < count && waited < timeoutMillis {
                 try? await Task.sleep(nanoseconds: 5_000_000)

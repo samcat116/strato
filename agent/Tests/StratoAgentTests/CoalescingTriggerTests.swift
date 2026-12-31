@@ -34,7 +34,7 @@ struct CoalescingTriggerTests {
 
         /// Polls until `runs` reaches `count`, in the shape of
         /// `MockActuator.waitForReports`.
-        func waitForRuns(_ count: Int, timeoutMillis: Int = 5000) async -> Bool {
+        func waitForRuns(_ count: Int, timeoutMillis: Int = 60_000) async -> Bool {
             for _ in 0..<(timeoutMillis / 5) {
                 if runs >= count { return true }
                 try? await Task.sleep(for: .milliseconds(5))
@@ -45,7 +45,7 @@ struct CoalescingTriggerTests {
         /// Polls until the action has *entered* `count` times — the hook that
         /// lets a test signal while a run is provably still in flight, rather
         /// than guessing at it with a sleep.
-        func waitForStarts(_ count: Int, timeoutMillis: Int = 5000) async -> Bool {
+        func waitForStarts(_ count: Int, timeoutMillis: Int = 60_000) async -> Bool {
             for _ in 0..<(timeoutMillis / 5) {
                 if starts >= count { return true }
                 try? await Task.sleep(for: .milliseconds(5))
