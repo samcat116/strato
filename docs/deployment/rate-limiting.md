@@ -10,12 +10,13 @@ authorization and the controllers, so a throttled request does no real work.
 
 ## What gets limited
 
-Two fixed-window policies apply per identity:
+Fixed-window policies apply per identity:
 
 | Policy | Default | Routes |
 |---|---|---|
-| **Auth** | 10 requests / 60s | `/auth/*` except `GET /auth/session`; `POST /api/users/register`; `/oauth/device_authorization`; `/oauth/revoke` |
-| **API** | 300 requests / 60s | Every other route, including `GET /auth/session` and `/oauth/token` |
+| **Auth** | 10 requests / 60s | `/auth/*` except `GET /auth/session`; `POST /api/users/register`; `/oauth/device_authorization` |
+| **API** | 300 requests / 60s | Every other route, including `GET /auth/session`, `/oauth/token` and `/oauth/revoke` |
+| **Outside OIDC exchange** | 60 per address, 20 per service account and address / 60s | Token exchanges at `/oauth/token`, on top of the API policy |
 
 - `GET /auth/session` is a read, not a sign-in attempt: an anonymous page load
   returns `401` normally. Session probes neither trigger nor clear a lockout
@@ -58,7 +59,8 @@ Responses on throttled routes carry these headers:
 | `Retry-After` | Sent on `429` responses, for both the limit and the lockout |
 
 A rejected request returns `429 Too Many Requests` with a JSON body
-(`{ "error": true, "reason": ... }`).
+(`{ "error": true, "reason": ... }`). The outside OIDC exchange answers as OAuth
+does, with `{ "error": "temporarily_unavailable", "error_description": ... }`.
 
 ## Storage backend
 

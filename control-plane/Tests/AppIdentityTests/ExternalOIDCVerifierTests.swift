@@ -63,8 +63,8 @@ struct ExternalOIDCVerifierTests {
 
         var token: Token { Token(iss: state.withLockedValue { $0.issuer }) }
 
-        func verify(_ jwt: String, for account: UUID? = nil) async -> UUID? {
-            await verifier.verify(token: jwt, accountID: account ?? accountID, on: app.db, logger: app.logger)
+        func verify(_ jwt: String, for account: UUID? = nil) async throws -> ExternalOIDCVerifier.VerificationResult {
+            try await verifier.verify(token: jwt, accountID: account ?? accountID, on: app.db, logger: app.logger)
         }
 
         func exchange(
@@ -171,17 +171,17 @@ struct ExternalOIDCVerifierTests {
     func issuerSelection() async throws {
         try await withIssuer { f in
             let good = try await f.signer.sign(f.token)
-            #expect(await f.verify(good, for: UUID()) == nil)
+            #expect(try await f.verify(good, for: UUID()) == .refused("untrustedIssuer"))
             var other = f.token
             other.iss += "/"
-            #expect(await f.verify(try await f.signer.sign(other)) == nil)
+            #expect(try await f.verify(f.signer.sign(other)) == .refused("untrustedIssuer"))
             for alg in ["none", "HS256"] {
                 let unsigned = TestTokens.unsigned(header: ["alg": alg], claims: ["iss": f.token.iss])
-                #expect(await f.verify(unsigned) == nil)
+                #expect(try await f.verify(unsigned) == .refused("algorithm"))
             }
             #expect(f.state.withLockedValue { $0.discoveryHits } == 0)
             f.state.withLockedValue { $0.mismatch = true }
-            #expect(await f.verify(good) == nil)
+            #expect(try await f.verify(good) == .refused("discovery"))
             #expect(f.state.withLockedValue { $0.discoveryHits } == 1)
             #expect(f.state.withLockedValue { $0.keyHits } == 0)
         }
@@ -191,28 +191,30 @@ struct ExternalOIDCVerifierTests {
     func exactClaims() async throws {
         try await withIssuer { f in
             let good = try await f.signer.sign(f.token)
-            #expect(await f.verify(good) == f.trustID)
+            #expect(try await f.verify(good) == .accepted(f.trustID))
             let wrongKey = try await Signer(id: "one").sign(f.token)
-            #expect(await f.verify(wrongKey) == nil)
-            let changes: [(inout Token) -> Void] = [
-                { $0.sub += "2" }, { $0.aud = "other" }, { $0.ref = "Main" }, { $0.ref = nil },
-                { $0.repository_id = "124" }, { $0.repository_id = nil },
-                { $0.exp = 969 }, { $0.nbf = 1031 }, { $0.iat = 1031 },
-                { $0.exp = nil }, { $0.nbf = nil }, { $0.iat = nil },
+            #expect(try await f.verify(wrongKey) == .refused("signatureOrClaims"))
+            let changes: [(reason: String, change: (inout Token) -> Void)] = [
+                ("subject", { $0.sub += "2" }), ("audience", { $0.aud = "other" }),
+                ("extraClaim", { $0.ref = "Main" }), ("extraClaim", { $0.ref = nil }),
+                ("extraClaim", { $0.repository_id = "124" }), ("extraClaim", { $0.repository_id = nil }),
+                ("expired", { $0.exp = 969 }), ("premature", { $0.nbf = 1031 }), ("premature", { $0.iat = 1031 }),
+                ("signatureOrClaims", { $0.exp = nil }), ("signatureOrClaims", { $0.nbf = nil }),
+                ("signatureOrClaims", { $0.iat = nil }),
             ]
-            for change in changes {
+            for (reason, change) in changes {
                 var bad = f.token
                 change(&bad)
                 let signed = try await f.signer.sign(bad)
-                #expect(await f.verify(signed) == nil)
+                #expect(try await f.verify(signed) == .refused(reason))
             }
             var skew = f.token
             skew.aud = "strato"
             skew.nbf = 1029
-            #expect(await f.verify(try await f.signer.sign(skew)) == f.trustID)
+            #expect(try await f.verify(f.signer.sign(skew)) == .accepted(f.trustID))
             #expect(f.state.withLockedValue { $0.keyHits } == 1)
             try await ServiceAccountOIDCTrust.query(on: f.app.db).filter(\.$id == f.trustID).delete()
-            #expect(await f.verify(good) == nil)
+            #expect(try await f.verify(good) == .refused("untrustedIssuer"))
         }
     }
 
@@ -220,11 +222,11 @@ struct ExternalOIDCVerifierTests {
     func isolation() async throws {
         try await withIssuer { f in
             let good = try await f.signer.sign(f.token)
-            await withTaskGroup(of: UUID?.self) { group in
+            try await withThrowingTaskGroup(of: ExternalOIDCVerifier.VerificationResult.self) { group in
                 for _ in 0..<6 {
-                    group.addTask { await f.verify(good) }
+                    group.addTask { try await f.verify(good) }
                 }
-                for await match in group { #expect(match == f.trustID) }
+                for try await match in group { #expect(match == .accepted(f.trustID)) }
             }
             #expect(f.state.withLockedValue { $0.discoveryHits } == 1)
             #expect(f.state.withLockedValue { $0.keyHits } == 1)
@@ -238,10 +240,10 @@ struct ExternalOIDCVerifierTests {
             let trust = try body.trust(accountID: f.accountID, creator: .user(UUID()), configuration: config)
             try await trust.create(on: f.app.db)
             let unavailable = try await f.signer.sign(other)
-            #expect(await f.verify(unavailable) == nil)
-            #expect(await f.verify(unavailable) == nil)
+            #expect(try await f.verify(unavailable) == .refused("unavailable"))
+            #expect(try await f.verify(unavailable) == .refused("unavailable"))
             #expect(f.state.withLockedValue { $0.offlineHits } == 1)
-            #expect(await f.verify(good) == f.trustID)
+            #expect(try await f.verify(good) == .accepted(f.trustID))
             #expect(f.state.withLockedValue { $0.discoveryHits } == 1)
         }
     }
@@ -250,29 +252,29 @@ struct ExternalOIDCVerifierTests {
     func rotation() async throws {
         try await withIssuer { f in
             let original = try await f.signer.sign(f.token)
-            #expect(await f.verify(original) == f.trustID)
+            #expect(try await f.verify(original) == .accepted(f.trustID))
             let rotated = Signer(id: "two")
             let fresh = try await rotated.sign(f.token)
             try f.state.withLockedValue { $0.jwks = try rotated.jwks() }
-            #expect(await f.verify(fresh) == f.trustID)
-            #expect(await f.verify(original) == nil)
+            #expect(try await f.verify(fresh) == .accepted(f.trustID))
+            #expect(try await f.verify(original) == .refused("unknownKey"))
             for index in 1...3 {
                 let unknown = try await Signer(id: "other-\(index)").sign(f.token)
-                #expect(await f.verify(unknown) == nil)
+                #expect(try await f.verify(unknown) == .refused("unknownKey"))
             }
             #expect(f.state.withLockedValue { $0.keyHits } == 2)
             f.state.withLockedValue { $0.time += 301 }
-            #expect(await f.verify(fresh) == f.trustID)
+            #expect(try await f.verify(fresh) == .accepted(f.trustID))
             #expect(f.state.withLockedValue { $0.keyHits } == 3)
             f.state.withLockedValue {
                 $0.time += 301; $0.down = true
             }
-            #expect(await f.verify(fresh) == f.trustID)
-            #expect(await f.verify(fresh) == f.trustID)
+            #expect(try await f.verify(fresh) == .accepted(f.trustID))
+            #expect(try await f.verify(fresh) == .accepted(f.trustID))
             #expect(f.state.withLockedValue { $0.discoveryHits } == 4)
             f.state.withLockedValue { $0.time += 600 }
-            #expect(await f.verify(fresh) == nil)
-            #expect(await f.verify(fresh) == nil)
+            #expect(try await f.verify(fresh) == .refused("unavailable"))
+            #expect(try await f.verify(fresh) == .refused("unavailable"))
             #expect(f.state.withLockedValue { $0.discoveryHits } == 5)
         }
     }
@@ -316,12 +318,10 @@ struct ExternalOIDCVerifierTests {
         try await withIssuer { f in
             let path = "/api/service-accounts/\(f.accountID)/oidc-trusts"
             try await ServiceAccountOIDCTrust.query(on: f.app.db).filter(\.$id == f.trustID).delete()
-            try await f.app.test(.PUT, "/api/service-accounts/\(f.accountID)/project-role") { req in
-                req.headers.bearerAuthorization = .init(token: f.adminToken)
-                try req.content.encode(["role": "viewer"])
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-            }
+            let account = try #require(try await ServiceAccount.find(f.accountID, on: f.app.db))
+            try await RoleBindingService.grant(
+                principalType: .serviceAccount, principalID: f.accountID, role: .viewer,
+                nodeType: .project, nodeID: account.$project.id, createdBy: nil, on: f.app.db)
             var trustID: UUID?
             try await f.app.test(.POST, path) { req in
                 req.headers.bearerAuthorization = .init(token: f.adminToken)

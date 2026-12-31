@@ -6,7 +6,7 @@ import Vapor
 /// Verifies an outside identity for one account. Only the database selects a
 /// discovery URL. Neither the unverified token nor its header can supply one.
 struct ExternalOIDCVerifier: Sendable {
-    enum VerificationResult {
+    enum VerificationResult: Equatable {
         case accepted(UUID)
         case refused(String)
     }
@@ -21,18 +21,10 @@ struct ExternalOIDCVerifier: Sendable {
         self.now = now
     }
 
-    /// The exchange must still reference this trust in its insert transaction.
-    /// A trust may have been removed while the issuer was answering.
-    func verify(token: String, accountID: UUID, on db: any Database, logger: Logger) async -> UUID? {
-        guard
-            case .accepted(let trustID) = try? await verifyWithReason(
-                token: token, accountID: accountID, on: db, logger: logger)
-        else { return nil }
-        return trustID
-    }
-
     /// Only stable, bounded categories leave the verifier; token data never does.
-    func verifyWithReason(
+    /// The exchange must still reference the accepted trust in its insert
+    /// transaction. It may have been removed while the issuer was answering.
+    func verify(
         token: String, accountID: UUID, on db: any Database, logger: Logger
     ) async throws -> VerificationResult {
         do {

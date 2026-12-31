@@ -294,9 +294,11 @@ struct RateLimitMiddleware: AsyncMiddleware {
 
         // OAuth device grant: `/oauth/token` is polled every ~5s per login and
         // must fit the roomy api bucket (device codes are 256-bit, and per-code
-        // interval enforcement returns slow_down); the endpoints that create
-        // rows or probe token hashes get the tight auth bucket.
-        if path == "/oauth/device_authorization" || path == "/oauth/revoke" {
+        // interval enforcement returns slow_down). `/oauth/revoke` fits it too:
+        // CI jobs that share an address all sign out through it, and the tokens
+        // can't be guessed. The endpoint that creates rows for anyone gets the
+        // tight auth bucket.
+        if path == "/oauth/device_authorization" {
             return .auth
         }
         return .api

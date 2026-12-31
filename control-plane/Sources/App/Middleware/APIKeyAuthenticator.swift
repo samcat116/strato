@@ -64,8 +64,8 @@ extension Request {
     /// (the user is present in person) and for an agent's JWT-SVID (a workload
     /// identity names a principal and never narrows one).
     ///
-    /// The three bearer authenticators guard on disjoint token prefixes
-    /// (`sk_` / `st_` / compact JWS), so at most one of these is ever set.
+    /// The bearer authenticators guard on disjoint token prefixes
+    /// (`sk_` / `st_` / `sat_` / compact JWS), so at most one of these is ever set.
     var credential: CredentialReference? {
         if let apiKey { return CredentialReference(kind: .apiKey, id: apiKey.id) }
         if let cliSession { return CredentialReference(kind: .cliSession, id: cliSession.id) }

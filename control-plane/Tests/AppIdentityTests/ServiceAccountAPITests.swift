@@ -132,8 +132,9 @@ final class ServiceAccountAPITests {
             }
             #expect(try await ServiceAccount.find(accountID, on: app.db) == nil)
             // Its bindings were cleaned up.
-            let leftover = try await RoleBindingService.activeBindings(
-                nodeType: .serviceAccount, nodeID: accountID, on: app.db)
+            let leftover = try await RoleBinding.query(on: app.db)
+                .filter(\.$nodeType == IAMNodeType.serviceAccount.rawValue).filter(\.$nodeID == accountID).active()
+                .all()
             #expect(leftover.isEmpty)
         }
     }
@@ -257,6 +258,7 @@ final class ServiceAccountAPITests {
                 ])
             #expect(events.count == 2)
             #expect(events.allSatisfy { $0.userID?.uuidString == trust.createdBy })
+            #expect(events.allSatisfy { $0.metadata?["claims"] == #"{"repository_id":"123"}"# })
         }
     }
 
@@ -533,9 +535,9 @@ final class ServiceAccountAPITests {
                 #expect(res.status == .noContent)
             }
             #expect(
-                try await RoleBindingService.activeBindings(
-                    principalType: .workload, principalID: registrationID, on: app.db
-                ).isEmpty)
+                try await RoleBinding.query(on: app.db)
+                    .filter(\.$principalType == IAMPrincipalType.workload.rawValue)
+                    .filter(\.$principalID == registrationID!).active().all().isEmpty)
         }
     }
 }
