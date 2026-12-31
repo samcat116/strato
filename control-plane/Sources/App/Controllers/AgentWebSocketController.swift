@@ -718,10 +718,16 @@ struct AgentWebSocketController: RouteCollection {
                 // Frames accepted before EOF belong ahead of disconnect
                 // cleanup. In particular, final exec output/exit must reach
                 // the browser before its session is torn down. Tracked, because
-                // this uses the database, which shutdown closes.
+                // this uses the database, which shutdown closes. When shutdown
+                // can't wait any longer, the frames that are left are dropped.
                 req.application.backgroundTasks.spawn {
                     await authorityTask.value
-                    await processor.finishAndDrain()
+                    await withTaskCancellationHandler {
+                        await processor.finishAndDrain()
+                    } onCancel: {
+                        _ = processor.stopAndDiscard()
+                    }
+                    guard !Task.isCancelled else { return }
                     guard
                         req.application.websocketManager.removeClosedConnection(
                             agentKey: agentKey, ifCurrent: ws)
@@ -738,8 +744,10 @@ struct AgentWebSocketController: RouteCollection {
                         agentKey: agentKey, reason: "agent disconnected")
                     await req.application.guestExecSessionManager.closeAllSessions(
                         forAgent: agentKey, reason: "agent disconnected")
+                    guard !Task.isCancelled else { return }
                     await req.application.sandboxStreams.closeAll(
                         forAgent: agentKey, reason: "agent disconnected")
+                    guard !Task.isCancelled else { return }
                     await req.agentService.removeAgent(agentKey, inventorySession: inventorySessionID)
                 }
             }

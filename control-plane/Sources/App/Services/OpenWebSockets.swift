@@ -5,9 +5,9 @@ import Vapor
 /// The sockets to agents and browsers that are open on this replica, so that
 /// they can be closed before it stops.
 ///
-/// Vapor leaves open sockets alone. It waits ten seconds for them, gives up, and
-/// clears the application, and then the next frame or close on one of them ends
-/// the process with a fatal error.
+/// Vapor leaves open sockets alone. Left to itself, it waits ten seconds for them,
+/// gives up, and clears the application, and then the next frame or close on one of
+/// them ends the process with a fatal error.
 final class OpenWebSockets: Sendable {
     private struct State {
         var sockets: [ObjectIdentifier: WebSocket] = [:]
@@ -68,10 +68,70 @@ extension Application {
     var openWebSockets: OpenWebSockets { lazyService(OpenWebSocketsKey.self) { OpenWebSockets() } }
 }
 
+/// The HTTP requests that this replica is working on.
+///
+/// The server only knows its connections. When the client hangs up, the
+/// connection is gone but its request runs on, and still uses the database.
+final class RunningRequests: Sendable {
+    private let state = NIOLockedValueBox(0)
+
+    var count: Int { state.withLockedValue { $0 } }
+
+    fileprivate func change(by difference: Int) { state.withLockedValue { $0 += difference } }
+
+    /// Returns when no request runs, or at `deadline`.
+    func waitForAll(until deadline: ContinuousClock.Instant) async {
+        while count > 0, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+}
+
+/// Counts every request, so it has to be the outermost middleware.
+struct RunningRequestsMiddleware: Middleware {
+    let requests: RunningRequests
+
+    func respond(to request: Request, chainingTo next: any Responder) -> EventLoopFuture<Response> {
+        requests.change(by: 1)
+        return next.respond(to: request).always { _ in requests.change(by: -1) }
+    }
+}
+
+extension Application {
+    private struct RunningRequestsKey: StorageKey, LockKey { typealias Value = RunningRequests }
+
+    var runningRequests: RunningRequests { lazyService(RunningRequestsKey.self) { RunningRequests() } }
+}
+
+/// Ends all connections and requests before anything that serves them stops: no
+/// new ones, sockets closed, waiting polls answered, and other requests given
+/// `limit` to finish.
+///
+/// Vapor itself stops the server last, after Fluent has closed the databases, and
+/// a request that reads `req.db` in between ends the process (#2294).
+///
 /// Runs before `BackgroundTaskLifecycle`, which then waits for what the closed
 /// sockets leave to do in the database.
-struct OpenWebSocketsLifecycle: LifecycleHandler {
+struct ConnectionsLifecycle: LifecycleHandler {
+    /// With the time that `BackgroundTaskRegistry.drain` takes at most, well
+    /// inside the 60 seconds that the Compose and Helm deployments allow.
+    var limit: Duration = .seconds(20)
+
     func shutdownAsync(_ application: Application) async {
+        let deadline = ContinuousClock.now + limit
+        await application.desiredStatePollRegistry.stop()
+        // Waits for the connections, for up to its own `shutdownTimeout`.
+        async let serverStops: Void = application.server.shutdown()
         await application.openWebSockets.closeAll()
+        await serverStops
+        // Last, when no connection is left that could bring another one.
+        await application.runningRequests.waitForAll(until: deadline)
+
+        let left = application.runningRequests.count
+        if left > 0 {
+            application.logger.error(
+                "Requests are still running, and the database closes now",
+                metadata: ["requests": .stringConvertible(left)])
+        }
     }
 }

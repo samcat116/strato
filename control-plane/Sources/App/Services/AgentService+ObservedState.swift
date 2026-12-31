@@ -34,6 +34,7 @@ extension AgentService {
     ) -> Task<Void, Never> {
         return enqueueInventoryOperation(for: agentKey) { [weak self] in
             await withBackgroundSpan("agent observed state") {
+                guard !Task.isCancelled else { return }
                 await self?.applyQueuedObservedStateReport(envelope, fromAgentKey: agentKey, inventorySession: session)
             }
         }
@@ -42,6 +43,9 @@ extension AgentService {
     /// Session transitions share this lane with the entire asynchronous apply,
     /// including its destructive transactions. A successor drains its predecessor
     /// before resetting the baseline; actor reentrancy cannot cross that boundary.
+    ///
+    /// Tracked, so that shutdown waits for it and can cancel it: every operation
+    /// uses the database.
     @discardableResult
     func enqueueInventoryOperation(
         for agentKey: String, operation: @escaping @Sendable () async -> Void
@@ -49,13 +53,32 @@ extension AgentService {
         nextReportTailId &+= 1
         let id = nextReportTailId
         let predecessor = reportTails[agentKey]?.task
-        let task = Task { [weak self] in
+        let task = backgroundTasks.spawn { [weak self] in
             await predecessor?.value
             await operation()
             await self?.retireReportTail(agentKey: agentKey, id: id)
         }
         reportTails[agentKey] = (id, task)
         return task
+    }
+
+    /// Runs `operation` in the agent's inventory lane and returns its result.
+    /// Throws `CancellationError` without running it when shutdown has cancelled
+    /// the caller or the lane.
+    func inInventoryOrder<Value: Sendable>(
+        for agentKey: String, operation: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value {
+        try Task.checkCancellation()
+        return try await withCheckedThrowingContinuation { continuation in
+            enqueueInventoryOperation(for: agentKey) {
+                do {
+                    try Task.checkCancellation()
+                    continuation.resume(returning: try await operation())
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
     }
 
     /// Drop the chain bookkeeping once the finishing link is still the tail,

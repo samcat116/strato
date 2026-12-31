@@ -78,7 +78,7 @@ struct DesiredStatePollTests {
 
     private func poll(
         app: Application, port: Int, identity: String = "agent/poll-agent", ifNoneMatch: String? = nil,
-        inventorySessionID: UUID? = nil
+        inventorySessionID: UUID? = nil, timeout: TimeAmount? = nil
     ) async throws -> ClientResponse {
         let header = xfccHeader(identity: identity)
         let row = try await Agent.query(on: app.db).filter(\.$name == String(identity.split(separator: "/").last ?? ""))
@@ -98,6 +98,7 @@ struct DesiredStatePollTests {
             if let ifNoneMatch {
                 req.headers.add(name: "If-None-Match", value: ifNoneMatch)
             }
+            req.timeout = timeout
         }
     }
 
@@ -462,6 +463,88 @@ struct DesiredStatePollTests {
         }
     }
 
+    /// The assembly has read the host's VMs and is still reading other tables
+    /// when one of them changes and the doorbell rings for it. No poll is parked yet to hear it (#2292).
+    @Test("A doorbell that is delivered during an assembly isn't lost")
+    func doorbellDuringAssembly() async throws {
+        try await withRunningPollApp { app, port in
+            self.enableSPIRE(on: app)
+            let agent = try await self.registerAgentRow(app: app, name: "poll-agent")
+            app.desiredStatePollHoldWindow = .seconds(30)
+
+            let builder = TestDataBuilder(db: app.db)
+            let org = try await builder.createOrganization(name: "Gap Org")
+            let project = try await builder.createProject(
+                name: "Gap Project", description: "poll tests", organization: org)
+            let vm = try await builder.createVM(name: "gap-vm", project: project)
+            vm.hypervisorId = agent.id!.uuidString
+            try await vm.save(on: app.db)
+            try await attachBootVolume(to: vm, on: agent.id!.uuidString, using: app.db)
+
+            let first = try await self.poll(app: app, port: port)
+            let etag = try #require(first.headers.first(name: .eTag))
+
+            let sql = try #require(app.db as? any SQLDatabase)
+            let started = ContinuousClock.now
+            let pending = try await app.db.transaction { tx in
+                let lock = try #require(tx as? any SQLDatabase)
+                try await lock.raw("LOCK TABLE sandboxes IN ACCESS EXCLUSIVE MODE").run()
+                let pending = Task { try await self.poll(app: app, port: port, ifNoneMatch: etag) }
+                var isWaiting = false
+                while !isWaiting, ContinuousClock.now < started + .seconds(20) {
+                    try await Task.sleep(for: .milliseconds(5))
+                    isWaiting =
+                        try await sql.raw(
+                            "SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'sandboxes'::regclass"
+                        ).first() != nil
+                }
+                #expect(isWaiting)
+
+                vm.generation += 1
+                try await vm.save(on: app.db)
+                let registry = app.desiredStatePollRegistry
+                let before = await registry.deliveryCount
+                await registry.ring(agentKey: "spiffe://strato.local/agent/poll-agent")
+                while await registry.deliveryCount == before { try await Task.sleep(for: .milliseconds(5)) }
+                #expect(await registry.parkedAgentKeys.isEmpty)
+                return pending
+            }
+
+            let response = try await pending.value
+            #expect(response.status == .ok)
+            #expect(started.duration(to: .now) < .seconds(20))
+            #expect(try self.decodeSync(response).vms.values.map(\.generation) == [vm.generation])
+        }
+    }
+
+    @Test("Only a delivery to this agent, or to all, keeps it from parking")
+    func onlyOwnDeliveriesSkipParking() async {
+        let registry = DesiredStatePollRegistry()
+        func deliver(_ ring: () async -> Void) async {
+            let before = await registry.deliveryCount
+            await ring()
+            while await registry.deliveryCount == before { await Task.yield() }
+        }
+        /// Whether a wait for agent "a" that knows of `count` deliveries parks.
+        func parks(after count: UInt64) async -> Bool {
+            let deadline = ContinuousClock.now + .milliseconds(200)
+            await registry.wait(agentKey: "a", until: deadline, after: count)
+            return ContinuousClock.now >= deadline
+        }
+
+        await deliver { await registry.ring(agentKey: "a") }
+        let count = await registry.deliveryCount
+        #expect(await parks(after: count))
+        await deliver { await registry.ring(agentKey: "b") }
+        #expect(await parks(after: count))
+        await deliver { await registry.ringAll() }
+        #expect(await !parks(after: count))
+        let next = await registry.deliveryCount
+        await deliver { await registry.ring(agentKey: "a") }
+        #expect(await !parks(after: next))
+        #expect(await parks(after: await registry.deliveryCount))
+    }
+
     /// An idle poll is the fleet's steady state, so it must cost one assembly,
     /// not two. A change nobody rang for is therefore not noticed by the poll
     /// that was already parked; it costs one round trip, because the agent's
@@ -600,6 +683,70 @@ struct DesiredStatePollTests {
             #expect(responses.allSatisfy { $0.status == .notModified })
             // Including the refused one: nothing came back early.
             #expect(elapsed >= .milliseconds(500))
+        }
+    }
+
+    /// The server must be gone before the databases close: a request that is
+    /// still served then ends the process (#2294).
+    @Test("Shutdown answers parked and refused polls, then serves nobody")
+    func shutdownAnswersPolls() async throws {
+        try await withRunningPollApp { app, port in
+            self.enableSPIRE(on: app)
+            _ = try await self.registerAgentRow(app: app, name: "poll-agent")
+            app.desiredStatePollHoldWindow = .seconds(60)
+
+            let first = try await self.poll(app: app, port: port)
+            let etag = try #require(first.headers.first(name: .eTag))
+
+            // One more than the cap, so that one of them idles instead of parking.
+            let count = DesiredStatePollRegistry.maxParkedPollsPerAgent + 1
+            let started = ContinuousClock.now
+            try await withThrowingTaskGroup(of: ClientResponse.self) { group in
+                for _ in 0..<count {
+                    group.addTask { try await self.poll(app: app, port: port, ifNoneMatch: etag) }
+                }
+                for _ in 0..<400 where await app.desiredStatePollRegistry.parkedCount < count {
+                    try await Task.sleep(for: .milliseconds(25))
+                }
+                #expect(await app.desiredStatePollRegistry.parkedCount == count)
+
+                await ConnectionsLifecycle().shutdownAsync(app)
+
+                for try await response in group {
+                    #expect(response.status == .notModified)
+                    #expect(response.headers.first(name: .eTag) == etag)
+                }
+            }
+            #expect(ContinuousClock.now - started < .seconds(30))
+            await #expect(throws: (any Error).self) { try await self.poll(app: app, port: port) }
+        }
+    }
+
+    /// The server forgets a request when its connection closes, but the request
+    /// goes on and still uses the database (#2294).
+    @Test("Shutdown waits for a request whose client has hung up")
+    func shutdownWaitsForAbandonedRequest() async throws {
+        try await withRunningPollApp { app, port in
+            self.enableSPIRE(on: app)
+            _ = try await self.registerAgentRow(app: app, name: "poll-agent")
+
+            let shutdown = try await app.db.transaction { tx in
+                let lock = try #require(tx as? any SQLDatabase)
+                try await lock.raw("LOCK TABLE sandboxes IN ACCESS EXCLUSIVE MODE").run()
+                await #expect(throws: (any Error).self) {
+                    try await self.poll(app: app, port: port, timeout: .seconds(1))
+                }
+                #expect(app.runningRequests.count == 1)
+
+                let shutdown = Task {
+                    await ConnectionsLifecycle().shutdownAsync(app)
+                    return app.runningRequests.count
+                }
+                try await Task.sleep(for: .milliseconds(300))
+                #expect(app.runningRequests.count == 1)
+                return shutdown
+            }
+            #expect(await shutdown.value == 0)
         }
     }
 

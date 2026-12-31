@@ -71,6 +71,9 @@ extension Application {
         // above this middleware and miss the security headers.
         middleware.use(SecurityHeadersMiddleware(enableHSTS: servedOverTLS), at: .beginning)
 
+        // Outside everything else, so that shutdown waits for all of a request.
+        middleware.use(RunningRequestsMiddleware(requests: runningRequests), at: .beginning)
+
         // Harden the session cookie: always HTTPOnly, and Secure whenever we're
         // behind TLS so the cookie can't leak over a downgraded/plaintext request.
         // SameSite=lax keeps the cookie on top-level navigations (needed for the

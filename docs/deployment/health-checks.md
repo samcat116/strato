@@ -96,6 +96,13 @@ balancer still polling gets a definitive answer instead of a connection reset.
 It then closes the WebSockets of its agents, consoles and shells with code 1001
 (going away). Agents connect again by themselves.
 
+Waiting long polls are answered at once, and other running requests get up to 20
+seconds. Background work, such as marking the replica's agents offline, then
+gets up to 10 seconds, and 5 more after it is told to stop. Only after that does
+the process close its database connections. A stop therefore takes at most about
+35 seconds. A request that is still running then may end the process with an
+error, and the log says so.
+
 The process cannot delay its own shutdown once Vapor has begun it, so the drain
 *window* is the orchestrator's job.
 
