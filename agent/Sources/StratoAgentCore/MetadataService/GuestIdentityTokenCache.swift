@@ -32,6 +32,22 @@ public struct GuestIdentityMinter: Sendable {
 public enum GuestIdentityMintingError: Error, Sendable, Equatable {
     case unavailable
     case invalidResponse
+    /// The host's clock is too far from the control plane's to use the token.
+    /// The offset is positive when the host is ahead.
+    case clockMismatch(hostOffset: TimeInterval)
+}
+
+extension GuestIdentityMintingError: CustomStringConvertible {
+    public var description: String {
+        switch self {
+        case .unavailable: return "unavailable"
+        case .invalidResponse: return "invalidResponse"
+        case .clockMismatch(let offset):
+            let seconds = String(format: "%.1f", abs(offset))
+            return "this host's clock is \(seconds) seconds \(offset < 0 ? "behind" : "ahead of") "
+                + "the control plane's; check time synchronization"
+        }
+    }
 }
 
 /// Agent-side JWT-SVID cache, keyed by the authority boundary the issue names:
@@ -43,17 +59,24 @@ public actor GuestIdentityTokenCache {
         let audience: String
     }
 
+    /// Both times are on the host's clock.
     private struct Entry: Sendable {
         let response: GuestJWTSVIDResponse
         let refreshAfter: Date
+        let expiresAt: Date
         let policy: IdentityPolicy
     }
 
     private struct Pending: Sendable {
         let id: UUID
         let policy: IdentityPolicy
+        let startedAt: Date
         let task: Task<GuestJWTSVIDResponse, Error>
     }
+
+    /// How much of a clock difference between the host and the control plane is
+    /// corrected for.
+    static let clockTolerance: TimeInterval = 60
 
     private var entries: [Key: Entry] = [:]
     private var inFlight: [Key: Pending] = [:]
@@ -94,7 +117,7 @@ public actor GuestIdentityTokenCache {
             task = Task {
                 try await minter.mint(vmId: vmId, audience: audience, ttlSeconds: ttl)
             }
-            pending = Pending(id: UUID(), policy: policy, task: task)
+            pending = Pending(id: UUID(), policy: policy, startedAt: now, task: task)
             inFlight[key] = pending
         }
 
@@ -103,25 +126,56 @@ public actor GuestIdentityTokenCache {
             let completedAt = max(now, currentDate())
             if inFlight[key]?.id == pending.id { inFlight.removeValue(forKey: key) }
             guard !task.isCancelled else { throw CancellationError() }
-            let issuedAt = min(response.issuedAt ?? completedAt, completedAt)
+            let issuedAt = response.issuedAt ?? completedAt
+            let lifetime = response.expiresAt.timeIntervalSince(issuedAt)
             guard response.spiffeId == policy.spiffeID,
                 response.audiences == [audience],
-                response.expiresAt > completedAt,
-                response.expiresAt.timeIntervalSince(issuedAt) <= TimeInterval(ttl)
+                lifetime <= TimeInterval(ttl)
             else {
                 throw GuestIdentityMintingError.invalidResponse
             }
-            let refreshAfter = issuedAt.addingTimeInterval(response.expiresAt.timeIntervalSince(issuedAt) / 2)
-            entries[key] = Entry(response: response, refreshAfter: refreshAfter, policy: policy)
+            let window = try Self.hostWindow(
+                issuedAt: issuedAt, lifetime: lifetime,
+                requestedAt: pending.startedAt, completedAt: completedAt)
+            entries[key] = Entry(
+                response: response, refreshAfter: window.issuedAt.addingTimeInterval(lifetime / 2),
+                expiresAt: window.expiresAt, policy: policy)
             return response
         } catch {
             let completedAt = max(now, currentDate())
             if inFlight[key]?.id == pending.id { inFlight.removeValue(forKey: key) }
-            if let cached, cached.policy == policy, completedAt < cached.response.expiresAt {
+            if let cached, cached.policy == policy, completedAt < cached.expiresAt {
                 return cached.response
             }
             throw error
         }
+    }
+
+    /// Translates a token's times from the control plane's clock to the host's.
+    ///
+    /// The token was issued between the request and its answer, so an issue time
+    /// outside that span shows how far the clocks are apart. A host that is
+    /// ahead by more than the tolerance still gets the token while it has time
+    /// left after the largest correction.
+    private static func hostWindow(
+        issuedAt: Date, lifetime: TimeInterval, requestedAt: Date, completedAt: Date
+    ) throws -> (issuedAt: Date, expiresAt: Date) {
+        let behind = issuedAt.timeIntervalSince(completedAt)
+        guard behind <= clockTolerance else {
+            throw GuestIdentityMintingError.clockMismatch(hostOffset: -behind)
+        }
+        // SPIRE cuts times down to whole seconds, so an issue time up to a
+        // second before the request says nothing about the clocks.
+        let ahead = requestedAt.timeIntervalSince(issuedAt) - 1
+        let correction = behind > 0 ? -behind : min(max(0, ahead), clockTolerance)
+        let hostIssuedAt = issuedAt.addingTimeInterval(correction)
+        let hostExpiresAt = hostIssuedAt.addingTimeInterval(lifetime)
+        guard hostExpiresAt > completedAt else {
+            throw ahead > clockTolerance
+                ? GuestIdentityMintingError.clockMismatch(hostOffset: ahead)
+                : GuestIdentityMintingError.invalidResponse
+        }
+        return (hostIssuedAt, hostExpiresAt)
     }
 
     /// Drop credentials and work that no longer match the authoritative policy.

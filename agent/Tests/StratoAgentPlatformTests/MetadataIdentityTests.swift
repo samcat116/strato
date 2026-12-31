@@ -336,4 +336,98 @@ struct MetadataIdentityTests {
 
         #expect(result.status == 503)
     }
+
+    /// Asks a cache for a token when the control plane's clock reads
+    /// `controlPlaneNow` and the host's differs from it by `hostOffset`.
+    private static func mint(
+        hostOffset: TimeInterval,
+        lifetime: TimeInterval = 300,
+        ttlSeconds: Int = 300
+    ) async throws -> GuestJWTSVIDResponse {
+        let vmId = UUID()
+        let hostNow = controlPlaneNow.addingTimeInterval(hostOffset)
+        let cache = GuestIdentityTokenCache(currentDate: { hostNow })
+        let response = token(
+            "token", vmId: vmId, issuedAt: controlPlaneNow,
+            expiresAt: controlPlaneNow.addingTimeInterval(lifetime))
+        return try await cache.token(
+            vmId: vmId, audience: audience,
+            policy: IdentityPolicy(
+                spiffeId: "spiffe://strato.local/vm/\(vmId.uuidString)",
+                audiences: [audience], ttlSeconds: ttlSeconds),
+            now: hostNow,
+            minter: GuestIdentityMinter { _, _, _ in response })
+    }
+
+    private static let controlPlaneNow = Date(timeIntervalSince1970: 2_000_000_000)
+
+    @Test(
+        "A token is served when the host's clock is a little behind or ahead",
+        arguments: [-60, -5, -1.1, -0.5, 0, 0.5, 1.1, 5, 60, 200])
+    func smallClockOffsetIsAccepted(hostOffset: TimeInterval) async throws {
+        #expect(try await Self.mint(hostOffset: hostOffset).token == "token")
+    }
+
+    @Test("A short-lived token is served on a host whose clock is past its expiry")
+    func shortTokenOnHostAhead() async throws {
+        #expect(try await Self.mint(hostOffset: 15, lifetime: 10, ttlSeconds: 10).token == "token")
+    }
+
+    @Test("A token that lives longer than requested is refused whatever the clocks say", arguments: [-5, 0, 5])
+    func longLifetimeIsRefusedWithClockOffset(hostOffset: TimeInterval) async {
+        await #expect(throws: GuestIdentityMintingError.invalidResponse) {
+            try await Self.mint(hostOffset: hostOffset, lifetime: 301)
+        }
+    }
+
+    @Test("Clocks that are too far apart are named with the difference")
+    func largeClockOffsetIsReported() async {
+        let behind = await #expect(throws: GuestIdentityMintingError.self) {
+            try await Self.mint(hostOffset: -90)
+        }
+        #expect(behind == .clockMismatch(hostOffset: -90))
+        #expect(behind.map { "\($0)" }?.contains("90.0 seconds behind the control plane's") == true)
+
+        let ahead = await #expect(throws: GuestIdentityMintingError.self) {
+            try await Self.mint(hostOffset: 401)
+        }
+        #expect(ahead == .clockMismatch(hostOffset: 400))
+        #expect(ahead.map { "\($0)" }?.contains("400.0 seconds ahead of the control plane's") == true)
+    }
+
+    @Test("A cached token refreshes at half-life and expires by the host's clock", arguments: [-30, 31])
+    func cacheFollowsHostClock(hostOffset: TimeInterval) async throws {
+        let vmId = UUID()
+        let hostNow = Self.controlPlaneNow.addingTimeInterval(hostOffset)
+        let clock = Mutex(hostNow)
+        let cache = GuestIdentityTokenCache(currentDate: { clock.withLock { $0 } })
+        let scripted = ScriptedMinter([
+            .token(
+                Self.token(
+                    "token", vmId: vmId, issuedAt: Self.controlPlaneNow,
+                    expiresAt: Self.controlPlaneNow.addingTimeInterval(300)))
+        ])
+        let policy = IdentityPolicy(
+            spiffeId: "spiffe://strato.local/vm/\(vmId.uuidString)",
+            audiences: [Self.audience], ttlSeconds: 300)
+        func ask(after seconds: TimeInterval) async throws -> String {
+            let now = hostNow.addingTimeInterval(seconds)
+            clock.withLock { $0 = now }
+            return try await cache.token(
+                vmId: vmId, audience: Self.audience, policy: policy, now: now,
+                minter: GuestIdentityMinter { vmId, audience, ttl in
+                    try await scripted.mint(vmId: vmId, audience: audience, ttlSeconds: ttl)
+                }
+            ).token
+        }
+
+        #expect(try await ask(after: 0) == "token")
+        #expect(try await ask(after: 148) == "token")
+        #expect(await scripted.requestCount == 1)
+        // Every later mint fails, so the cached token is served until it expires.
+        #expect(try await ask(after: 151) == "token")
+        #expect(try await ask(after: 298) == "token")
+        #expect(await scripted.requestCount == 3)
+        await #expect(throws: MintFailure.self) { try await ask(after: 300) }
+    }
 }

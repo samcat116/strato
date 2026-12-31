@@ -55,6 +55,9 @@ JWT path.
    has SPIRE mint the token.
 4. The agent caches the token per `(VM, audience)` and refreshes it at half-life.
    If a refresh fails, it serves the cached token only until its signed expiry.
+   The token's times are the control plane's. The agent moves them to the host's
+   clock, by at most 60 seconds, and logs the difference when it refuses a token
+   because the clocks are too far apart.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
