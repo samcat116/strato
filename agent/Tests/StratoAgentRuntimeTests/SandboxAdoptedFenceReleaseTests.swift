@@ -88,10 +88,9 @@ struct SandboxAdoptedFenceReleaseTests {
             minimumQuietMilliseconds: 1,
             exchange: { _, _ in throw SandboxSuspensionGuard.GateError.stale }, validate: { _ in })
         let runtime = try Self.makeRuntime(root: root, transport: transport)
-        try await runtime.sendClockAndRandomness(udsPath: socketPath, restartsRandomGenerator: true)
-        // On a busy host an attempt can time out before the fixture gets to it.
-        let requests = try await fixture.requests.value
-        #expect(requests.count >= 2 && Set(requests) == ["sync_clock"])
+        try await runtime.sendClockAndRandomness(
+            udsPath: socketPath, restartsRandomGenerator: true, attemptTimeout: 60)
+        #expect(try await fixture.requests.value == ["sync_clock", "sync_clock"])
     }
 
     @Test func resyncAfterRestoreAsksAnOldGuestOnce() async throws {
@@ -108,7 +107,8 @@ struct SandboxAdoptedFenceReleaseTests {
             exchange: { _, _ in throw SandboxSuspensionGuard.GateError.stale }, validate: { _ in })
         let runtime = try Self.makeRuntime(root: root, transport: transport)
         await #expect(throws: GuestControlError.self) {
-            try await runtime.sendClockAndRandomness(udsPath: socketPath, restartsRandomGenerator: false)
+            try await runtime.sendClockAndRandomness(
+                udsPath: socketPath, restartsRandomGenerator: false, attemptTimeout: 60)
         }
     }
 
