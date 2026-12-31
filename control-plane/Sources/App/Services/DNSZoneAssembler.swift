@@ -73,10 +73,8 @@ enum DNSZoneAssembler {
 
     /// Assemble several zones in a fixed number of queries.
     ///
-    /// The desired-state sync assembles every zone attached to a site's
-    /// networks on *every* poll of the topology authority, so the per-zone
-    /// shape this replaces was O(zones) round trips against tables whose rows
-    /// are O(VMs). Batching is two queries whether there is one zone or fifty.
+    /// Two queries whether there is one zone or fifty. The desired-state sync
+    /// builds a zone only when its `fingerprints` value has changed.
     ///
     /// The single-zone entry point delegates here rather than the other way
     /// around, so there stays exactly one implementation of what a zone
@@ -130,6 +128,88 @@ enum DNSZoneAssembler {
         }
     }
 
+    /// The addresses that VMs register into the given zones. Only the columns a
+    /// record is made of: whole VM and NIC rows are too expensive to load for
+    /// every name of a zone.
+    private static func registeredAddresses(forZones zoneIDs: [UUID]) -> SQLQueryString {
+        """
+        SELECT l.primary_dns_zone_id AS zone_id, v.hostname, a.family, a.address
+        FROM logical_networks l
+        JOIN vm_network_interfaces n ON n.logical_network_id = l.id
+        JOIN vms v ON v.id = n.vm_id
+        JOIN vm_interface_addresses a ON a.interface_id = n.id
+        WHERE l.primary_dns_zone_id = ANY(\(bind: zoneIDs))
+            AND v.hostname IS NOT NULL
+            AND v.hypervisor_type <> \(bind: HypervisorType.appleVirtualization.protocolValue)
+        """
+    }
+
+    // MARK: - Fingerprint
+
+    /// A zone's name, and a digest of every value its records are built from.
+    struct Fingerprint: Decodable, Sendable {
+        let zoneID: UUID
+        let zoneName: String
+        let value: String
+
+        enum CodingKeys: String, CodingKey {
+            case zoneID = "zone_id"
+            case zoneName = "zone_name"
+            case value
+        }
+    }
+
+    /// Fingerprints the given zones without reading their contents out of the
+    /// database. Two equal ones mean equal contents, so a zone that was built
+    /// before needs no building again (see `DesiredDNSZoneCache`).
+    ///
+    /// Computed from the rows rather than kept as a counter, so no write path
+    /// can forget to raise it. It must cover whatever `assemble` reads: a new
+    /// column there belongs here too. The text form of a row quotes its fields,
+    /// so no value can pass for another field or row.
+    static func fingerprints(forZones zoneIDs: [UUID], on db: any Database) async throws -> [Fingerprint] {
+        guard !zoneIDs.isEmpty else { return [] }
+        return try await db.requireSQL().raw(
+            """
+            WITH derived AS (
+                SELECT zone_id, string_agg(item, ',' ORDER BY item COLLATE "C") AS items
+                FROM (
+                    SELECT zone_id, ROW(hostname, family, address)::text AS item
+                    FROM (\(registeredAddresses(forZones: zoneIDs))) AS registered
+                ) AS rows GROUP BY zone_id
+            ), authored AS (
+                SELECT zone_id, string_agg(item, ',' ORDER BY item COLLATE "C") AS items
+                FROM (
+                    SELECT zone_id, ROW(name, type, value, ttl, view)::text AS item
+                    FROM dns_records WHERE zone_id = ANY(\(bind: zoneIDs))
+                ) AS rows GROUP BY zone_id
+            )
+            SELECT z.id AS zone_id, z.name AS zone_name,
+                encode(sha256(convert_to(ROW(z.name, derived.items, authored.items)::text, 'UTF8')), 'hex') AS value
+            FROM dns_zones z
+            LEFT JOIN derived ON derived.zone_id = z.id
+            LEFT JOIN authored ON authored.zone_id = z.id
+            WHERE z.id = ANY(\(bind: zoneIDs))
+            """
+        ).all(decoding: Fingerprint.self)
+    }
+
+    /// Builds a zone's wire contents together with their fingerprint, or nil
+    /// when the zone is gone. Both come from one snapshot: contents newer than
+    /// their fingerprint would be served again once a change is taken back.
+    static func fingerprintedZone(
+        _ zoneID: UUID, on db: any Database
+    ) async throws -> (fingerprint: String, zone: DesiredDNSZone)? {
+        try await db.transaction { db in
+            // A read-only snapshot is never refused, so this needs no retry.
+            try await db.requireSQL().raw("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").run()
+            guard let fingerprint = try await fingerprints(forZones: [zoneID], on: db).first,
+                let assembled = try await assemble(zones: [zoneID: fingerprint.zoneName], on: db).first
+            else { return nil }
+            return (fingerprint.value, desiredZone(assembled, networkIDs: []))
+        }
+    }
+
     /// The derived records of several zones at once, keyed by zone.
     ///
     /// One query regardless of how many zones are asked for. Grouping is by `(zone, fqdn)`, so a VM with NICs on
@@ -140,20 +220,8 @@ enum DNSZoneAssembler {
         forZones zones: [UUID: String], on db: any Database
     ) async throws -> [UUID: [AssembledDNSRecord]] {
         guard !zones.isEmpty else { return [:] }
-        // Only the columns a record is made of. This runs for every zone of a
-        // site on every poll, so whole VM and NIC rows are too expensive here.
-        let addresses = try await db.requireSQL().raw(
-            """
-            SELECT l.primary_dns_zone_id AS zone_id, v.hostname, a.family, a.address
-            FROM logical_networks l
-            JOIN vm_network_interfaces n ON n.logical_network_id = l.id
-            JOIN vms v ON v.id = n.vm_id
-            JOIN vm_interface_addresses a ON a.interface_id = n.id
-            WHERE l.primary_dns_zone_id = ANY(\(bind: Array(zones.keys)))
-                AND v.hostname IS NOT NULL
-                AND v.hypervisor_type <> \(bind: HypervisorType.appleVirtualization.protocolValue)
-            """
-        ).all(decoding: RegisteredAddress.self)
+        let addresses = try await db.requireSQL().raw(registeredAddresses(forZones: Array(zones.keys)))
+            .all(decoding: RegisteredAddress.self)
 
         // Group by (zone, fqdn, family) so a multi-NIC VM's addresses land in
         // one RRset, then emit the matching PTR for each address.

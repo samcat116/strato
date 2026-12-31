@@ -85,6 +85,9 @@ final class ResolverCapabilityTests {
             #expect(refusedInSwift == expected)
 
             #expect(try await ResolverCapability.incapableAgentNames(inSite: siteID, on: app.db) == expected)
+            #expect(
+                try await ResolverCapability.incapableAgentNames(inSite: siteID, limit: 2, on: app.db)
+                    == Array(expected.prefix(2)))
             let index = try await ResolverCapability.index(on: app.db)
             #expect(index.incapableAgentNames(forSite: siteID) == expected)
             #expect(index.incapableAgentNames(forSite: otherID) == ["elsewhere"])
@@ -107,6 +110,14 @@ final class ResolverCapabilityTests {
             }
 
             #expect(try await ResolverCapability.incapableAgentNames(inSite: siteID, on: app.db).isEmpty)
+
+            // The kept verdict follows the next report, in both directions.
+            let agent = try #require(try await Agent.query(on: app.db).filter(\.$name == "ready-1").first())
+            for (state, names) in [(NodeDependencyFunctionalState.unhealthy, ["ready-1"]), (.healthy, [])] {
+                agent.dependencyObservations = [Self.observation(state: state)]
+                try await agent.save(on: app.db)
+                #expect(try await ResolverCapability.incapableAgentNames(inSite: siteID, on: app.db) == names)
+            }
         }
     }
 

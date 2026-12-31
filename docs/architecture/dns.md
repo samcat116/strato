@@ -136,7 +136,9 @@ attach response itself reports it. It is nil for a network with no attached zone
 ## Assembly: derived ∪ authored
 
 A zone's record set is computed on demand and never stored
-(`DNSZoneAssembler`).
+(`DNSZoneAssembler`). Desired-state polls ask PostgreSQL for a fingerprint of the
+zone first. A replica keeps the contents that it last built in memory, and builds
+them again only when the fingerprint has changed (`DesiredDNSZoneCache`).
 
 **Derived**, for every VM on a network whose primary zone is this zone:
 

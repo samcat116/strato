@@ -411,5 +411,7 @@ extension Application {
         migrations.add(AddOIDCTokenEndpointAuthMethods())
         migrations.add(CreateServiceAccountAccessTokens())
         migrations.add(AddSiteNAT64())
+        // #2264: whether a host can run the DNS resolver, kept with the host.
+        migrations.add(AddAgentResolverReadiness())
     }
 }
