@@ -165,6 +165,23 @@ struct DesiredStateDigestTests {
         #expect(try DesiredStateDigest.digest(of: absent) != DesiredStateDigest.digest(of: empty))
     }
 
+    @Test("A zone's records count through their hash, and by themselves without one")
+    func zoneRecordsCountThroughTheirHash() throws {
+        func digest(hash: String, value: String) throws -> String {
+            var message = message(vms: [])
+            message.dnsZones.values = [
+                DesiredDNSZone(
+                    zoneId: Self.vmID, zoneName: "acme.internal", networkIds: [],
+                    records: [DesiredDNSRecord(name: "web.acme.internal", type: "A", values: [value], ttl: 60)],
+                    recordsHash: hash)
+            ]
+            return try DesiredStateDigest.digest(of: message)
+        }
+        #expect(try digest(hash: "1", value: "10.0.0.1") != digest(hash: "2", value: "10.0.0.1"))
+        #expect(try digest(hash: "1", value: "10.0.0.1") == digest(hash: "1", value: "10.0.0.2"))
+        #expect(try digest(hash: "", value: "10.0.0.1") != digest(hash: "", value: "10.0.0.2"))
+    }
+
     @Test("Map insertion order does not change the semantic digest")
     func mapOrderDoesNotChangeDigest() throws {
         var first = message(

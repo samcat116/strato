@@ -38,19 +38,19 @@ extension DesiredStateAssembler {
         for attachment in attachments {
             networksByZone[attachment.$zone.id, default: []].append(attachment.$logicalNetwork.id)
         }
-        var names: [UUID: String] = [:]
-        for zone in try await DNSZone.query(on: db).filter(\.$id ~~ Array(networksByZone.keys)).all() {
-            guard let zoneID = zone.id else { continue }
-            names[zoneID] = zone.name
+        // Every host with a VM on one of the zone's networks asks for the whole
+        // zone on every poll. Compare a fingerprint first, so that a zone is
+        // built once per change and not once per poll.
+        var zones: [DesiredDNSZone] = []
+        for current in try await DNSZoneAssembler.fingerprints(forZones: Array(networksByZone.keys), on: db) {
+            let shared = try await app.desiredDNSZoneCache.zone(current.zoneID, fingerprint: current.value) {
+                try await DNSZoneAssembler.fingerprintedZone(current.zoneID, on: db)
+            }
+            guard var zone = shared else { continue }
+            zone.networkIds.values = (networksByZone[current.zoneID] ?? []).map(\.uuidString).sorted()
+            zones.append(zone)
         }
-
-        // Batched, not one assembly per zone: this runs on *every* poll of the
-        // authority agent, and each zone's derivation reads every NIC and VM on
-        // its networks. `assemble(zones:)` is a fixed number of queries however
-        // many zones a site's networks attach.
-        return try await DNSZoneAssembler.assemble(zones: names, on: db)
-            .map { DNSZoneAssembler.desiredZone($0, networkIDs: networksByZone[$0.zoneId] ?? []) }
-            .sorted { $0.zoneID < $1.zoneID }
+        return zones.sorted { $0.zoneID < $1.zoneID }
     }
 
     /// Whether every agent that could host a guest on this agent's networks can
@@ -72,20 +72,17 @@ extension DesiredStateAssembler {
     /// instruction rather than silence.
     func resolverCapableSiteWide(site: Site, on db: any Database) async throws -> Bool {
         let siteID = try site.requireID()
-        // One query returning the offending names rather than a count plus a
-        // second lookup on failure: the common answer returns zero rows, and the
-        // names are what makes the withholding actionable. The predicate itself lives on
-        // `ResolverCapability`, shared with the API surface that has to report
-        // the same verdict (STR-201).
-        let names = try await ResolverCapability.incapableAgentNames(inSite: siteID, on: db)
+        // The names are what makes the withholding actionable, and a few are
+        // enough: in a site where no host can run the resolver, every poll of
+        // every host would read them all.
+        let names = try await ResolverCapability.incapableAgentNames(inSite: siteID, limit: 20, on: db)
         guard names.isEmpty else {
             app.logger.notice(
                 "Withholding the per-network DNS resolver: not every agent in the site can run it",
                 metadata: [
                     "siteId": .string(siteID.uuidString),
-                    "incapableAgentCount": .stringConvertible(names.count),
-                    // Every poll of every agent in the site logs this line.
-                    "incapableAgents": .string(names.prefix(20).joined(separator: ",")),
+                    // The first 20: every poll of every agent in the site logs this line.
+                    "incapableAgents": .string(names.joined(separator: ",")),
                     "remedy": .string(
                         "install CoreDNS on these hosts and restart their agents, "
                             + "or delete the rows of any that are decommissioned"),

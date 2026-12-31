@@ -509,6 +509,160 @@ final class DesiredStateDNSZoneTests {
         }
     }
 
+    // MARK: - Reuse
+
+    @Test("An unchanged zone is built once, and every kind of change reaches the next sync")
+    func zoneIsReusedUntilItChanges() async throws {
+        try await withDNSSyncApp { app, _, project in
+            let builder = TestDataBuilder(db: app.db)
+            let network = try await builder.createNetwork(
+                name: "reuse-net", project: project, subnet: "10.66.0.0/24", gateway: "10.66.0.1")
+            let joining = try await builder.createNetwork(
+                name: "joining-net", project: project, subnet: "10.67.0.0/24", gateway: "10.67.0.1")
+            let networkIDs = try Set([network.requireID(), joining.requireID()])
+            let zone = DNSZone(name: "reuse.internal", projectID: try project.requireID())
+            try await zone.save(on: app.db)
+            let zoneID = try zone.requireID()
+            try await self.attachZone(app: app, zone: zone, to: network, primary: true)
+            try await self.attachZone(app: app, zone: zone, to: joining, primary: false)
+            let agentID = UUID().uuidString
+            let web = try await self.placeVM(
+                app: app, project: project, named: "web", hostname: "web", onAgent: agentID,
+                network: network, ipv4: "10.66.0.5")
+            let database = try await self.placeVM(
+                app: app, project: project, named: "db", hostname: "db", onAgent: agentID,
+                network: network, ipv4: "10.66.0.6")
+            try await self.placeVM(
+                app: app, project: project, named: "late", hostname: "late", onAgent: agentID,
+                network: joining, ipv4: "10.67.0.5")
+            let record = DNSRecord(zoneID: zoneID, name: "note", type: .txt, value: "a,b")
+            try await record.save(on: app.db)
+
+            /// What the sync carries must be what a build from scratch gives.
+            func syncedHash(_ comment: Comment) async throws -> String {
+                let synced = try #require(
+                    try await app.desiredStateAssembler.desiredDNSZones(networkIDs: networkIDs, on: app.db).first)
+                let name = try #require(try await DNSZone.find(zoneID, on: app.db)).name
+                let fresh = DNSZoneAssembler.desiredZone(
+                    try #require(try await DNSZoneAssembler.assemble(zones: [zoneID: name], on: app.db).first),
+                    networkIDs: Array(networkIDs))
+                #expect(synced == fresh, comment)
+                return synced.recordsHash
+            }
+
+            let original = try await syncedHash("first build")
+            #expect(try await syncedHash("no change") == original)
+            // A change to a VM that no record is made of.
+            web.status = .running
+            web.cpu += 1
+            try await web.save(on: app.db)
+            #expect(try await syncedHash("unrelated change") == original)
+            #expect(await app.desiredDNSZoneCache.buildCount == 1)
+
+            let changes: [(Comment, () async throws -> Void)] = [
+                (
+                    "hostname",
+                    {
+                        web.hostname = "www"
+                        try await web.save(on: app.db)
+                    }
+                ),
+                (
+                    "address",
+                    {
+                        let address = try #require(
+                            try await VMInterfaceAddress.query(on: app.db)
+                                .filter(\.$address == "10.66.0.6").first())
+                        address.address = "10.66.0.7"
+                        try await address.save(on: app.db)
+                    }
+                ),
+                (
+                    "deleted NIC",
+                    {
+                        try await VMNetworkInterface.query(on: app.db)
+                            .filter(\.$vm.$id == database.requireID()).delete()
+                    }
+                ),
+                (
+                    "record value",
+                    {
+                        record.value = "a"
+                        try await record.save(on: app.db)
+                    }
+                ),
+                (
+                    "record TTL",
+                    {
+                        record.ttl += 60
+                        try await record.save(on: app.db)
+                    }
+                ),
+                (
+                    "network that starts to register",
+                    {
+                        joining.$primaryDNSZone.id = zoneID
+                        try await joining.save(on: app.db)
+                    }
+                ),
+                (
+                    "zone name",
+                    {
+                        zone.name = "renamed.internal"
+                        try await zone.save(on: app.db)
+                    }
+                ),
+                (
+                    "record view",
+                    {
+                        record.view = .external
+                        try await record.save(on: app.db)
+                    }
+                ),
+            ]
+            var previous = original
+            for (index, (comment, change)) in changes.enumerated() {
+                try await change()
+                let hash = try await syncedHash(comment)
+                #expect(hash != previous, comment)
+                #expect(await app.desiredDNSZoneCache.buildCount == index + 2, comment)
+                previous = hash
+            }
+        }
+    }
+
+    @Test("Polls that need the same new contents share one build, and a failed one is tried again")
+    func concurrentPollsShareABuild() async throws {
+        let cache = DesiredDNSZoneCache()
+        let zoneID = UUID()
+        let zone = DesiredDNSZone(zoneId: zoneID, zoneName: "a.internal", networkIds: [], records: [], recordsHash: "1")
+
+        await #expect(throws: Abort.self) {
+            _ = try await cache.zone(zoneID, fingerprint: "one") { throw Abort(.serviceUnavailable) }
+        }
+        let zones = try await withThrowingTaskGroup(of: DesiredDNSZone?.self) { group in
+            for _ in 0..<20 {
+                group.addTask {
+                    try await cache.zone(zoneID, fingerprint: "one") {
+                        try await Task.sleep(for: .milliseconds(200))
+                        return ("one", zone)
+                    }
+                }
+            }
+            return try await group.reduce(into: []) { $0.append($1) }
+        }
+        #expect(zones.count == 20 && zones.allSatisfy { $0 == zone })
+        #expect(await cache.buildCount == 2)
+
+        // A build may read newer contents than its caller's fingerprint. They
+        // must not answer for the old one, which can become current again.
+        _ = try await cache.zone(zoneID, fingerprint: "two") { ("three", zone) }
+        _ = try await cache.zone(zoneID, fingerprint: "two") { ("two", zone) }
+        #expect(await cache.buildCount == 4)
+        // A deleted zone is gone from the cache too.
+        #expect(try await cache.zone(zoneID, fingerprint: "four") { nil } == nil)
+    }
+
     @Test("Desired-state assembly rejects an unknown agent")
     func unknownAgentIsRejected() async throws {
         try await withDNSSyncApp { app, _, _ in
