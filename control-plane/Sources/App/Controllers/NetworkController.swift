@@ -439,7 +439,7 @@ struct NetworkController: RouteCollection {
         let labels = try await req.authorizedLabelChange(
             request.labels, of: network, at: IAMNode(type: .network, id: networkID))
 
-        let realizedChange: Bool
+        let affected: [DesiredStateScope]
         do {
             // Everything above prepares and authorizes the requested values.
             // The row is reloaded under lock here so two updates that began
@@ -447,7 +447,8 @@ struct NetworkController: RouteCollection {
             // successive generations instead of saving one stale model over
             // the other.
             let prepared = network
-            let committed = try await DatabaseTransactionRetry.run(on: req.db) { db -> (LogicalNetwork, Int, Bool) in
+            let committed = try await DatabaseTransactionRetry.run(on: req.db) {
+                db -> (LogicalNetwork, Int, [DesiredStateScope]) in
                 // Project admission precedes the row lock, matching create/delete
                 // and quota admission.
                 try await QuotaEnforcementService.lockProjectNetworkMutations(projectID: prepared.$project.id, on: db)
@@ -676,22 +677,30 @@ struct NetworkController: RouteCollection {
                 if current.externalAccess != oldExternalAccess {
                     try await SiteUplinkAddressService.refresh(siteID: current.$site.id, on: db)
                 }
-                return (current, currentInterfaceCount, fabricChanged || current.name != oldName)
+                var affected: [DesiredStateScope] = []
+                // The site's hosts also serve its uplink and the networks
+                // announced there.
+                if routingChanged { affected.append(.sites([current.$site.id])) }
+                if routingChanged || primaryDNSZoneChanged {
+                    affected.append(.names(zones: [], networks: [networkID]))
+                } else if fabricChanged || current.name != oldName {
+                    affected.append(.networks([networkID]))
+                }
+                return (current, currentInterfaceCount, affected)
             }
             network = committed.0
             interfaceCount = committed.1
-            realizedChange = committed.2
+            affected = committed.2
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A network named '\(network.name)' already exists")
         }
 
-        // Ring the fleet for the new DHCP config: agents reprogram OVN's
+        // Wake the hosts for the new DHCP config: agents reprogram OVN's
         // DHCP_Options for the subnet, and running guests pick up new DNS/lease
-        // on their next renew. Level-triggered and cluster-wide, so a network
-        // shared across agents converges everywhere; a lost doorbell is caught
-        // by the agents' unconditional refetches. Labels and annotations never reach
-        // an agent, so changing only those rings nobody.
-        if realizedChange { await req.application.agentService.syncDesiredStateToFleet() }
+        // on their next renew. A lost doorbell is caught by the agents'
+        // unconditional refetches. Labels and annotations never reach an agent,
+        // so changing only those wakes nobody.
+        for scope in affected { await req.application.agentService.syncDesiredState(of: scope) }
 
         req.logger.info(
             "Network updated",
@@ -730,7 +739,7 @@ struct NetworkController: RouteCollection {
         }
 
         if changed {
-            await req.application.agentService.syncDesiredStateToFleet()
+            await req.application.agentService.syncDesiredState(of: .sites([existing.$site.id]))
             let event: AuditEventType = kind == nil ? .networkAnnouncementDisabled : .networkAnnouncementEnabled
             await req.audit.record(
                 AuditRecord(

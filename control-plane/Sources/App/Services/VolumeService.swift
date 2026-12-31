@@ -274,11 +274,11 @@ enum VolumeService {
         }
         let importer = await CephImageBaseService(app: app).prepare(
             imageID: sourceImageID, kind: .diskImage, pool: pool, on: db)
-        if let importer { await app.agentService.syncDesiredState(agentId: importer) }
+        if let importer { await app.agentService.ringDesiredStateDoorbell(agentId: importer) }
         if try await assignInitialCephReconciler(
             volumeID: volumeID, expectedGeneration: generation, agentID: agentID, on: db)
         {
-            await app.agentService.syncDesiredState(agentId: agentID)
+            await app.agentService.ringDesiredStateDoorbell(agentId: agentID)
         }
     }
 

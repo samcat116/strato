@@ -192,7 +192,7 @@ struct FloatingIPController: RouteCollection {
         }
 
         // Every agent of the site is told its pools (STR-433).
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(of: .sites([siteId]))
         return try FloatingIPPoolResponse(from: pool, allocatedCount: 0)
     }
 
@@ -296,7 +296,7 @@ struct FloatingIPController: RouteCollection {
         let count = try await FloatingIP.query(on: req.db)
             .filter(\.$pool.$id == pool.requireID())
             .count()
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(of: .sites([pool.$site.id, siteId]))
         return try FloatingIPPoolResponse(from: committed, allocatedCount: count)
     }
 
@@ -315,7 +315,7 @@ struct FloatingIPController: RouteCollection {
         }
 
         try await pool.delete(on: req.db)
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(of: .sites([pool.$site.id]))
 
         return .noContent
     }
@@ -522,7 +522,7 @@ struct FloatingIPController: RouteCollection {
         let floatingIpId = try floatingIP.requireID()
         let projectID = floatingIP.$project.id
         let offlineGrace = req.controlPlaneConfiguration.double(.siteControllerOfflineGraceSeconds)
-        let committed: (FloatingIPResponse, Bool)
+        let committed: (FloatingIPResponse, Bool, networkID: UUID)
         do {
             committed = try await DatabaseTransactionRetry.run(on: req.db) { db in
                 let current = try await Self.lockedFloatingIP(floatingIpId, projectID: projectID, on: db)
@@ -561,7 +561,9 @@ struct FloatingIPController: RouteCollection {
                     guard currentId == interfaceId else {
                         throw Abort(.conflict, reason: "Floating IP is already attached; detach it first")
                     }
-                    return (try FloatingIPResponse(from: current, interface: interface), false)
+                    return (
+                        try FloatingIPResponse(from: current, interface: interface), false, interface.$logicalNetwork.id
+                    )
                 }
 
                 // Network edits share the project admission lock, so the
@@ -600,17 +602,17 @@ struct FloatingIPController: RouteCollection {
                 try await current.save(on: db)
                 try await DesiredStateGenerationWriter.advanceOrThrow(
                     schema: LogicalNetwork.schema, id: try network.requireID(), resource: "Network", on: db)
-                return (try FloatingIPResponse(from: current, interface: interface), true)
+                return (try FloatingIPResponse(from: current, interface: interface), true, interface.$logicalNetwork.id)
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "Interface already has a floating IP attached")
         }
 
-        let (response, changed) = committed
+        let (response, changed, networkID) = committed
         if changed {
-            // Ring the fleet for the committed NAT desired state; a lost
+            // Ring for the committed NAT desired state; a lost
             // doorbell is caught by unconditional refetches.
-            await req.application.agentService.syncDesiredStateToFleet()
+            await req.application.agentService.syncDesiredState(of: .networkControllers(ofNetworks: [networkID]))
             req.logger.info(
                 "Floating IP attached",
                 metadata: [
@@ -629,10 +631,11 @@ struct FloatingIPController: RouteCollection {
         let floatingIP = try await fetchFloatingIPWithAction(req: req, action: "floatingip:detach")
         let floatingIpId = try floatingIP.requireID()
         let projectID = floatingIP.$project.id
-        let (response, changed) = try await DatabaseTransactionRetry.run(on: req.db) { db in
+        let (response, changed, networkID) = try await DatabaseTransactionRetry.run(on: req.db) {
+            db -> (FloatingIPResponse, Bool, UUID?) in
             let current = try await Self.lockedFloatingIP(floatingIpId, projectID: projectID, on: db)
             guard current.$interface.id != nil || current.$loadBalancer.id != nil else {
-                return (try FloatingIPResponse(from: current), false)
+                return (try FloatingIPResponse(from: current), false, nil)
             }
             let interface = try await Self.loadedInterface(of: current, on: db)
             let loadBalancer = try await Self.loadedLoadBalancer(of: current, on: db)
@@ -642,15 +645,16 @@ struct FloatingIPController: RouteCollection {
             try await current.save(on: db)
             // The former network's generation advances with the detach so
             // an older generation cannot replay the removed NAT rule.
-            if let networkID = interface?.$logicalNetwork.id ?? loadBalancer?.$logicalNetwork.id {
+            let networkID = interface?.$logicalNetwork.id ?? loadBalancer?.$logicalNetwork.id
+            if let networkID {
                 try await DesiredStateGenerationWriter.advanceOrThrow(
                     schema: LogicalNetwork.schema, id: networkID, resource: "Network", on: db)
             }
-            return (try FloatingIPResponse(from: current), true)
+            return (try FloatingIPResponse(from: current), true, networkID)
         }
 
-        if changed {
-            await req.application.agentService.syncDesiredStateToFleet()
+        if changed, let networkID {
+            await req.application.agentService.syncDesiredState(of: .networkControllers(ofNetworks: [networkID]))
 
             req.logger.info(
                 "Floating IP detached",
@@ -678,7 +682,7 @@ struct FloatingIPController: RouteCollection {
         let floatingIpId = try floatingIP.requireID()
         let projectID = floatingIP.$project.id
         let offlineGrace = req.controlPlaneConfiguration.double(.siteControllerOfflineGraceSeconds)
-        let committed: (FloatingIPResponse, Bool)
+        let committed: (FloatingIPResponse, Bool, networkID: UUID)
         do {
             committed = try await DatabaseTransactionRetry.run(on: req.db) { db in
                 let current = try await Self.lockedFloatingIP(floatingIpId, projectID: projectID, on: db)
@@ -697,7 +701,10 @@ struct FloatingIPController: RouteCollection {
                         throw Abort(.conflict, reason: "Floating IP is already attached; detach it first")
                     }
                     let loaded = try await Self.loadedLoadBalancer(of: current, on: db)
-                    return (try FloatingIPResponse(from: current, loadBalancer: loaded), false)
+                    return (
+                        try FloatingIPResponse(from: current, loadBalancer: loaded), false,
+                        currentLoadBalancer.$logicalNetwork.id
+                    )
                 }
 
                 // The project lock also serializes load-balancer deletion and
@@ -742,14 +749,19 @@ struct FloatingIPController: RouteCollection {
                 try await DesiredStateGenerationWriter.advanceOrThrow(
                     schema: LogicalNetwork.schema, id: try network.requireID(), resource: "Network", on: db)
                 let loaded = try await Self.loadedLoadBalancer(of: current, on: db)
-                return (try FloatingIPResponse(from: current, loadBalancer: loaded), true)
+                return (
+                    try FloatingIPResponse(from: current, loadBalancer: loaded), true,
+                    currentLoadBalancer.$logicalNetwork.id
+                )
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "Load balancer already has a floating IP attached")
         }
 
-        let (response, changed) = committed
-        if changed { await req.application.agentService.syncDesiredStateToFleet() }
+        let (response, changed, networkID) = committed
+        if changed {
+            await req.application.agentService.syncDesiredState(of: .networkControllers(ofNetworks: [networkID]))
+        }
         return response
     }
 

@@ -260,9 +260,10 @@ The canonical mutation path (`Controllers/VMController.swift`,
 Start, stop, pause, resume and delete follow the same shape through
 `ResourceMutation.accept(...)`, which then drives a dispatch strategy in the
 background. For the state-sync strategy that is
-`AgentDispatch.syncDesiredState(agentId:)`: ring the local and broadcast
-desired-state doorbells so whichever replica holds the agent's parked poll
-wakes it. A lost doorbell is harmless: the agent refetches the full state
+`AgentDispatch.syncDesiredState(agentId:includingNetworkController:)`: ring the
+local and broadcast desired-state doorbells so whichever replica holds the
+agent's parked poll wakes it. Only a create, delete, attach or detach also wakes
+the site's network controller. A lost doorbell is harmless: the agent refetches the full state
 unconditionally on its own interval. Poll timing is described in
 [multi-replica](./multi-replica.md).
 

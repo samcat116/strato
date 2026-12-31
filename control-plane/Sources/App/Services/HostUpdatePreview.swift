@@ -194,7 +194,7 @@ struct HostUpdatePreviewService {
         for agent in agents {
             let id = try agent.requireID()
             if try await preview.request(from: id, at: instant, on: db) {
-                await app.agentService.syncDesiredState(agentId: id.uuidString)
+                await app.agentService.ringDesiredStateDoorbell(agentId: id.uuidString)
             }
         }
     }

@@ -12,6 +12,8 @@ import AppTestSupport
 actor FakeAgentDispatch: AgentDispatch {
     var online: Bool
     private(set) var syncedAgentIds: [String] = []
+    /// Those whose site's network controller was signalled as well.
+    private(set) var controllerSyncedAgentIds: [String] = []
 
     init(online: Bool = true) {
         self.online = online
@@ -19,7 +21,10 @@ actor FakeAgentDispatch: AgentDispatch {
 
     func agentIsOnline(agentId: String) async -> Bool { online }
 
-    func syncDesiredState(agentId: String) async { syncedAgentIds.append(agentId) }
+    func syncDesiredState(agentId: String, includingNetworkController: Bool) async {
+        syncedAgentIds.append(agentId)
+        if includingNetworkController { controllerSyncedAgentIds.append(agentId) }
+    }
 }
 
 actor DispatchFailureGate {
@@ -116,6 +121,8 @@ final class ResourceMutationTests {
             // The owning agent was nudged; nothing is converged until it reports.
             let synced = await fake.syncedAgentIds
             #expect(synced == ["agent-1"])
+            // A start changes nothing that the network controller realizes.
+            #expect(await fake.controllerSyncedAgentIds.isEmpty)
             let afterDispatch = try #require(try await VM.find(vmID, on: app.db))
             #expect(!afterDispatch.conditions.converged)
             #expect(afterDispatch.conditions.degraded == nil)

@@ -1529,7 +1529,7 @@ struct AgentController: RouteCollection {
 
         // Ring now for low latency; the agent's unconditional refetch is the
         // correctness backstop.
-        await req.agentService.syncDesiredState(agentId: agentId.uuidString)
+        await req.agentService.ringDesiredStateDoorbell(agentId: agentId.uuidString)
 
         let response = Response(status: .accepted)
         try response.content.encode(
@@ -1585,7 +1585,7 @@ struct AgentController: RouteCollection {
 
         // Push the sync now so a connected agent stops seeing the desired
         // update rather than waiting for the periodic backstop.
-        await req.agentService.syncDesiredState(agentId: agentId.uuidString)
+        await req.agentService.ringDesiredStateDoorbell(agentId: agentId.uuidString)
 
         return try AgentResponse(
             from: agent,
@@ -1656,7 +1656,7 @@ struct AgentController: RouteCollection {
                 ])
             // Push a sync so a withdrawn agent stops seeing the desired
             // update now rather than on the next periodic backstop.
-            await req.agentService.syncDesiredState(agentId: agentId.uuidString)
+            await req.agentService.ringDesiredStateDoorbell(agentId: agentId.uuidString)
         } else if patch.labels != nil || patch.annotations != nil {
             try await agent.save(labelsBy: req.requireMutationActor(), authorized: labels, on: req.db)
         }

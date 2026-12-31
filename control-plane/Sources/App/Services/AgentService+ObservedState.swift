@@ -294,7 +294,7 @@ extension AgentService {
         if let ceph = report.optionalCephCluster {
             do {
                 if try await ManagedCephCluster.record(ceph, from: agent, at: instant, on: db) {
-                    await syncDesiredStateToFleet()
+                    await syncDesiredState(of: .sites([agent.$site.id]))
                 }
             } catch {
                 app.logger.error(

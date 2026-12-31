@@ -161,6 +161,23 @@ final class ReplicaMessageBridgeTests {
         }
     }
 
+    @Test("The doorbells of many hosts reach another replica one by one")
+    func manyDoorbellsAreDelivered() async throws {
+        try await withBridge { bridge, delegate, store, _ in
+            let publisherApp = try await Application.make(.testing)
+            publisherApp.coordination = CoordinationService(store: store, logger: publisherApp.logger)
+            let hosts = (0..<1_001).map { "spiffe://example.test/agent/node-\($0)" }
+            await ReplicaMessageBridge(app: publisherApp).ringDoorbells(agentKeys: hosts)
+            try await publisherApp.asyncShutdown()
+
+            let delivered = try await pollUntil { () -> [String]? in
+                let doorbells = await delegate.deliveredDoorbells
+                return doorbells.count >= hosts.count ? doorbells : nil
+            }
+            #expect(delivered.sorted() == hosts.sorted())
+        }
+    }
+
     /// The publisher runs the local half inline before broadcasting, so acting
     /// on its own echo would assemble and push the same sync twice.
     @Test("A doorbell this replica published is ignored")

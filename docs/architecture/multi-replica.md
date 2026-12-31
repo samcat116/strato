@@ -84,8 +84,24 @@ agent.
   channel. Every replica checks that broadcast against its own parked polls; at
   most one acts. The payload carries the publisher's replica id so a replica
   ignores its own echo.
-- **Fleet-wide mutations** (security groups, networks, site topology, floating
-  IPs) ring the wildcard key `*` instead of enumerating the fleet.
+- **Changes to shared resources** wake only the hosts they concern, because each
+  woken host has its full state built again. `DesiredStateScope` finds them with
+  one query and one message carries up to 500 agent keys:
+
+  | Change | Woken |
+  | --- | --- |
+  | Security group rules | Network controllers of the sites the project runs in |
+  | Security group attachments | The same, and the workload's host |
+  | ACLs, load balancers, floating IP attachments | Network controller of the network's site |
+  | Network settings | The network controller and the hosts of the network's workloads |
+  | DNS records, attachments, zone and VM names | Hosts and network controllers of every network of the zone, in all sites |
+  | Subnet or external access, uplinks, floating IP pools, Ceph, S3 gateways | All hosts of the site |
+  | Create, delete, attach or detach on a VM or sandbox | Its host and the site's network controller |
+  | Start, stop, resize and other workload changes, volumes, snapshots | Its host |
+
+  If that query fails, the wildcard key `*` wakes every host. A new kind of
+  change needs a case in `DesiredStateScopeTests`, which compares each host's
+  state before and after it.
 - **Parked polls answer `304`** when nothing changed. The ETag is a SHA-256
   digest of the assembled payload, so it is the same on every replica. A poll
   parks for at most 45 seconds.

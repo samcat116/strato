@@ -107,7 +107,7 @@ enum ObjectStorageAuthority {
                     return [last, gateway.$managingAgent.id]
                 }
                 for agent in agents.compactMap({ $0 }) {
-                    await app.agentService.syncDesiredState(agentId: agent.uuidString)
+                    await app.agentService.ringDesiredStateDoorbell(agentId: agent.uuidString)
                 }
             }
         } catch {

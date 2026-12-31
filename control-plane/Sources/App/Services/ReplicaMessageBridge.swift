@@ -349,6 +349,14 @@ actor ReplicaMessageBridge {
         await app.coordination.publishDoorbell(agentKey: agentKey, fromReplica: app.replicaID)
     }
 
+    /// Broadcast the doorbells of many agents in a few messages.
+    func ringDoorbells(agentKeys: [String]) async {
+        for start in stride(from: 0, to: agentKeys.count, by: 500) {
+            await ringDoorbell(
+                agentKey: agentKeys[start..<min(start + 500, agentKeys.count)].joined(separator: "|"))
+        }
+    }
+
     // MARK: - Replica pub/sub subscriptions (issue #261)
 
     /// Agent-key sentinel published on the doorbell channel to verify the
@@ -466,7 +474,7 @@ actor ReplicaMessageBridge {
                 metadata: ["strato.agent.identity": .string(agentKey)])
             return
         }
-        await delegate.deliverDoorbell(agentKey: agentKey)
+        for key in agentKey.split(separator: "|") { await delegate.deliverDoorbell(agentKey: String(key)) }
     }
 }
 

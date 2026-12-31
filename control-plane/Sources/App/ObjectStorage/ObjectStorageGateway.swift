@@ -154,7 +154,7 @@ enum ObjectStorageGatewayHealth: String, Codable, Sendable {
 extension ObjectStorageGateway {
     func syncManagingAgent(_ req: Request) async {
         guard let agent = $managingAgent.id else { return }
-        await req.agentService.syncDesiredState(agentId: agent.uuidString)
+        await req.agentService.ringDesiredStateDoorbell(agentId: agent.uuidString)
     }
 }
 

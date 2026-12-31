@@ -244,9 +244,9 @@ process to run or make highly available.
   `DesiredStateAssembler` scopes which zones an agent is sent, and assembles
   each zone's records fleet-wide. An agent that neither writes topology for an
   attached network nor runs a NIC on one is sent nil, never `[]`.
-- **Doorbells.** VM lifecycle mutations nudge the site's network controller as
-  well as the VM's own agent. Edits to records, attachments, zone names, and
-  hostnames ring the fleet-wide doorbell, because a zone may span sites. Each
+- **Doorbells.** Creating or deleting a VM nudges the site's network controller
+  as well as the VM's own agent. Edits to records, attachments, zone names, and
+  hostnames wake the hosts of every network of the zone, in all its sites. Each
   ring is a latency optimization; the agent's periodic fetch is the backstop.
 
 On the agent (`agent/Sources/StratoAgentCore/DNSZoneRealization.swift`):

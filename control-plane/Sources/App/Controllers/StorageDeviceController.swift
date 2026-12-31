@@ -267,7 +267,7 @@ struct StorageDeviceController: RouteCollection {
             }
             return (try StorageDeviceResponse(device: device, agent: agent, at: instant), isReplanned)
         }
-        if isReplanned { await req.agentService.syncDesiredStateToFleet() }
+        if isReplanned { await req.agentService.syncDesiredState(of: .sites([siteID])) }
         return response
     }
 }

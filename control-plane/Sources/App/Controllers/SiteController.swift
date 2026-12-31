@@ -351,7 +351,7 @@ struct SiteController: RouteCollection {
         if site.$networkControllerAgent.id != oldControllerID || site.status != oldStatus
             || site.burstableResourceClass != oldBurstableClass
         {
-            await req.application.agentService.syncDesiredStateToFleet()
+            try await req.application.agentService.syncDesiredState(of: .sites([site.requireID()]))
         }
 
         let controller = try await Self.controller(of: site, on: req.db)
@@ -413,7 +413,7 @@ struct SiteController: RouteCollection {
             try await SiteUplinkService.update(
                 request, siteID: siteID, secrets: req.secretsEncryption, on: db)
         }
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(of: .sites([siteID]))
         return try await SiteUplinkService.response(for: siteID, on: req.db)
     }
 
@@ -433,7 +433,7 @@ struct SiteController: RouteCollection {
             try await SiteUplinkAddressService.setRange(
                 (request.cidr, request.cidr6), siteID: siteID, on: db)
         }
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(of: .sites([siteID]))
         return try await SiteUplinkAddressService.response(for: siteID, on: req.db)
     }
 
@@ -443,7 +443,7 @@ struct SiteController: RouteCollection {
         try await DatabaseTransactionRetry.run(on: req.db) { db in
             try await SiteUplinkAddressService.requestMove(siteID: siteID, on: db)
         }
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(of: .sites([siteID]))
         return try await SiteUplinkAddressService.response(for: siteID, on: req.db)
     }
 
@@ -536,7 +536,7 @@ struct SiteController: RouteCollection {
         // operator to discover the requirement from agent logs (issue #743).
         await SiteNetworkAuthority.designateIfUnset(
             agent: agent, siteID: targetSiteId, at: instant, on: req.db, logger: req.logger)
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(of: .sites([currentSiteId, targetSiteId]))
         return try AgentResponse(
             from: agent,
             targetVersion: AgentVersionTarget.version(configuration: req.controlPlaneConfiguration),

@@ -88,7 +88,7 @@ struct ObjectStorageGatewayController: RouteCollection {
             try await Site.lockMembership(siteID, for: .update, on: db)
             return try await ManagedObjectStorageGateway.upsert(input, on: cluster, secrets: secrets, on: db)
         }
-        await req.agentService.syncDesiredStateToFleet()
+        await req.agentService.syncDesiredState(of: .sites([siteID]))
         // Accepted, not created: the storage controller is only starting.
         let response = Response(status: .accepted)
         try response.content.encode(try await self.response(for: gateway, on: req.db))
@@ -130,7 +130,7 @@ struct ObjectStorageGatewayController: RouteCollection {
             return (gateway.$managingAgent.id, gateway.managed)
         }
         if wasManaged {
-            await req.agentService.syncDesiredStateToFleet()
+            await req.agentService.syncDesiredState(of: .sites([siteID]))
         } else {
             await sync(Set([agent].compactMap { $0 }), req)
         }
@@ -154,6 +154,6 @@ struct ObjectStorageGatewayController: RouteCollection {
     }
 
     private func sync(_ agents: Set<UUID>, _ req: Request) async {
-        for agent in agents { await req.agentService.syncDesiredState(agentId: agent.uuidString) }
+        for agent in agents { await req.agentService.ringDesiredStateDoorbell(agentId: agent.uuidString) }
     }
 }

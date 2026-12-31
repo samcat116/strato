@@ -128,7 +128,7 @@ struct ObjectStorageRoleController: RouteCollection {
                 metadata: metadata.merging(await req.auditActorMetadata()) { $1 }))
         let manager = try await role(of: vm, req)?.account.gateway.$managingAgent.id?.uuidString
         for agent in Set([manager, vm.hypervisorId].compactMap { $0 }) {
-            await req.agentService.syncDesiredState(agentId: agent)
+            await req.agentService.ringDesiredStateDoorbell(agentId: agent)
         }
     }
 }
