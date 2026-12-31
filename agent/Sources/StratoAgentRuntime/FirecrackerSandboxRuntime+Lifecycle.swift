@@ -1183,16 +1183,19 @@ extension FirecrackerSandboxRuntime {
     /// Three attempts, because one lost request would leave the old random state
     /// in use on a guest whose kernel doesn't reseed by itself.
     func sendClockAndRandomness(udsPath: String) async throws {
-        var attemptsLeft = 3
+        let syncId = UUID()
+        var attempt = 1
         while true {
-            attemptsLeft -= 1
             do {
                 let unixNanos = Int64(Date().timeIntervalSince1970 * 1_000_000_000)
                 _ = try await sendControl(
-                    .syncClock(unixNanos: unixNanos, entropy: Self.freshEntropy()), udsPath: udsPath, timeout: 5)
+                    .syncClock(
+                        unixNanos: unixNanos, entropy: Self.freshEntropy(), syncId: syncId, attempt: attempt),
+                    udsPath: udsPath, timeout: 5)
                 return
             } catch {
-                guard attemptsLeft > 0 else { throw error }
+                guard attempt < 3 else { throw error }
+                attempt += 1
                 try await Task.sleep(for: .milliseconds(200))
             }
         }

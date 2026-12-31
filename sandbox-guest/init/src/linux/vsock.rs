@@ -27,7 +27,6 @@ use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::io::AsRawFd;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use strato_sandbox_init::config::{
     self, ImageConfig, NetworkConfig, ProcessOverrides, ResolvedProcess,
@@ -341,11 +340,20 @@ fn control_response(request: Request, state: &GuestState) -> Response {
         | Request::PrepareIdle { .. }
         | Request::QueryIdle { .. }
         | Request::ReleaseIdle { .. }) => idle_response(req, state),
-        // Clock sync is stateless — no status lock needed.
+        // Clock sync doesn't touch the workload's state — no status lock needed.
         Request::SyncClock {
             unix_nanos,
             entropy,
-        } => match sync_after_restore(unix_nanos, entropy.as_deref()) {
+            sync_id,
+            attempt,
+        } => match sync_after_restore(
+            unix_nanos,
+            entropy.as_deref(),
+            sync_id.map(|sync_id| SyncAttempt {
+                sync_id,
+                number: attempt,
+            }),
+        ) {
             Ok(()) => Response::ClockSynced {
                 nonce: current_nonce(state),
             },
@@ -713,7 +721,7 @@ fn handle_reidentify(state: &GuestState, args: ReidentifyArgs) -> Response {
             message: format!("reset machine-id failed: {e}"),
         };
     }
-    if let Err(e) = set_clock_in_order(unix_nanos) {
+    if let Err(e) = set_realtime_clock(unix_nanos) {
         return Response::Error {
             nonce: current_nonce(state),
             message: format!("clock_settime failed: {e}"),
@@ -765,9 +773,13 @@ fn reset_machine_id(entropy: &[u8]) -> Result<(), String> {
 /// Bring a guest that was restored as itself up to the present: its clock, and
 /// its random generator, which would otherwise repeat the bytes it already gave
 /// out after the snapshot was taken.
-fn sync_after_restore(unix_nanos: i64, entropy: Option<&str>) -> Result<(), String> {
+fn sync_after_restore(
+    unix_nanos: i64,
+    entropy: Option<&str>,
+    attempt: Option<SyncAttempt>,
+) -> Result<(), String> {
     let reseeded = entropy.map_or(Ok(()), |b64| super::rng::reseed(b64).map(|_| ()));
-    let clock = set_clock_in_order(unix_nanos);
+    let clock = set_clock_in_order(unix_nanos, attempt);
     match (reseeded, clock) {
         (Ok(()), Ok(())) => Ok(()),
         (Err(rng), Ok(())) => Err(format!("RNG reseed failed: {rng}")),
@@ -778,26 +790,31 @@ fn sync_after_restore(unix_nanos: i64, entropy: Option<&str>) -> Result<(), Stri
     }
 }
 
-/// Longer than the host keeps retrying one sync. After that an earlier time
-/// means the host's own clock was corrected, and the guest follows it.
-const CLOCK_RETRY_WINDOW: Duration = Duration::from_secs(60);
-
-/// Set the clock unless a newer request already did. The host retries a sync
-/// that timed out, and each connection has its own thread, so the timed-out
-/// request can still run after its retry and would move the clock back.
-fn set_clock_in_order(unix_nanos: i64) -> Result<(), String> {
-    static LAST: Mutex<Option<(i64, Instant)>> = Mutex::new(None);
+/// Set the clock unless a later attempt at the same sync already did. The host
+/// retries a sync that timed out, and each connection has its own thread, so the
+/// timed-out request can still run after its retry and would move the clock back.
+/// Times can't tell the two apart: the host's own clock may have been corrected.
+fn set_clock_in_order(unix_nanos: i64, attempt: Option<SyncAttempt>) -> Result<(), String> {
+    static LAST: Mutex<Option<SyncAttempt>> = Mutex::new(None);
     let mut last = LAST.lock().expect("clock order poisoned");
-    if last.is_some_and(|(nanos, at)| is_superseded(unix_nanos, nanos, at.elapsed())) {
+    if attempt.as_ref().is_some_and(|a| a.is_superseded_by(&last)) {
         return Ok(());
     }
     set_realtime_clock(unix_nanos)?;
-    *last = Some((unix_nanos, Instant::now()));
+    *last = attempt;
     Ok(())
 }
 
-fn is_superseded(unix_nanos: i64, last_nanos: i64, since_last: Duration) -> bool {
-    unix_nanos < last_nanos && since_last < CLOCK_RETRY_WINDOW
+struct SyncAttempt {
+    sync_id: String,
+    number: u32,
+}
+
+impl SyncAttempt {
+    fn is_superseded_by(&self, last: &Option<SyncAttempt>) -> bool {
+        last.as_ref()
+            .is_some_and(|last| last.sync_id == self.sync_id && last.number > self.number)
+    }
 }
 
 /// Set CLOCK_REALTIME (issue #426): a guest restored from a snapshot resumes
@@ -912,11 +929,16 @@ mod tests {
 
     #[test]
     fn a_timed_out_clock_sync_does_not_undo_its_retry() {
-        let second = Duration::from_secs(1);
-        assert!(is_superseded(1_000, 2_000, second));
-        assert!(!is_superseded(2_000, 1_000, second));
-        // Later on, an earlier time is a correction of the host's clock.
-        assert!(!is_superseded(1_000, 2_000, CLOCK_RETRY_WINDOW));
+        let attempt = |sync_id: &str, number| SyncAttempt {
+            sync_id: sync_id.to_string(),
+            number,
+        };
+        let last = Some(attempt("restore-a", 2));
+        assert!(attempt("restore-a", 1).is_superseded_by(&last));
+        assert!(!attempt("restore-a", 3).is_superseded_by(&last));
+        // Another restore counts from 1 again.
+        assert!(!attempt("restore-b", 1).is_superseded_by(&last));
+        assert!(!attempt("restore-a", 1).is_superseded_by(&None));
     }
 
     // Use TCP loopback to exercise the same accept4 path without AF_VSOCK.
@@ -925,6 +947,7 @@ mod tests {
         use std::io::Read;
         use std::net::{TcpListener, TcpStream};
         use std::process::{Command, Stdio};
+        use std::time::Duration;
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();

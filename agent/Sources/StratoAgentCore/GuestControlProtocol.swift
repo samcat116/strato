@@ -318,7 +318,9 @@ public enum GuestControlProtocol {
         /// best-effort. `entropy` restarts the guest's random generator, which
         /// would otherwise repeat what it gave out after the checkpoint was
         /// taken; a guest without ``Response/restartsRandomGenerator`` ignores it.
-        case syncClock(unixNanos: Int64, entropy: Data)
+        /// Retries keep `syncId` and count `attempt` up, so that the guest can
+        /// ignore a timed-out attempt that runs after a later one.
+        case syncClock(unixNanos: Int64, entropy: Data, syncId: UUID, attempt: Int)
         /// Open or close the guest's Workload API socket (v6, STR-170). A close
         /// is answered only once no identity connection is left.
         case setIdentityChannel(enabled: Bool)
@@ -347,6 +349,8 @@ public enum GuestControlProtocol {
             var sinceSeq: UInt64?
             var unixNanos: Int64?
             var entropy: String?
+            var syncId: String?
+            var attempt: Int?
             var enabled: Bool?
             var port: UInt16?
             var sessionId: String?
@@ -362,6 +366,8 @@ public enum GuestControlProtocol {
                 case sinceSeq = "since_seq"
                 case unixNanos = "unix_nanos"
                 case entropy
+                case syncId = "sync_id"
+                case attempt
                 case enabled
                 case port
                 case sessionId = "session_id"
@@ -485,10 +491,12 @@ public enum GuestControlProtocol {
                 raw = RawRequest(type: "read_files")
                 raw.path = path
                 raw.sessionId = sessionId?.uuidString
-            case .syncClock(let unixNanos, let entropy):
+            case .syncClock(let unixNanos, let entropy, let syncId, let attempt):
                 raw = RawRequest(type: "sync_clock")
                 raw.unixNanos = unixNanos
                 raw.entropy = entropy.base64EncodedString()
+                raw.syncId = syncId.uuidString
+                raw.attempt = attempt
             case .setIdentityChannel(let enabled):
                 raw = RawRequest(type: "set_identity_channel")
                 raw.enabled = enabled

@@ -222,6 +222,13 @@ pub enum Request {
         /// random numbers both times. Absent from older hosts.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         entropy: Option<String>,
+        /// The same for every attempt at one sync, and counted up by `attempt`,
+        /// so that a timed-out attempt can't move the clock back after a later
+        /// one. Absent from older hosts, which don't retry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sync_id: Option<String>,
+        #[serde(default)]
+        attempt: u32,
     },
     /// Open or close the guest's Workload API socket (v6, STR-170). The host
     /// opens it once it knows which sandbox this guest is, and closes it
@@ -791,11 +798,20 @@ mod tests {
             Request::SyncClock {
                 unix_nanos: 1_752_700_000_000_000_000,
                 entropy: None,
+                sync_id: None,
+                attempt: 0,
             }
         );
         let seeded = decode_request(r#"{"type":"sync_clock","unix_nanos":1,"entropy":"c2VlZA=="}"#)
             .expect("decode");
         assert!(matches!(seeded, Request::SyncClock { entropy: Some(e), .. } if e == "c2VlZA=="));
+        let retried =
+            decode_request(r#"{"type":"sync_clock","unix_nanos":1,"sync_id":"s","attempt":2}"#)
+                .expect("decode");
+        assert!(matches!(
+            retried,
+            Request::SyncClock { sync_id: Some(id), attempt: 2, .. } if id == "s"
+        ));
         let decoded: Request = serde_json::from_str(encode_line(&req).trim()).expect("re-decode");
         assert_eq!(decoded, req);
     }

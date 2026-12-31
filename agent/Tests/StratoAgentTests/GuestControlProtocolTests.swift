@@ -109,11 +109,15 @@ struct GuestControlProtocolTests {
     @Test("sync_clock carries the time and fresh randomness")
     func syncClockEncodes() throws {
         let entropy = Data(repeating: 0x5A, count: 32)
-        let object = try decodedObject(.syncClock(unixNanos: 1_752_700_000_000_000_000, entropy: entropy))
+        let syncId = UUID()
+        let object = try decodedObject(
+            .syncClock(unixNanos: 1_752_700_000_000_000_000, entropy: entropy, syncId: syncId, attempt: 2))
         #expect(object["type"] as? String == "sync_clock")
         #expect((object["unix_nanos"] as? NSNumber)?.int64Value == 1_752_700_000_000_000_000)
         #expect(object["entropy"] as? String == entropy.base64EncodedString())
-        #expect(object.count == 3)
+        #expect(object["sync_id"] as? String == syncId.uuidString)
+        #expect(object["attempt"] as? Int == 2)
+        #expect(object.count == 5)
     }
 
     @Test("The identity channel is switched by name, and the guest says which way it went")
