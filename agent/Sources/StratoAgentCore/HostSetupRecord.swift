@@ -84,14 +84,17 @@ final class HostSetupLock: Sendable {
         let directory = host.root + HostSetupPaths.state
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         let path = "\(directory)/.host-setup.lock"
-        descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
-        guard descriptor >= 0 else {
+        let file = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard file >= 0 else {
             throw DurableFileWriteError(operation: "open", path: path, errorNumber: errno)
         }
-        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
-            _ = close(descriptor)
+        guard flock(file, LOCK_EX | LOCK_NB) == 0 else {
+            _ = close(file)
             return nil
         }
+        // Set last: once it is, `deinit` runs also after a failure here, and
+        // would close a descriptor that somebody else may have by then.
+        descriptor = file
     }
 
     deinit {

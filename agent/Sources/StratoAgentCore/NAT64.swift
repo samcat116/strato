@@ -47,6 +47,20 @@ public enum NAT64 {
     }
     public static let unit = "strato-tayga.service"
 
+    /// The firewall sets it on what guests send to the prefix. No other bit is touched.
+    private static let mark = "0x10000000"
+    private static let guardPriority = "101"
+    /// Arguments for `ip`. Refuses what guests send to the prefix without the mark,
+    /// so that nothing is translated while the firewall's rules are gone (#2283).
+    public static func addGuard(ingress: String) -> [String] {
+        [
+            "-6", "rule", "add", "iif", ingress, "to", prefix, "fwmark", "0/\(mark)", "priority", guardPriority,
+            "unreachable",
+        ]
+    }
+    /// Whichever bridge it names.
+    private static let removeGuard = ["-6", "rule", "del", "to", prefix, "priority", guardPriority]
+
     private static let marker = "# Written by strato-agent for NAT64."
 
     public static func ownsUnit(at path: String) -> Bool {
@@ -93,17 +107,21 @@ public enum NAT64 {
         return (links.sorted(), hasDefault)
     }
 
-    public static let configuration = """
+    /// Four workers carried almost four times the traffic of one and held up
+    /// under small packets. More would take cores away from VMs (#2156).
+    public static func configuration(cores: Int) -> String {
+        """
         tun-device \(device)
         ipv4-addr 192.168.240.1
         ipv6-addr \(probe)
         prefix \(prefix)
         wkpf-strict yes
-        workers 1
+        workers \(min(max(cores, 1), 4))
         dynamic-pool \(pool)
         data-dir \(directory)
 
         """
+    }
 
     /// Never interpolate arbitrary host names or addresses in a packet filter.
     public static func firewall(ingress: String, addresses: [String], links: [String] = []) throws -> String {
@@ -130,6 +148,10 @@ public enum NAT64 {
                 set hosts4 {
                     type ipv4_addr
                     \(elements)
+                }
+                chain mark_guest {
+                    type filter hook prerouting priority mangle; policy accept;
+                    iifname "\(ingress)" ip6 daddr \(prefix) meta mark set meta mark | \(mark)
                 }
                 chain input_filter {
                     type filter hook input priority filter - 15; policy accept;
@@ -165,9 +187,10 @@ public enum NAT64 {
     public static let forwardingDirectory = "/run/" + runtimeName
 
     /// A persistent TUN lets systemd configure routes before starting Tayga.
-    /// Stop removes the device and all routes that point at it. The service
+    /// Stop removes the device and all routes that point at it, without Tayga,
+    /// whose program can be missing by then. The service
     /// outlives the agent, and checks the saved firewall again on every start.
-    public static func service(binary: String, lan: Bool, links: [String] = []) -> String {
+    public static func service(binary: String, ingress: String, links: [String] = []) -> String {
         // Enable IPv4 return forwarding on the actual uplinks only. Remember
         // which settings were already enabled, including by the routed uplink.
         let enable = links.map { link in
@@ -180,7 +203,7 @@ public enum NAT64 {
             "ExecStopPost=-/bin/sh -c 'for f in \(forwardingDirectory)/*; do if test -f \"$$f\"; then "
             + "echo 0 > \"/proc/sys/net/ipv4/conf/$${f##*/}/forwarding\"; fi; done'"
         let forwarding =
-            lan
+            ingress == bridge
             ? """
             ExecStartPre=/usr/sbin/sysctl -qw net.ipv6.conf.\(bridge).force_forwarding=1
             ExecStartPre=/usr/sbin/sysctl -qw net.ipv6.conf.\(device).force_forwarding=1
@@ -199,6 +222,8 @@ public enum NAT64 {
             Restart=always
             RestartSec=1s
             ExecStartPre=/usr/sbin/nft -f /var/lib/strato/nat64-firewall.nft
+            ExecStartPre=-/usr/sbin/ip \(removeGuard.joined(separator: " "))
+            ExecStartPre=/usr/sbin/ip \(addGuard(ingress: ingress).joined(separator: " "))
             ExecStartPre=\(binary) --mktun --config \(directory)/tayga.conf
             ExecStartPre=/usr/sbin/ip link set dev \(device) up
             ExecStartPre=/usr/sbin/ip -6 address add 64:ff9b:1:6465::1/64 dev \(device) nodad
@@ -208,7 +233,8 @@ public enum NAT64 {
             ExecStartPre=/usr/sbin/ip -4 route add \(pool) dev \(device)
             ExecStartPre=/usr/sbin/ip -6 route add \(prefix) dev \(device)
             ExecStart=\(binary) --nodetach --journal --config \(directory)/tayga.conf
-            ExecStopPost=-\(binary) --rmtun --config \(directory)/tayga.conf
+            ExecStopPost=-/usr/sbin/ip link delete dev \(device)
+            ExecStopPost=-/usr/sbin/ip \(removeGuard.joined(separator: " "))
             \(restore)
             NoNewPrivileges=yes
 

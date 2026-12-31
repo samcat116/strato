@@ -315,9 +315,9 @@ extension Agent {
         }
     }
 
-    /// At a BGP site a host can lose its sessions and keep its tunnels, and then
-    /// only the control plane can move its gateways. Projects have no way out until
-    /// it knows, so this doesn't wait for the next round and the next heartbeat.
+    /// A host can lose its BGP sessions or its NAT64 translator and keep its tunnels,
+    /// and then only the control plane can move its gateways. This doesn't wait for
+    /// the next round.
     func runUpstreamWatch() async {
         while !Task.isCancelled, !shutdownRequested {
             do {
@@ -325,13 +325,35 @@ extension Agent {
             } catch {
                 return
             }
-            guard isAtBGPSite == true, uplinkReady == true, let networkService,
-                await networkService.uplinkReady() == false, !shutdownRequested
-            else { continue }
-            uplinkReady = false
-            logger.warning("This host has no working uplink anymore; telling the control plane")
-            await sendHeartbeat()
+            guard let networkService else { continue }
+            if isAtBGPSite == true, uplinkReady == true, await networkService.uplinkReady() == false {
+                await setUplinkReady(false)
+            }
+            if nat64Ready == true, await networkService.translatorReady() == false {
+                await setNAT64Ready(false)
+            }
         }
+    }
+
+    private func setUplinkReady(_ ready: Bool?) async {
+        let isLost = uplinkReady == true && ready == false
+        uplinkReady = ready
+        if isLost { await reportLoss(of: "uplink") }
+    }
+
+    private func setNAT64Ready(_ ready: Bool?) async {
+        let isLost = nat64Ready == true && ready == false
+        nat64Ready = ready
+        // A site can also have turned it off.
+        if isLost, await networkService?.translatorHealth() != .notNeeded { await reportLoss(of: "NAT64 translator") }
+    }
+
+    /// Projects have no way out until the control plane moves their gateways, so
+    /// this doesn't wait for the next heartbeat.
+    private func reportLoss(of part: String) async {
+        guard !shutdownRequested else { return }
+        logger.warning("This host has no working \(part) anymore; telling the control plane")
+        await sendHeartbeat()
     }
 
     /// Every few minutes, because only operators and updates change a host's
@@ -355,13 +377,14 @@ extension Agent {
         guard effectiveNetworkMode == .ovn, let networkService else { return }
         // Kept when it can't be read: the host doesn't lose its name in OVN.
         if let name = try? await networkService.chassisName() { chassisName = name }
-        uplinkReady = await networkService.uplinkReady()
-        nat64Ready = await networkService.translatorReady()
         networkDatabaseSite = await networkService.networkDatabaseSite()
         if let addresses = await networkService.hostAddresses() {
             // Sorted, or the same addresses could look like a change.
             hostAddresses = Set(addresses.map(\.cidr)).sorted()
         }
+        // One at a time, or the watch could find a loss that this then takes back.
+        await setUplinkReady(networkService.uplinkReady())
+        await setNAT64Ready(networkService.translatorReady())
     }
 
     private func refreshNetworkPorts() async {

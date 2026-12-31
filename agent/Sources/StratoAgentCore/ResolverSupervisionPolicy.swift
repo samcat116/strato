@@ -88,7 +88,8 @@ public struct ResolverRenderKey: Equatable, Sendable {
     private let value: String
 
     public init(
-        zoneHashes: [String], upstreams: [String], searchDomain: String?, bindAddresses: [String]
+        zoneHashes: [String], upstreams: [String], translations: [String] = [], searchDomain: String?,
+        bindAddresses: [String]
     ) {
         // Length-prefixed for `DNSZoneAssembler.recordsHash`'s reason: every
         // component is operator-supplied text, so any separator is one an
@@ -96,8 +97,8 @@ public struct ResolverRenderKey: Equatable, Sendable {
         // failure a change detector must not have.
         func field(_ text: String) -> String { "\(text.utf8.count):\(text)" }
         self.value =
-            (zoneHashes.sorted() + ["|"] + upstreams + ["|"] + [searchDomain ?? ""] + ["|"]
-            + bindAddresses)
+            (zoneHashes.sorted() + ["|"] + upstreams + ["|"] + translations + ["|"] + [searchDomain ?? ""]
+            + ["|"] + bindAddresses)
             .map(field).joined()
     }
 }
@@ -132,6 +133,9 @@ public struct ResolverRenderRequest: Sendable {
                 }
             },
             upstreams: networks.flatMap { ["\($0.networkId.uuidString)"] + $0.upstreams },
+            translations: networks.map { network in
+                network.dns64.map { "\($0.prefix) \($0.translateAll)" } ?? ""
+            },
             searchDomain: networks.map { $0.searchDomain ?? "" }.joined(separator: ","),
             bindAddresses: networks.flatMap { $0.bindAddresses + ["s3", $0.objectGatewayHost ?? ""] })
     }

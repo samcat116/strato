@@ -577,6 +577,32 @@ struct ResolverSupervisorTests {
         #expect(await host.written() == 2)
     }
 
+    @Test("Turning NAT64 on or off or changing its prefix moves the key (#2277)")
+    func renderFollowsTranslation() async throws {
+        let host = FakeResolverHost()
+        let supervisor = supervisor(host: host)
+        func request(_ prefix: String?, translateAll: Bool = false) -> ResolverRenderRequest {
+            var site = DesiredSiteUplink(type: .lan, gatewayCIDR: "192.0.2.1/24", addressPools: [], gatewayHosts: [])
+            if let prefix {
+                site.translation.prefix = prefix
+                site.translation.synthesize = true
+                site.translation.translateAll = translateAll
+                site.translation.networks.values = [a.uuidString]
+            }
+            return ResolverRenderRequest(networks: [
+                .init(
+                    networkId: a, bindAddresses: ["fd00::1"], zones: [], upstreams: ["192.0.2.2"], searchDomain: nil,
+                    dns64: .init(networkID: a, site: site))
+            ])
+        }
+        let requests = [
+            request(nil), request("64:ff9b::/96"), request("2001:db8:64::/96"),
+            request("2001:db8:64::/96", translateAll: true), request(nil),
+        ]
+        for request in requests { await supervisor.reconcile(request) }
+        #expect(await host.written() == requests.count)
+    }
+
     @Test("An upstream change moves the key even with identical zones")
     func renderFollowsUpstreams() async {
         let host = FakeResolverHost()

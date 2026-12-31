@@ -318,16 +318,67 @@ services see the host as the source. Allow for this in accounting and limits.
 the tunnel and bridge, block translated access to reported site host
 addresses, and block new inbound traffic to the translator pool. The agent
 watches for firewall reloads and stops its translator on restoration failure.
-Keep host address reports current as hosts join or change addresses.
+It starts the translator again once the rules are back. A routing rule refuses
+guest packets to `64:ff9b::/96` that these rules haven't marked, so nothing is
+translated while they are missing. The mark is `0x10000000`; don't use this bit
+for anything else on the host.
+
+Keep host address reports current as hosts join or change addresses. They
+include IPv4 addresses on `lo`. Machines that aren't site hosts, such as a
+separate control plane, aren't covered: translated traffic reaches their public
+addresses like any other internet traffic.
 
 Check **Agents → Tayga** and the site's uplink warnings. A failed tunnel
 ping triggers a local restart and retries before the host loses gateway
-eligibility. A move also moves native egress and resets open translated
+eligibility. The agent checks every 3 seconds and tells the control plane about
+a loss at once. A move also moves native egress and resets open translated
 connections. If every candidate fails, the existing bindings stay in place.
 A probe checks the local translator. It cannot verify the internet path.
 
-Tayga runs one worker. Its throughput on real hosts hasn't been measured yet
-([#2156](https://github.com/samcat116/strato/issues/2156)).
+#### Measured gaps
+
+Measured on 2026-12-31 with Tayga 0.9.7 and one worker, on two KVM hosts that
+were VMs on one machine. One host was the network controller, the other the
+gateway. The gap is the longest time without a successful new HTTP request.
+The agents in this test didn't report a failed Tayga at once yet, so the second
+row is an upper limit.
+
+| Event | LAN site | BGP site |
+| --- | --- | --- |
+| Tayga is killed once and restarts | 1.2 to 1.3 s | not measured |
+| Tayga fails for good, until the gateway moves | 12 to 29 s | not measured |
+| The gateway host loses power | 4.4 to 4.8 s | 3.4 to 3.6 s |
+| The gateway host loses all BGP sessions | | 0.5 to 3.4 s |
+| The gateway host or Tayga returns | none | none |
+
+- Open translated connections survive a single Tayga restart, with a pause of
+  about 1.7 s. Every gateway move resets them, also the move back.
+- If Tayga fails on both hosts, the gateway stays where it is. Native IPv6 and
+  floating IPs keep working.
+- After a boot the firewall rules load about 2 s before the translated route
+  exists.
+- `network` mode was tested with a LAN's own translator and with a simulated one
+  on another prefix.
+
+#### Throughput
+
+Tayga handles every packet alone, so it is much slower than native IPv6 and
+costs CPU time on the gateway host. Each busy worker uses one core. Strato gives
+it four workers, or as many as the host has cores if that is fewer.
+
+Tayga alone between network namespaces on a Ryzen 9 8945HX, 1500 byte MTU:
+
+| Workers | TCP, 1 flow | TCP, 16 flows | 64-byte UDP, 16 flows |
+| --- | --- | --- | --- |
+| 1 | 1.8 Gbit/s | 1.7 Gbit/s | 58,000 packets/s |
+| 2 | 1.8 to 2.7 Gbit/s | 3.4 Gbit/s | 336,000 packets/s |
+| 4 | 1.8 to 2.5 Gbit/s | 6.6 Gbit/s | 609,000 packets/s |
+| 8 | 1.8 to 2.7 Gbit/s | 9.6 Gbit/s | 884,000 packets/s |
+
+From a VM on the gateway host, one worker carried 1.2 to 1.3 Gbit/s. Native IPv6
+carried 16 to 28 Gbit/s on the same path. No physical network card was involved.
+Those measurements, and a site with three hosts, are still open in
+[#2156](https://github.com/samcat116/strato/issues/2156).
 
 ### CIDR admission
 
