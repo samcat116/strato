@@ -334,7 +334,8 @@ eligibility. The agent looks for a loss every 3 seconds and for a recovery every
 15, and tells the control plane about either at once. A move also moves native egress and resets open translated
 connections. If every candidate fails, the existing bindings stay in place.
 After you turn NAT64 on, a host whose agent is online keeps the gateways it has
-until it reports whether Tayga works. It gets no others before that.
+until it reports whether Tayga works. DNS makes translated answers once every
+host that can have a gateway has reported that it does.
 Without an IPv4 default route a host isn't eligible either, but Tayga keeps
 running, so translation continues as soon as the route is back.
 A probe checks the local translator. It cannot verify the internet path.

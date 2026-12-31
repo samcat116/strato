@@ -209,7 +209,7 @@ struct SiteUplinkTests {
             try await f.beat(b)
             try await f.beat(a, nat64Ready: true)
             #expect(try await f.gatewayHosts() == ["a", "b"])
-            #expect(try await f.desired(a)?.translation.synthesize == true)
+            #expect(try await f.desired(a)?.translation.synthesize == false)
             // An unrelated change of the settings doesn't ask again.
             request.gateway = "192.0.2.2/24"
             #expect(try await f.send(.PUT, "uplink", body: request).status == .ok)
@@ -217,6 +217,7 @@ struct SiteUplinkTests {
             agent.status = .offline
             try await agent.save(on: f.app.db)
             #expect(try await f.gatewayHosts() == ["a"])
+            #expect(try await f.desired(a)?.translation.synthesize == true)
             try await f.beat(b, nat64Ready: false)
             #expect(try await f.gatewayHosts() == ["a"])
             try await f.beat(b, nat64Ready: true)

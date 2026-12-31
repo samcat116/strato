@@ -50,9 +50,10 @@ enum SiteUplinkService {
             translation.runTranslator =
                 mode == .gateway && complete && agentID.map { isGatewayHost($0, at: site) } == true
             translation.translateAll = site.hasIPv6Uplink == false
+            // Not while a host that hasn't answered yet can have a project's gateway.
             translation.synthesize =
                 mode == .gateway
-                ? complete && gateways.contains { $0.nat64Ready == true }
+                ? complete && !gateways.isEmpty && gateways.allSatisfy { $0.nat64Ready == true }
                     && (kind == .lan || site.hasIPv6Uplink == true)
                 : site.hasIPv6Uplink == true
             let protected =
@@ -107,9 +108,9 @@ enum SiteUplinkService {
                 && uplinkReady == true && chassisName != nil && supported != false
         }
 
-        /// A host that hasn't answered yet keeps the gateways it has, but gets no
-        /// others. Hosts don't answer at the same time, and every gateway would
-        /// move to the first one that does (#2298).
+        /// A host that has gateways keeps them until it answers. Hosts don't answer
+        /// at the same time, and every gateway would move to the first one that
+        /// does (#2298).
         private var canTranslate: Bool { nat64Ready ?? (hasGateway && isOnline) }
     }
 
