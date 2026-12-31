@@ -12,6 +12,7 @@ const workloads: Workload[] = [
   { name: 'web-1', cores: 2, memory: 8, port: 1 },
   { name: 'web-2', cores: 2, memory: 8, port: 1 }
 ]
+const sandboxes = workloads.filter((w) => w.name.startsWith('sandbox-')).length
 const picked = ref('db-1')
 // Hands out squares in order, so each workload owns one run of them.
 function squares(total: number, size: (w: Workload) => number) {
@@ -49,7 +50,7 @@ const current = computed(() => workloads.find((w) => w.name === picked.value)!)
           <div class="squares mem"><i v-for="(o, i) in memory" :key="i" :class="{ used: o, on: o === picked }" /></div>
         </div>
         <div class="list">
-          <p class="label"><b>6 VMs, 1 sandbox</b></p>
+          <p class="label"><b>{{ workloads.length - sandboxes }} VMs, {{ sandboxes }} sandbox</b></p>
           <button v-for="w in workloads" :key="w.name" type="button" :aria-pressed="picked === w.name"
             @click="picked = w.name" @mouseenter="picked = w.name" @focus="picked = w.name">
             <span>{{ w.name }}</span><span>{{ w.cores }} {{ w.cores === 1 ? 'core' : 'cores' }}</span><span>{{ w.memory }} GiB</span>
