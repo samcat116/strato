@@ -116,8 +116,8 @@ done
 assert_up_to_date "$node"
 
 echo 'Point the host at the central OVN service'
-since="$(date +%s)"
 point_at_central "$node"
+since="$(after_restart)"
 [[ "$(wait_healthy "$node" installer-ovn-fixture "$since")" == "$agent_id" ]]
 wait_dependencies installer-ovn-fixture "$since"
 # The host has registered with the site's southbound database.
@@ -127,8 +127,8 @@ grep -qxF "$node" \
 echo 'Rerun on the same host'
 original_pid="$(main_pid "$node")"
 config="$(docker exec "$node" cat /etc/strato/config.toml)"
-since="$(date +%s)"
 install_on "$node" 0 "$release" "$token"
+since="$(after_restart)"
 [[ "$(wait_healthy "$node" installer-ovn-fixture "$since")" == "$agent_id" ]]
 [[ "$(main_pid "$node")" != "$original_pid" ]]
 [[ "$(docker exec "$node" cat /etc/strato/config.toml)" == "$config" ]]
@@ -186,8 +186,8 @@ docker exec "$node" grep -qx 'bgpd=yes' /etc/frr/daemons
 docker exec "$node" pgrep -x bgpd >/dev/null
 docker exec "$node" grep -qx 'dynamic_ownership = 1' /etc/libvirt/qemu.conf
 docker exec "$node" sh -c 'command -v swtpm_setup' >/dev/null
-since="$(date +%s)"
 docker exec "$node" systemctl restart strato-agent.service
+since="$(after_restart)"
 [[ "$(wait_healthy "$node" installer-ovn-fixture "$since")" == "$agent_id" ]]
 wait_dependencies installer-ovn-fixture "$since"
 
@@ -211,8 +211,8 @@ previous_id="$(agent_version="$previous" wait_healthy "$previous_node" installer
 previous_config="$(docker exec "$previous_node" cat /etc/strato/config.toml)"
 
 echo "Upgrade the $previous host"
-since="$(date +%s)"
 install_on "$previous_node" 0 "$release" "$previous_token"
+since="$(after_restart)"
 [[ "$(wait_healthy "$previous_node" installer-previous-fixture "$since")" == "$previous_id" ]]
 [[ "$(docker exec "$previous_node" cat /etc/strato/config.toml)" == "$previous_config" ]]
 wait_dependencies installer-previous-fixture "$since"

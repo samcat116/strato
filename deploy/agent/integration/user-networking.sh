@@ -129,7 +129,7 @@ echo 'Rerun on the same registered host with independent Alloy'
 rerun_on "$node" "$release" "$token"
 # Do not accept the old registration's lingering online status: insist on a
 # heartbeat sent after the rerun completed.
-[[ "$(wait_healthy "$node" installer-fixture "$(date +%s)")" == "$agent_id" ]]
+[[ "$(wait_healthy "$node" installer-fixture "$(after_restart)")" == "$agent_id" ]]
 new_pid="$(docker exec "$node" systemctl show --property=MainPID --value strato-agent.service)"
 [[ "$new_pid" =~ ^[1-9][0-9]*$ && "$new_pid" != "$original_pid" ]]
 assert_operator_unchanged "$node" "$original_operator_pid" "$original_operator_hashes"
@@ -169,7 +169,7 @@ legacy_pid="$(docker exec "$legacy_node" systemctl show --property=MainPID --val
 
 echo 'Upgrade host created by the historical released installer'
 rerun_on "$legacy_node" "$release" "$legacy_token"
-[[ "$(wait_healthy "$legacy_node" installer-legacy-fixture "$(date +%s)")" == "$legacy_id" ]]
+[[ "$(wait_healthy "$legacy_node" installer-legacy-fixture "$(after_restart)")" == "$legacy_id" ]]
 upgraded_pid="$(docker exec "$legacy_node" systemctl show --property=MainPID --value strato-agent.service)"
 [[ "$upgraded_pid" =~ ^[1-9][0-9]*$ && "$upgraded_pid" != "$legacy_pid" ]]
 docker exec "$legacy_node" test ! -e /etc/systemd/system/alloy.service

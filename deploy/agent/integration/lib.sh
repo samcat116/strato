@@ -180,6 +180,10 @@ services_healthy() {
   docker exec "$host" test -s "$cert_dir/svid.pem"
 }
 
+# After a restart: the epoch from which on only the new process can have reported.
+# The old one may have done so in this very second.
+after_restart() { echo $(( $(date +%s) + 1 )); }
+
 # wait_healthy <host> <agent> <epoch of the oldest heartbeat that counts>
 #   [Alloy's service] [its certificates]: prints the agent's id
 wait_healthy() {
