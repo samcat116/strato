@@ -8,7 +8,8 @@ import AppTestSupport
 @testable import App
 
 /// `ResolverCapability` answers in SQL what `Agent.effectiveResolverCapable`
-/// answers in Swift. These tests hold the two to the same verdict.
+/// answered in Swift when the agent's last report arrived. These tests hold the
+/// two to the same verdict.
 @Suite("Resolver Capability Tests", .serialized, .postgresFixture)
 final class ResolverCapabilityTests {
 
@@ -31,8 +32,11 @@ final class ResolverCapabilityTests {
         Report(name: "not-advertised", resolverCapable: false, capable: false),
         Report(name: "never-reported", receivedSecondsAgo: nil, observations: [], capable: false),
         Report(name: "no-receipt-time", receivedSecondsAgo: nil, capable: false),
-        Report(name: "stale", receivedSecondsAgo: 90, capable: false),
-        Report(name: "from-the-future", receivedSecondsAgo: -3600, capable: false),
+        Report(name: "silent-for-a-week", receivedSecondsAgo: 7 * 86_400, capable: true),
+        Report(name: "from-the-future", receivedSecondsAgo: -3600, capable: true),
+        Report(
+            name: "silent-after-a-failure", receivedSecondsAgo: 7 * 86_400,
+            observations: [observation(state: .unhealthy)], capable: false),
         Report(
             name: "nothing-about-the-resolver",
             observations: [observation(affects: [.overlayNetworking])], capable: false),
@@ -72,7 +76,10 @@ final class ResolverCapabilityTests {
             let refusedInSwift = try await Agent.query(on: app.db)
                 .filter(\.$site.$id == siteID)
                 .all()
-                .filter { !$0.effectiveResolverCapable(at: instant) }
+                .filter { agent in
+                    guard let receivedAt = agent.dependencyObservationsReceivedAt else { return true }
+                    return !agent.effectiveResolverCapable(at: .testing(receivedAt))
+                }
                 .map(\.name)
                 .sorted()
             #expect(refusedInSwift == expected)

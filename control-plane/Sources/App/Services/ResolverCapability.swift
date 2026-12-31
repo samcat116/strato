@@ -24,9 +24,11 @@ enum ResolverCapability {
     /// counts here forever and looks identical to one that is merely
     /// un-upgraded, so both remedies belong in every message built from this.
     ///
-    /// Offline agents count. A host that is down is one that will come back, and
-    /// treating "not currently connected" as "not in the site" would flip the
-    /// resolver on during a rolling restart and off again afterwards.
+    /// Offline agents count, with what they last reported. A host that is down is
+    /// one that will come back, and treating "not currently connected" as "not in
+    /// the site" would flip the resolver on during a rolling restart and off again
+    /// afterwards. Treating it as incapable would do the reverse, and take DNS
+    /// away from the guests on every other host of the site (#2293).
     static func incapableAgentNames(inSite siteID: UUID, on db: any Database) async throws
         -> [String]
     {
@@ -52,16 +54,15 @@ enum ResolverCapability {
         }
     }
 
-    /// `Agent.effectiveResolverCapable` as SQL; change the two together.
+    /// `Agent.effectiveResolverCapable` as SQL, except that a report counts
+    /// however old it is; change the two together. Whether a host may take new
+    /// work needs a fresh report, but what its site offers must not depend on
+    /// whether each of its hosts can be heard right now.
     ///
     /// PostgreSQL decides because every agent's desired-state poll asks this
     /// about its whole site. Loading those rows made the control plane decode
     /// every agent of a site for each of them, so a site twice the size cost
     /// four times the work.
-    ///
-    /// The age of an agent's report is measured with the clock of this query.
-    /// An instant read beforehand would be older than a report that arrived in
-    /// between, and a report from the future counts as unusable.
     private static func incapableAgents(inSite siteID: UUID? = nil, on db: any Database) async throws
         -> [IncapableAgent]
     {
@@ -71,9 +72,7 @@ enum ResolverCapability {
             SELECT site_id, name FROM \(ident: Agent.schema)
             WHERE (
                 resolver_capable
-                AND dependency_observations_received_at <= clock_timestamp()
-                AND dependency_observations_received_at
-                    >= clock_timestamp() - make_interval(secs => \(bind: Agent.dependencyObservationStaleAfter))
+                AND dependency_observations_received_at IS NOT NULL
                 AND (
                     SELECT bool_and(
                         observation->>'desiredState' = \(bind: NodeDependencyDesiredState.required.protocolValue)

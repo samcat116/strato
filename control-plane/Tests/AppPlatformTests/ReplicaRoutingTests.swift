@@ -1,4 +1,5 @@
 import Foundation
+import SQLKit
 import Testing
 import Vapor
 import StratoShared
@@ -223,6 +224,37 @@ final class ReplicaRoutingAgentServiceTests {
 
             #expect(await app.agentService.getAgentInfo(agentId)?.status == .offline)
             #expect(await app.agentService.observedInventorySessions[agentKey("routed-agent")] == nil)
+        }
+    }
+
+    /// Work that goes on after shutdown has given up would crash the process,
+    /// because the application no longer has a database (#2294).
+    @Test("The cleanup after a socket close stops where it is once shutdown gives up on it")
+    func shutdownCutsCloseShort() async throws {
+        try await withApp { app, _, _ in
+            let agentId = try await self.registerAgent(app: app)
+            let session = try await self.registeredSession(on: app)
+            let key = agentKey("routed-agent")
+
+            let cleanup = try await app.db.transaction { tx in
+                let sql = try #require(tx as? any SQLDatabase)
+                try await sql.raw("LOCK TABLE agents IN ACCESS EXCLUSIVE MODE").run()
+                let cleanup = app.backgroundTasks.spawn {
+                    await app.agentService.removeAgent(key, inventorySession: session)
+                }
+                while await app.agentService.observedInventorySessions[key] != nil {
+                    try await Task.sleep(for: .milliseconds(5))
+                }
+                await app.backgroundTasks.drain(
+                    timeout: .milliseconds(100), cancellationGrace: .milliseconds(100))
+                return cleanup
+            }
+            await cleanup.value
+
+            #expect(await app.agentService.getAgentInfo(agentId)?.status == .online)
+            await #expect(throws: CancellationError.self) {
+                try await app.agentService.beginObservedInventorySession(for: key)
+            }
         }
     }
 

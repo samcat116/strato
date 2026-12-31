@@ -64,9 +64,8 @@ extension DesiredStateAssembler {
     /// migrated, which presents as an intermittent network fault rather than as
     /// the missing dependency it is.
     ///
-    /// Offline agents count. A host that is down is one that will come back,
-    /// and treating "not currently connected" as "not in the site" would flip
-    /// the resolver on during a rolling restart and off again afterwards.
+    /// Offline agents count, with what they last reported: see
+    /// `ResolverCapability.incapableAgentNames`.
     ///
     /// An agent this assembly could not load at all is not asked — the caller
     /// sends nil rather than an opinion, because `false` here is a teardown

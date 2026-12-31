@@ -78,6 +78,22 @@ struct BackgroundTaskRegistryTests {
         #expect(!touchedDatabase.withLockedValue { $0 })
     }
 
+    @Test("A task that starts after drain gave up is cancelled before its first step")
+    func lateTaskStartsCancelled() async {
+        let registry = BackgroundTaskRegistry()
+        let release = Latch()
+        registry.spawn { await release.wait() }
+        await registry.drain(timeout: .milliseconds(20), cancellationGrace: .milliseconds(20))
+
+        let started = NIOLockedValueBox(0)
+        let tasks = (0..<50).map { _ in
+            registry.spawn { if !Task.isCancelled { started.withLockedValue { $0 += 1 } } }
+        }
+        for task in tasks { await task.value }
+        #expect(started.withLockedValue { $0 } == 0)
+        await release.signal()
+    }
+
     @Test("drain waits for tasks that finish within budget without cancelling")
     func drainWaitsForQuickTasks() async {
         let registry = BackgroundTaskRegistry()
@@ -111,6 +127,22 @@ struct BackgroundTaskRegistryTests {
         _ = registry.watch(watch)
         await registry.drain(timeout: .seconds(30))
         #expect(ends.withLockedValue { $0 } == 3)
+    }
+
+    /// The databases used to be closed before the drain, so whatever was still
+    /// running when a control plane stopped crashed it (#2294).
+    @Test("Shutdown drains tracked tasks before it closes the databases")
+    func drainRunsBeforeDatabasesClose() async throws {
+        let hadDatabase = NIOLockedValueBox<Bool?>(nil)
+        try await withTestApp { app in
+            app.backgroundTasks.spawn {
+                try? await Task.sleep(for: .milliseconds(500))
+                // `app.db` would end the test process here if it were gone.
+                let database = app.databases.database(logger: app.logger, on: app.eventLoopGroup.any())
+                hadDatabase.withLockedValue { $0 = database != nil }
+            }
+        }
+        #expect(hadDatabase.withLockedValue { $0 } == true)
     }
 
     @Test("liveDB yields the database normally and nil inside a cancelled task")
