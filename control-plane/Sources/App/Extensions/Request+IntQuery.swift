@@ -59,15 +59,15 @@ extension Request {
         return value
     }
 
-    /// A boolean query parameter, or `nil` when absent (or present but empty).
+    /// A boolean query parameter, or `nil` when absent.
     ///
     /// Deliberately **not** `query[Bool.self, at:]`: that decodes a missing key
     /// as `false` rather than as nil, so an optional tri-state filter written
     /// against it silently becomes "absent means exclude" — a listing that
     /// answers a narrower question than it was asked, and nobody finds out.
-    /// Same rule as `intQuery` for a malformed value: a 400, not a fallback.
+    /// Anything else is a 400, also when it is empty, as in `uuidQuery(_:)`.
     func boolQuery(_ name: String) throws -> Bool? {
-        guard let raw = query[String.self, at: name], !raw.isEmpty else { return nil }
+        guard let raw = query[String.self, at: name] else { return nil }
         switch raw.lowercased() {
         case "true", "1", "yes": return true
         case "false", "0", "no": return false

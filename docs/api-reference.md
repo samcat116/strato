@@ -63,7 +63,8 @@ List endpoints page by default. The `limit` (default 50, max 500) and `offset`
 
 A filter with a value that can't be right, such as a `project_id` that isn't a
 UUID, is a `400` that names the parameter. It is never dropped, because the list
-would then hold everything. The same goes for an empty value.
+would then hold everything. The same goes for an empty value, and for an
+empty `revision`.
 
 Creating or changing an API key refuses fields that it doesn't know. A
 misspelled `restriction` would otherwise create a key without one. Other

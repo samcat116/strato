@@ -164,14 +164,8 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
             }
             return kind
         }
-        func uuidQuery(_ name: String) throws -> UUID? {
-            try req.query[String.self, at: name].map { raw in
-                guard let id = UUID(uuidString: raw) else { throw Abort(.badRequest, reason: "Invalid \(name)") }
-                return id
-            }
-        }
-        let projectFilter = try uuidQuery("projectId")
-        let idFilter = try uuidQuery("id")
+        let projectFilter = try req.uuidQuery("projectId")
+        let idFilter = try req.uuidQuery("id")
         // Whoever asks for one identity by its id wants it whatever it is.
         let includeIdle = try req.boolQuery("includeIdle") ?? (idFilter != nil)
         let search = req.query[String.self, at: "search"]?.trimmingCharacters(in: .whitespacesAndNewlines)

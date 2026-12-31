@@ -113,13 +113,7 @@ struct OrganizationAccessService {
     /// restricted to a subtree can name the organization it is confined to
     /// instead of being refused for a permission the narrowing never used.
     static func organizationListFilter(on req: Request) async throws -> OrganizationListFilter? {
-        guard let raw = req.query[String.self, at: "organization_id"] else { return nil }
-        guard let organizationID = UUID(uuidString: raw) else {
-            // Unlike the older `project_id` filters, a malformed id is rejected rather
-            // than ignored: silently returning the unfiltered fleet is the failure mode
-            // this filter exists to prevent.
-            throw Abort(.badRequest, reason: "Invalid organization_id")
-        }
+        guard let organizationID = try req.uuidQuery("organization_id") else { return nil }
         try await requireMembershipForNarrowing(organizationID: organizationID, on: req)
         return OrganizationListFilter(
             organizationID: organizationID,
