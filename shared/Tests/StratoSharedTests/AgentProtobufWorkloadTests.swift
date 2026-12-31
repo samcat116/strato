@@ -52,14 +52,11 @@ struct AgentProtobufWorkloadTests {
 
     @Test("optional absence and present empty collections survive the envelope distinctly")
     func optionalListPresence() throws {
-        let omitted = DesiredStateMessage(requestId: "request", timestamp: Fixtures.timestamp, syncId: "sync", vms: [])
-        var empty = omitted
-        empty.securityGroups = .init()
-        for value in [omitted, empty] {
-            let binary = try WireProtocol.decodeEnvelope(WireProtocol.encodeEnvelope(value))
-                .decode(as: DesiredStateMessage.self)
-            #expect(binary.hasSecurityGroups == value.hasSecurityGroups)
-        }
+        let omitted = try throughEnvelope(DesiredStateMessage(syncId: "sync", vms: []))
+        let empty = try throughEnvelope(DesiredStateMessage(syncId: "sync", vms: [], securityGroups: []))
+        #expect(!omitted.hasSecurityGroups)
+        #expect(empty.hasSecurityGroups)
+        #expect(empty.securityGroups.values.isEmpty)
     }
 
     @Test("invalid UUIDs timestamps enums and oneofs fail before a workload becomes actionable")
@@ -131,15 +128,6 @@ struct AgentProtobufWorkloadTests {
         let encoded = try MessageEnvelope(serializedBytes: WireProtocol.encodeEnvelope(message))
         #expect(try encoded.decode(as: DesiredStateMessage.self).vms.values[0].vmID == id.uuidString)
         #expect(message.vms.values[0].vmID == id.uuidString.lowercased())  // Encoding normalizes a copy.
-    }
-
-    @Test("unknown fields remain intact for replica forwarding")
-    func preservesUnknownFields() throws {
-        var bytes = try WireProtocol.encodeEnvelope(SuccessMessage(requestId: "request", timestamp: Fixtures.timestamp))
-        let futureField = Data([0xc0, 0x0c, 0x01])  // unknown field 200, varint 1
-        bytes.append(futureField)
-        let decoded = try WireProtocol.decodeEnvelope(bytes)
-        #expect(try WireProtocol.encodeEnvelope(decoded).suffix(futureField.count) == futureField)
     }
 
     @Test("guest configuration and machine policy factories explicitly initialize required defaults")

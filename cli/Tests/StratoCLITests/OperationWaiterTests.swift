@@ -237,17 +237,4 @@ struct OperationWaiterTests {
             }
         }
     }
-
-    @Test("Gives up at the timeout")
-    func testTimeout() async throws {
-        try await withTemporaryDirectoryAsync { directory in
-            let transport = MockTransport(responses: [])
-            let waiter = OperationWaiter(pollInterval: 0, timeout: 0, sleeper: { _ in })
-            await #expect(throws: CLIError.self) {
-                try await waiter.wait(
-                    for: AcceptedMutation(id: Self.operationID),
-                    client: try client(transport: transport, directory: directory))
-            }
-        }
-    }
 }

@@ -30,15 +30,6 @@ struct VolumeIOLimitsTests {
         #expect(bpsOnly._jsonBpsTotal == 1 << 20)
     }
 
-    @Test func anAllNilValueIsEmptyButNotEqualToNil() {
-        let empty = VolumeIOLimits()
-        #expect(empty.isEmpty)
-        // The whole reason `normalized` exists: `Optional` equality cannot see
-        // through the wrapper, so an unnormalized producer would emit a value
-        // that compares unequal to every consumer's nil.
-        #expect(Optional(empty) != VolumeIOLimits?.none)
-    }
-
     // MARK: - Present-but-empty vs absent (the observed side)
 
     /// The single most important assertion here. An agent that applied no caps

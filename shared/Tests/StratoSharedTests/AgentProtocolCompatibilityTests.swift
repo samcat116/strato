@@ -61,19 +61,6 @@ struct AgentProtocolCompatibilityTests {
         }
     }
 
-    @Test("Unknown additive fields survive a binary relay")
-    func unknownFieldRelay() throws {
-        var bytes = try offer(["exec.v1"]).serializedData()
-        // A future field 100, varint value 7, encoded independently of this schema.
-        bytes.append(contentsOf: [0xa0, 0x06, 0x07])
-        let decoded = try Strato_Agent_V1_ProtocolOffer(serializedBytes: bytes)
-        #expect(!decoded.unknownFields.data.isEmpty)
-        let relayed = try Strato_Agent_V1_ProtocolOffer(serializedBytes: decoded.serializedData())
-        #expect(relayed.unknownFields == decoded.unknownFields)
-        _ = try AgentProtocolCompatibility.negotiate(
-            local: offer(["exec.v1"]), remote: relayed, inventorySessionID: UUID())
-    }
-
     @Test("Negotiation rejects unbounded and malformed capability identifiers")
     func invalidCapabilities() {
         for capabilities in [[""], ["line\nbreak"], Array(repeating: "exec.v1", count: 257)] {

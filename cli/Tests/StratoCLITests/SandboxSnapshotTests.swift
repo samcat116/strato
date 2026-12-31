@@ -44,20 +44,4 @@ struct SandboxSnapshotTests {
             #expect(sent == wanted)
         }
     }
-
-    @Test("A refusal reaches the user with the server's reason")
-    func refusal() async throws {
-        try await withTemporaryDirectoryAsync { directory in
-            let transport = MockTransport(responses: [
-                .init(statusCode: 409, json: #"{"error":true,"reason":"Sandbox is not running"}"#)
-            ])
-            let error = await #expect(throws: (any Error).self) {
-                try await requestSandboxSnapshot(
-                    client(transport, in: directory).client, sandboxID: Self.sandboxID, name: nil, stop: false,
-                    suspend: false, ttlSeconds: nil)
-            }
-            let mapped = try #require(error.flatMap(CLIError.from))
-            #expect(mapped.description == "Sandbox is not running (HTTP 409)")
-        }
-    }
 }

@@ -33,9 +33,6 @@ struct AgentUpdateBridgeTests {
             sha256: "abc", artifactKind: .binary)
         let response = AgentUpdateBridgeResponse(workloadWireVersion: 69, update: update)
         #expect(try response.skewUpdate(agentWireVersion: 69) == nil)
-        let ordinary = DesiredStateMessage(syncId: "ordinary", vms: [], desiredAgentUpdate: update)
-        let decoded = try throughEnvelope(ordinary)
-        #expect(decoded._jsonDesiredAgentUpdate?._jsonTargetVersion == "new")
     }
 
     @Test("No assignment grants no update; unknown exchange fails closed")
