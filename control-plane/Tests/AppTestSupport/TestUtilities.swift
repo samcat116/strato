@@ -457,10 +457,13 @@ package func withProjectApp(
     systemAdmin: Bool = false,
     environments: [String] = ["development", "staging", "production"],
     defaultEnvironment: String = "development",
+    maxConnectionsPerEventLoop: Int = 2,
     configureApp: (Application) async throws -> Void = { try await configure($0) },
     _ test: (Application, TestDataBuilder, ProjectFixture) async throws -> Void
 ) async throws {
-    try await withTestApp(configureApp: configureApp) { app in
+    try await withTestApp(
+        maxConnectionsPerEventLoop: maxConnectionsPerEventLoop, configureApp: configureApp
+    ) { app in
         let builder = TestDataBuilder(db: app.db)
         let fixture = try await builder.createAuthenticatedProject(
             prefix: prefix,

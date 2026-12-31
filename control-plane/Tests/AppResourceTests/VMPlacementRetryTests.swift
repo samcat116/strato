@@ -364,7 +364,9 @@ struct VMPlacementRetryTests {
 
     @Test("The acceptance lock preserves metadata but fences a newly failed attempt", arguments: [false, true])
     func changesBeforeAcceptanceLock(newFailure: Bool) async throws {
-        try await withProjectApp(prefix: "prelockretry") { app, builder, fixture in
+        // A transaction, the request that waits for it and the query that watches
+        // them. Two connections per event loop can run out.
+        try await withProjectApp(prefix: "prelockretry", maxConnectionsPerEventLoop: 4) { app, builder, fixture in
             app.logger.logLevel = .warning
             let (vm, boot, _) = try await failedVM(app, builder, fixture)
             let host = try await agent(app, builder)

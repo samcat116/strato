@@ -78,6 +78,15 @@ enum DesiredStateDigest {
 
     /// The bare hex digest, without ETag quoting. Exposed for tests.
     static func digest(of message: DesiredStateMessage) throws -> String {
+        // A zone's records are the bulk of a sync, and `recordsHash` already
+        // covers every field of them; it is also what the agent compares. Every
+        // poll of every host with the zone hashes this, so leave them out.
+        var message = message
+        if message.hasDnsZones {
+            for index in message.dnsZones.values.indices where !message.dnsZones.values[index].recordsHash.isEmpty {
+                message.dnsZones.values[index].clearRecords()
+            }
+        }
         let encoded = try message.jsonUTF8Data()
         guard var object = try JSONDecoder().decode(JSONValue.self, from: encoded).objectValue else {
             throw DigestError.notAnObject

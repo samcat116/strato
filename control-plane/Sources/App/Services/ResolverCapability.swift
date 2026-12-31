@@ -29,10 +29,13 @@ enum ResolverCapability {
     /// the site" would flip the resolver on during a rolling restart and off again
     /// afterwards. Treating it as incapable would do the reverse, and take DNS
     /// away from the guests on every other host of the site (#2293).
-    static func incapableAgentNames(inSite siteID: UUID, on db: any Database) async throws
-        -> [String]
-    {
-        return try await incapableAgents(inSite: siteID, on: db).map(\.name).sorted()
+    ///
+    /// `limit` returns only the first names, for a caller that mainly asks
+    /// whether there are any.
+    static func incapableAgentNames(
+        inSite siteID: UUID, limit: Int? = nil, on db: any Database
+    ) async throws -> [String] {
+        try await incapableAgents(inSite: siteID, limit: limit, on: db).map(\.name)
     }
 
     /// Every resolver-incapable agent in the fleet, grouped for repeated asking.
@@ -54,36 +57,22 @@ enum ResolverCapability {
         }
     }
 
-    /// `Agent.effectiveResolverCapable` as SQL, except that a report counts
-    /// however old it is; change the two together. Whether a host may take new
-    /// work needs a fresh report, but what its site offers must not depend on
-    /// whether each of its hosts can be heard right now.
+    /// Reads the verdicts that PostgreSQL keeps in `agents.resolver_ready`,
+    /// `Agent.effectiveResolverCapable` as SQL (`AddAgentResolverReadiness`),
+    /// except that a report counts however old it is; change the two together.
+    /// Whether a host may take new work needs a fresh report, but what its site
+    /// offers must not depend on whether each of its hosts can be heard right now.
     ///
-    /// PostgreSQL decides because every agent's desired-state poll asks this
-    /// about its whole site. Loading those rows made the control plane decode
-    /// every agent of a site for each of them, so a site twice the size cost
-    /// four times the work.
-    private static func incapableAgents(inSite siteID: UUID? = nil, on db: any Database) async throws
-        -> [IncapableAgent]
-    {
-        let usableStates = [NodeDependencyFunctionalState.healthy, .degraded].map(\.protocolValue)
-        let affectsResolver = "[\"\(NodeCapability.networkResolver.protocolValue)\"]"
-        var query: SQLQueryString = """
-            SELECT site_id, name FROM \(ident: Agent.schema)
-            WHERE (
-                resolver_capable
-                AND dependency_observations_received_at IS NOT NULL
-                AND (
-                    SELECT bool_and(
-                        observation->>'desiredState' = \(bind: NodeDependencyDesiredState.required.protocolValue)
-                        AND observation->>'compatibility' = \(bind: NodeDependencyCompatibility.compatible.protocolValue)
-                        AND observation->>'functionalState' = ANY(\(bind: usableStates)))
-                    FROM unnest(dependency_observations) AS observation
-                    WHERE observation->'affectedCapabilities' @> \(bind: affectsResolver)::text::jsonb
-                )
-            ) IS NOT TRUE
-            """
+    /// Every agent's desired-state poll asks this about its whole site. The
+    /// partial index holds only the agents that can't, so the usual answer costs
+    /// the same in a site of any size (#2264).
+    private static func incapableAgents(
+        inSite siteID: UUID? = nil, limit: Int? = nil, on db: any Database
+    ) async throws -> [IncapableAgent] {
+        var query: SQLQueryString = "SELECT site_id, name FROM \(ident: Agent.schema) WHERE NOT resolver_ready"
         if let siteID { query += " AND site_id = \(bind: siteID)" }
+        query += " ORDER BY site_id, name COLLATE \"C\""
+        if let limit { query += " LIMIT \(bind: limit)" }
         return try await db.requireSQL().raw(query).all(decoding: IncapableAgent.self)
     }
 
@@ -92,7 +81,7 @@ enum ResolverCapability {
         private let bySite: [UUID: [String]]
         init(incapable: [IncapableAgent]) {
             self.bySite = Dictionary(grouping: incapable) { $0.siteID }
-                .mapValues { $0.map(\.name).sorted() }
+                .mapValues { $0.map(\.name) }
         }
 
         /// The agents that would withhold the resolver from a network in
