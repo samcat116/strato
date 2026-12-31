@@ -40,6 +40,12 @@ and the listed checksum before using an asset. The command does not probe or
 change this host and does not require root or enrollment. Actual health remains
 the agent's preflight and dependency observations.
 
+**Time synchronization.** Every host needs NTP or an equivalent, such as chrony.
+The agent corrects for a clock that is up to 60 seconds off when it gets an
+[identity token](../architecture/guest-identity.md#jwt-svids) for a VM. When the
+clocks are too far apart, the VM gets no token, and the agent logs
+`Could not mint a guest identity` with the difference.
+
 Firecracker hosts also need Linux kernel 5.3 or newer: process supervision uses
 `pidfd_open` and `pidfd_send_signal`, and a custom service sandbox must allow
 both system calls. The agent checks them on every registration and does not
