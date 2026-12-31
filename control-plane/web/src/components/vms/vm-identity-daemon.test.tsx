@@ -3,13 +3,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { VMIdentityCard } from "./vm-identity-card";
 import type { VM } from "@/types/api";
 
-const vm = (daemon: "connected" | "absent") =>
+const vm = (daemon: "connected" | "absent", daemonVersion?: string) =>
   ({
     guestIdentityEnabled: true,
     status: "Running",
     spiffeId: "spiffe://strato.local/vm/vm-1",
     instanceIdentityPrincipalId: "identity-1",
-    guestIdentityObservation: { daemon, checkedAt: new Date().toISOString() },
+    guestIdentityObservation: { daemon, daemonVersion, checkedAt: new Date().toISOString() },
   }) as VM;
 
 describe("identity daemon help", () => {
@@ -25,5 +25,10 @@ describe("identity daemon help", () => {
     render(<VMIdentityCard vm={vm("connected")} />);
     expect(screen.getByText("Connected")).toBeInTheDocument();
     expect(screen.queryByText(/strato-guest-identity-install/)).not.toBeInTheDocument();
+  });
+
+  it("names the version of a connected one", () => {
+    render(<VMIdentityCard vm={vm("connected", "0.1.3")} />);
+    expect(screen.getByText("Connected (version 0.1.3)")).toBeInTheDocument();
   });
 });

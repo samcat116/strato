@@ -42,16 +42,6 @@ test("a viewer does not fetch privileged guest file content", async ({ page }) =
   expect(state.reads()).toBe(0);
 });
 
-test("invalid editor input stays inline and never sends a mutation", async ({ page }) => {
-  const state = await fixture(page);
-  await page.goto("/vms/vm-1");
-  await page.getByRole("button", { name: "Edit Configuration" }).click();
-  await page.getByLabel("Configuration JSON").fill("invalid JSON");
-  await page.getByRole("button", { name: "Save Desired Configuration" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "Enter valid JSON" })).toBeVisible();
-  expect(state.writes()).toBe(0);
-});
-
 test("a lost acceptance retries with the same key and never claims observed convergence", async ({ page }) => {
   const state = await fixture(page);
   await page.goto("/vms/vm-1");

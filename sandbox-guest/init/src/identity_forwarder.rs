@@ -746,22 +746,39 @@ mod tests {
         });
         let mut client = connect(&guest);
         std::thread::sleep(Duration::from_millis(200));
-        let before = cpu_time();
+        let before = client_cpu_ticks();
         std::thread::sleep(Duration::from_millis(500));
-        let spent = cpu_time() - before;
+        let spent = client_cpu_ticks()
+            .iter()
+            .filter_map(|(thread, ticks)| Some(ticks - before.get(thread)?))
+            .max()
+            .expect("a thread still serves the client");
         let mut received = Vec::new();
         client.read_to_end(&mut received).unwrap();
         assert_eq!(received.len(), 400_000);
-        assert!(spent < Duration::from_millis(250), "spent {spent:?}");
+        // SAFETY: sysconf(3) only reads a constant.
+        let second = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as u64;
+        assert!(spent < second / 4, "spent {spent} of {second} ticks/s");
     }
 
-    fn cpu_time() -> Duration {
-        // SAFETY: clock_gettime(2) fills a live timespec.
-        unsafe {
-            let mut time: libc::timespec = mem::zeroed();
-            libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut time);
-            Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+    /// CPU ticks used so far by each thread that serves a client. The time of
+    /// the whole process would include the tests that run beside this one.
+    fn client_cpu_ticks() -> HashMap<PathBuf, u64> {
+        let mut ticks = HashMap::new();
+        for thread in std::fs::read_dir("/proc/self/task").unwrap().flatten() {
+            // Those tests also end threads while this reads.
+            let Ok(stat) = std::fs::read_to_string(thread.path().join("stat")) else {
+                continue;
+            };
+            let (name, fields) = stat.rsplit_once(')').unwrap();
+            if name.ends_with("(identity-client") {
+                // utime and stime, fields 14 and 15 in proc_pid_stat(5).
+                let used = fields.split_whitespace().skip(11).take(2);
+                let used = used.map(|field| field.parse::<u64>().unwrap());
+                ticks.insert(thread.path(), used.sum());
+            }
         }
+        ticks
     }
 
     #[test]

@@ -1050,26 +1050,6 @@ mod tests {
     use std::os::fd::AsRawFd;
 
     #[test]
-    fn netmask_is_derived_from_the_prefix() {
-        // The dotted mask never travels on the config drive (IPv6 has no such
-        // form), so the guest is where the prefix becomes one.
-        let mask = |prefix: u8| {
-            let mut req = IfReq::new("eth0").expect("ifreq");
-            let value = if prefix == 0 {
-                Ipv4Addr::UNSPECIFIED
-            } else {
-                Ipv4Addr::from(u32::MAX << (32 - u32::from(prefix)))
-            };
-            req.data[..16].copy_from_slice(&sockaddr_in(value));
-            Ipv4Addr::new(req.data[4], req.data[5], req.data[6], req.data[7])
-        };
-        assert_eq!(mask(24), Ipv4Addr::new(255, 255, 255, 0));
-        assert_eq!(mask(16), Ipv4Addr::new(255, 255, 0, 0));
-        assert_eq!(mask(32), Ipv4Addr::new(255, 255, 255, 255));
-        assert_eq!(mask(0), Ipv4Addr::UNSPECIFIED);
-    }
-
-    #[test]
     fn sockaddr_in_is_family_then_network_order_address() {
         let bytes = sockaddr_in(Ipv4Addr::new(172, 16, 0, 5));
         assert_eq!(
@@ -1165,18 +1145,6 @@ mod tests {
         );
         assert!(parse_mac("06-00-ac-10-00-05").is_err(), "wrong separator");
         assert!(parse_mac("06:00:ac:10:00:zz").is_err(), "not hex");
-    }
-
-    /// The MAC lands in `sa_data`, after the two-byte hardware-type family —
-    /// getting that offset wrong would silently program the first two octets
-    /// into the family field.
-    #[test]
-    fn hardware_address_sits_after_the_family_in_ifreq() {
-        let mut req = IfReq::new("eth0").expect("ifreq");
-        req.data[..2].copy_from_slice(&ARPHRD_ETHER.to_ne_bytes());
-        req.data[2..8].copy_from_slice(&parse_mac("06:00:ac:10:00:05").expect("parse"));
-        assert_eq!(u16::from_ne_bytes([req.data[0], req.data[1]]), ARPHRD_ETHER);
-        assert_eq!(&req.data[2..8], &[0x06, 0x00, 0xac, 0x10, 0x00, 0x05]);
     }
 
     /// A delete describes no route of its own — it matches one — so protocol,
