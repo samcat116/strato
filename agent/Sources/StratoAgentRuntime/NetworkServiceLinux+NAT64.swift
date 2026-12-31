@@ -22,7 +22,7 @@ extension NetworkServiceLinux {
     }
 
     private func checkTranslator() async {
-        guard await nat64Firewall.isProtected else {
+        guard await nat64Firewall.isProtected() else {
             translatorStatus = .failed("The NAT64 firewall could not be restored")
             return
         }

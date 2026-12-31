@@ -32,6 +32,12 @@ public struct HostFirewallHost: HostFirewallHosting {
         try await systemctl(["stop", NAT64.unit])
     }
 
+    public func protectionRestored() async throws {
+        guard table == .nat64, NAT64.ownsUnit(at: unitDirectory + "/" + NAT64.unit) else { return }
+        // Its start loads the rules too, and must not wait for this.
+        try await systemctl(["start", "--no-block", NAT64.unit])
+    }
+
     public func load() async throws {
         try await check(run(try nft(), ["-f", scriptPath]))
     }

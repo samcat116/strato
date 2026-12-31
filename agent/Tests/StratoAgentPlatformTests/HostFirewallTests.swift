@@ -63,7 +63,32 @@ struct HostFirewallTests {
         #expect(await eventually { await host.loaded == rules.script })
         #expect(await host.loads == 5)
         #expect(await host.withdrawals == 3)
-        #expect(await firewall.isProtected)
+        #expect(await firewall.isProtected())
+        #expect(await host.restorations == 1)
+    }
+
+    @Test("Rules that another reload clears right away are loaded again, and nothing is withdrawn")
+    func clearedTwice() async throws {
+        let host = FakeHost()
+        let firewall = firewall(host)
+        try await firewall.install("rules")
+        await host.clearAfterLoads(2)
+        await host.tamper(nil)
+        #expect(await eventually { await host.loads == 4 })
+        #expect(await firewall.isProtected())
+        #expect(await host.loaded == "rules")
+        #expect(await host.withdrawals == 0)
+        #expect(await host.restorations == 0)
+    }
+
+    @Test("Rules that never stay withdraw the service")
+    func neverKept() async throws {
+        let host = FakeHost()
+        await host.clearAfterLoads(.max)
+        let firewall = firewall(host)
+        await #expect(throws: HostFirewallError.notKept) { try await firewall.install("rules") }
+        #expect(await host.withdrawals >= 1)
+        #expect(await host.restorations == 0)
     }
 
     @Test("When the rules don't load, the caller hears about it")
@@ -142,7 +167,12 @@ private actor FakeHost: HostFirewallHosting {
     private var failures = 0
     private(set) var withdrawals = 0
 
+    private var clears = 0
+    private(set) var restorations = 0
+
     func protectionFailed() { withdrawals += 1 }
+    func protectionRestored() { restorations += 1 }
+    func clearAfterLoads(_ count: Int) { clears = count }
     private var watchers: [AsyncStream<Void>.Continuation] = []
 
     init(saved: String? = nil) { self.saved = saved }
@@ -165,6 +195,10 @@ private actor FakeHost: HostFirewallHosting {
             throw HostFirewallError.commandFailed("no")
         }
         loaded = saved
+        if clears > 0 {
+            clears -= 1
+            loaded = nil
+        }
         notify()
     }
 
