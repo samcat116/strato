@@ -115,6 +115,37 @@ struct SandboxIdleWireTests {
         #expect(!Self.guest(monitor: monitor, cpu: nil).hasCompleteQuiescentCoverage)
         #expect(!Self.guest(monitor: monitor, sessions: [UUID()]).hasCompleteQuiescentCoverage)
     }
+
+    @Test("The first quiet probe after missing counters or active sessions only establishes a baseline")
+    func quietWindowNeedsTwoCompleteQuiescentProbes() {
+        let start = ContinuousClock.now, monitor = UUID()
+        for observation in [
+            Self.guest(monitor: monitor, cpu: nil),
+            Self.guest(monitor: monitor, sessions: [UUID()]),
+        ] {
+            var sampler = SandboxIdleSampler(at: start)
+            #expect(!sampler.sample(observation, at: start).known)
+
+            let first = sampler.sample(Self.guest(monitor: monitor, sequence: 2), at: start + .seconds(300))
+            #expect(!first.known)
+            #expect(first.quietMilliseconds == 0)
+
+            let second = sampler.sample(Self.guest(monitor: monitor, sequence: 3), at: start + .seconds(310))
+            #expect(second.known)
+            #expect(second.quietMilliseconds == 10_000)
+        }
+    }
+
+    @Test("Residency stays capped throughout the first second after one day")
+    func residencySaturatesAtOneDay() {
+        let start = ContinuousClock.now
+        var sampler = SandboxIdleSampler(at: start)
+        for elapsed in [86_399_999, 86_400_000, 86_400_001, 86_400_999, 86_401_000] {
+            let sample = sampler.sample(nil, at: start + .milliseconds(elapsed))
+            #expect(sample.residentMilliseconds == UInt64(min(elapsed, 86_400_000)))
+        }
+    }
+
     @Test func publishedV4ExecEncodingOmitsV5SessionAndGuestVersionRemainsFour() throws {
         #expect(SandboxGuestControlProtocol.currentVersion == 4)
         let old = GuestControlProtocol.Request.exec(.init(argv: ["true"]))
