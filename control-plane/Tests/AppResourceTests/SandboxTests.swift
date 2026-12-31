@@ -1425,14 +1425,18 @@ final class SandboxTests {
         }
     }
 
-    @Test("IPAM's used set unions VM and sandbox addresses on the same network")
-    func ipamUnionsVMAndSandboxAddresses() async throws {
+    @Test("IPAM's used set unions VM, sandbox and load balancer addresses on the same network")
+    func ipamUnionsAddressTables() async throws {
         try await withSandboxTestApp { app, _, project, sandbox, _ in
             let network = try await self.projectNetwork(project: project, on: app.db)
 
-            // A VM holds .2 and a sandbox holds .3 on the same network. The next
-            // allocation must skip both — proving the used set unions the two
-            // address tables.
+            network.subnet6 = "fd12:3456:789a::/64"
+            network.gateway6 = "fd12:3456:789a::1"
+            try await network.save(on: app.db)
+
+            // A VM holds .2, a sandbox .3 and a load balancer .4 on the same
+            // network. The next allocation must skip all of them, proving the
+            // used set unions the tables.
             let vm = try await TestDataBuilder(db: app.db).createVM(name: "peer-vm", project: project)
             let vmNIC = VMNetworkInterface(
                 vmID: try vm.requireID(), logicalNetworkID: try network.requireID(),
@@ -1441,6 +1445,10 @@ final class SandboxTests {
             try await VMInterfaceAddress(
                 interfaceID: try vmNIC.requireID(), logicalNetworkID: try network.requireID(), family: .ipv4,
                 address: "192.168.1.2", prefixLength: 24, gateway: network.gateway
+            ).save(on: app.db)
+            try await VMInterfaceAddress(
+                interfaceID: try vmNIC.requireID(), logicalNetworkID: try network.requireID(), family: .ipv6,
+                address: "fd12:3456:789a::100", prefixLength: 64, gateway: network.gateway6
             ).save(on: app.db)
 
             let sbNIC = SandboxNetworkInterface(
@@ -1451,11 +1459,24 @@ final class SandboxTests {
                 interfaceID: try sbNIC.requireID(), logicalNetworkID: try network.requireID(), family: .ipv4,
                 address: "192.168.1.3", prefixLength: 24, gateway: network.gateway
             ).save(on: app.db)
+            try await SandboxInterfaceAddress(
+                interfaceID: try sbNIC.requireID(), logicalNetworkID: try network.requireID(), family: .ipv6,
+                address: "fd12:3456:789a::1ff", prefixLength: 64, gateway: network.gateway6
+            ).save(on: app.db)
+            try await LoadBalancer(
+                name: "peer-lb", projectID: try project.requireID(), logicalNetworkID: try network.requireID(),
+                vip: "192.168.1.4", protocolName: .tcp
+            ).save(on: app.db)
 
             let allocation = try await app.db.transaction { transaction in
                 try await IPAMService.allocateIP(for: network, on: transaction)
             }
-            #expect(allocation?.ipAddress == "192.168.1.4")
+            #expect(allocation?.ipAddress == "192.168.1.5")
+            // IPv6 continues after the highest interface ID of either table.
+            let allocation6 = try await app.db.transaction { transaction in
+                try await IPAMService.allocateIPv6(for: network, on: transaction)
+            }
+            #expect(allocation6?.ipAddress == "fd12:3456:789a::200")
         }
     }
 
