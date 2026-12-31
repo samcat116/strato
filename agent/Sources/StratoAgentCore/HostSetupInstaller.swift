@@ -186,7 +186,10 @@ public struct HostSetupInstaller: Sendable {
             done += try await apply(steps.filter { $0.group == group }, programs: programs, scope)
         }
         // With steps left for an operator, this isn't the setup of this release yet.
-        if await (try await planner()).steps().isEmpty { try recordVersion(try await planner().options) }
+        // A newer package from Ubuntu isn't part of a release.
+        if await (try await planner()).steps().allSatisfy(\.change.updatesPackages) {
+            try recordVersion(try await planner().options)
+        }
     }
 
     /// An operator hears at once that somebody else is at it. Strato waits, because
@@ -223,6 +226,22 @@ public struct HostSetupInstaller: Sendable {
             } catch {
                 throw Failure.notStarted("\(outcome), because \(error)")
             }
+        }
+        for case .updatePackages(let updates, _) in steps.flatMap(\.actions) {
+            log("Downloading \(updates.map(\.name).joined(separator: ", "))")
+            do {
+                try await updatePackages(updates, ["--download-only"])
+            } catch {
+                throw Failure.notStarted("\(outcome). \(error)")
+            }
+        }
+        // Without its database a new one can't be told from one that doesn't work.
+        if steps.contains(where: { $0.restarts.contains(HostSetupService.ovn) }), host.isRunning(.ovn),
+            await !isOVNConnected()
+        {
+            throw Failure.notStarted(
+                "\(outcome), because ovn-controller isn't connected to the site's OVN database. Fix that first: "
+                    + "journalctl -u ovn-controller")
         }
         guard steps.contains(where: { $0.restarts.contains(HostSetupService.spire) }) else { return programs }
         if let (path, new) = programs.first(where: { $0.key.hasSuffix("/spire-agent") }) {
@@ -268,7 +287,11 @@ public struct HostSetupInstaller: Sendable {
             for step in steps {
                 current = step
                 log(step.change.summary)
-                for action in step.actions { undo += try await perform(action, programs: programs) }
+                for action in step.actions {
+                    // apt can stop halfway.
+                    if case .updatePackages(_, let all) = action { undo.append(downgrade(all)) }
+                    undo += try await perform(action, programs: programs)
+                }
             }
             if steps.contains(where: \.changesUnits) { try await systemctl("daemon-reload") }
             for unit in restarts {
@@ -333,6 +356,11 @@ public struct HostSetupInstaller: Sendable {
                 // Ubuntu's own updates may hold the lock for a moment.
                 ["-o", "DPkg::Lock::Timeout=300"] + HostSetupHost.installArguments(names, recommended: recommended))
             return []
+        case .updatePackages(let updates, let all):
+            // Open vSwitch loads its new version in a gentler way than its package does.
+            let holdsBack = all.contains { $0.name == HostSoftwareCatalog.ovs.packages[0].name }
+            try await holdingBackRestarts(holdsBack) { try await updatePackages(updates) }
+            return []
         case .run(let executable, let arguments, let undo):
             try await host.run(executable, arguments)
             guard let undo else { return [] }
@@ -344,6 +372,38 @@ public struct HostSetupInstaller: Sendable {
                 }
             ]
         }
+    }
+
+    private func updatePackages(_ updates: [HostPackageUpdate], _ options: [String] = []) async throws {
+        try await updatePackages(["--only-upgrade"] + options + updates.map(\.name))
+    }
+
+    private func updatePackages(_ arguments: [String]) async throws {
+        try await host.run(
+            "/usr/bin/env",
+            // needrestart would restart services by itself.
+            ["NEEDRESTART_SUSPEND=1", "\(HostSetupFiles.servicePolicyVariable)=1", "/usr/bin/apt-get"]
+                + ["-o", "DPkg::Lock::Timeout=300"] + HostSetupHost.installArguments(arguments, recommended: true))
+    }
+
+    private func downgrade(_ updates: [HostPackageUpdate]) -> Undo {
+        {
+            try await holdingBackRestarts(false) {
+                try await updatePackages(["--allow-downgrades"] + updates.map { "\($0.name)=\($0.installed)" })
+            }
+        }
+    }
+
+    /// Keeps the scripts of Open vSwitch's packages from restarting it, unless
+    /// this host has a policy for that already.
+    private func holdingBackRestarts(_ holdsBack: Bool, _ work: () async throws -> Void) async throws {
+        let path = HostSetupPaths.servicePolicy
+        // An interrupted run left it.
+        if host.text(path) == HostSetupFiles.servicePolicy { host.deleteFile(path) }
+        guard holdsBack, !host.exists(path) else { return try await work() }
+        _ = try host.replaceFile(path, with: Data(HostSetupFiles.servicePolicy.utf8), permissions: 0o755)
+        defer { host.deleteFile(path) }
+        try await work()
     }
 
     /// Puts everything back in the opposite order, and carries on when a part
@@ -391,6 +451,15 @@ public struct HostSetupInstaller: Sendable {
             try await wait(for: unit, polls: 15) {
                 await host.output("/usr/bin/virsh", ["-c", "qemu:///system", "version", "--daemon"]) != nil
             }
+        case HostSetupService.ovs: try await reloadOpenVSwitch()
+        case HostSetupService.ovn:
+            // Its package did it already, unless something went wrong.
+            if host.isRunning(.ovn), !host.runsReplacedProgram(.ovn), await isOVNConnected() { return }
+            // A plain stop would take the VMs' network away.
+            _ = await host.output("/usr/bin/ovn-appctl", ["-t", "ovn-controller", "exit", "--restart"])
+            try? await systemctl("reset-failed", unit)
+            try await systemctl("restart", unit)
+            try await wait(for: unit, polls: 60) { await isOVNConnected() }
         default:
             try await systemctl("enable", unit)
             try? await systemctl("reset-failed", unit)
@@ -401,6 +470,38 @@ public struct HostSetupInstaller: Sendable {
                 guard await isActive(unit) else { throw notRunning(unit) }
             }
         }
+    }
+
+    /// Loads the version on the disk. A reload keeps the rules that carry the
+    /// VMs' traffic, and a restart loses them until OVN has sent them again.
+    private func reloadOpenVSwitch() async throws {
+        let unit = HostSetupService.ovs
+        guard await !isOVSCurrent() else { return }
+        do {
+            try await systemctl("reload", unit)
+            try await wait(for: unit, polls: 15) { await isOVSCurrent() }
+        } catch {
+            log("Open vSwitch can't reload, so it restarts. \(error)")
+            try? await systemctl("reset-failed", unit)
+            try await systemctl("restart", unit)
+            try await wait(for: unit, polls: 30) { await isOVSCurrent() }
+        }
+        // The reload sets this while it puts the rules back. Left behind by one
+        // that failed, it would keep new rules out.
+        try await host.run(
+            "/usr/bin/ovs-vsctl",
+            ["--timeout=10", "--if-exists", "remove", "Open_vSwitch", ".", "other_config", "flow-restore-wait"])
+    }
+
+    private func isOVSCurrent() async -> Bool {
+        guard host.isRunning(.ovs), !host.runsReplacedProgram(.ovs) else { return false }
+        // Only the switch itself answers this one.
+        return await host.output("/usr/bin/ovs-appctl", ["-T", "5", "-t", "ovs-vswitchd", "version"]) != nil
+    }
+
+    private func isOVNConnected() async -> Bool {
+        let status = await host.output("/usr/bin/ovn-appctl", ["-t", "ovn-controller", "connection-status"])
+        return status?.trimmingCharacters(in: .whitespacesAndNewlines) == "connected"
     }
 
     private func wait(for unit: String, polls: Int, until condition: () async -> Bool) async throws {

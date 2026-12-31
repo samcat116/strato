@@ -101,8 +101,11 @@ struct HostSetupHost: Sendable {
     }
 
     /// What installing `packages` would do to the ones that are there.
-    func simulateInstalling(_ packages: [String], recommended: Bool) async -> PackageSimulation {
-        let arguments = Self.installArguments(packages, recommended: recommended)
+    func simulateInstalling(
+        _ packages: [String], recommended: Bool, onlyUpgrade: Bool = false
+    ) async -> PackageSimulation {
+        let arguments =
+            Self.installArguments(packages, recommended: recommended) + (onlyUpgrade ? ["--only-upgrade"] : [])
         guard let plan = await output("/usr/bin/apt-get", ["--simulate"] + arguments) else { return .refused }
         var (updated, removed): ([String], [String]) = ([], [])
         for line in plan.split(whereSeparator: \.isNewline) {

@@ -196,6 +196,7 @@ enum HostSetupPaths {
     static let helperConfig = "/etc/spiffe-helper/helper.conf"
     static let needrestart = "/etc/needrestart/conf.d/50-strato.conf"
     static let unattendedUpgrades = "/etc/apt/apt.conf.d/52strato-unattended-upgrades"
+    static let servicePolicy = "/usr/sbin/policy-rc.d"
     static let appArmorAbstraction = "/etc/apparmor.d/abstractions/libvirt-qemu"
     static let localAppArmorAbstraction = "/etc/apparmor.d/local/abstractions/libvirt-qemu"
     static let agentDropIns = "/etc/systemd/system/strato-agent.service.d"

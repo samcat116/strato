@@ -194,6 +194,18 @@ doesn't look at it. A host that the installer didn't set up reports nothing, and
   are done stay.
 - `/var/lib/strato/host-setup.json` names the services that still have to restart
   after an interrupted run, and the last changes.
+- Newer packages of Open vSwitch, OVN and FRR are steps too, marked
+  `updates_packages`, because the installer takes these out of Ubuntu's automatic
+  updates. The planner reads apt's lists and never refreshes them;
+  `packages_checked_at` says how old they are. These steps belong to no release,
+  so they don't count when the host's setup is recorded as this release's.
+- Ubuntu's security updates often keep the version that a program prints. So
+  whether a daemon still runs the old one is read from `/proc/<pid>/exe`, which
+  Linux marks as deleted once the package has replaced the file.
+- Open vSwitch's package would restart it and lose the flows. The installer holds
+  that back with a temporary `/usr/sbin/policy-rc.d`, and then reloads the
+  service, which saves the flows and puts them back. OVN's package restarts
+  `ovn-controller` without removing what it set up, so its own way is kept.
 - `needsOperator` separates what VMs can notice from what they can't.
   `--automatic` does only the second kind. It leaves a step alone that something
   is in the way of, and with it the other steps for the same service.

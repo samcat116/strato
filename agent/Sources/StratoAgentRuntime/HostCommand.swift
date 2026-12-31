@@ -26,8 +26,11 @@ extension StratoAgent.Host {
                 Shows what would change and what that interrupts, asks, and then does it. Only what differs \
                 changes, so it does nothing on a host that is up to date and can run again after a failure. It \
                 needs no enrollment token, keeps the choices of the installer's first run, and doesn't change \
-                the agent itself. Open vSwitch, OVN, libvirt and FRR that are already installed stay in their \
-                version.
+                the agent itself.
+
+                It also installs newer packages of Open vSwitch, OVN and FRR, which Ubuntu's automatic updates \
+                leave out on this host because VMs notice them. To keep one of them as it is, run \
+                "apt-mark hold" for its package. libvirt stays in its version.
 
                 The steps are those of the program that runs this. To see what a new version would change, run \
                 this command of a downloaded agent.
@@ -68,7 +71,9 @@ extension StratoAgent.Host {
             else { return }
             result.host = plan
             // apt can only say what it would do for packages that it knows.
-            if !dryRun, !automatic, plan.changes.contains(where: { $0.id == "packages" }) {
+            if !dryRun, !automatic,
+                plan.hasPackagesCheckedAt || plan.changes.contains(where: { $0.id == "packages" })
+            {
                 await installer.refreshPackageLists()
                 plan = try await installer.plan()
                 result.host = plan

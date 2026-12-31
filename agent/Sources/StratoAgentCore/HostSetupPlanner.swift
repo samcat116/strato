@@ -42,7 +42,9 @@ public struct HostSetupPlanner {
             mode: options.mode.rawValue, appliedVersion: options.appliedVersion,
             // Another tool's host is left alone.
             changes: options.mode == .managed ? await changes() : [],
-            recentChanges: HostSetupRecord.read(from: host).changes.suffix(10).map(HostSetupPastChange.init))
+            recentChanges: HostSetupRecord.read(from: host).changes.suffix(10).map(HostSetupPastChange.init),
+            packagesCheckedAt: options.mode == .managed && options.installsPackages && usesOVN
+                ? host.packagesCheckedAt() : nil)
     }
 
     /// - Returns: nil on a host that the installer didn't set up.
@@ -65,7 +67,7 @@ public struct HostSetupPlanner {
 
     /// What the agent runs with. The installer never changes it in a config that
     /// exists, so the config wins over what is written down.
-    private var usesOVN: Bool { (config?.networkMode ?? options.networkMode) == .ovn }
+    var usesOVN: Bool { (config?.networkMode ?? options.networkMode) == .ovn }
 
     func changes() async -> [HostSetupChange] { await steps().map(\.change) }
 
@@ -73,7 +75,9 @@ public struct HostSetupPlanner {
     func steps() async -> [HostSetupStep] {
         var steps = protectionSteps()
         steps += await packageSteps()
-        steps += await sharedServiceSteps()
+        let updates = await packageUpdateSteps()
+        steps += updates
+        steps += await sharedServiceSteps(updates: updates)
         steps += await libvirtSteps()
         steps += frrSteps()
         steps += await programSteps()
@@ -194,17 +198,9 @@ public struct HostSetupPlanner {
         var updated: [String] = []
         var conflict: String?
         for batch in batches {
-            switch await host.simulateInstalling(batch.names, recommended: batch.recommended) {
-            case .refused:
-                conflict =
-                    "apt can't install \(batch.names.count == 1 ? "it" : "them"). To see why, run: "
-                    + "sudo apt-get install --simulate \(batch.names.joined(separator: " "))"
-            case .possible(_, let removed) where !removed.isEmpty:
-                conflict =
-                    "apt would remove \(removed.joined(separator: ", ")) for this. If this host can do without, "
-                    + "install the packages yourself."
-            case .possible(let others, _): updated += others
-            }
+            let simulation = await host.simulateInstalling(batch.names, recommended: batch.recommended)
+            conflict = Self.conflict(simulation, names: batch.names) ?? conflict
+            if case .possible(let others, _) = simulation { updated += others }
         }
         let names = missing.map(\.name)
         let brought = HostSoftwareCatalog.document.software.filter { entry in
@@ -234,8 +230,10 @@ public struct HostSetupPlanner {
     // MARK: - Shared services
 
     /// Services that were here before, in a version that Strato can't use. They
-    /// aren't Strato's to replace.
-    private func sharedServiceSteps() async -> [HostSetupStep] {
+    /// aren't Strato's to replace with something else than the host's packages.
+    ///
+    /// - Parameter updates: The steps that install newer packages.
+    private func sharedServiceSteps(updates: [HostSetupStep]) async -> [HostSetupStep] {
         var installed: [(HostSoftwareCatalog.Entry, HostSetupStep.Group, SoftwareVersion?)] = []
         let daemon = await host.output("/usr/bin/virsh", ["-c", "qemu:///system", "version", "--daemon"])
         let libvirt = daemon?.firstMatch(of: /Running against daemon: (\d+(?:\.\d+)+)/)
@@ -243,14 +241,16 @@ public struct HostSetupPlanner {
             (HostSoftwareCatalog.libvirt, .libvirt, libvirt.flatMap { .init(parsing: String($0.output.1)) }))
         if usesOVN {
             installed.append(
-                (HostSoftwareCatalog.ovnHost, .packages, await host.version(of: "/usr/bin/ovn-controller")))
+                (HostSoftwareCatalog.ovnHost, .ovn, await host.version(of: "/usr/bin/ovn-controller")))
             // Other sites have no use for FRR.
             if host.text("/etc/frr/frr.conf").map(FRRConfigFile.isManaged) == true {
                 installed.append((HostSoftwareCatalog.frr, .frr, await host.version(of: "/usr/lib/frr/zebra")))
             }
         }
         return installed.compactMap { entry, group, version in
-            guard let version, let minimum = entry.versionPolicy.minimum, version < minimum else { return nil }
+            guard let version, let minimum = entry.versionPolicy.minimum, version < minimum,
+                !updates.contains(where: { $0.change.clears.contains(HostRequirementCheck.versionID(of: entry)) })
+            else { return nil }
             let name = entry.versionPolicy.software
             return HostSetupStep(
                 change: HostSetupChange(

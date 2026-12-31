@@ -22,11 +22,14 @@ export function hostEffects(host: ReleaseHost): HostEffects {
     !!setup?.makesChanges &&
     !change.needsOperator &&
     !change.conflict;
-  const changes = setup?.changes ?? [];
-  const automatic = changes.filter(isAutomatic);
-  const manual = changes.filter((change) => !isAutomatic(change));
   const isObstacle = (change: HostSetupChange) =>
     host.obstacles.some(({ changeId }) => changeId === change.id);
+  // Newer packages from Ubuntu wait whether or not this host is updated.
+  const changes = (setup?.changes ?? []).filter(
+    (change) => !change.updatesPackages || isObstacle(change),
+  );
+  const automatic = changes.filter(isAutomatic);
+  const manual = changes.filter((change) => !isAutomatic(change));
   return {
     automatic,
     before: manual.filter(isObstacle),

@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Agent, HostSetupReport } from "@/types/api";
-import { AgentHostSetup, isHostSetupBehind } from "./agent-host-setup";
+import { AgentHostSetup, hasSecurityUpdate, isHostSetupBehind } from "./agent-host-setup";
 
 function agent(
   hostSetup?: Partial<HostSetupReport>,
@@ -44,6 +44,41 @@ describe("AgentHostSetup", () => {
     expect(screen.getByText("Strato doesn't replace the libvirt that a host has.")).toBeVisible();
     expect(screen.getByText("sudo strato-agent host setup")).toBeVisible();
     expect(isHostSetupBehind(agent(behind))).toBe(true);
+  });
+
+  it("points out a waiting security update, and leaves it to an operator", () => {
+    const update = {
+      id: "frr-update",
+      summary: "Install a security update of FRR: 10.5.1-1ubuntu4 to 10.5.1-1ubuntu4.1.",
+      needsOperator: true,
+      updatesPackages: true,
+    };
+    const waiting = agent({ changes: [{ ...update, fixesSecurity: true }], makesChanges: true }, true);
+    render(<AgentHostSetup agent={waiting} />);
+    expect(screen.getByText("Security")).toBeVisible();
+    expect(screen.getByText("sudo strato-agent host setup")).toBeVisible();
+    expect(hasSecurityUpdate(waiting)).toBe(true);
+
+    cleanup();
+    const ordinary = agent({ changes: [update] });
+    render(<AgentHostSetup agent={ordinary} />);
+    expect(screen.queryByText("Security")).toBeNull();
+    expect(hasSecurityUpdate(ordinary)).toBe(false);
+    expect(hasSecurityUpdate(agent())).toBe(false);
+  });
+
+  it("warns when the host hasn't looked for package updates in a week", () => {
+    const warning = /Newer security updates may be missing here/;
+    const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    render(<AgentHostSetup agent={agent({ packagesCheckedAt: daysAgo(1) })} />);
+    expect(screen.getByText("Looked for package updates")).toBeVisible();
+    expect(screen.queryByText(warning)).toBeNull();
+    cleanup();
+    render(<AgentHostSetup agent={agent({ packagesCheckedAt: daysAgo(8) })} />);
+    expect(screen.getByText(warning)).toBeVisible();
+    cleanup();
+    render(<AgentHostSetup agent={agent({})} />);
+    expect(screen.queryByText("Looked for package updates")).toBeNull();
   });
 
   it("says that a host is up to date, and since which version", () => {

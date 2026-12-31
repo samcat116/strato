@@ -5,7 +5,7 @@ struct HostSetupStep: Sendable {
     /// Steps of one group succeed or are undone together. In the order in which
     /// they run: what others need comes first.
     enum Group: Int, CaseIterable, Comparable, Sendable {
-        case protection, packages, libvirt, frr, spire, agent, telemetry
+        case protection, packages, ovs, ovn, libvirt, frr, spire, agent, telemetry
 
         static func < (one: Self, other: Self) -> Bool { one.rawValue < other.rawValue }
     }
@@ -29,12 +29,16 @@ enum HostSetupAction: Equatable, Sendable {
     case delete(String)
     case install(HostSoftwareDownload)
     case installPackages([String], recommended: Bool)
+    /// - Parameter all: Also the packages that apt updates with these.
+    case updatePackages([HostPackageUpdate], all: [HostPackageUpdate])
     /// - Parameter undo: The arguments that take it back.
     case run(String, [String], undo: [String]? = nil)
 }
 
 /// The services that setting up a host restarts.
 enum HostSetupService {
+    static let ovs = "openvswitch-switch.service"
+    static let ovn = "ovn-controller.service"
     static let frr = "frr.service"
     static let spire = "spire-agent.service"
     static let libvirt = ["virtqemud.service", "libvirtd.service"]
@@ -46,6 +50,10 @@ enum HostSetupService {
         case _ where libvirt.contains(unit):
             "libvirt is away for a few seconds. VMs keep running. A migration, snapshot or backup that is under way "
                 + "fails."
+        case ovs:
+            "The network of this host's VMs stops for about a second. Open connections survive that."
+        case ovn:
+            "VMs keep their network. DHCP, and changes to networks and VMs on this host, wait for a few seconds."
         case frr:
             "At a BGP site this host drops its sessions, and VMs lose their connection for up to a minute."
         case spire:
@@ -64,6 +72,8 @@ enum HostSetupService {
     static func group(of unit: String) -> HostSetupStep.Group {
         switch unit {
         case _ where libvirt.contains(unit): .libvirt
+        case ovs: .ovs
+        case ovn: .ovn
         case frr: .frr
         case spire: .spire
         default: .telemetry
