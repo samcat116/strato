@@ -250,14 +250,16 @@ public struct HostRouting: Sendable, Equatable {
     }
 
     /// Host addresses visible to peers. Exclude the uplink bridge unless a managed
-    /// LAN translator needs its address for the site firewall.
+    /// LAN translator needs its address for the site firewall. A routed host can
+    /// have a public IPv4 address on `lo`, which translated traffic would reach.
     public func ownAddresses(bridge: String?, site: DesiredSiteUplink? = nil) -> [Address] {
         // A LAN bridge may also have a host address. Report it to managed NAT64
         // gateways, including on hosts that cannot themselves be gateways.
         let includeBridge = site?.uplinkType == .lan && site?.translation.managed == true
         return addresses.filter { address in
-            (includeBridge || address.device != bridge)
-                && !["lo", NAT64.bridge, NAT64.device].contains(address.device)
+            if address.device == "lo" { return !address.cidr.contains(":") && !address.cidr.hasPrefix("127.") }
+            return (includeBridge || address.device != bridge)
+                && ![NAT64.bridge, NAT64.device].contains(address.device)
                 && !SharedUplinkAddress.devices.contains(address.device)
                 && !address.device.hasPrefix(resolverHostInterfacePrefix)
         }
