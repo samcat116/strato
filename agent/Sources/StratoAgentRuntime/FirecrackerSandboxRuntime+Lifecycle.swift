@@ -1159,24 +1159,41 @@ extension FirecrackerSandboxRuntime {
             networkAttachments: managed.networkAttachments)
     }
 
-    /// Best-effort resync after a snapshot restore or warm launch: the guest's
+    /// Resync after a snapshot restore or warm launch: the guest's
     /// CLOCK_REALTIME and its random generator froze at snapshot time, so
     /// restoring one checkpoint twice would replay the same random numbers.
-    /// Failures are logged and tolerated. Shared by restore-in-place and the
-    /// warm-launch path, whose `launch` reseeds strictly.
-    func resyncRestoredGuest(sandboxId: String, udsPath: String) async {
-        let unixNanos = Int64(Date().timeIntervalSince1970 * 1_000_000_000)
-        do {
-            _ = try await sendControl(
-                .syncClock(unixNanos: unixNanos, entropy: Self.freshEntropy()), udsPath: udsPath, timeout: 5)
-        } catch {
-            logger.warning(
-                "Guest did not accept the clock and randomness resync",
-                metadata: [
-                    "strato.sandbox.id": .string(sandboxId),
-                    "error": .string(error.localizedDescription),
-                ])
+    /// Shared by restore-in-place and the warm-launch path, whose `launch`
+    /// reseeds strictly.
+    ///
+    /// Retried, because one lost request would leave the old random state in use
+    /// on a guest whose kernel doesn't reseed by itself. Then only logged: the
+    /// workload is already running again, and stopping it would undo nothing.
+    ///
+    /// - Returns: whether the guest confirmed it.
+    @discardableResult
+    func resyncRestoredGuest(sandboxId: String, udsPath: String) async -> Bool {
+        let attempts = 3
+        for attempt in 1...attempts {
+            do {
+                let unixNanos = Int64(Date().timeIntervalSince1970 * 1_000_000_000)
+                _ = try await sendControl(
+                    .syncClock(unixNanos: unixNanos, entropy: Self.freshEntropy()), udsPath: udsPath, timeout: 5)
+                return true
+            } catch {
+                guard attempt < attempts, !Task.isCancelled else {
+                    logger.error(
+                        "Guest did not accept the clock and randomness resync; it may repeat random numbers",
+                        metadata: [
+                            "strato.sandbox.id": .string(sandboxId),
+                            "attempts": .stringConvertible(attempt),
+                            "error": .string(error.localizedDescription),
+                        ])
+                    return false
+                }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
         }
+        return false
     }
 
     func shutdownSandbox(sandboxId: String) async throws {

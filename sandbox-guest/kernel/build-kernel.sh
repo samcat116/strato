@@ -73,8 +73,9 @@ make -C "${SRC_DIR}" ARCH="${KARCH}" "${CROSS[@]}" olddefconfig
 
 # kconfig drops an option whose menu or dependency is off without an error. This
 # one going missing is invisible until restored sandboxes share random numbers.
-if grep -qx 'CONFIG_VMGENID=y' "${FRAGMENT}" && ! grep -qx 'CONFIG_VMGENID=y' "${SRC_DIR}/.config"; then
-  echo "CONFIG_VMGENID did not survive olddefconfig" >&2
+# (6.1 can't use it on aarch64, see that fragment.)
+if [[ "${KARCH}" == "x86_64" ]] && ! grep -qx 'CONFIG_VMGENID=y' "${SRC_DIR}/.config"; then
+  echo "CONFIG_VMGENID is missing from the kernel configuration" >&2
   exit 1
 fi
 

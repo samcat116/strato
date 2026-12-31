@@ -878,7 +878,7 @@ archive (for a jailed sandbox the whole chroot is rebuilt; kernel/initramfs
 are deliberately absent — a snapshot load never reads the boot source) →
 spawn a fresh process → `PUT /snapshot/load` (`resume_vm: true`) → guest-agent
 health check (ping + identity nonce, which the checkpointed memory carries) →
-best-effort `sync_clock` over vsock (the restored guest's wall clock and random
+`sync_clock` over vsock (the restored guest's wall clock and random
 generator froze at checkpoint time; PID 1 sets `CLOCK_REALTIME` and
 [reseeds](#clone-safety-policy)) → log follow resumes from its
 seq checkpoint. The restored device topology re-binds the original vsock UDS
@@ -1219,7 +1219,8 @@ once:
 
 - **The host's request.** On `launch`, `reidentify` and `sync_clock`, PID 1 adds
   the host's entropy and forces a reseed (`RNDADDENTROPY`, then
-  `RNDRESEEDCRNG`). A failed reseed fails a launch or a fork.
+  `RNDRESEEDCRNG`). A failed reseed fails a launch or a fork. After a restore in
+  place it is tried three times and then logged as an error.
 - **The VM generation id.** Firecracker changes it on every snapshot load, and
   the guest kernel reseeds on it as it resumes, before the host has connected.
   This covers processes that were already running in a checkpoint. It works on
