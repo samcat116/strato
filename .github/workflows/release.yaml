@@ -589,7 +589,7 @@ jobs:
           case "${{ matrix.asset_name }}" in
             strato-linux-*)
               bash deploy/agent/build-static-xml.sh "$PWD/static-xml"
-              # Swift 6.4.4 static Foundation requires the native backend.
+              # Native backend: see deploy/agent/build-release.sh.
               # Embed Noble XML so these binaries also run on Ubuntu 26.04.
               STATIC=(--static-swift-stdlib --build-system native
                       -Xlinker "-L$PWD/static-xml")
