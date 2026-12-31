@@ -337,7 +337,9 @@ After you turn NAT64 on, a host whose agent is online keeps the gateways it has
 until it reports whether Tayga works. DNS makes translated answers once every
 host that can have a gateway has reported that it does.
 Without an IPv4 default route a host isn't eligible either, but Tayga keeps
-running, so translation continues as soon as the route is back.
+running, so translation continues as soon as the route is back. An agent can take
+up to 5 minutes to notice a lost route
+([#2312](https://github.com/samcat116/strato/issues/2312)).
 A probe checks the local translator. It cannot verify the internet path.
 
 #### Measured gaps
@@ -349,10 +351,11 @@ gateway. The gap is the longest time without a successful new HTTP request.
 | Event | LAN site | BGP site |
 | --- | --- | --- |
 | Tayga is killed once and restarts | 0.4 to 1.3 s | not measured |
-| Tayga fails for good, until the gateway moves | 2.8 to 3.2 s | 4.4 s |
+| Tayga fails for good, until the gateway moves | 2.8 to 5.9 s | 4.4 s |
 | nftables restarts | 0.3 to 0.4 s | not measured |
 | The gateway host loses power | 3.5 to 4.8 s | 3.4 to 3.6 s |
 | The gateway host loses all BGP sessions | | 0.5 to 3.4 s |
+| The BGP sessions of both hosts are reset | | 3.3 to 3.4 s |
 | The gateway host or Tayga returns | none | none |
 
 - Open translated connections survive a single Tayga restart, with a pause of
@@ -361,10 +364,12 @@ gateway. The gap is the longest time without a successful new HTTP request.
   floating IPs keep working.
 - After a repair the agent tries Tayga again within about a minute. The gateway
   can take more than two minutes to move back, without a gap.
-- DNS follows a change of the NAT64 setting within 16 seconds, and within 35
-  seconds after NAT64 is turned on. Agents don't need a restart.
+- DNS follows a change of the NAT64 setting within 16 seconds, and usually within
+  20 seconds after NAT64 is turned on. Agents don't need a restart.
 - A new address on a host's `lo` is protected on all hosts after 13 to 21
   seconds, with the next heartbeat.
+- A reset of the BGP sessions can move gateways to the network controller and back
+  ([#2313](https://github.com/samcat116/strato/issues/2313)).
 - After a boot the firewall rules load about 2 s before the translated route
   exists.
 - `network` mode was tested with a LAN's own translator and with a simulated one
