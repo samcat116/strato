@@ -113,13 +113,15 @@ final class VolumeConvergenceTests {
         try await withVolumeApp { app, _, user, project in
             let agentId = try await registerAgent(app: app, named: "assemble-agent")
             let volume = try await makeVolume(
-                on: app, user: user, project: project, agentId: agentId, size: 20 << 30)
+                on: app, user: user, project: project, agentId: agentId, size: 20 << 30,
+                blockMode: .direct)
 
             let message = try await app.desiredStateAssembler.assemble(agentId: agentId)
             let entry = try #require(message.volumes.values.first)
             #expect(entry.volumeID == volume.id?.uuidString)
             #expect(entry.sizeBytes == 20 << 30)
             #expect(entry.format == "qcow2")
+            #expect(entry.blockMode == .direct)
             #expect(entry.desiredStatus == .present)
             #expect(!entry.hasAttachment)
             // Neither the pool nor the path travels: placement is expressed by
@@ -128,59 +130,7 @@ final class VolumeConvergenceTests {
         }
     }
 
-    @Test("Requested block mode rides the volume desired-state entry")
-    func blockModeIsAssembledForItsAgent() async throws {
-        try await withVolumeApp { app, _, user, project in
-            let agentId = try await registerAgent(app: app, named: "block-mode-agent")
-            let volume = try await makeVolume(
-                on: app, user: user, project: project, agentId: agentId,
-                blockMode: .direct)
-
-            let message = try await app.desiredStateAssembler.assemble(agentId: agentId)
-            let entry = try #require(message.volumes.values.first { $0.volumeID == volume.id?.uuidString })
-            #expect(entry.blockMode == .direct)
-        }
-    }
-
-    @Test("A desired attachment is projected from the VM link, not the status")
-    func attachmentIsProjectedFromTheVMLink() async throws {
-        try await withVolumeApp { app, builder, user, project in
-            let agentId = try await registerAgent(app: app, named: "attach-agent")
-            let vm = try await builder.createVM(name: "attach-vm", project: project)
-            vm.hypervisorId = agentId
-            try await vm.save(on: app.db)
-
-            let boot = try await makeVolume(
-                on: app, user: user, project: project, agentId: agentId, name: "attach-boot")
-            boot.$vm.id = vm.id
-            boot.volumeType = .boot
-            boot.deviceName = "disk0"
-            boot.bootOrder = 0
-            try await boot.save(on: app.db)
-
-            let volume = try await makeVolume(
-                on: app, user: user, project: project, agentId: agentId)
-            volume.$vm.id = vm.id
-            volume.deviceName = "disk1"
-            volume.readonly = true
-            volume.bootOrder = 2
-            // Deliberately *not* `.attached`: the projection must read the
-            // desired attachment, or the two projections of one fact (this and
-            // `VMSpec.volumes`) can disagree.
-            volume.status = .available
-            try await volume.save(on: app.db)
-
-            let message = try await app.desiredStateAssembler.assemble(agentId: agentId)
-            let attachment = try #require(
-                message.volumes.values.first { $0.volumeID == volume.id?.uuidString }?.attachment)
-            #expect(attachment.vmID == vm.id?.uuidString)
-            #expect(attachment.deviceName == "disk1")
-            #expect(attachment.readonly)
-            #expect(attachment.bootOrder == 2)
-        }
-    }
-
-    @Test("Only the VM host receives a replicated volume's attachment intent")
+    @Test("Only the VM host receives a replicated volume's attachment intent, projected from the VM link")
     func attachmentIsScopedToVMPlacement() async throws {
         try await withVolumeApp { app, builder, user, project in
             let vmAgentID = try await registerAgent(app: app, named: "attachment-vm-host")
@@ -203,11 +153,20 @@ final class VolumeConvergenceTests {
             try await placeVolume(volume, on: storageOnlyAgentID, using: app.db)
             volume.$vm.id = vm.id
             volume.deviceName = "disk1"
+            volume.readonly = true
+            volume.bootOrder = 2
+            // Deliberately *not* `.attached`: the projection must read the
+            // desired attachment, or the two projections of one fact (this and
+            // `VMSpec.volumes`) can disagree.
+            volume.status = .available
             try await volume.save(on: app.db)
 
             let vmHostMessage = try await app.desiredStateAssembler.assemble(agentId: vmAgentID)
             let vmHostEntry = try #require(vmHostMessage.volumes.values.first { $0.volumeID == volume.id?.uuidString })
             #expect(vmHostEntry.attachment.vmID == vm.id?.uuidString)
+            #expect(vmHostEntry.attachment.deviceName == "disk1")
+            #expect(vmHostEntry.attachment.readonly)
+            #expect(vmHostEntry.attachment.bootOrder == 2)
 
             let storageOnlyMessage = try await app.desiredStateAssembler.assemble(
                 agentId: storageOnlyAgentID)
@@ -972,41 +931,29 @@ final class VolumeConvergenceTests {
     /// statement — "I hold no volumes" — and is what confirms the deletion in
     /// `omissionConfirmsDeletion` above. This pins the contrast: same code
     /// path, opposite outcome, decided entirely by nil vs `[]`.
-    @Test("An empty volumes list errors a live volume the agent should hold")
+    @Test("An empty volumes list errors a live volume the agent should hold, but not one it never confirmed")
     func emptyVolumesListIsAuthoritative() async throws {
         try await withVolumeApp { app, _, user, project in
             let agentId = try await registerAgent(app: app, named: "empty-list-agent")
             let volume = try await makeVolume(
                 on: app, user: user, project: project, agentId: agentId)
             let volumeID = try #require(volume.id)
+            // A volume no agent has ever confirmed may simply be waiting for its
+            // first sync. Without this, every create would flash red before it
+            // went green.
+            let fresh = try await makeVolume(
+                on: app, user: user, project: project, agentId: agentId, name: "never-confirmed",
+                status: .creating, observedGeneration: 0, storagePath: nil)
 
             _ = try await app.observedStateApplier.apply(report(agentId: agentId, volumes: []))
 
             let after = try await #require(try await Volume.find(volumeID, on: app.db))
             #expect(after.status == .error)
             #expect(after.errorMessage == "volume data is missing from its agent")
+            #expect(try await Volume.find(fresh.id, on: app.db)?.status == .creating)
             _ = try await app.observedStateApplier.apply(report(agentId: agentId, volumes: []))
             let stillLost = try #require(await Volume.find(volumeID, on: app.db))
             #expect(stillLost.errorMessage == after.errorMessage)
-        }
-    }
-
-    /// A volume no agent has ever confirmed is not an error: it may simply be
-    /// waiting for its first sync to arrive. Without this, every create would
-    /// flash red before it went green.
-    @Test("A never-confirmed volume missing from a report is not errored")
-    func neverConfirmedVolumeIsNotErrored() async throws {
-        try await withVolumeApp { app, _, user, project in
-            let agentId = try await registerAgent(app: app, named: "fresh-agent")
-            let volume = try await makeVolume(
-                on: app, user: user, project: project, agentId: agentId,
-                status: .creating, observedGeneration: 0, storagePath: nil)
-            let volumeID = try #require(volume.id)
-
-            _ = try await app.observedStateApplier.apply(report(agentId: agentId, volumes: []))
-
-            let after = try await #require(try await Volume.find(volumeID, on: app.db))
-            #expect(after.status == .creating)
         }
     }
 

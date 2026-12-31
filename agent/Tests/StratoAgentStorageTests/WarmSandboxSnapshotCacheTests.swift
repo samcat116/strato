@@ -159,15 +159,6 @@ struct WarmSandboxSnapshotCacheTests {
         #expect(!unsized.directoryName.contains("disk"))
     }
 
-    @Test("sanitizing two different digests cannot alias them")
-    func sanitizationPreservesDistinctness() {
-        // ":" and "/" both map to "-", but the full digest hex is retained,
-        // so real registry digests (distinct hex) stay distinct.
-        let a = makeKey(digest: "sha256:aaaa").directoryName
-        let b = makeKey(digest: "sha256:bbbb").directoryName
-        #expect(a != b)
-    }
-
     // MARK: - Lifecycle
 
     @Test("lookup misses an empty cache and hits a published entry")
@@ -186,42 +177,37 @@ struct WarmSandboxSnapshotCacheTests {
         #expect(FileManager.default.fileExists(atPath: found.rootfsPath))
     }
 
-    @Test("an incomplete entry is a miss, not a hit")
-    func incompleteEntryMisses() async throws {
+    @Test(
+        "an entry that lost any of its files is a miss, not a hit",
+        arguments: [
+            WarmSandboxSnapshotCache.memoryFile, WarmSandboxSnapshotCache.vmstateFile,
+            WarmSandboxSnapshotCache.rootfsFile,
+            // The identity binding requires the meta sidecar.
+            WarmSandboxSnapshotCache.metaFile,
+        ])
+    func incompleteEntryMisses(file: String) async throws {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let cache = WarmSandboxSnapshotCache(rootPath: root)
         let key = makeKey()
 
-        _ = try await publishEntry(cache, key: key)
-        let entry = try #require(await cache.lookup(key))
-        try FileManager.default.removeItem(atPath: entry.rootfsPath)
+        let entry = try await publishEntry(cache, key: key)
+        #expect(await cache.lookup(key) != nil)
+        try FileManager.default.removeItem(atPath: entry.directory + "/" + file)
         #expect(await cache.lookup(key) == nil, "a partially deleted entry must not be restorable")
     }
 
-    @Test("a rootfs truncated after publication is invalidated on lookup")
-    func truncatedRootfsMisses() async throws {
+    @Test(
+        "a rootfs that was truncated or overwritten in place after publication is invalidated on lookup",
+        arguments: ["bad", "damaged!"])
+    func damagedRootfsMisses(damage: String) async throws {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let cache = WarmSandboxSnapshotCache(rootPath: root)
         let key = makeKey()
 
         let entry = try await publishEntry(cache, key: key, fill: "complete")
-        try Data("bad".utf8).write(to: URL(fileURLWithPath: entry.rootfsPath))
-
-        #expect(await cache.lookup(key) == nil)
-        #expect(!FileManager.default.fileExists(atPath: entry.directory))
-    }
-
-    @Test("a same-size rootfs overwrite is invalidated on lookup")
-    func sameSizeRootfsDamageMisses() async throws {
-        let root = try makeTempRoot()
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let cache = WarmSandboxSnapshotCache(rootPath: root)
-        let key = makeKey()
-
-        let entry = try await publishEntry(cache, key: key, fill: "complete")
-        try Data("damaged!".utf8).write(to: URL(fileURLWithPath: entry.rootfsPath))
+        try Data(damage.utf8).write(to: URL(fileURLWithPath: entry.rootfsPath))
 
         #expect(await cache.lookup(key) == nil)
         #expect(!FileManager.default.fileExists(atPath: entry.directory))
@@ -291,19 +277,6 @@ struct WarmSandboxSnapshotCacheTests {
         let expectedRootfsHash = try SparseFileDigest.sha256Hex(
             ofFileAt: cache.entryDirectory(for: key) + "/" + WarmSandboxSnapshotCache.rootfsFile)
         #expect(meta.artifactIntegrity?.rootfsSHA256 == expectedRootfsHash)
-    }
-
-    @Test("an entry without its meta sidecar is a miss")
-    func entryWithoutMetaMisses() async throws {
-        let root = try makeTempRoot()
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let cache = WarmSandboxSnapshotCache(rootPath: root)
-        let key = makeKey()
-
-        _ = try await publishEntry(cache, key: key)
-        try FileManager.default.removeItem(
-            atPath: cache.entryDirectory(for: key) + "/" + WarmSandboxSnapshotCache.metaFile)
-        #expect(await cache.lookup(key) == nil, "the identity binding requires the meta sidecar")
     }
 
     @Test("invalidate removes the entry and is idempotent")

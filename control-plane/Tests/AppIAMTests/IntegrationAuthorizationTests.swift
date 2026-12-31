@@ -185,6 +185,16 @@ final class IntegrationAuthorizationTests {
             let bare = try await member(app, of: fixture, role: nil)
             #expect(try await reads(app, surface, fixture, token: bare) == [.forbidden])
             #expect(try await update(app, surface, fixture, token: bare) == .forbidden)
+            if surface.hasItemRead {
+                // A refused caller cannot tell a real id from a made-up one.
+                let real = try await send(app, .GET, fixture.item, token: bare)
+                let invented = try await send(app, .GET, "\(fixture.collection)/\(UUID())", token: bare)
+                #expect(invented.status == real.status)
+                // The error body's key order is not stable, so compare the reason.
+                let reason = "This takes \(surface.read) on the organization \(fixture.organization.name), "
+                #expect(real.body.contains(reason))
+                #expect(invented.body.contains(reason))
+            }
 
             for role in [IAMRole.viewer, .editor] {
                 let token = try await member(app, of: fixture, role: role)
@@ -206,19 +216,10 @@ final class IntegrationAuthorizationTests {
         }
     }
 
-    @Test("A credential holding only the borrowed actions reaches nothing", arguments: surfaces)
-    func borrowedActionsAreNotEnough(_ surface: Surface) async throws {
-        try await withApp { app in
-            let fixture = try await makeFixture(app, surface)
-            let token = try await adminToken(app, fixture, restrictedTo: surface.borrowed)
-
-            #expect(try await reads(app, surface, fixture, token: token) == [.forbidden])
-            #expect(try await update(app, surface, fixture, token: token) == .forbidden)
-        }
-    }
-
-    @Test("A credential holding only the read action cannot mutate", arguments: surfaces)
-    func readCredential(_ surface: Surface) async throws {
+    @Test(
+        "A credential holding only the read action cannot mutate, and one with the borrowed actions reaches nothing",
+        arguments: surfaces)
+    func restrictedCredentials(_ surface: Surface) async throws {
         try await withApp { app in
             let fixture = try await makeFixture(app, surface)
 
@@ -232,6 +233,10 @@ final class IntegrationAuthorizationTests {
                 // The refusal names what was missing.
                 #expect(refused.body.contains(surface.manage), "\(actions)")
             }
+
+            let borrowed = try await adminToken(app, fixture, restrictedTo: surface.borrowed)
+            #expect(try await reads(app, surface, fixture, token: borrowed) == [.forbidden])
+            #expect(try await update(app, surface, fixture, token: borrowed) == .forbidden)
         }
     }
 
@@ -249,23 +254,6 @@ final class IntegrationAuthorizationTests {
             #expect(try await update(app, surface, fixture, token: token) == .forbidden)
             #expect(try await send(app, .DELETE, fixture.item, token: token).status == .forbidden)
             #expect(try await reads(app, surface, fixture, token: token) == [.ok])
-        }
-    }
-
-    @Test("A refused caller cannot tell a real id from a made-up one", arguments: surfaces.filter(\.hasItemRead))
-    func refusalHidesExistence(_ surface: Surface) async throws {
-        try await withApp { app in
-            let fixture = try await makeFixture(app, surface)
-            let token = try await member(app, of: fixture, role: nil)
-
-            let real = try await send(app, .GET, fixture.item, token: token)
-            let invented = try await send(app, .GET, "\(fixture.collection)/\(UUID())", token: token)
-            #expect(real.status == .forbidden)
-            #expect(invented.status == real.status)
-            // The error body's key order is not stable, so compare the reason.
-            let reason = "This takes \(surface.read) on the organization \(fixture.organization.name), "
-            #expect(real.body.contains(reason))
-            #expect(invented.body.contains(reason))
         }
     }
 }

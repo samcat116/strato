@@ -40,6 +40,14 @@ struct SnapshotReconciliationTests {
         func setInventoryReadable(_ readable: Bool) { inventoryReadable = readable }
         func setPresenceComplete(_ complete: Bool) { presenceComplete = complete }
 
+        /// Waits for `count` reports, one per finished item, or gives up and
+        /// leaves the assertions to say what is missing.
+        func waitForReports(_ count: Int) async {
+            for _ in 0..<12_000 where reportCount < count {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+
         func presenceIsComplete() -> Bool { presenceComplete }
         func observedPresence() -> [String: VMPresence] { [:] }
         func observedSizing() -> [String: VMSizing] { [:] }
@@ -132,8 +140,7 @@ struct SnapshotReconciliationTests {
         let reconciler = Self.reconciler(actuator)
 
         await reconciler.apply(Self.sync([Self.entry(id)]))
-        await Task.yield()
-        try? await Task.sleep(for: .milliseconds(50))
+        await actuator.waitForReports(1)
 
         let performed = await actuator.performed
         #expect(performed.map(\.0) == [.create])
@@ -173,7 +180,7 @@ struct SnapshotReconciliationTests {
 
         await reconciler.apply(
             Self.sync([Self.entry(id, kind: .sandboxSnapshot, generation: 2, export: export)]))
-        try? await Task.sleep(for: .milliseconds(50))
+        await actuator.waitForReports(1)
         #expect(await actuator.performed.map(\.0) == [.export])
 
         // Re-driven at a newer generation: the artifact is already exported, so
@@ -210,7 +217,7 @@ struct SnapshotReconciliationTests {
 
         await reconciler.apply(
             Self.sync([Self.entry(id, kind: .volumeSnapshot, status: .absent, generation: 2)]))
-        try? await Task.sleep(for: .milliseconds(50))
+        await actuator.waitForReports(1)
 
         #expect(await actuator.performed.map(\.0) == [.delete])
         #expect(await actuator.artifacts[id.uuidString] == nil)
@@ -237,24 +244,8 @@ struct SnapshotReconciliationTests {
                     volumeStorage: storage)
             ]))
 
-        // The item is visible as in-flight before the delete has completed;
-        // report assembly therefore emits present=false progress instead of
-        // prematurely confirming deletion by omission.
-        var sawInFlight = false
-        for _ in 0..<50 {
-            if await reconciler.inFlightWorkloads(kind: .volumeSnapshot)[id.uuidString] == 2 {
-                sawInFlight = true
-                break
-            }
-            await Task.yield()
-        }
-        for _ in 0..<6_000 where await actuator.performed.isEmpty {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-
-        let performedSteps = await actuator.performed.map(\.0)
-        #expect(sawInFlight || performedSteps == [.delete])
-        #expect(performedSteps == [.delete])
+        await actuator.waitForReports(1)
+        #expect(await actuator.performed.map(\.0) == [.delete])
         #expect(await reconciler.observedGeneration(for: id.uuidString, kind: .volumeSnapshot) == 2)
     }
 
@@ -305,7 +296,7 @@ struct SnapshotReconciliationTests {
                 tombstones: [
                     DesiredWorkloadTombstone(kind: .vmCheckpoint, workloadId: id, generation: 5)
                 ]))
-        try? await Task.sleep(for: .milliseconds(50))
+        await actuator.waitForReports(1)
 
         #expect(await actuator.performed.map(\.0) == [.delete])
         #expect(await actuator.artifacts[id.uuidString] == nil)
@@ -390,7 +381,7 @@ struct SnapshotReconciliationTests {
                 Self.entry(checkpoint, kind: .vmCheckpoint),
                 Self.entry(sandboxSnapshot, kind: .sandboxSnapshot),
             ]))
-        try? await Task.sleep(for: .milliseconds(80))
+        await actuator.waitForReports(3)
 
         let captured = Set(await actuator.performed.filter { $0.0 == .create }.map(\.1))
         #expect(

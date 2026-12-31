@@ -22,7 +22,7 @@ private actor MessageCollector {
 }
 
 /// Store-level tests for pub/sub and doorbell payloads.
-@Suite("Replica Routing Primitive Tests", .postgresFixture)
+@Suite("Replica Routing Primitive Tests")
 struct ReplicaRoutingPrimitiveTests {
 
     private func makeService() -> (CoordinationService, InMemoryCoordinationStore) {
@@ -149,7 +149,11 @@ final class ReplicaRoutingAgentServiceTests {
     /// The point of the broadcast: a mutation publishes without consulting
     /// any routing key, so wherever the agent's poll or socket happens to live
     /// is not this replica's problem.
-    @Test("A sync rings the broadcast doorbell regardless of where the agent is")
+    ///
+    /// An offline agent still gets a doorbell — over-ringing is free, and
+    /// suppressing it would mean re-introducing the routing lookup the
+    /// broadcast exists to remove.
+    @Test("A sync rings the broadcast doorbell, wherever the agent is and also while it is offline")
     func syncRingsBroadcastDoorbell() async throws {
         try await withApp { app, _, store in
             let agentId = try await self.registerAgent(app: app)
@@ -163,32 +167,16 @@ final class ReplicaRoutingAgentServiceTests {
 
             await app.agentService.syncDesiredState(agentId: agentId)
 
-            let received = await collector.waitFor(count: 1)
-            #expect(
-                received.compactMap { CoordinationService.parseDoorbell($0)?.agentKey }
-                    == [agentKey("routed-agent")])
-        }
-    }
-
-    /// An offline agent still gets a doorbell — over-ringing is free, and
-    /// suppressing it would mean re-introducing the routing lookup the
-    /// broadcast exists to remove. What matters is that nothing waits on it.
-    @Test("A sync for an offline agent still rings, and nothing blocks on it")
-    func syncForOfflineAgentStillRings() async throws {
-        try await withApp { app, _, store in
-            let agentId = try await self.registerAgent(app: app)
-
-            let collector = MessageCollector()
-            await store.subscribe(channel: CoordinationService.doorbellChannel) { message in
-                Task { await collector.append(message) }
-            }
-
+            _ = await collector.waitFor(count: 1)
+            let session = try await self.registeredSession(on: app)
+            await app.agentService.removeAgent(agentKey("routed-agent"), inventorySession: session)
+            #expect(await app.agentService.getAgentInfo(agentId)?.status == .offline)
             await app.agentService.syncDesiredState(agentId: agentId)
 
-            let received = await collector.waitFor(count: 1)
+            let received = await collector.waitFor(count: 2)
             #expect(
                 received.compactMap { CoordinationService.parseDoorbell($0)?.agentKey }
-                    == [agentKey("routed-agent")])
+                    == [agentKey("routed-agent"), agentKey("routed-agent")])
         }
     }
 

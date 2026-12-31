@@ -33,7 +33,8 @@ struct CoordinationFailureGateTests {
                 try await gate.run(operation: "fixture") { Issue.record("Open gate called blackholed store") }
             }
         }
-        #expect(start.duration(to: .now) < .milliseconds(30))
+        // Waiting for the deadline each time would take at least 1.2 seconds.
+        #expect(start.duration(to: .now) < .seconds(1))
     }
 
     @Test("Concurrent recovery callers permit exactly one half-open probe")

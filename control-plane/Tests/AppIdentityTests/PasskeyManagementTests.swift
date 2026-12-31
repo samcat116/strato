@@ -25,22 +25,6 @@ final class PasskeyManagementTests: BaseTestCase {
 
     // MARK: - Helpers
 
-    /// Mint a browser session for `user` and return it as a cookie header
-    /// value. Mirrors what `req.beginSession` writes on a
-    /// real passkey login, so session-only routes can be exercised without
-    /// driving a WebAuthn ceremony.
-    private func sessionCookie(for user: User, on app: Application) async throws -> HTTPCookies {
-        var data = SessionData()
-        data["_UserSession"] = try user.requireID().uuidString
-        data[UserSecurityMiddleware.sessionEpochKey] = String(user.sessionEpoch)
-        let sessionID = try await app.sessions.driver.createSession(
-            data, for: Request(application: app, on: app.eventLoopGroup.any())
-        ).get()
-        var cookies = HTTPCookies()
-        cookies["vapor-session"] = HTTPCookies.Value(string: sessionID.string)
-        return cookies
-    }
-
     @discardableResult
     private func makeCredential(
         for user: User,
@@ -72,7 +56,7 @@ final class PasskeyManagementTests: BaseTestCase {
 
     // MARK: - List
 
-    @Test("list returns only the caller's passkeys")
+    @Test("list needs a login and returns only the caller's passkeys")
     func testListScopedToCaller() async throws {
         try await withTestApp { app in
             try await setupCommonTestData(on: app.db)
@@ -80,7 +64,7 @@ final class PasskeyManagementTests: BaseTestCase {
             try await makeCredential(for: testUser, name: "Mine", on: app.db)
             try await makeCredential(for: other, name: "Theirs", on: app.db)
 
-            let cookies = try await sessionCookie(for: testUser, on: app)
+            let cookies = try await testUser.browserCookies(on: app)
             try await app.test(.GET, "/api/users/me/passkeys") { req in
                 req.headers.cookie = cookies
             } afterResponse: { res in
@@ -89,13 +73,6 @@ final class PasskeyManagementTests: BaseTestCase {
                 #expect(passkeys.count == 1)
                 #expect(passkeys.first?.name == "Mine")
             }
-        }
-    }
-
-    @Test("list requires authentication")
-    func testListUnauthenticated() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
 
             try await app.test(.GET, "/api/users/me/passkeys") { res in
                 #expect(res.status == .unauthorized)
@@ -105,54 +82,31 @@ final class PasskeyManagementTests: BaseTestCase {
 
     // MARK: - Rename
 
-    @Test("rename updates the label")
+    @Test("rename updates the label, but not to an over-long one or on another user's passkey")
     func testRename() async throws {
         try await withTestApp { app in
             try await setupCommonTestData(on: app.db)
-            let credential = try await makeCredential(for: testUser, on: app.db)
-            let cookies = try await sessionCookie(for: testUser, on: app)
-
-            try await app.test(.PATCH, "/api/users/me/passkeys/\(credential.id!)") { req in
-                req.headers.cookie = cookies
-                try req.content.encode(RenamePasskeyRequest(name: "  Work laptop  "))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let passkey = try res.content.decode(PasskeyResponse.self)
-                #expect(passkey.name == "Work laptop")
-            }
-        }
-    }
-
-    @Test("rename rejects an over-long name")
-    func testRenameTooLong() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            let credential = try await makeCredential(for: testUser, on: app.db)
-            let cookies = try await sessionCookie(for: testUser, on: app)
-
-            try await app.test(.PATCH, "/api/users/me/passkeys/\(credential.id!)") { req in
-                req.headers.cookie = cookies
-                try req.content.encode(RenamePasskeyRequest(name: String(repeating: "a", count: 65)))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-        }
-    }
-
-    @Test("another user's passkey is not found")
-    func testRenameOtherUsersPasskey() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
             let other = try await makeUser(username: "other", on: app.db)
-            let credential = try await makeCredential(for: other, on: app.db)
-            let cookies = try await sessionCookie(for: testUser, on: app)
-
-            try await app.test(.PATCH, "/api/users/me/passkeys/\(credential.id!)") { req in
-                req.headers.cookie = cookies
-                try req.content.encode(RenamePasskeyRequest(name: "Stolen"))
-            } afterResponse: { res in
-                #expect(res.status == .notFound)
+            let mine = try await makeCredential(for: testUser, on: app.db)
+            let theirs = try await makeCredential(for: other, name: "Theirs", on: app.db)
+            let cookies = try await testUser.browserCookies(on: app)
+            func rename(_ credential: UserCredential, to name: String) async throws -> TestingHTTPResponse {
+                try await app.sendRequest(
+                    .PATCH, "/api/users/me/passkeys/\(credential.requireID())",
+                    beforeRequest: { req in
+                        req.headers.cookie = cookies
+                        try req.content.encode(RenamePasskeyRequest(name: name))
+                    })
             }
+
+            let renamed = try await rename(mine, to: "  Work laptop  ")
+            #expect(renamed.status == .ok)
+            #expect(try renamed.content.decode(PasskeyResponse.self).name == "Work laptop")
+
+            #expect(try await rename(mine, to: String(repeating: "a", count: 65)).status == .badRequest)
+            #expect(try await rename(theirs, to: "Stolen").status == .notFound)
+            let names = try await UserCredential.query(on: app.db).all().compactMap(\.name)
+            #expect(Set(names) == ["Work laptop", "Theirs"])
         }
     }
 
@@ -163,7 +117,7 @@ final class PasskeyManagementTests: BaseTestCase {
         try await withTestApp { app in
             try await setupCommonTestData(on: app.db)
             let credential = try await makeCredential(for: testUser, on: app.db)
-            let cookies = try await sessionCookie(for: testUser, on: app)
+            let cookies = try await testUser.browserCookies(on: app)
 
             try await app.test(.DELETE, "/api/users/me/passkeys/\(credential.id!)") { req in
                 req.headers.cookie = cookies
@@ -182,7 +136,7 @@ final class PasskeyManagementTests: BaseTestCase {
             try await setupCommonTestData(on: app.db)
             let first = try await makeCredential(for: testUser, name: "First", on: app.db)
             try await makeCredential(for: testUser, name: "Second", on: app.db)
-            let cookies = try await sessionCookie(for: testUser, on: app)
+            let cookies = try await testUser.browserCookies(on: app)
 
             try await app.test(.DELETE, "/api/users/me/passkeys/\(first.id!)") { req in
                 req.headers.cookie = cookies
@@ -212,7 +166,7 @@ final class PasskeyManagementTests: BaseTestCase {
             try await testUser.save(on: app.db)
 
             let credential = try await makeCredential(for: testUser, on: app.db)
-            let cookies = try await sessionCookie(for: testUser, on: app)
+            let cookies = try await testUser.browserCookies(on: app)
 
             try await app.test(.DELETE, "/api/users/me/passkeys/\(credential.id!)") { req in
                 req.headers.cookie = cookies
@@ -229,7 +183,7 @@ final class PasskeyManagementTests: BaseTestCase {
         try await withTestApp { app in
             let user = try await self.makeUser(username: "browser", on: app.db)
             try await self.makeCredential(for: user, on: app.db)
-            let cookie = try await self.sessionCookie(for: user, on: app)
+            let cookie = try await user.browserCookies(on: app)
             let key = try await user.generateAPIKey(on: app.db)
             let cli = try await makeIdentityTestSession(for: user, on: app.db)
             try await app.test(.POST, "/auth/register/begin") { req in
@@ -291,7 +245,7 @@ final class PasskeyManagementTests: BaseTestCase {
     func testAddBeginStoresNamespacedChallenge() async throws {
         try await withTestApp { app in
             try await setupCommonTestData(on: app.db)
-            let cookies = try await sessionCookie(for: testUser, on: app)
+            let cookies = try await testUser.browserCookies(on: app)
 
             try await app.test(.POST, "/api/users/me/passkeys/begin") { req in
                 req.headers.cookie = cookies
@@ -313,7 +267,7 @@ final class PasskeyManagementTests: BaseTestCase {
             for index in 0..<PasskeyController.maxPasskeysPerUser {
                 try await makeCredential(for: testUser, name: "key-\(index)", on: app.db)
             }
-            let cookies = try await sessionCookie(for: testUser, on: app)
+            let cookies = try await testUser.browserCookies(on: app)
 
             try await app.test(.POST, "/api/users/me/passkeys/begin") { req in
                 req.headers.cookie = cookies
@@ -335,7 +289,7 @@ final class PasskeyManagementTests: BaseTestCase {
             try await setupCommonTestData(on: app.db)
             testUser.disabledAt = Date()
             try await testUser.save(on: app.db)
-            let cookies = try await sessionCookie(for: testUser, on: app)
+            let cookies = try await testUser.browserCookies(on: app)
 
             try await app.test(.POST, "/api/users/me/passkeys/begin") { req in
                 req.headers.cookie = cookies
@@ -365,48 +319,21 @@ final class PasskeyManagementTests: BaseTestCase {
         }
     }
 
-    @Test("an invalid username is rejected")
-    func testUsernameValidation() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-
-            for invalid in ["ab", "has space", "with@sign", String(repeating: "x", count: 65)] {
-                try await app.test(.PUT, "/api/users/\(testUser.id!)") { req in
-                    req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                    try req.content.encode(UpdateUserRequest(username: invalid))
-                } afterResponse: { res in
-                    #expect(res.status == .badRequest, "expected \(invalid) to be rejected")
-                }
-            }
-        }
-    }
-
-    @Test("a taken username is rejected")
-    func testUsernameConflict() async throws {
+    @Test("a taken username and an invalid username or email are rejected")
+    func testProfileValidation() async throws {
         try await withTestApp { app in
             try await setupCommonTestData(on: app.db)
             _ = try await makeUser(username: "taken", on: app.db)
+            let path = try "/api/users/\(testUser.requireID())"
 
-            try await app.test(.PUT, "/api/users/\(testUser.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(UpdateUserRequest(username: "taken"))
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
+            for invalid in ["ab", "has space", "with@sign", String(repeating: "x", count: 65)] {
+                let response = try await app.send(.PUT, path, json: ["username": invalid], token: authToken)
+                #expect(response.status == .badRequest, "expected \(invalid) to be rejected")
             }
-        }
-    }
-
-    @Test("an invalid email is rejected")
-    func testEmailValidation() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-
-            try await app.test(.PUT, "/api/users/\(testUser.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(UpdateUserRequest(email: "not-an-email"))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
+            let taken = try await app.send(.PUT, path, json: ["username": "taken"], token: authToken)
+            #expect(taken.status == .conflict)
+            let email = try await app.send(.PUT, path, json: ["email": "not-an-email"], token: authToken)
+            #expect(email.status == .badRequest)
         }
     }
 

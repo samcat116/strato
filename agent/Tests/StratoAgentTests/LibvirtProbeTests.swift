@@ -79,15 +79,6 @@ struct LibvirtProbeTests {
         #expect(LibvirtProbe.daemonVersion(in: "Running against daemon: unknown") == nil)
     }
 
-    @Test("A translated daemon line does not parse — which is why the probe pins the C locale")
-    func translatedOutputDoesNotParse() throws {
-        // virsh prints the marker through gettext. This documents the failure
-        // mode `cLocaleEnvironment` exists to prevent: without it, a host whose
-        // locale has a libvirt catalog reports a healthy daemon as unusable.
-        let french = "Exécution sur le démon : 11.5.0"
-        #expect(LibvirtProbe.daemonVersion(in: french) == nil)
-    }
-
     @Test("The probe's child environment pins LC_ALL and drops LANGUAGE")
     func cLocaleEnvironment() throws {
         let environment = LibvirtProbe.cLocaleEnvironment(inheriting: [
@@ -173,16 +164,6 @@ struct LibvirtProbeTests {
                   echo 'Exécution sur le démon : 12.0.0'
                 fi
                 """)
-
-        let status = await LibvirtProbe.probe(searchPath: dir)
-        #expect(status == .reachable(LibvirtProbe.Version(major: 12, minor: 0, patch: 0)))
-    }
-
-    @Test("A connecting virsh reports the daemon's version")
-    func reachableReportsVersion() async throws {
-        let dir = try makeStubDirectory()
-        defer { try? FileManager.default.removeItem(atPath: dir) }
-        try writeStubVirsh(in: dir, script: "echo 'Running against daemon: 12.0.0'")
 
         let status = await LibvirtProbe.probe(searchPath: dir)
         #expect(status == .reachable(LibvirtProbe.Version(major: 12, minor: 0, patch: 0)))

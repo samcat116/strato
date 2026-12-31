@@ -1188,8 +1188,14 @@ extension FirecrackerSandboxRuntime {
     ///
     /// An older guest gets one longer attempt: it has no reseed to lose, and it
     /// doesn't know attempt numbers, so a late one could move its clock back.
-    func sendClockAndRandomness(udsPath: String, restartsRandomGenerator: Bool) async throws {
-        let (attempts, timeout): (Int, TimeInterval) = restartsRandomGenerator ? (3, 2) : (1, 5)
+    ///
+    /// - Parameter attemptTimeout: replaces the limit of each attempt, for tests on
+    ///   a host that may stall for longer than that.
+    func sendClockAndRandomness(
+        udsPath: String, restartsRandomGenerator: Bool, attemptTimeout: TimeInterval? = nil
+    ) async throws {
+        let (attempts, limit): (Int, TimeInterval) = restartsRandomGenerator ? (3, 2) : (1, 5)
+        let timeout = attemptTimeout ?? limit
         let syncId = UUID()
         var attempt = 1
         while true {

@@ -595,8 +595,11 @@ struct WebhookOutboxTests {
         }
     }
 
-    @Test("The ceiling never sheds a claim held by a legacy replica")
-    func pendingCeilingProtectsLegacyClaim() async throws {
+    // A legacy replica writes no lease, or leaves the expired one of a newer replica.
+    @Test(
+        "The ceiling never sheds a claim held by a legacy replica",
+        arguments: [nil, Date(timeIntervalSince1970: 0)] as [Date?])
+    func pendingCeilingProtectsLegacyClaim(claimedUntil: Date?) async throws {
         try await withTestApp { app in
             let fixture = try await makeFixture(app)
             let subscription = try await makeSubscription(app, fixture: fixture)
@@ -604,7 +607,7 @@ struct WebhookOutboxTests {
                 subscriptionID: subscription.id!, eventID: UUID(),
                 eventType: .webhookTest, payload: "{\"legacyClaim\":true}")
             legacyClaim.nextAttemptAt = Date().addingTimeInterval(120)
-            legacyClaim.claimedUntil = nil
+            legacyClaim.claimedUntil = claimedUntil
             try await legacyClaim.save(on: app.db)
 
             let due = WebhookDelivery(
@@ -620,36 +623,6 @@ struct WebhookOutboxTests {
 
             let protected = try #require(
                 try await WebhookDelivery.find(legacyClaim.id, on: app.db))
-            let shed = try #require(try await WebhookDelivery.find(due.id, on: app.db))
-            #expect(protected.statusValue == .pending)
-            #expect(shed.statusValue == .dropped)
-        }
-    }
-
-    @Test("The ceiling protects a legacy claim that retains an expired lease marker")
-    func pendingCeilingProtectsMixedVersionClaim() async throws {
-        try await withTestApp { app in
-            let fixture = try await makeFixture(app)
-            let subscription = try await makeSubscription(app, fixture: fixture)
-            let retry = WebhookDelivery(
-                subscriptionID: subscription.id!, eventID: UUID(),
-                eventType: .webhookTest, payload: "{\"retry\":true}")
-            retry.nextAttemptAt = Date().addingTimeInterval(3_600)
-            retry.claimedUntil = Date(timeIntervalSince1970: 0)
-            try await retry.save(on: app.db)
-
-            let due = WebhookDelivery(
-                subscriptionID: subscription.id!, eventID: UUID(),
-                eventType: .webhookTest, payload: "{\"due\":true}")
-            try await due.save(on: app.db)
-
-            try await app.db.transaction { tx in
-                try await WebhookOutbox.lockSubscriptions([subscription.id!], on: tx)
-                try await WebhookOutbox.enforcePendingCeiling(
-                    for: [subscription.id!], pendingLimit: 1, on: tx)
-            }
-
-            let protected = try #require(try await WebhookDelivery.find(retry.id, on: app.db))
             let shed = try #require(try await WebhookDelivery.find(due.id, on: app.db))
             #expect(protected.statusValue == .pending)
             #expect(shed.statusValue == .dropped)
@@ -1149,6 +1122,13 @@ private struct HookOrigin {
             inFlight: inFlight, maxInFlight: maxInFlight)
     }
 
+    /// Returns once a request has arrived, or throws after 20 seconds.
+    func waitForRequest() async throws {
+        _ = try await pollUntil(attempts: 2_000, interval: .milliseconds(10)) {
+            captured.withLockedValue { $0.first }
+        }
+    }
+
     func shutdown() async {
         await app.server.shutdown()
         try? await app.asyncShutdown()
@@ -1472,13 +1452,7 @@ struct WebhookDeliverySweepTests {
                     await app.webhookDelivery.sweepOnce()
                 }
                 do {
-                    let waitDeadline = ContinuousClock.now.advanced(by: .seconds(2))
-                    while origin.captured.withLockedValue({ $0.isEmpty }),
-                        ContinuousClock.now < waitDeadline
-                    {
-                        try await Task.sleep(for: .milliseconds(10))
-                    }
-                    #expect(!origin.captured.withLockedValue { $0.isEmpty })
+                    try await origin.waitForRequest()
 
                     let success = WebhookDelivery(
                         subscriptionID: subscription.id!, eventID: UUID(),
@@ -1749,8 +1723,10 @@ struct WebhookDeliverySweepTests {
 
     @Test("A legacy drainer cannot reclaim a row leased by a new replica")
     func newClaimIsVisibleToLegacyDrainer() async throws {
+        // The endpoint answers only after the legacy drainer has looked.
+        let answer = HookResponseGate()
         let origin = try await HookOrigin.start { _ in
-            HookOrigin.PlannedResponse(.ok, delay: .milliseconds(300))
+            HookOrigin.PlannedResponse(.ok, beforeRespond: { await answer.wait() })
         }
         do {
             try await withTestApp { app in
@@ -1763,41 +1739,43 @@ struct WebhookDeliverySweepTests {
                 try await delivery.save(on: app.db)
 
                 let sweep = Task { await app.webhookDelivery.sweepOnce() }
-                let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-                while origin.captured.withLockedValue({ $0.isEmpty }),
-                    ContinuousClock.now < deadline
-                {
-                    try await Task.sleep(for: .milliseconds(10))
+                do {
+                    try await origin.waitForRequest()
+
+                    struct LegacyClaim: Decodable { let id: UUID }
+                    let sql = try #require(app.db as? any SQLDatabase)
+                    let legacyClaims = try await sql.raw(
+                        """
+                        WITH due AS MATERIALIZED (
+                            SELECT id
+                            FROM webhook_deliveries
+                            WHERE status = \(bind: WebhookDeliveryStatus.pending.rawValue)
+                              AND next_attempt_at <= now()
+                            ORDER BY next_attempt_at
+                            LIMIT \(bind: WebhookDeliveryService.maxConcurrentDeliveries)
+                            FOR UPDATE SKIP LOCKED
+                        )
+                        UPDATE webhook_deliveries AS delivery
+                        SET next_attempt_at = now()
+                            + (\(bind: WebhookDeliveryService.claimLeaseSeconds) * interval '1 second')
+                        FROM due
+                        WHERE delivery.id = due.id
+                        RETURNING delivery.id
+                        """
+                    ).all(decoding: LegacyClaim.self)
+
+                    #expect(legacyClaims.isEmpty)
+                } catch {
+                    await answer.release()
+                    _ = await sweep.value
+                    throw error
                 }
-                #expect(!origin.captured.withLockedValue { $0.isEmpty })
-
-                struct LegacyClaim: Decodable { let id: UUID }
-                let sql = try #require(app.db as? any SQLDatabase)
-                let legacyClaims = try await sql.raw(
-                    """
-                    WITH due AS MATERIALIZED (
-                        SELECT id
-                        FROM webhook_deliveries
-                        WHERE status = \(bind: WebhookDeliveryStatus.pending.rawValue)
-                          AND next_attempt_at <= now()
-                        ORDER BY next_attempt_at
-                        LIMIT \(bind: WebhookDeliveryService.maxConcurrentDeliveries)
-                        FOR UPDATE SKIP LOCKED
-                    )
-                    UPDATE webhook_deliveries AS delivery
-                    SET next_attempt_at = now()
-                        + (\(bind: WebhookDeliveryService.claimLeaseSeconds) * interval '1 second')
-                    FROM due
-                    WHERE delivery.id = due.id
-                    RETURNING delivery.id
-                    """
-                ).all(decoding: LegacyClaim.self)
-
-                #expect(legacyClaims.isEmpty)
+                await answer.release()
                 _ = await sweep.value
                 #expect(origin.captured.withLockedValue { $0.count } == 1)
             }
         } catch {
+            await answer.release()
             await origin.shutdown()
             throw error
         }

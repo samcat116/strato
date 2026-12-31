@@ -1,5 +1,4 @@
 import Foundation
-import Logging
 import MetricsTestKit
 import StratoShared
 import Testing
@@ -61,7 +60,9 @@ struct AgentDependencyHealthTests {
         #expect(!agent.dependencyAllows(.overlayNetworking, at: .testing(now)))
     }
 
-    @Test("Agent clock skew does not change the freshness window")
+    /// The receipt time lies years back, so a read of the process clock would
+    /// make the fresh half fail.
+    @Test("Neither agent clock skew nor the process clock changes the freshness window")
     func agentClockSkew() {
         let receivedAt = Date(timeIntervalSince1970: 20_000)
         let agent = makeAgent(
@@ -77,25 +78,12 @@ struct AgentDependencyHealthTests {
         let fresh = receivedAt.addingTimeInterval(59)
         #expect(agent.dependencyAllows(.qemuPlacement, at: .testing(fresh)))
         #expect(agent.dependencyAllows(.overlayNetworking, at: .testing(fresh)))
+        #expect(agent.supportedHypervisors(at: .testing(fresh)).contains(.qemu))
+        #expect(agent.supportsInterVMNetworking(at: .testing(fresh)))
 
         let stale = receivedAt.addingTimeInterval(61)
         #expect(!agent.dependencyAllows(.qemuPlacement, at: .testing(stale)))
         #expect(!agent.dependencyAllows(.overlayNetworking, at: .testing(stale)))
-    }
-
-    @Test("Dependency freshness is independent of the process wall clock")
-    func dependencyFreshnessUsesClusterInstant() {
-        let receivedAt = Date(timeIntervalSince1970: 1_000)
-        let agent = makeAgent(
-            observations: [
-                observation(
-                    .libvirt, capability: .qemuPlacement, state: .healthy,
-                    checkedAt: receivedAt)
-            ], receivedAt: receivedAt)
-
-        let instant = ClusterInstant.testing(receivedAt.addingTimeInterval(1))
-        #expect(agent.dependencyAllows(.qemuPlacement, at: instant))
-        #expect(agent.supportedHypervisors(at: instant).contains(.qemu))
     }
 
     @Test("A first degraded sample remains eligible for hysteresis")
@@ -126,54 +114,10 @@ struct AgentDependencyHealthTests {
         #expect(agent.dependencyAllows(.workloadIdentity, at: .testing(now)))
     }
 
-    @Test("Repeated healthy dependency observations keep placement available")
-    func repeatedHealthyObservationsKeepPlacementAvailable() throws {
-        var logger = Logger(label: "test.dependency-health-placement")
-        logger.logLevel = .critical
-        let scheduler = SchedulerService(logger: logger)
-        let requirements = VMPlacementRequirements(
-            cpu: 2, memory: 2_048, disk: 20_000,
-            hypervisorType: .qemu,
-            requiresInterVMNetworking: true)
-
-        for iteration in 0..<150 {
-            let now = Date()
-            let agent = makeAgent(
-                observations: [
-                    observation(
-                        .libvirt, capability: .qemuPlacement,
-                        state: .healthy, checkedAt: now),
-                    observation(
-                        .ovnOvs, capability: .overlayNetworking,
-                        state: .healthy, checkedAt: now),
-                ],
-                receivedAt: now)
-            let candidate = SchedulableAgent(
-                id: "node-1", name: agent.name,
-                totalCPU: agent.totalCPU, availableCPU: agent.availableCPU,
-                totalMemory: agent.totalMemory, availableMemory: agent.availableMemory,
-                totalDisk: agent.totalDisk, availableDisk: agent.availableDisk,
-                status: agent.status, runningVMCount: 0,
-                supportedHypervisors: agent.supportedHypervisors(at: .testing(now)),
-                supportsInterVMNetworking: agent.supportsInterVMNetworking(at: .testing(now)),
-                siteID: agent.$site.id)
-
-            try #require(
-                candidate.supportedHypervisors.contains(.qemu),
-                "QEMU placement became unavailable after observation \(iteration + 1)")
-            try #require(
-                candidate.supportsInterVMNetworking,
-                "OVN placement became unavailable after observation \(iteration + 1)")
-            #expect(
-                try scheduler.selectAgent(
-                    requirements: requirements, from: [candidate], vmName: "stress-vm")
-                    == "node-1")
-        }
-    }
-
     @Test("Re-registration clears availability only for removed dependencies")
     func removedDependencyMetrics() throws {
-        let now = Date()
+        // Long past, so availability can only come from the cluster instant.
+        let now = Date(timeIntervalSince1970: 1_000)
         let libvirt = observation(
             .libvirt, capability: .qemuPlacement, state: .healthy, checkedAt: now)
         let networking = observation(
@@ -201,26 +145,6 @@ struct AgentDependencyHealthTests {
 
         #expect(libvirtAvailability.lastValue == 1)
         #expect(networkingAvailability.lastValue == 0)
-    }
-
-    @Test("Dependency availability metrics use the cluster clock")
-    func dependencyMetricsUseClusterClock() throws {
-        let instant = ClusterInstant.testing(Date(timeIntervalSince1970: 1_000))
-        let dependency = observation(
-            .libvirt, capability: .qemuPlacement, state: .healthy, checkedAt: instant.date)
-        let metrics = TestMetrics()
-
-        Telemetry.recordDependency(
-            agentName: "clock-node",
-            observation: dependency,
-            receivedAt: instant.date,
-            at: instant,
-            factory: metrics)
-
-        let availability = try metrics.expectGauge(
-            "strato_agent_dependency_available",
-            [("agent", "clock-node"), ("dependency", NodeDependencyID.libvirt.protocolValue)])
-        #expect(availability.lastValue == 1)
     }
 
     @Test("KSM transition fences QEMU, Firecracker, and snapshot placement")

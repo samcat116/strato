@@ -9,10 +9,11 @@ struct ProcessRunnerTests {
     private let descriptorChildEnvironmentKey =
         "STRATO_PROCESS_RUNNER_DESCRIPTOR_STRESS_SCENARIO"
     private let commandDescriptorStressIterations = 1_200
-    // Linux corelibs-foundation needs substantially longer to reap each
-    // timed-out child. Fifty iterations still exceed the old two-FD leak's
-    // allowance without making this suite take several minutes.
-    private let timeoutDescriptorStressIterations = 50
+    // A timed-out child can cost the whole grace period, because it inherits
+    // the test process's blocked SIGTERM. Batches share that wait, and fifty
+    // commands still exceed the old two-FD leak's allowance.
+    private let timeoutDescriptorStressBatches = 5
+    private let timeoutDescriptorStressBatchSize = 10
     private let descriptorSampleInterval = 100
     private let descriptorAllowance = 64
 
@@ -238,48 +239,24 @@ struct ProcessRunnerTests {
         }
     }
 
-    @Test("Repeated successful commands release their file descriptors")
-    func successfulCommandsReleaseFileDescriptors() async throws {
-        let scenario = "successful"
+    @Test("Repeated commands release their file descriptors, whether they succeed or fail")
+    func completedCommandsReleaseFileDescriptors() async throws {
+        let scenario = "completed"
         if try await launchIsolatedDescriptorTestIfNeeded(
             scenario: scenario,
-            filter: "ProcessRunnerTests.successfulCommandsReleaseFileDescriptors"
+            filter: "ProcessRunnerTests.completedCommandsReleaseFileDescriptors"
         ) {
             return
         }
         let baseline = try openFileDescriptorCount()
 
         for iteration in 0..<commandDescriptorStressIterations {
+            let status = Int32(iteration % 2)
             let result = try await ProcessRunner.run(
                 executableURL: URL(fileURLWithPath: "/bin/sh"),
-                arguments: ["-c", "printf ok"]
+                arguments: ["-c", "printf ok; exit \(status)"]
             )
-            #expect(result.terminationStatus == 0)
-            try requireOpenFileDescriptorsRemainBounded(
-                after: iteration, from: baseline)
-        }
-
-        try requireOpenFileDescriptorsRemainBounded(from: baseline)
-        print(descriptorTestSentinel(for: scenario))
-    }
-
-    @Test("Repeated failed commands release their file descriptors")
-    func failedCommandsReleaseFileDescriptors() async throws {
-        let scenario = "failed"
-        if try await launchIsolatedDescriptorTestIfNeeded(
-            scenario: scenario,
-            filter: "ProcessRunnerTests.failedCommandsReleaseFileDescriptors"
-        ) {
-            return
-        }
-        let baseline = try openFileDescriptorCount()
-
-        for iteration in 0..<commandDescriptorStressIterations {
-            let result = try await ProcessRunner.run(
-                executableURL: URL(fileURLWithPath: "/bin/sh"),
-                arguments: ["-c", "exit 1"]
-            )
-            #expect(result.terminationStatus == 1)
+            #expect(result.terminationStatus == status)
             try requireOpenFileDescriptorsRemainBounded(
                 after: iteration, from: baseline)
         }
@@ -299,16 +276,20 @@ struct ProcessRunnerTests {
         }
         let baseline = try openFileDescriptorCount()
 
-        for iteration in 0..<timeoutDescriptorStressIterations {
-            await #expect(throws: ProcessTimedOutError.self) {
-                try await ProcessRunner.run(
-                    executableURL: URL(fileURLWithPath: "/bin/sh"),
-                    arguments: ["-c", "exec >/dev/null 2>&1; exec sleep 60"],
-                    timeout: .milliseconds(5)
-                )
+        for _ in 0..<timeoutDescriptorStressBatches {
+            await withTaskGroup(of: Void.self) { group in
+                for _ in 0..<timeoutDescriptorStressBatchSize {
+                    group.addTask {
+                        await #expect(throws: ProcessTimedOutError.self) {
+                            try await ProcessRunner.run(
+                                executableURL: URL(fileURLWithPath: "/bin/sh"),
+                                arguments: ["-c", "exec >/dev/null 2>&1; exec sleep 60"],
+                                timeout: .milliseconds(5)
+                            )
+                        }
+                    }
+                }
             }
-            try requireOpenFileDescriptorsRemainBounded(
-                after: iteration, from: baseline)
         }
 
         try requireOpenFileDescriptorsRemainBounded(from: baseline)

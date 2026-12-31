@@ -98,17 +98,13 @@ struct BackgroundTaskRegistryTests {
     func drainWaitsForQuickTasks() async {
         let registry = BackgroundTaskRegistry()
         let ranToCompletion = NIOLockedValueBox(false)
-        let done = Latch()
 
         registry.spawn {
-            ranToCompletion.withLockedValue { $0 = true }
-            await done.signal()
+            // Still running when the drain starts, and cut short if it cancels.
+            try? await Task.sleep(for: .milliseconds(100))
+            ranToCompletion.withLockedValue { $0 = !Task.isCancelled }
         }
-
-        // The task has finished its work; the registry entry clears itself, so
-        // drain returns on its first poll and never issues a cancel.
-        await done.wait()
-        await registry.drain()
+        await registry.drain(timeout: .seconds(30))
 
         #expect(ranToCompletion.withLockedValue { $0 })
     }

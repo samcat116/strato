@@ -11,9 +11,9 @@ import AppTestSupport
 /// "update now", which since STR-145 assigns the same declarative field the
 /// fleet rollout uses instead of dispatching an imperative command (ADR 0001
 /// stage 6). Two halves: the refusals that must trip before anything is
-/// assigned (offline agents, pre-v7 wire protocols that ignore the field,
-/// missing artifacts, the sandbox re-adoption caveat), and the assignment
-/// itself landing on the agent row for sync assembly to pick up.
+/// assigned (offline agents, missing artifacts, the sandbox re-adoption
+/// caveat), and the assignment itself landing on the agent row for sync
+/// assembly to pick up.
 @Suite("Agent Update Endpoint Tests", .serialized, .postgresFixture)
 final class AgentUpdateEndpointTests {
 
@@ -97,73 +97,32 @@ final class AgentUpdateEndpointTests {
         return try #require(row)
     }
 
-    @Test("offline agents are refused")
-    func offlineAgentRefused() async throws {
+    @Test("an offline agent, a missing target version and an artifact without its digest are refused")
+    func incompleteRequestsRefused() async throws {
         try await withUpdateTestApp { app, _, org, token in
-            let agent = try await self.makeAgent(app: app, org: org, online: false)
-
-            try await app.test(.POST, "/api/agents/\(agent.id!)/actions/update") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-                #expect(res.body.string.contains("offline"))
+            let offline = try await self.makeAgent(app: app, org: org, online: false)
+            let online = try await self.makeAgent(app: app, org: org)
+            let url = "https://mirror.internal/strato-linux-x86_64.tar.gz"
+            // Test processes run without STRATO_VERSION/AGENT_TARGET_VERSION, so
+            // there is no version to default to, as on a dev build. An artifact
+            // alone has nothing to measure convergence against either.
+            let refusals: [(agent: Agent, body: [String: String]?, status: HTTPStatus, says: String)] = [
+                (offline, nil, .conflict, "offline"),
+                (online, nil, .badRequest, "target version"),
+                (online, ["artifactUrl": url], .badRequest, "sha256"),
+                (online, ["artifactUrl": url, "sha256": Self.validDigest], .badRequest, "targetVersion"),
+            ]
+            for refusal in refusals {
+                try await app.test(.POST, "/api/agents/\(refusal.agent.id!)/actions/update") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    if let body = refusal.body { try req.content.encode(body) }
+                } afterResponse: { res in
+                    #expect(res.status == refusal.status, "\(refusal.says)")
+                    #expect(res.body.string.contains(refusal.says), "\(refusal.says)")
+                }
+                #expect(
+                    try await self.reload(refusal.agent, on: app).updateDesiredVersion == nil, "\(refusal.says)")
             }
-        }
-    }
-
-    @Test("without a configured target version, an explicit artifact is required")
-    func devBuildRequiresExplicitArtifact() async throws {
-        try await withUpdateTestApp { app, _, org, token in
-            // Test processes run without STRATO_VERSION/AGENT_TARGET_VERSION,
-            // so AgentVersionTarget.version is nil — exactly the dev case.
-            let agent = try await self.makeAgent(app: app, org: org)
-
-            try await app.test(.POST, "/api/agents/\(agent.id!)/actions/update") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-                #expect(res.body.string.contains("target version"))
-            }
-        }
-    }
-
-    @Test("an explicit artifact URL without a sha256 is refused")
-    func explicitArtifactRequiresDigest() async throws {
-        try await withUpdateTestApp { app, _, org, token in
-            let agent = try await self.makeAgent(app: app, org: org)
-
-            try await app.test(.POST, "/api/agents/\(agent.id!)/actions/update") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode([
-                    "artifactUrl": "https://mirror.internal/strato-linux-x86_64.tar.gz"
-                ])
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-                #expect(res.body.string.contains("sha256"))
-            }
-        }
-    }
-
-    @Test("an explicit artifact with no target version to converge on is refused")
-    func explicitArtifactRequiresTargetVersion() async throws {
-        try await withUpdateTestApp { app, _, org, token in
-            // No STRATO_VERSION/AGENT_TARGET_VERSION in tests, and no
-            // targetVersion in the body: there is nothing to measure
-            // convergence against, so the assignment could only ever be
-            // recorded as failed after its health budget.
-            let agent = try await self.makeAgent(app: app, org: org)
-
-            try await app.test(.POST, "/api/agents/\(agent.id!)/actions/update") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode([
-                    "artifactUrl": "https://mirror.internal/strato-linux-x86_64.tar.gz",
-                    "sha256": Self.validDigest,
-                ])
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-                #expect(res.body.string.contains("targetVersion"))
-            }
-            #expect(try await self.reload(agent, on: app).updateDesiredVersion == nil)
         }
     }
 

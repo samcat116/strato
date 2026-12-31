@@ -128,22 +128,12 @@ struct TelemetrySupportTests {
 
     // MARK: - Duration.asSeconds
 
-    @Test("whole seconds convert exactly")
-    func wholeSeconds() {
-        #expect(Duration.seconds(5).asSeconds == 5.0)
+    @Test("durations convert to seconds with their fraction")
+    func durationAsSeconds() {
         #expect(Duration.zero.asSeconds == 0.0)
-    }
-
-    @Test("sub-second durations carry fractional precision")
-    func fractionalSeconds() {
-        #expect(abs(Duration.milliseconds(250).asSeconds - 0.25) < 1e-9)
+        #expect(Duration.seconds(5).asSeconds == 5.0)
         #expect(abs(Duration.microseconds(1500).asSeconds - 0.0015) < 1e-9)
-    }
-
-    @Test("combined seconds and fraction sum together")
-    func combined() {
-        let duration = Duration.seconds(2) + Duration.milliseconds(500)
-        #expect(abs(duration.asSeconds - 2.5) < 1e-9)
+        #expect(abs(Duration.milliseconds(2500).asSeconds - 2.5) < 1e-9)
     }
 
     // MARK: - IPAMError.metricReason
@@ -456,17 +446,13 @@ struct TelemetrySupportTests {
 
     // MARK: - SchedulerService.placementOutcome
 
-    @Test("scheduler errors classify as no_candidate")
-    func placementOutcomeNoCandidate() {
+    @Test("scheduler errors classify as no_candidate, any other error as error")
+    func placementOutcomes() {
+        struct Unexpected: Error {}
         #expect(SchedulerService.placementOutcome(for: SchedulerError.noAvailableAgents) == "no_candidate")
         #expect(
             SchedulerService.placementOutcome(for: SchedulerError.architectureMismatch(required: .arm64))
                 == "no_candidate")
-    }
-
-    @Test("any other error classifies as error")
-    func placementOutcomeError() {
-        struct Unexpected: Error {}
         #expect(SchedulerService.placementOutcome(for: Unexpected()) == "error")
     }
 }

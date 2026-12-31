@@ -272,54 +272,59 @@ struct StorageLabelsTests {
 
     // MARK: - Updating
 
-    @Test("An admin sets, keeps and clears labels and annotations", arguments: Kind.allCases)
-    func setKeepAndClear(kind: Kind) async throws {
+    @Test("An admin sets, keeps and clears labels and annotations on every kind")
+    func setKeepAndClear() async throws {
         try await withFixture { fixture in
-            let path = try fixture.path(kind)
-            let expected = Metadata(labels: ["team": "web"], annotations: ["note": "new"])
-            let set = try await fixture.send(
-                .PUT, path, as: fixture.admin, Body(labels: expected.labels, annotations: expected.annotations))
-            #expect(set.status == .ok)
-            #expect(try set.content.decode(Metadata.self) == expected)
+            for kind in Kind.allCases {
+                let path = try fixture.path(kind)
+                let expected = Metadata(labels: ["team": "web"], annotations: ["note": "new"])
+                let set = try await fixture.send(
+                    .PUT, path, as: fixture.admin, Body(labels: expected.labels, annotations: expected.annotations))
+                #expect(set.status == .ok, "\(kind)")
+                #expect(try set.content.decode(Metadata.self) == expected, "\(kind)")
 
-            // Leaving a field out keeps it.
-            try await fixture.send(.PUT, path, as: fixture.admin, Body(annotations: ["note": "newer"]))
-            #expect(try await fixture.stored(kind) == Metadata(labels: ["team": "web"], annotations: ["note": "newer"]))
-            try await fixture.send(.PUT, path, as: fixture.admin, Body(labels: [:]))
-            #expect(try await fixture.stored(kind) == Metadata(labels: [:], annotations: ["note": "newer"]))
+                // Leaving a field out keeps it.
+                try await fixture.send(.PUT, path, as: fixture.admin, Body(annotations: ["note": "newer"]))
+                #expect(
+                    try await fixture.stored(kind) == Metadata(labels: ["team": "web"], annotations: ["note": "newer"]),
+                    "\(kind)")
+                try await fixture.send(.PUT, path, as: fixture.admin, Body(labels: [:]))
+                #expect(
+                    try await fixture.stored(kind) == Metadata(labels: [:], annotations: ["note": "newer"]), "\(kind)")
 
-            let invalid = try await fixture.send(.PUT, path, as: fixture.admin, Body(labels: ["": "x"]))
-            #expect(invalid.status == .badRequest)
-        }
-    }
-
-    @Test("An editor changes annotations but not labels, and a refused request saves nothing", arguments: Kind.allCases)
-    func editorCannotChangeLabels(kind: Kind) async throws {
-        try await withFixture { fixture in
-            let path = try fixture.path(kind)
-            for labels in [["data": "public"], ["data": "restricted", "more": "x"], [:]] {
-                let refused = try await fixture.send(
-                    .PUT, path, as: fixture.editor, Body(labels: labels, annotations: ["note": "refused"]))
-                #expect(refused.status == .forbidden)
-                #expect(refused.body.string.contains("label:manage"))
+                let invalid = try await fixture.send(.PUT, path, as: fixture.admin, Body(labels: ["": "x"]))
+                #expect(invalid.status == .badRequest, "\(kind)")
             }
-            #expect(try await fixture.stored(kind) == Self.sourceMetadata)
-
-            // Sending back the labels that are already there changes nothing.
-            let accepted = try await fixture.send(
-                .PUT, path, as: fixture.editor,
-                Body(labels: Self.sourceMetadata.labels, annotations: ["note": "mine"]))
-            #expect(accepted.status == .ok)
-            #expect(
-                try await fixture.stored(kind)
-                    == Metadata(labels: Self.sourceMetadata.labels, annotations: ["note": "mine"]))
         }
     }
 
-    @Test(
-        "The labels of a snapshot that is being deleted cannot change",
-        arguments: [Kind.volumeSnapshot, .sandboxSnapshot, .vmSnapshot])
-    func deletedSnapshotIsRefused(kind: Kind) async throws {
+    @Test("An editor changes annotations but not labels, and a refused request saves nothing")
+    func editorCannotChangeLabels() async throws {
+        try await withFixture { fixture in
+            for kind in Kind.allCases {
+                let path = try fixture.path(kind)
+                for labels in [["data": "public"], ["data": "restricted", "more": "x"], [:]] {
+                    let refused = try await fixture.send(
+                        .PUT, path, as: fixture.editor, Body(labels: labels, annotations: ["note": "refused"]))
+                    #expect(refused.status == .forbidden, "\(kind)")
+                    #expect(refused.body.string.contains("label:manage"), "\(kind)")
+                }
+                #expect(try await fixture.stored(kind) == Self.sourceMetadata, "\(kind)")
+
+                // Sending back the labels that are already there changes nothing.
+                let accepted = try await fixture.send(
+                    .PUT, path, as: fixture.editor,
+                    Body(labels: Self.sourceMetadata.labels, annotations: ["note": "mine"]))
+                #expect(accepted.status == .ok, "\(kind)")
+                #expect(
+                    try await fixture.stored(kind)
+                        == Metadata(labels: Self.sourceMetadata.labels, annotations: ["note": "mine"]), "\(kind)")
+            }
+        }
+    }
+
+    @Test("The labels of a snapshot that is being deleted cannot change")
+    func deletedSnapshotIsRefused() async throws {
         try await withFixture { fixture in
             fixture.volumeSnapshot.desiredStatus = .absent
             fixture.sandboxSnapshot.desiredStatus = .absent
@@ -327,10 +332,12 @@ struct StorageLabelsTests {
             try await fixture.volumeSnapshot.save(on: fixture.app.db)
             try await fixture.sandboxSnapshot.save(on: fixture.app.db)
             try await fixture.vmSnapshot.save(on: fixture.app.db)
-            let refused = try await fixture.send(
-                .PUT, fixture.path(kind), as: fixture.admin, Body(labels: ["team": "web"]))
-            #expect(refused.status == .conflict)
-            #expect(try await fixture.stored(kind) == Self.sourceMetadata)
+            for kind in [Kind.volumeSnapshot, .sandboxSnapshot, .vmSnapshot] {
+                let refused = try await fixture.send(
+                    .PUT, fixture.path(kind), as: fixture.admin, Body(labels: ["team": "web"]))
+                #expect(refused.status == .conflict, "\(kind)")
+                #expect(try await fixture.stored(kind) == Self.sourceMetadata, "\(kind)")
+            }
         }
     }
 

@@ -5,34 +5,19 @@ import StratoShared
 
 @Suite("ByteConversion Tests")
 struct ByteConversionTests {
-    @Test("bytesToGB divides by 1024^3")
-    func testBytesToGB() {
-        #expect((Int64(8) * 1024 * 1024 * 1024).bytesToGB == 8.0)
-        #expect(Int64(0).bytesToGB == 0.0)
-        #expect((Int64(1) * 1024 * 1024 * 1024).bytesToGB == 1.0)
+    @Test("A GiB is 1024^3 bytes in every direction", arguments: [0, 1, 8])
+    func testConversions(gib: Int) {
+        let bytes = Int64(gib) * 1024 * 1024 * 1024
+        #expect(bytes.bytesToGB == Double(gib))
+        #expect(Double(gib).gbToBytes == bytes)
+        #expect(gib.gbToBytes == bytes)
     }
 
-    @Test("gbToBytes multiplies by 1024^3")
-    func testGBToBytes() {
-        #expect((8.0).gbToBytes == Int64(8) * 1024 * 1024 * 1024)
-        #expect((0.0).gbToBytes == 0)
-    }
-
-    @Test("Int gbToBytes computes whole-GiB values exactly")
-    func testIntGBToBytes() {
-        #expect(8.gbToBytes == Int64(8) * 1024 * 1024 * 1024)
-        #expect(0.gbToBytes == 0)
-    }
-
-    @Test("Int gbToBytes returns nil instead of trapping on overflow (issue #676)")
-    func testIntGBToBytesOverflow() {
+    @Test("gbToBytes returns nil instead of trapping on overflow and non-finite input (issue #676)")
+    func testGBToBytesRejectsOutOfRange() {
         // Any value above ~8.59e9 GiB overflows Int64 when multiplied by 1024^3.
         #expect(9_000_000_000.gbToBytes == nil)
         #expect(Int.max.gbToBytes == nil)
-    }
-
-    @Test("Double gbToBytes rejects non-finite and out-of-range input")
-    func testDoubleGBToBytesRejectsOutOfRange() {
         #expect(1e30.gbToBytes == nil)
         #expect((-1e30).gbToBytes == nil)
         #expect(Double.infinity.gbToBytes == nil)
@@ -75,21 +60,6 @@ struct ProjectStatsServiceTests {
         #expect(stats.resourceUsage.totalMemoryGB == 8.0)
         #expect(stats.resourceUsage.totalStorageGB == 40.0)
         #expect(stats.resourceUsage.totalVMs == 3)
-    }
-
-    @Test("empty project reports zeros for every declared environment")
-    func testStatsEmpty() {
-        let project = Project(
-            name: "P", description: "d", organizationID: UUID(), path: "/p",
-            environments: ["dev", "staging"]
-        )
-        let stats = ProjectStatsService.stats(for: project, vms: [])
-
-        #expect(stats.totalVMs == 0)
-        #expect(stats.vmsByEnvironment["dev"] == 0)
-        #expect(stats.vmsByEnvironment["staging"] == 0)
-        #expect(stats.resourceUsage.totalVCPUs == 0)
-        #expect(stats.resourceUsage.totalMemoryGB == 0.0)
     }
 }
 

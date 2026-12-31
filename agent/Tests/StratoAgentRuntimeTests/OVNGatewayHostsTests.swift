@@ -53,6 +53,37 @@ struct GatewayProbeTests {
     }
 }
 
+/// STR-446: what an upstream router says about the network controller's host.
+private final class Upstream: Sendable {
+    private let state = Mutex<Bool?>(true)
+    var isUp: Bool? {
+        get { state.withLock { $0 } }
+        set { state.withLock { $0 = newValue } }
+    }
+}
+
+/// Needs no database, so it isn't part of the suite that is skipped without one.
+@Suite("Gateway readiness")
+struct GatewayReadinessTests {
+    @Test("A host of a BGP site without a session can't be a gateway")
+    func hostWithoutSession() async {
+        let upstream = Upstream()
+        for (type, expected) in [(SiteUplinkType.bgp, false), (.lan, true), (.peered, true)] {
+            let agent = NetworkServiceLinux(hasUpstreamSession: { upstream.isUp }, logger: .init(label: "test"))
+            await agent.setSiteUplink(
+                DesiredSiteUplink(
+                    type: type, gatewayCIDR: "203.0.113.1/24", asNumber: 64512, addressPools: [], gatewayHosts: []))
+            await agent.setHostUplinkStatus(.ready)
+            upstream.isUp = true
+            #expect(await agent.uplinkReady() == true)
+            upstream.isUp = nil
+            #expect(await agent.uplinkReady() == true)
+            upstream.isUp = false
+            #expect(await agent.uplinkReady() == expected)
+        }
+    }
+}
+
 /// STR-438: the rows that bind a project router to its gateway hosts, against a
 /// real `ovsdb-server`. Skipped without the packages that
 /// `OVNTopologyHandoverFenceTests` needs.
@@ -70,15 +101,7 @@ final class OVNGatewayHostsTests {
     }
 
     private func withNorthbound(_ body: (RealNorthbound) async throws -> Void) async throws {
-        let northbound = try RealNorthbound(group: group)
-        do {
-            try northbound.start()
-            try await body(northbound)
-        } catch {
-            await northbound.shutDown()
-            throw error
-        }
-        await northbound.shutDown()
+        try await RealNorthbound.withServer(on: group, body)
     }
 
     /// Settings under which the chassis `ovn-<name>` of each host can be a gateway.
@@ -295,15 +318,6 @@ final class OVNGatewayHostsTests {
         }
     }
 
-    /// STR-446: what an upstream router says about the network controller's host.
-    private final class Upstream: Sendable {
-        private let state = Mutex<Bool?>(true)
-        var isUp: Bool? {
-            get { state.withLock { $0 } }
-            set { state.withLock { $0 = newValue } }
-        }
-    }
-
     @Test(
         "Real peering-interface ARP gates an OVN gateway move after local link loss",
         .enabled(if: ProcessInfo.processInfo.environment["STRATO_TEST_PEERED_WITNESS_FIXTURE"] == "1"))
@@ -446,22 +460,6 @@ final class OVNGatewayHostsTests {
         }
     }
 
-    @Test("A host of a BGP site without a session can't be a gateway")
-    func hostWithoutSession() async throws {
-        let upstream = Upstream()
-        for (type, expected) in [(SiteUplinkType.bgp, false), (.lan, true), (.peered, true)] {
-            let agent = NetworkServiceLinux(hasUpstreamSession: { upstream.isUp }, logger: .init(label: "test"))
-            await agent.setSiteUplink(site("nc", "b", type: type))
-            await agent.setHostUplinkStatus(.ready)
-            upstream.isUp = true
-            #expect(await agent.uplinkReady() == true)
-            upstream.isUp = nil
-            #expect(await agent.uplinkReady() == true)
-            upstream.isUp = false
-            #expect(await agent.uplinkReady() == expected)
-        }
-    }
-
     @Test("A gateway that an operator binds to another host while the agent asks outside stays as it is")
     func operatorBindsMeanwhile() async throws {
         try await withTwoHosts { agent, manager in
@@ -591,7 +589,7 @@ final class OVNGatewayHostsTests {
             await agent.setUplinkPortNames([network: router.externalRouterPortName, UUID(): "lrp-ext-gone"])
             #expect(await agent.currentGateways().isEmpty)
             // `ovn-northd` writes this one.
-            try northbound.transact(
+            try await northbound.transact(
                 #"{"op":"update","table":"Logical_Router_Port","where":[["name","==","\#(router.externalRouterPortName)"]],"#
                     + #""row":{"status":["map",[["hosting-chassis","ovn-b"]]]}}"#)
             #expect(await agent.currentGateways() == [network: "ovn-b"])

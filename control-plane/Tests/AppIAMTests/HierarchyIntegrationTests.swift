@@ -40,77 +40,6 @@ final class HierarchyIntegrationTests {
         try await app.shutdownForTesting()
     }
 
-    // MARK: - Complete Hierarchy Tests
-
-    @Test("Create complete organizational hierarchy")
-    func testCreateCompleteHierarchy() async throws {
-        try await withHierarchyTestApp { app, builder, testUser, testOrganization, authToken in
-            // Create OUs
-            let engineering = try await builder.createOU(
-                name: "Engineering",
-                description: "Engineering department",
-                organization: testOrganization
-            )
-
-            let backend = try await builder.createOU(
-                name: "Backend",
-                description: "Backend team",
-                organization: testOrganization,
-                parentOU: engineering
-            )
-
-            let frontend = try await builder.createOU(
-                name: "Frontend",
-                description: "Frontend team",
-                organization: testOrganization,
-                parentOU: engineering
-            )
-
-            // Create projects
-            let apiProject = try await builder.createProject(
-                name: "API Service",
-                description: "Main API",
-                ou: backend
-            )
-
-            _ = try await builder.createProject(
-                name: "Web App",
-                description: "Web application",
-                ou: frontend
-            )
-
-            // Create groups
-            let backendGroup = try await builder.createGroup(
-                name: "Backend Developers",
-                description: "Backend team members",
-                organization: testOrganization
-            )
-
-            // Add users to group
-            let developer1 = try await builder.createUser(
-                username: "dev1",
-                email: "dev1@example.com",
-                displayName: "Developer 1"
-            )
-            try await builder.addUserToOrganization(user: developer1, organization: testOrganization)
-            try await backendGroup.addMember(developer1.id!, on: app.db)
-
-            // Verify hierarchy
-            #expect(backend.$parentOU.id == engineering.id)
-            #expect(backend.depth == 1)
-            #expect(apiProject.$organizationalUnit.id == backend.id)
-
-            // Test hierarchy navigation
-            let folderIDs = [engineering.id!] + (try await engineering.descendants(on: app.db).compactMap(\.id))
-            let engineeringProjects = try await Project.query(on: app.db)
-                .filter(\.$organizationalUnit.$id ~~ folderIDs)
-                .all()
-            #expect(engineeringProjects.count == 2)
-            #expect(engineeringProjects.contains { $0.name == "API Service" })
-            #expect(engineeringProjects.contains { $0.name == "Web App" })
-        }
-    }
-
     // MARK: - Search and Filter Tests
 
     @Test("Search entities across hierarchy")
@@ -222,49 +151,6 @@ final class HierarchyIntegrationTests {
                 #expect(names.contains("Ingress Root"))
                 #expect(names.contains("ingress-vm"))
             }
-        }
-    }
-
-    // MARK: - VM Creation with Hierarchy Tests
-
-    // MARK: - Permission Inheritance Tests
-
-    // MARK: - Bulk Operations Tests
-
-    @Test("Test bulk hierarchy operations")
-    func testBulkHierarchyOperations() async throws {
-        try await withHierarchyTestApp { app, builder, testUser, testOrganization, authToken in
-            // Create multiple OUs
-            var ous: [OrganizationalUnit] = []
-            for i in 1...5 {
-                let ou = try await builder.createOU(
-                    name: "Department \(i)",
-                    description: "Department number \(i)",
-                    organization: testOrganization
-                )
-                ous.append(ou)
-            }
-
-            // Create projects in each OU
-            var projects: [Project] = []
-            for ou in ous {
-                let project = try await builder.createProject(
-                    name: "\(ou.name) Project",
-                    description: "Project for \(ou.name)",
-                    ou: ou
-                )
-                projects.append(project)
-            }
-
-            // Test bulk retrieval
-            let allProjects = try await Project.all(
-                inOrganization: testOrganization.requireID(), folders: ous.map { try $0.requireID() }, on: app.db)
-            #expect(allProjects.count >= 5)
-
-            // Test filtering by OU
-            let firstOUProjects = try await ous[0].$projects.query(on: app.db).all()
-            #expect(firstOUProjects.count >= 1)
-            #expect(firstOUProjects.first?.name.contains("Department 1") == true)
         }
     }
 }

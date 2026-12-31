@@ -39,33 +39,19 @@ final class RegistrationPolicyTests: BaseTestCase {
 
     // MARK: - Setting parsing
 
-    @Test(
-        "the setting wires enabled and disabled Boolean values",
-        arguments: [
-            ("true", true), ("false", false),
-        ])
-    func testBooleanGrammar(raw: String, expected: Bool) async throws {
-        let configuration = try await ControlPlaneConfiguration.load(
-            environmentVariables: [RegistrationPolicy.environmentKey: raw], for: .testing)
-        #expect(
-            RegistrationPolicy.fromConfiguration(configuration).selfRegistrationEnabled == expected)
-    }
-
-    @Test(
-        "unsupported Boolean spellings fail configuration",
-        arguments: ["banana"])
-    func testUnsupportedBooleanSpelling(raw: String) async {
+    @Test("the setting opens or closes registration, is open when absent, and refuses other spellings")
+    func testBooleanGrammar() async throws {
+        for (raw, expected) in [("true", true), ("false", false), (nil, true)] as [(String?, Bool)] {
+            let configuration = try await ControlPlaneConfiguration.load(
+                environmentVariables: raw.map { [RegistrationPolicy.environmentKey: $0] } ?? [:], for: .testing)
+            #expect(
+                RegistrationPolicy.fromConfiguration(configuration).selfRegistrationEnabled == expected,
+                "\(raw ?? "absent")")
+        }
         await #expect(throws: ControlPlaneConfigurationError.self) {
             _ = try await ControlPlaneConfiguration.load(
-                environmentVariables: [RegistrationPolicy.environmentKey: raw], for: .testing)
+                environmentVariables: [RegistrationPolicy.environmentKey: "banana"], for: .testing)
         }
-    }
-
-    @Test("the setting defaults open when absent")
-    func testDefault() async throws {
-        let configuration = try await ControlPlaneConfiguration.load(
-            environmentVariables: [:], for: .testing)
-        #expect(RegistrationPolicy.fromConfiguration(configuration).selfRegistrationEnabled)
     }
 
     @Test("Only an explicitly configured organization UUID can grant initial membership")
@@ -98,70 +84,34 @@ final class RegistrationPolicyTests: BaseTestCase {
 
     // MARK: - The public endpoint
 
-    @Test("an empty deployment reports bootstrap, whatever the setting")
-    func testBootstrapReported() async throws {
+    @Test("an empty deployment reports bootstrap whatever the setting, which takes effect once a user exists")
+    func testReportedPolicy() async throws {
         try await withTestApp { app in
-            app.registrationPolicy = RegistrationPolicy(selfRegistrationEnabled: false)
-
-            try await app.test(.GET, "/api/public/registration") { res in
-                #expect(res.status == .ok)
-                let body = try res.content.decode(RegistrationPolicyResponse.self)
-                #expect(body.bootstrapRequired == true)
-                #expect(body.selfRegistrationEnabled == true)
+            func report(enabled: Bool) async throws -> RegistrationPolicyResponse {
+                app.registrationPolicy = RegistrationPolicy(selfRegistrationEnabled: enabled)
+                let response = try await app.sendRequest(.GET, "/api/public/registration")
+                #expect(response.status == .ok)
+                return try response.content.decode(RegistrationPolicyResponse.self)
             }
-        }
-    }
 
-    @Test("once a user exists the disabled setting takes effect")
-    func testDisabledOnceUsersExist() async throws {
-        try await withTestApp { app in
+            let empty = try await report(enabled: false)
+            #expect(empty.bootstrapRequired)
+            #expect(empty.selfRegistrationEnabled)
+
             try await setupCommonTestData(on: app.db)
-            app.registrationPolicy = RegistrationPolicy(selfRegistrationEnabled: false)
-
-            try await app.test(.GET, "/api/public/registration") { res in
-                #expect(res.status == .ok)
-                let body = try res.content.decode(RegistrationPolicyResponse.self)
+            for enabled in [false, true] {
+                let body = try await report(enabled: enabled)
                 #expect(body.bootstrapRequired == false)
-                #expect(body.selfRegistrationEnabled == false)
-            }
-        }
-    }
-
-    @Test("the default deployment reports registration open")
-    func testEnabledByDefault() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            app.registrationPolicy = RegistrationPolicy(selfRegistrationEnabled: true)
-
-            try await app.test(.GET, "/api/public/registration") { res in
-                #expect(res.status == .ok)
-                let body = try res.content.decode(RegistrationPolicyResponse.self)
-                #expect(body.bootstrapRequired == false)
-                #expect(body.selfRegistrationEnabled == true)
+                #expect(body.selfRegistrationEnabled == enabled)
             }
         }
     }
 
     // MARK: - Enforcement
 
-    /// Hiding the login page's link is cosmetic; the endpoint is what an
-    /// attacker would call.
-    @Test("register is refused when self-registration is disabled")
-    func testRegisterForbiddenWhenDisabled() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            app.registrationPolicy = RegistrationPolicy(selfRegistrationEnabled: false)
-
-            try await register(app, username: "neo", expect: .forbidden)
-
-            let created = try await User.query(on: app.db).filter(\.$username == "neo").first()
-            #expect(created == nil)
-        }
-    }
-
     /// A closed install still has to be installable: with no users there is no
     /// admin who could invite anyone, so the first account is always allowed.
-    @Test("the first account may be created even when disabled")
+    @Test("a disabled install allows the first account and refuses every later one, taken username or not")
     func testBootstrapAccountAllowedWhenDisabled() async throws {
         try await withTestApp { app in
             app.registrationPolicy = RegistrationPolicy(selfRegistrationEnabled: false)
@@ -171,10 +121,15 @@ final class RegistrationPolicyTests: BaseTestCase {
             let created = try await User.query(on: app.db).filter(\.$username == "first").first()
             #expect(try await created?.isSystemAdmin(on: app.db) == true)
 
-            // ...and the door closes again behind it.
+            // ...and the door closes again behind it. Hiding the login page's
+            // link is cosmetic; the endpoint is what an attacker would call.
             try await register(app, username: "second", expect: .forbidden)
             let second = try await User.query(on: app.db).filter(\.$username == "second").first()
             #expect(second == nil)
+
+            // It must not double as a username oracle: the refusal comes before
+            // the conflict check, so taken and free names look alike.
+            try await register(app, username: "first", expect: .forbidden)
         }
     }
 
@@ -218,19 +173,6 @@ final class RegistrationPolicyTests: BaseTestCase {
             let users = try await User.query(on: app.db).all()
             #expect(users.count == 1)
             #expect(try await users.first?.isSystemAdmin(on: app.db) == true)
-        }
-    }
-
-    /// A disabled install must not double as a username oracle: the refusal has
-    /// to come before the conflict check, so taken and free names look alike.
-    @Test("refusal does not reveal whether a username is taken")
-    func testDisabledDoesNotLeakExistingUsernames() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            app.registrationPolicy = RegistrationPolicy(selfRegistrationEnabled: false)
-
-            try await register(app, username: "testuser", expect: .forbidden)
-            try await register(app, username: "nobody", expect: .forbidden)
         }
     }
 }

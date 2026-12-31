@@ -1,5 +1,4 @@
 import Foundation
-import Logging
 import StratoAgentTestSupport
 import StratoShared
 import Synchronization
@@ -249,26 +248,6 @@ struct HostRuntimeDependencyModuleTests {
         #expect(await hung.value == true)
         // Once the stuck probe returns, the next check runs normally.
         #expect(await module.inspect().reason?.code == .missingBinary)
-    }
-
-    @Test("The manager turns a lost mount into an unhealthy observation and back, with hysteresis")
-    func managerTransitions() async throws {
-        let fileSystem = healthyStorage()
-        let manager = try NodeDependencyManager(
-            modules: [HostStorageDependencyModule(locations: Self.storage, fileSystem: fileSystem)],
-            logger: Logger(label: "test"))
-        #expect(await manager.refresh().first?.functionalState == .healthy)
-
-        fileSystem.update { $0.directories["/var/lib/strato/images"] = nil }
-        #expect(await manager.refresh().first?.functionalState == .degraded)
-        let unhealthy = try #require(await manager.refresh().first)
-        #expect(unhealthy.functionalState == .unhealthy)
-        #expect(!unhealthy.permitsDependentWork)
-        #expect(unhealthy.id == .hostStorage)
-
-        fileSystem.update { $0.directories["/var/lib/strato/images"] = 42 }
-        #expect(await manager.refresh().first?.functionalState == .starting)
-        #expect(await manager.refresh().first?.functionalState == .healthy)
     }
 }
 

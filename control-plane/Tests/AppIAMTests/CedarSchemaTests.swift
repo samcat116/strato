@@ -38,6 +38,11 @@ struct CedarSchemaTests {
         #expect(viewer != op)
         #expect(op != editor)
         #expect(editor != admin)
+        // One action per step that must not slip a level down.
+        #expect(viewer.contains("image:download"))
+        #expect(op.contains("vm:start") && !viewer.contains("vm:start"))
+        #expect(editor.contains("vm:viewConsole") && !op.contains("vm:viewConsole"))
+        #expect(admin.contains("iam:setPolicy") && !editor.contains("iam:setPolicy"))
         // `admin` carries the whole vocabulary except the actions no role
         // carries by design: the identity-plane `user:*` set, the
         // system-admin-only actions, the platform's own, and the in-guest
@@ -118,12 +123,6 @@ struct CedarSchemaTests {
         for decl in decls where decl.name.hasPrefix("svc:") {
             #expect(decl.resourceTypes == nil, "\(decl.name) should be a pure group")
         }
-    }
-
-    @Test("No role action-groups remain in the inventory")
-    func noRoleGroups() {
-        let decls = CedarSchemaBuilder.actionDecls()
-        #expect(!decls.contains { $0.name.hasPrefix("role:") })
     }
 
     @Test("project:create excludes Project — projects do not nest")

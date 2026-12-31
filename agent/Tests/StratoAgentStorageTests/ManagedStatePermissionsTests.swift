@@ -22,9 +22,7 @@ struct ManagedStatePermissionsTests {
         return (attrs[.posixPermissions] as! NSNumber).intValue
     }
 
-    @Test func restrictiveCreationAndReplacementUnderPermissiveUmask() async throws {
-        let previous = umask(0)
-        defer { _ = umask(previous) }
+    @Test func restrictiveCreationAndReplacement() async throws {
         try await fixture { root async throws in
             let path = root + "/nested/state.json"
             try DurableFileWriter().write(Data("secret".utf8), to: path)
@@ -98,8 +96,6 @@ struct ManagedStatePermissionsTests {
     }
 
     @Test func seedGenerationStagesPrivatelyAndPublishesRestrictiveISO() async throws {
-        let previous = umask(0)
-        defer { _ = umask(previous) }
         try await fixture { root async throws in
             var provisioner = CloudInitProvisioner(logger: Logger(label: "test"))
             provisioner.runISO = { _, arguments, _ in

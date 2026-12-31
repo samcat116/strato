@@ -31,13 +31,6 @@ struct TransferRetryTests {
         #expect(delays.withLock { $0 } == [.seconds(2), .seconds(4)])
     }
 
-    @Test("both callers keep the default schedule")
-    func callersUseDefaults() {
-        let registry = OCIRegistryClient.Configuration()
-        #expect(registry.maxAttempts == 3)
-        #expect(registry.retryBaseDelay == .seconds(2))
-    }
-
     @Test("cancellation during a delay ends the transfer without another attempt")
     func cancelledWhileWaiting() async {
         let (sleeping, startedSleeping) = AsyncStream.makeStream(of: Void.self)

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   auditResultsAreCurrent,
   canonicalVMFilter,
-} from "@/components/audit/audit-event-model";
+} from "./audit-event-model";
 
 describe("audit VM filtering", () => {
   it("normalizes pasted UUIDs to the persisted canonical form", () => {

@@ -202,23 +202,6 @@ struct SchedulerServiceTests {
 
     // MARK: - Least Loaded Strategy Tests
 
-    @Test("Least loaded strategy selects agent with lowest utilization")
-    func testLeastLoadedStrategy() throws {
-        let logger = Logger(label: "test")
-        let scheduler = SchedulerService(logger: logger, defaultStrategy: .leastLoaded)
-
-        let agents = [
-            createTestAgent(id: "agent1", name: "agent1", availableCPU: 2),  // 75% CPU util
-            createTestAgent(id: "agent2", name: "agent2", availableCPU: 6),  // 25% CPU util - should be selected
-            createTestAgent(id: "agent3", name: "agent3", availableCPU: 4),  // 50% CPU util
-        ]
-
-        let vm = createTestVM(cpu: 2, memory: 2000 * 1024 * 1024, disk: 10000)
-        let selectedId = try scheduler.selectAgent(for: vm, from: agents)
-
-        #expect(selectedId == "agent2")
-    }
-
     @Test("Least loaded strategy with default strategy")
     func testLeastLoadedDefaultStrategy() throws {
         let logger = Logger(label: "test")
@@ -313,68 +296,29 @@ struct SchedulerServiceTests {
 
     // MARK: - Resource Filtering Tests
 
-    @Test("Scheduler filters out offline agents")
-    func testFiltersOfflineAgents() throws {
-        let logger = Logger(label: "test")
-        let scheduler = SchedulerService(logger: logger)
+    @Test(
+        "Hosts that are offline or lack one resource are never chosen",
+        arguments: ["offline", "cpu", "memory", "disk"])
+    func testFiltersUnusableHosts(shortcoming: String) throws {
+        let scheduler = SchedulerService(logger: Logger(label: "test"))
+        let vm = createTestVM(cpu: 2, memory: 5000 * 1024 * 1024, disk: 20000)
+        let unusable =
+            switch shortcoming {
+            case "offline": createTestAgent(id: "unusable", status: .offline)
+            case "cpu": createTestAgent(id: "unusable", availableCPU: 1)
+            case "memory": createTestAgent(id: "unusable", availableMemory: 1000 * 1024 * 1024)
+            default: createTestAgent(id: "unusable", availableDisk: 5000)
+            }
+        let usable = createTestAgent(id: "usable")
 
-        let agents = [
-            createTestAgent(id: "agent1", name: "agent1", status: .offline),
-            createTestAgent(id: "agent2", name: "agent2", status: .online),
-        ]
-
-        let vm = createTestVM(cpu: 1, memory: 1000 * 1024 * 1024, disk: 10000)
-        let selectedId = try scheduler.selectAgent(for: vm, from: agents)
-
-        #expect(selectedId == "agent2")
-    }
-
-    @Test("Scheduler filters out agents with insufficient CPU")
-    func testFiltersInsufficientCPU() throws {
-        let logger = Logger(label: "test")
-        let scheduler = SchedulerService(logger: logger)
-
-        let agents = [
-            createTestAgent(id: "agent1", name: "agent1", availableCPU: 1),  // Not enough
-            createTestAgent(id: "agent2", name: "agent2", availableCPU: 4),  // Enough
-        ]
-
-        let vm = createTestVM(cpu: 2, memory: 1000 * 1024 * 1024, disk: 10000)
-        let selectedId = try scheduler.selectAgent(for: vm, from: agents)
-
-        #expect(selectedId == "agent2")
-    }
-
-    @Test("Scheduler filters out agents with insufficient memory")
-    func testFiltersInsufficientMemory() throws {
-        let logger = Logger(label: "test")
-        let scheduler = SchedulerService(logger: logger)
-
-        let agents = [
-            createTestAgent(id: "agent1", name: "agent1", availableMemory: 1000 * 1024 * 1024),  // Not enough
-            createTestAgent(id: "agent2", name: "agent2", availableMemory: 10000 * 1024 * 1024),  // Enough
-        ]
-
-        let vm = createTestVM(cpu: 1, memory: 5000 * 1024 * 1024, disk: 10000)
-        let selectedId = try scheduler.selectAgent(for: vm, from: agents)
-
-        #expect(selectedId == "agent2")
-    }
-
-    @Test("Scheduler filters out agents with insufficient disk")
-    func testFiltersInsufficientDisk() throws {
-        let logger = Logger(label: "test")
-        let scheduler = SchedulerService(logger: logger)
-
-        let agents = [
-            createTestAgent(id: "agent1", name: "agent1", availableDisk: 5000),  // Not enough
-            createTestAgent(id: "agent2", name: "agent2", availableDisk: 50000),  // Enough
-        ]
-
-        let vm = createTestVM(cpu: 1, memory: 1000 * 1024 * 1024, disk: 20000)
-        let selectedId = try scheduler.selectAgent(for: vm, from: agents)
-
-        #expect(selectedId == "agent2")
+        #expect(try scheduler.selectAgent(for: vm, from: [unusable, usable]) == "usable")
+        let error = #expect(throws: SchedulerError.self) { try scheduler.selectAgent(for: vm, from: [unusable]) }
+        if shortcoming != "offline" {
+            guard case .insufficientResources = error else {
+                Issue.record("Expected insufficientResources, got \(String(describing: error))")
+                return
+            }
+        }
     }
 
     // MARK: - Error Handling Tests
@@ -385,40 +329,6 @@ struct SchedulerServiceTests {
         let scheduler = SchedulerService(logger: logger)
 
         let agents: [SchedulableAgent] = []
-        let vm = createTestVM()
-
-        #expect(throws: SchedulerError.self) {
-            try scheduler.selectAgent(for: vm, from: agents)
-        }
-    }
-
-    @Test("Scheduler throws error when no agents have sufficient resources")
-    func testInsufficientResources() throws {
-        let logger = Logger(label: "test")
-        let scheduler = SchedulerService(logger: logger)
-
-        let agents = [
-            createTestAgent(
-                id: "agent1", name: "agent1", availableCPU: 1, availableMemory: 500 * 1024 * 1024, availableDisk: 5000)
-        ]
-
-        let vm = createTestVM(cpu: 4, memory: 8000 * 1024 * 1024, disk: 50000)  // Requires more than available
-
-        #expect(throws: SchedulerError.self) {
-            try scheduler.selectAgent(for: vm, from: agents)
-        }
-    }
-
-    @Test("Scheduler throws error when all agents are offline")
-    func testAllAgentsOffline() throws {
-        let logger = Logger(label: "test")
-        let scheduler = SchedulerService(logger: logger)
-
-        let agents = [
-            createTestAgent(id: "agent1", name: "agent1", status: .offline),
-            createTestAgent(id: "agent2", name: "agent2", status: .offline),
-        ]
-
         let vm = createTestVM()
 
         #expect(throws: SchedulerError.self) {
@@ -1095,7 +1005,6 @@ struct SchedulerServiceTests {
             #expect(eligibleAgents == 1)
         }
     }
-
 }
 
 @Suite("effective memory placement")

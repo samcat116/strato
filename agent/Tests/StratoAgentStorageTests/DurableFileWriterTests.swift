@@ -333,7 +333,7 @@ struct DurableFileWriterTests {
 
     #endif
     @Test("Reclamation waits for active owners and preserves operator and unsafe files")
-    func activeOwnerAndUnownedFiles() throws {
+    func activeOwnerAndUnownedFiles() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("durable-active-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -355,23 +355,25 @@ struct DurableFileWriterTests {
         #expect(Darwin.link(operatorPath, hardLink) == 0)
         #endif
         let descriptor = try OwnedFileCleanup.lockDirectory(root.path)
-        let started = DispatchSemaphore(value: 0)
-        let finished = DispatchSemaphore(value: 0)
-        let succeeded = Mutex(false)
-        DispatchQueue.global().async {
-            started.signal()
-            do {
-                try DurableFileWriter().write(Data("new".utf8), to: destination, permissions: 0o600)
-                succeeded.withLock { $0 = true }
-            } catch {}
-            finished.signal()
+        let finished = Mutex(false)
+        // The write blocks its thread on the lock, so it gets one of its own.
+        let write = Task {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                DispatchQueue.global().async {
+                    let result = Result {
+                        try DurableFileWriter().write(Data("new".utf8), to: destination, permissions: 0o600)
+                    }
+                    finished.withLock { $0 = true }
+                    continuation.resume(with: result)
+                }
+            }
         }
-        #expect(started.wait(timeout: .now() + 5) == .success)
-        #expect(finished.wait(timeout: .now() + 0.05) == .timedOut)
+        // Time for the write to reach the lock.
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!finished.withLock { $0 })
         #expect(try Data(contentsOf: URL(fileURLWithPath: staging)) == Data("active".utf8))
         _ = close(descriptor)
-        #expect(finished.wait(timeout: .now() + 5) == .success)
-        #expect(succeeded.withLock { $0 })
+        try await write.value
         #expect(!FileManager.default.fileExists(atPath: staging))
         for path in [operatorPath, legacyPath, otherDestination, link, hardLink] {
             #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Data("preserve".utf8))

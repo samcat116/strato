@@ -18,7 +18,7 @@ struct ReconciliationProtocolTests {
                     imageInfo: ImageInfo(
                         imageId: UUID(),
                         projectId: UUID(),
-                        architecture: .x86_64,
+                        architecture: .arm64,
                         artifacts: [
                             ArtifactInfo(
                                 kind: .diskImage, filename: "debian.qcow2",
@@ -43,6 +43,8 @@ struct ReconciliationProtocolTests {
         #expect(decoded._jsonVms[0]._jsonVmId == message._jsonVms[0]._jsonVmId)
         #expect(decoded._jsonVms[0]._jsonDesiredStatus == .running)
         #expect(decoded._jsonVms[0]._jsonGeneration == 7)
+        #expect(decoded._jsonVms[0]._jsonImageInfo == message._jsonVms[0]._jsonImageInfo)
+        #expect(decoded._jsonVms[0]._jsonImageInfo?._jsonArchitecture == .arm64)
         #expect(decoded._jsonVms[0]._jsonImageInfo?.artifact(ofKind: .diskImage)?._jsonFilename == "debian.qcow2")
     }
 
@@ -556,17 +558,6 @@ struct ReconciliationProtocolTests {
 
     // MARK: - Per-network resolver (wire v37, STR-40)
 
-    @Test("resolverEnabled rides the network carrier and survives a round trip")
-    func desiredNetworkResolverRoundTrip() throws {
-        let network = DesiredNetworkState(
-            networkId: UUID(), name: "default", subnet: "10.0.0.0/24", gateway: "10.0.0.1",
-            routerKey: "project-x", externalAccess: false, metadataEnabled: true,
-            resolverEnabled: true, generation: 3)
-        let message = DesiredStateMessage(vms: [], networks: [network])
-        let decoded = try MessageEnvelope(message: message).decode(as: DesiredStateMessage.self)
-        #expect(decoded._jsonNetworks.first?._jsonResolverEnabled == true)
-    }
-
     @Test("A sync without resolverEnabled decodes to nil, never to off")
     func resolverEnabledAbsenceIsSilence() throws {
         // Reading a pre-v37 control plane's silence as "off" would strip the
@@ -581,62 +572,22 @@ struct ReconciliationProtocolTests {
         #expect(decoded._jsonMetadataEnabled == false)
     }
 
-    @Test("NetworkSpec carries the per-NIC resolver flag, which is what reaches the chassis")
-    func networkSpecResolverRoundTrip() throws {
-        // A sited non-authority agent receives an empty `networks` list by
-        // design, so its own workloads' specs are the only input it has.
-        let spec = NetworkSpec(
-            network: "default", networkId: UUID(), dhcpEnabled: true,
-            dnsServers: ["1.1.1.1"], domainName: "corp.example.com",
-            metadataEnabled: true, resolverEnabled: true)
-        let data = try WireProtocol.makeEncoder().encode(spec)
-        let decoded = try WireProtocol.makeDecoder().decode(NetworkSpec.self, from: data)
-        #expect(decoded._jsonResolverEnabled == true)
-        // The resolver's upstreams and search domain ride fields that already
-        // existed, so no other field was needed.
-        #expect(decoded._jsonDnsServers == ["1.1.1.1"])
-        #expect(decoded._jsonDomainName == "corp.example.com")
-    }
-
-    @Test("A NetworkSpec with no resolver opinion decodes with a nil flag")
-    func networkSpecResolverSemanticAbsence() throws {
-        let noOpinion = """
-            {"network":"default","networkId":"\(UUID().uuidString)",
-             "dhcpEnabled":false,"dnsServers":[],"metadataEnabled":false}
-            """
-        let decoded = try WireProtocol.makeDecoder().decode(NetworkSpec.self, from: Data(noOpinion.utf8))
-        #expect(decoded._jsonResolverEnabled == nil)
-    }
-
-    @Test("A record's TTL travels, which is what a zone file needs and OVN never did")
-    func desiredDNSRecordTTLRoundTrip() throws {
-        let record = DesiredDNSRecord(name: "web.acme.internal", type: "A", values: ["10.0.0.5"], ttl: 60)
-        #expect(try throughProtobuf(record)._jsonTtl == 60)
-    }
-
-    @Test("A record requires an explicit TTL")
-    func desiredDNSRecordRequiresTTL() throws {
+    @Test("A record's TTL travels, which is what a zone file needs, and it must be there")
+    func desiredDNSRecordTTL() throws {
         var record = DesiredDNSRecord(name: "web.acme.internal", type: "A", values: ["10.0.0.5"], ttl: 60)
+        #expect(try throughProtobuf(record)._jsonTtl == 60)
         record.clearTtl()
         #expect(throws: AgentProtocolDecodeError.self) { try record.validateProtocol() }
     }
 
-    @Test("resolverCapable rides registration and is required")
-    func agentRegisterResolverCapable() throws {
+    @Test("resolverCapable is required")
+    func agentRegisterRequiresResolverCapable() throws {
         // Speaking v37 is not the same as having a CoreDNS; the two are folded
         // site-wide before the control plane enables any network's resolver.
-        let message = AgentRegisterMessage(
-            agentId: "a", hostname: "h", version: "1",
-            resources: AgentResources(
-                totalCPU: 1, availableCPU: 1, totalMemory: 1, availableMemory: 1, totalDisk: 1,
-                availableDisk: 1),
-            resolverCapable: true)
-        let decoded = try MessageEnvelope(message: message).decode(as: AgentRegisterMessage.self)
-        #expect(decoded._jsonResolverCapable == true)
-
-        var withoutCapability = message
-        withoutCapability.clearResolverCapable()
-        #expect(throws: AgentProtocolDecodeError.self) { try throughEnvelope(withoutCapability) }
+        var message = AgentRegisterMessage(
+            agentId: "a", hostname: "h", version: "1", resources: Fixtures.resources, resolverCapable: true)
+        message.clearResolverCapable()
+        #expect(throws: AgentProtocolDecodeError.self) { try throughEnvelope(message) }
     }
 
     @Test("Each network's resolver addresses are distinct and derive from one index")
@@ -682,23 +633,16 @@ struct ReconciliationProtocolTests {
                 != NetworkResolverEndpoint.routingTable(forIndex: 2))
     }
 
-    @Test("The resolver addresses ride both carriers")
-    func resolverAddressesRoundTrip() throws {
+    /// The per-NIC carrier is covered by `VMSpecTests.fullNetworkSpecRoundTrip`.
+    @Test("The resolver flag and its addresses ride the network carrier")
+    func resolverRoundTrip() throws {
         let addresses = ["169.254.1.0", "fd00:ec2:1::100"]
         let network = DesiredNetworkState(
             networkId: UUID(), name: "default", subnet: "10.0.0.0/24", gateway: "10.0.0.1",
             routerKey: "k", externalAccess: false, resolverEnabled: true,
             resolverAddresses: addresses, generation: 1)
-        let decoded = try MessageEnvelope(message: DesiredStateMessage(vms: [], networks: [network]))
-            .decode(as: DesiredStateMessage.self)
+        let decoded = try throughEnvelope(DesiredStateMessage(vms: [], networks: [network]))
+        #expect(decoded._jsonNetworks.first?._jsonResolverEnabled == true)
         #expect(decoded._jsonNetworks.first?._jsonResolverAddresses == addresses)
-
-        let spec = NetworkSpec(
-            network: "default", networkId: UUID(), resolverEnabled: true,
-            resolverAddresses: addresses)
-        let data = try WireProtocol.makeEncoder().encode(spec)
-        #expect(
-            try WireProtocol.makeDecoder().decode(NetworkSpec.self, from: data)._jsonResolverAddresses
-                == addresses)
     }
 }

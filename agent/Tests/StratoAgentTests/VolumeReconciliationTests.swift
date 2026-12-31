@@ -286,24 +286,16 @@ struct VolumeReconciliationTests {
     /// with no steps, and an empty run records its generation as applied, so a
     /// resize whose current size was never read reported as converged
     /// (STR-199). It plans `.resize`, which the actuator refuses as blocked.
-    @Test("An unprobeable size plans a resize the actuator will refuse")
-    func unknownSizePlansARefusableResize() {
+    ///
+    /// That holds whether or not anyone asked for a new size, because "it
+    /// already matches" is exactly the claim the agent cannot make.
+    @Test(
+        "An unprobeable size plans a resize the actuator will refuse",
+        arguments: [Int64(10) << 30, 20 << 30])
+    func unknownSizePlansARefusableResize(desiredBytes: Int64) {
         let id = UUID()
         let plan = Reconciler.planVolumes(
-            desired: [Self.desired(id, generation: 2, sizeBytes: 20 << 30)],
-            present: [id.uuidString: .managed(Self.facts(sizeBytes: nil))],
-            lastApplied: [id.uuidString: 1])
-        #expect(plan.items.first?.steps == [.resize])
-    }
-
-    /// The same rule with nothing outstanding: an unreadable size is unreadable
-    /// whether or not anyone asked for a new one, because "it already matches"
-    /// is exactly the claim the agent cannot make.
-    @Test("An unprobeable size is not reported as a matching size")
-    func unknownSizeIsNotTreatedAsMatching() {
-        let id = UUID()
-        let plan = Reconciler.planVolumes(
-            desired: [Self.desired(id, generation: 2)],
+            desired: [Self.desired(id, generation: 2, sizeBytes: desiredBytes)],
             present: [id.uuidString: .managed(Self.facts(sizeBytes: nil))],
             lastApplied: [id.uuidString: 1])
         #expect(plan.items.first?.steps == [.resize])
@@ -461,23 +453,10 @@ struct VolumeReconciliationTests {
 
         await reconciler.apply(
             Self.sync(volumes: [Self.desired(id, generation: 7, source: .clone(from: sourceId))]))
-        try? await Task.sleep(for: .milliseconds(50))
+        _ = await actuator.waitForReports(1)
 
         #expect(await actuator.performed.isEmpty)
         #expect(await reconciler.observedGeneration(for: id.uuidString, kind: .volume) == 7)
-    }
-
-    @Test("A clone source drives the create of a volume the host lacks")
-    func cloneSourceDrivesCreate() async {
-        let id = UUID()
-        let actuator = MockVolumeActuator()
-        let reconciler = Self.reconciler(actuator)
-
-        await reconciler.apply(
-            Self.sync(volumes: [Self.desired(id, source: .clone(from: UUID()))]))
-        try? await Task.sleep(for: .milliseconds(50))
-
-        #expect(await actuator.performed.map(\.step) == [.create])
     }
 
     // MARK: - Permanent vs transient failures
@@ -707,11 +686,6 @@ struct VolumeReconciliationTests {
         #expect(await actuator.performed.isEmpty)
     }
 
-    /// The counterpart to the nil-`volumes`-field test, on the agent's own
-    /// side: a host that cannot *read* its volume store must not report an
-    /// empty inventory, because an empty inventory is authoritative — it would
-    /// make this sync plan a create for every volume the control plane wants
-    /// here, over bytes that are almost certainly still on disk.
     /// STR-386: an absence is confirmed only from an inventory that was read.
     @Test("A deleted volume is confirmed absent only while its store is readable")
     func absenceNeedsAReadableStore() async {
@@ -728,6 +702,10 @@ struct VolumeReconciliationTests {
         #expect(await reconciler.confirmedAbsences().isEmpty)
     }
 
+    /// A host that cannot *read* its volume store must not report an empty
+    /// inventory, because an empty inventory is authoritative — it would make
+    /// this sync plan a create for every volume the control plane wants here,
+    /// over bytes that are almost certainly still on disk.
     @Test("A host that cannot enumerate its volume store converges nothing")
     func unreadableStoreConvergesNothing() async {
         let id = UUID()
@@ -749,12 +727,6 @@ struct VolumeReconciliationTests {
     func staleDeviceNameWithNoDesiredAttachmentPlansNothing() {
         let observed = Self.facts(attachedVMId: nil, deviceName: "disk1")
         #expect(Reconciler.volumeSteps(desired: Self.desired(UUID()), observed: observed).isEmpty)
-    }
-
-    @Test("A volume attached with no desired attachment is detached")
-    func unwantedAttachmentIsDetached() {
-        let observed = Self.facts(attachedVMId: UUID().uuidString, deviceName: "disk1")
-        #expect(Reconciler.volumeSteps(desired: Self.desired(UUID()), observed: observed) == [.detach])
     }
 
     // MARK: - Restore (STR-12)
@@ -817,13 +789,11 @@ struct VolumeReconciliationTests {
         let vmIds = (0..<4).map { _ in UUID() }
         let volumeIds = (0..<40).map { _ in UUID() }
 
-        let actuator = MockGuardActuator(
+        let actuator = MockVolumeActuator(
             vms: Dictionary(uniqueKeysWithValues: vmIds.map { ($0.uuidString, VMPresence.managed(.running)) }),
             volumes: Dictionary(
                 uniqueKeysWithValues: volumeIds.map { ($0.uuidString, VolumePresence.managed(Self.facts())) }))
-        let reconciler = Reconciler(
-            actuator: actuator, queue: SerialTaskQueue(), logger: Logger(label: "test"),
-            metadataStore: MetadataStore())
+        let reconciler = Self.reconciler(actuator)
 
         let sync = DesiredStateMessage(
             vms: [],
@@ -848,13 +818,11 @@ struct VolumeReconciliationTests {
         let volumeIds = (0..<40).map { _ in UUID() }
         let doomedVolume = volumeIds[0]
 
-        let actuator = MockGuardActuator(
+        let actuator = MockVolumeActuator(
             vms: Dictionary(uniqueKeysWithValues: vmIds.map { ($0.uuidString, VMPresence.managed(.running)) }),
             volumes: Dictionary(
                 uniqueKeysWithValues: volumeIds.map { ($0.uuidString, VolumePresence.managed(Self.facts())) }))
-        let reconciler = Reconciler(
-            actuator: actuator, queue: SerialTaskQueue(), logger: Logger(label: "test"),
-            metadataStore: MetadataStore())
+        let reconciler = Self.reconciler(actuator)
 
         let sync = DesiredStateMessage(
             vms: [],
@@ -862,42 +830,12 @@ struct VolumeReconciliationTests {
                 + [DesiredWorkloadTombstone(kind: .volume, workloadId: doomedVolume, generation: 1)],
             volumes: [])
         await reconciler.apply(sync)
-        try? await Task.sleep(for: .milliseconds(50))
+        // One report for the refusal, one for the volume's delete.
+        _ = await actuator.waitForReports(2)
 
         // One volume out of forty is well inside the guard; the four VMs are not.
         let performed = await actuator.performed
         #expect(performed.map(\.id) == [doomedVolume.uuidString])
-    }
-
-    /// Actuator double that holds both VMs and volumes, for the guard's
-    /// per-kind denominators.
-    private actor MockGuardActuator: ReconcileActuator {
-        var vms: [String: VMPresence]
-        var volumes: [String: VolumePresence]
-        private(set) var performed: [(step: ReconcileStep, id: String)] = []
-
-        init(vms: [String: VMPresence], volumes: [String: VolumePresence]) {
-            self.vms = vms
-            self.volumes = volumes
-        }
-
-        func presenceIsComplete() -> Bool { true }
-        func observedPresence() -> [String: VMPresence] { vms }
-        func observedSizing() -> [String: VMSizing] { [:] }
-        func observedNetworkSpecs() -> [String: [NetworkSpec]] { [:] }
-        func observedVolumePresence() -> [String: VolumePresence]? { volumes }
-        func adoptVM(_ item: ReconcileWorkItem) throws -> VMStatus { .running }
-        func observedSandboxPresence() -> [String: SandboxPresence] { [:] }
-        func adoptSandbox(_ item: ReconcileWorkItem) throws -> SandboxStatus {
-            throw UnsupportedTestActuation.sandbox
-        }
-        func observedSnapshotPresence() -> [String: SnapshotPresence]? { [:] }
-        func observedEdgeNonces() -> [String: AppliedEdgeNonces] { [:] }
-        func recordAppliedEdges(_ item: ReconcileWorkItem, _ nonces: AppliedEdgeNonces) {}
-        func perform(_ step: ReconcileStep, item: ReconcileWorkItem) throws {
-            performed.append((step, item.id))
-        }
-        func convergenceDidChange() {}
     }
 
     // MARK: - End to end through the actor
@@ -909,7 +847,7 @@ struct VolumeReconciliationTests {
         let reconciler = Self.reconciler(actuator)
 
         await reconciler.apply(Self.sync(volumes: [Self.desired(id)]))
-        try? await Task.sleep(for: .milliseconds(100))
+        _ = await actuator.waitForReports(1)
 
         #expect(await actuator.performed.map(\.step) == [.create])
         #expect(await reconciler.observedGeneration(for: id.uuidString, kind: .volume) == 1)
@@ -988,7 +926,7 @@ struct VolumeReconciliationTests {
 
         await reconciler.apply(
             Self.sync(volumes: [Self.desired(id, generation: 3)]))
-        try? await Task.sleep(for: .milliseconds(100))
+        _ = await actuator.waitForReports(1)
 
         #expect(await reconciler.observedGeneration(for: id.uuidString, kind: .volume) == 3)
         #expect(await reconciler.observedGeneration(for: id.uuidString, kind: .vm) == 0)

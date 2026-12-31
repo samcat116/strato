@@ -85,69 +85,45 @@ final class VolumeStuckSweepTests {
 
     // MARK: - Degrading overdue volumes
 
-    @Test("A volume past its convergence deadline is degraded with a reason")
-    func overdueVolumeIsDegraded() async throws {
+    @Test("The sweep degrades only an unconverged volume past its convergence deadline")
+    func sweepDegradesOnlyOverdueVolumes() async throws {
         try await withVolumeTestApp { app, user, project in
-            let volume = try await makeVolume(
+            let overdue = try await makeVolume(
                 deadlineOverdueBy: 60, on: app, user: user, project: project)
-
-            await app.agentMaintenance.sweepStuckConvergence()
-
-            let swept = try await #require(try await Volume.find(volume.id, on: app.db))
-            #expect(swept.conditions.degraded != nil)
-            #expect(swept.errorMessage?.isEmpty == false)
-            // Claimed: the deadline is cleared, so a second pass finds nothing.
-            #expect(swept.convergenceDeadline == nil)
-        }
-    }
-
-    @Test("A volume inside its deadline is left alone")
-    func liveVolumeIsUntouched() async throws {
-        try await withVolumeTestApp { app, user, project in
-            let volume = try await makeVolume(
+            let inside = try await makeVolume(
                 deadlineOverdueBy: -300, on: app, user: user, project: project)
-
-            await app.agentMaintenance.sweepStuckConvergence()
-
-            let swept = try await #require(try await Volume.find(volume.id, on: app.db))
-            #expect(swept.conditions.degraded == nil)
-            #expect(swept.convergenceDeadline != nil)
-        }
-    }
-
-    /// Nil means "nothing outstanding". A resting volume that has never had a
-    /// mutation — or whose last one converged — is not the sweep's business,
-    /// and the SQL `NULL` comparison is what keeps it out of the query.
-    @Test("A volume with no deadline is never swept")
-    func volumeWithoutDeadlineIsNeverSwept() async throws {
-        try await withVolumeTestApp { app, user, project in
-            let volume = try await makeVolume(
+            // Nil means "nothing outstanding". A resting volume that has never
+            // had a mutation — or whose last one converged — is not the sweep's
+            // business, and the SQL `NULL` comparison keeps it out of the query.
+            let resting = try await makeVolume(
                 deadlineOverdueBy: nil, status: .available, observedGeneration: 1,
                 on: app, user: user, project: project)
-
-            await app.agentMaintenance.sweepStuckConvergence()
-
-            let swept = try await #require(try await Volume.find(volume.id, on: app.db))
-            #expect(swept.conditions.degraded == nil)
-            #expect(swept.status == .available)
-        }
-    }
-
-    /// The deadline is a backstop, not a verdict: a volume that converged
-    /// between the query and the claim is left alone, since the claim has
-    /// already dropped the deadline, which is all that was owed.
-    @Test("A volume that converged before the claim is not degraded")
-    func convergedVolumeIsNotDegraded() async throws {
-        try await withVolumeTestApp { app, user, project in
-            let volume = try await makeVolume(
+            // The deadline is a backstop, not a verdict: a volume that converged
+            // between the query and the claim is left alone, since the claim has
+            // already dropped the deadline, which is all that was owed.
+            let converged = try await makeVolume(
                 deadlineOverdueBy: 60, status: .available, generation: 1, observedGeneration: 1,
                 on: app, user: user, project: project)
 
             await app.agentMaintenance.sweepStuckConvergence()
 
-            let swept = try await #require(try await Volume.find(volume.id, on: app.db))
-            #expect(swept.conditions.degraded == nil)
+            let swept = try #require(try await Volume.find(overdue.id, on: app.db))
+            #expect(swept.conditions.degraded != nil)
+            #expect(swept.errorMessage?.isEmpty == false)
+            // Claimed: the deadline is cleared, so a second pass finds nothing.
             #expect(swept.convergenceDeadline == nil)
+
+            let live = try #require(try await Volume.find(inside.id, on: app.db))
+            #expect(live.conditions.degraded == nil)
+            #expect(live.convergenceDeadline != nil)
+
+            let untouched = try #require(try await Volume.find(resting.id, on: app.db))
+            #expect(untouched.conditions.degraded == nil)
+            #expect(untouched.status == .available)
+
+            let settled = try #require(try await Volume.find(converged.id, on: app.db))
+            #expect(settled.conditions.degraded == nil)
+            #expect(settled.convergenceDeadline == nil)
         }
     }
 
@@ -200,44 +176,26 @@ final class VolumeStuckSweepTests {
 
     /// The other backstop: a terminating volume whose finalizers all cleared
     /// but whose row survived — a crash between the last clear and the reap.
-    @Test("A terminating volume with no finalizers left is reaped")
+    @Test("A terminating volume is reaped once it holds no finalizer, and not before")
     func orphanedTerminatingVolumeIsReaped() async throws {
         try await withVolumeTestApp { app, user, project in
-            let volume = try await makeVolume(
+            let orphaned = try await makeVolume(
                 deadlineOverdueBy: nil, status: .available, desired: .absent,
                 generation: 2, observedGeneration: 2, on: app, user: user, project: project)
-            let volumeID = try #require(volume.id)
-
+            let held = try await makeVolume(
+                deadlineOverdueBy: nil, status: .available, desired: .absent,
+                generation: 2, observedGeneration: 2, on: app, user: user, project: project)
+            held.finalizers = [ResourceFinalizer.agentAbsent.rawValue]
+            try await held.save(on: app.db)
+            try await placeVolume(held, on: UUID().uuidString, using: app.db)
             let sql = try #require(app.db as? any SQLDatabase)
             let past = Date().addingTimeInterval(-3600)
-            try await sql.raw("UPDATE volumes SET updated_at = \(bind: past) WHERE id = \(bind: volumeID)")
-                .run()
+            try await sql.raw("UPDATE volumes SET updated_at = \(bind: past)").run()
 
             await app.agentMaintenance.sweepOrphanedTerminatingResources()
 
-            #expect(try await Volume.find(volumeID, on: app.db) == nil)
-        }
-    }
-
-    @Test("A terminating volume still holding a finalizer survives the sweep")
-    func heldTerminatingVolumeSurvives() async throws {
-        try await withVolumeTestApp { app, user, project in
-            let volume = try await makeVolume(
-                deadlineOverdueBy: nil, status: .available, desired: .absent,
-                generation: 2, observedGeneration: 2, on: app, user: user, project: project)
-            let volumeID = try #require(volume.id)
-            volume.finalizers = [ResourceFinalizer.agentAbsent.rawValue]
-            try await volume.save(on: app.db)
-            try await placeVolume(volume, on: UUID().uuidString, using: app.db)
-
-            let sql = try #require(app.db as? any SQLDatabase)
-            let past = Date().addingTimeInterval(-3600)
-            try await sql.raw("UPDATE volumes SET updated_at = \(bind: past) WHERE id = \(bind: volumeID)")
-                .run()
-
-            await app.agentMaintenance.sweepOrphanedTerminatingResources()
-
-            #expect(try await Volume.find(volumeID, on: app.db) != nil)
+            #expect(try await Volume.find(orphaned.id, on: app.db) == nil)
+            #expect(try await Volume.find(held.id, on: app.db) != nil)
         }
     }
 }

@@ -11,9 +11,7 @@ struct HealthControllerTests {
 
     @Test("Readiness reports observed coordination degradation without probing the store")
     func observedCoordinationDegradation() async throws {
-        let app = try await Application.makeForTesting()
-        do {
-            try await configure(app)
+        try await withTestApp { app in
             let gate = CoordinationFailureGate(
                 threshold: 1, cooldown: .seconds(60),
                 probe: {
@@ -32,50 +30,41 @@ struct HealthControllerTests {
                 #expect(health.status == "degraded")
                 #expect(health.checks.first { $0.name == "coordination" }?.status == "degraded")
             }
-        } catch {
-            try await app.shutdownForTesting()
-            throw error
         }
-        try await app.shutdownForTesting()
     }
 
     // MARK: - Liveness Check Tests
 
     @Test("Liveness endpoint returns healthy status")
     func testLivenessHealthy() async throws {
-        let app = try await Application.makeForTesting()
+        try await withTestApp { app in
+            try await app.test(.GET, "/health/live") { res async throws in
+                #expect(res.status == .ok)
 
-        try await configure(app)
+                let health = try res.content.decode(HealthResponse.self)
+                #expect(health.status == "healthy")
+                #expect(health.checks.count > 0)
+                #expect(res.headers.contentType?.type.description == "application")
+                #expect(res.headers.contentType?.subType == "json")
+                #expect(abs(Date().timeIntervalSince(health.timestamp)) < 60)
+                for check in health.checks {
+                    #expect(!check.name.isEmpty)
+                    #expect(!check.status.isEmpty)
+                }
 
-        try await app.test(.GET, "/health/live") { res async throws in
-            #expect(res.status == .ok)
-
-            let health = try res.content.decode(HealthResponse.self)
-            #expect(health.status == "healthy")
-            #expect(health.checks.count > 0)
-            #expect(res.headers.contentType?.type.description == "application")
-            #expect(res.headers.contentType?.subType == "json")
-            #expect(abs(Date().timeIntervalSince(health.timestamp)) < 60)
-            for check in health.checks {
-                #expect(!check.name.isEmpty)
-                #expect(!check.status.isEmpty)
+                let appCheck = health.checks.first { $0.name == "application" }
+                #expect(appCheck != nil)
+                #expect(appCheck?.status == "up")
+                #expect(appCheck?.error == nil)
             }
-
-            let appCheck = health.checks.first { $0.name == "application" }
-            #expect(appCheck != nil)
-            #expect(appCheck?.status == "up")
-            #expect(appCheck?.error == nil)
         }
-        try await app.shutdownForTesting()
     }
 
     // MARK: - Readiness Check Tests
 
     @Test("A database failure exposes only a fixed readiness message")
     func databaseFailureIsRedacted() async throws {
-        let app = try await Application.makeForTesting()
-        do {
-            try await configure(app)
+        try await withTestApp { app in
             let missing = "missing_\(UUID().uuidString)"
             app.databases.use(
                 .postgres(configuration: PostgresTestDatabases.configuration(database: missing)),
@@ -88,74 +77,65 @@ struct HealthControllerTests {
                 #expect(dbCheck.status == "down")
                 #expect(dbCheck.error == "database unavailable")
             }
-        } catch {
-            try await app.shutdownForTesting()
-            throw error
         }
-        try await app.shutdownForTesting()
     }
 
     @Test("Readiness endpoint returns healthy when database is available")
     func testReadinessHealthy() async throws {
-        let app = try await Application.makeForTesting()
+        try await withTestApp { app in
+            try await app.test(.GET, "/health/ready") { res async throws in
+                #expect(res.status == .ok)
 
-        try await configure(app)
+                let health = try res.content.decode(HealthResponse.self)
+                #expect(health.status == "healthy")
 
-        try await app.test(.GET, "/health/ready") { res async throws in
-            #expect(res.status == .ok)
-
-            let health = try res.content.decode(HealthResponse.self)
-            #expect(health.status == "healthy")
-
-            #expect(res.headers.contentType?.type.description == "application")
-            #expect(res.headers.contentType?.subType == "json")
-            #expect(abs(Date().timeIntervalSince(health.timestamp)) < 60)
-            let names = health.checks.map(\.name)
-            // Testing uses Fluent sessions; there is no separate Valkey session store.
-            #expect(Set(names) == ["database", "migrations", "coordination", "secrets-encryption"])
-            #expect(names.count == Set(names).count)
-            for check in health.checks {
-                #expect(check.status == "up")
+                #expect(res.headers.contentType?.type.description == "application")
+                #expect(res.headers.contentType?.subType == "json")
+                #expect(abs(Date().timeIntervalSince(health.timestamp)) < 60)
+                let names = health.checks.map(\.name)
+                // Testing uses Fluent sessions; there is no separate Valkey session store.
+                #expect(Set(names) == ["database", "migrations", "coordination", "secrets-encryption"])
+                #expect(names.count == Set(names).count)
+                for check in health.checks {
+                    #expect(check.status == "up")
+                }
+                let dbCheck = health.checks.first { $0.name == "database" }
+                #expect(dbCheck != nil)
+                #expect(dbCheck?.status == "up")
+                #expect(dbCheck?.error == nil)
             }
-            let dbCheck = health.checks.first { $0.name == "database" }
-            #expect(dbCheck != nil)
-            #expect(dbCheck?.status == "up")
-            #expect(dbCheck?.error == nil)
         }
-        try await app.shutdownForTesting()
     }
 
     @Test("Unknown stored-secret keys degrade readiness without removing the replica")
     func testReadinessDegradesForUnknownSecretKey() async throws {
-        let app = try await Application.makeForTesting()
-        try await configure(app)
+        try await withTestApp { app in
+            let primary = try SecretsEncryptionService.parseKey(String(repeating: "ab", count: 32))
+            let unknown = SecretsEncryptionService(
+                key: try SecretsEncryptionService.parseKey(String(repeating: "cd", count: 32)))
+            let service = SecretsEncryptionService(key: primary)
+            app.secretsEncryption = service
 
-        let primary = try SecretsEncryptionService.parseKey(String(repeating: "ab", count: 32))
-        let unknown = SecretsEncryptionService(
-            key: try SecretsEncryptionService.parseKey(String(repeating: "cd", count: 32)))
-        let service = SecretsEncryptionService(key: primary)
-        app.secretsEncryption = service
+            let org = Organization(name: "Readiness Encryption Org", description: "")
+            try await org.save(on: app.db)
+            let provider = OIDCProvider(
+                organizationID: org.id!, name: "Unknown Key", clientID: "unknown",
+                clientSecret: try unknown.encrypt("secret"),
+                authorizationEndpoint: "https://idp.example.com/authorize",
+                tokenEndpoint: "https://idp.example.com/token",
+                jwksURI: "https://idp.example.com/jwks")
+            try await provider.save(on: app.db)
+            _ = try await service.encryptStoredSecrets(on: app.db, logger: app.logger)
 
-        let org = Organization(name: "Readiness Encryption Org", description: "")
-        try await org.save(on: app.db)
-        let provider = OIDCProvider(
-            organizationID: org.id!, name: "Unknown Key", clientID: "unknown",
-            clientSecret: try unknown.encrypt("secret"),
-            authorizationEndpoint: "https://idp.example.com/authorize",
-            tokenEndpoint: "https://idp.example.com/token",
-            jwksURI: "https://idp.example.com/jwks")
-        try await provider.save(on: app.db)
-        _ = try await service.encryptStoredSecrets(on: app.db, logger: app.logger)
-
-        try await app.test(.GET, "/health/ready") { res async throws in
-            #expect(res.status == .ok)
-            let health = try res.content.decode(HealthResponse.self)
-            #expect(health.status == "degraded")
-            let check = health.checks.first { $0.name == "secrets-encryption" }
-            #expect(check?.status == "degraded")
-            #expect(check?.error?.contains("oidc_providers.client_secret=1") == true)
+            try await app.test(.GET, "/health/ready") { res async throws in
+                #expect(res.status == .ok)
+                let health = try res.content.decode(HealthResponse.self)
+                #expect(health.status == "degraded")
+                let check = health.checks.first { $0.name == "secrets-encryption" }
+                #expect(check?.status == "degraded")
+                #expect(check?.error?.contains("oidc_providers.client_secret=1") == true)
+            }
         }
-        try await app.shutdownForTesting()
     }
 
     /// A session store on its own endpoint can fail while this replica is
@@ -163,24 +143,22 @@ struct HealthControllerTests {
     /// replica that can serve it. This is the case the split exists to enable.
     @Test("An unreachable session store on its own endpoint fails readiness closed")
     func testReadinessFailsWhenIsolatedSessionStoreIsDown() async throws {
-        let app = try await Application.makeForTesting()
+        try await withTestApp { app in
+            app.valkeyConfiguration = Self.storeConfiguration(sessionHost: "sessions")
+            app.sessionStore = UnreachableSessionStore()
 
-        try await configure(app)
-        app.valkeyConfiguration = Self.storeConfiguration(sessionHost: "sessions")
-        app.sessionStore = UnreachableSessionStore()
+            try await app.test(.GET, "/health/ready") { res async throws in
+                #expect(res.status == .serviceUnavailable)
+                let health = try res.content.decode(HealthResponse.self)
+                #expect(health.status == "unhealthy")
 
-        try await app.test(.GET, "/health/ready") { res async throws in
-            #expect(res.status == .serviceUnavailable)
-            let health = try res.content.decode(HealthResponse.self)
-            #expect(health.status == "unhealthy")
-
-            let sessionCheck = health.checks.first { $0.name == "session-store" }
-            #expect(sessionCheck?.status == "down")
-            #expect(sessionCheck?.error == "session store unavailable")
-            // Coordination is unaffected: the two stores are probed separately.
-            #expect(health.checks.first { $0.name == "coordination" }?.status == "up")
+                let sessionCheck = health.checks.first { $0.name == "session-store" }
+                #expect(sessionCheck?.status == "down")
+                #expect(sessionCheck?.error == "session store unavailable")
+                // Coordination is unaffected: the two stores are probed separately.
+                #expect(health.checks.first { $0.name == "coordination" }?.status == "up")
+            }
         }
-        try await app.shutdownForTesting()
     }
 
     /// The default deployment shares one Valkey, so every replica fails together
@@ -189,21 +167,19 @@ struct HealthControllerTests {
     /// is what this endpoint returned before the stores were split at all.
     @Test("An unreachable shared session store degrades readiness rather than failing it")
     func testReadinessDegradesWhenSharedSessionStoreIsDown() async throws {
-        let app = try await Application.makeForTesting()
+        try await withTestApp { app in
+            app.valkeyConfiguration = Self.storeConfiguration(sessionHost: nil)
+            app.sessionStore = UnreachableSessionStore()
 
-        try await configure(app)
-        app.valkeyConfiguration = Self.storeConfiguration(sessionHost: nil)
-        app.sessionStore = UnreachableSessionStore()
-
-        try await app.test(.GET, "/health/ready") { res async throws in
-            #expect(res.status == .ok)
-            let health = try res.content.decode(HealthResponse.self)
-            #expect(health.status == "degraded")
-            let sessionCheck = health.checks.first { $0.name == "session-store" }
-            #expect(sessionCheck?.status == "degraded")
-            #expect(sessionCheck?.error == "session store unavailable")
+            try await app.test(.GET, "/health/ready") { res async throws in
+                #expect(res.status == .ok)
+                let health = try res.content.decode(HealthResponse.self)
+                #expect(health.status == "degraded")
+                let sessionCheck = health.checks.first { $0.name == "session-store" }
+                #expect(sessionCheck?.status == "degraded")
+                #expect(sessionCheck?.error == "session store unavailable")
+            }
         }
-        try await app.shutdownForTesting()
     }
 
     /// Resolved config for a deployment whose session store either shares the
@@ -217,86 +193,79 @@ struct HealthControllerTests {
 
     @Test("A reachable session store is reported up and keeps readiness at 200")
     func testReadinessReportsHealthySessionStore() async throws {
-        let app = try await Application.makeForTesting()
+        try await withTestApp { app in
+            app.sessionStore = ReachableSessionStore()
 
-        try await configure(app)
-        app.sessionStore = ReachableSessionStore()
-
-        try await app.test(.GET, "/health/ready") { res async throws in
-            #expect(res.status == .ok)
-            let health = try res.content.decode(HealthResponse.self)
-            #expect(health.status == "healthy")
-            #expect(health.checks.first { $0.name == "session-store" }?.status == "up")
+            try await app.test(.GET, "/health/ready") { res async throws in
+                #expect(res.status == .ok)
+                let health = try res.content.decode(HealthResponse.self)
+                #expect(health.status == "healthy")
+                #expect(health.checks.first { $0.name == "session-store" }?.status == "up")
+            }
         }
-        try await app.shutdownForTesting()
     }
 
     // MARK: - Failure Signalling
 
     @Test("Readiness returns 503 when a required gate is closed")
     func testReadinessFailsClosed() async throws {
-        let app = try await Application.makeForTesting()
+        try await withTestApp { app in
+            // The migrations gate stands in for any fatal check: it is the one a
+            // test can close without tearing down a live dependency. What is being
+            // asserted is the status *code* — a load balancer reads that, not the
+            // body, so a 200 here would keep a broken replica serving traffic.
+            app.readiness.closeMigrationsGateForTesting()
 
-        try await configure(app)
+            try await app.test(.GET, "/health/ready") { res async throws in
+                #expect(res.status == .serviceUnavailable)
 
-        // The migrations gate stands in for any fatal check: it is the one a
-        // test can close without tearing down a live dependency. What is being
-        // asserted is the status *code* — a load balancer reads that, not the
-        // body, so a 200 here would keep a broken replica serving traffic.
-        app.readiness.closeMigrationsGateForTesting()
+                let health = try res.content.decode(HealthResponse.self)
+                #expect(health.status == "unhealthy")
 
-        try await app.test(.GET, "/health/ready") { res async throws in
-            #expect(res.status == .serviceUnavailable)
-
-            let health = try res.content.decode(HealthResponse.self)
-            #expect(health.status == "unhealthy")
-
-            let migrations = health.checks.first { $0.name == "migrations" }
-            #expect(migrations?.status == "down")
-            #expect(migrations?.error != nil)
+                let migrations = health.checks.first { $0.name == "migrations" }
+                #expect(migrations?.status == "down")
+                #expect(migrations?.error != nil)
+            }
         }
-        try await app.shutdownForTesting()
     }
 
-    @Test("Liveness stays healthy while readiness fails")
+    /// Liveness must not follow readiness. A dependency outage should pull the
+    /// replica from rotation, never restart-loop the process, and killing a
+    /// draining pod would cut exactly the in-flight work the drain protects.
+    @Test("Liveness stays healthy while readiness fails and while the replica drains")
     func testLivenessIndependentOfReadiness() async throws {
-        let app = try await Application.makeForTesting()
-
-        try await configure(app)
-        app.readiness.closeMigrationsGateForTesting()
-
-        // Liveness must not follow readiness: a dependency outage should pull
-        // the replica from rotation, never restart-loop the process.
-        try await app.test(.GET, "/health/live") { res async throws in
-            #expect(res.status == .ok)
-
-            let health = try res.content.decode(HealthResponse.self)
-            #expect(health.status == "healthy")
+        try await withTestApp { app in
+            func expectLive() async throws {
+                try await app.test(.GET, "/health/live") { res async throws in
+                    #expect(res.status == .ok)
+                    #expect(try res.content.decode(HealthResponse.self).status == "healthy")
+                }
+            }
+            app.readiness.closeMigrationsGateForTesting()
+            try await expectLive()
+            app.readiness.beginDraining()
+            try await expectLive()
         }
-        try await app.shutdownForTesting()
     }
 
     // MARK: - Drain
 
     @Test("Draining replica reports 503 without probing dependencies")
     func testDrainingReportsUnready() async throws {
-        let app = try await Application.makeForTesting()
+        try await withTestApp { app in
+            app.readiness.beginDraining()
 
-        try await configure(app)
+            try await app.test(.GET, "/health/ready") { res async throws in
+                #expect(res.status == .serviceUnavailable)
 
-        app.readiness.beginDraining()
+                let health = try res.content.decode(HealthResponse.self)
+                #expect(health.status == "draining")
 
-        try await app.test(.GET, "/health/ready") { res async throws in
-            #expect(res.status == .serviceUnavailable)
-
-            let health = try res.content.decode(HealthResponse.self)
-            #expect(health.status == "draining")
-
-            // Short-circuits: a replica on its way out should not spend probe
-            // latency on dependencies it is about to drop.
-            #expect(health.checks.map(\.name) == ["drain"])
+                // Short-circuits: a replica on its way out should not spend probe
+                // latency on dependencies it is about to drop.
+                #expect(health.checks.map(\.name) == ["drain"])
+            }
         }
-        try await app.shutdownForTesting()
     }
 
     @Test("Draining is idempotent so repeated SIGTERM logs once")
@@ -309,39 +278,21 @@ struct HealthControllerTests {
         #expect(readiness.isDraining == true)
     }
 
-    @Test("Draining replica still reports liveness")
-    func testDrainingStaysLive() async throws {
-        let app = try await Application.makeForTesting()
-
-        try await configure(app)
-        app.readiness.beginDraining()
-
-        // Killing a draining pod on a failed liveness probe would cut exactly
-        // the in-flight work the drain exists to protect.
-        try await app.test(.GET, "/health/live") { res async throws in
-            #expect(res.status == .ok)
-        }
-        try await app.shutdownForTesting()
-    }
-
     // MARK: - Build Identity
 
     @Test("Health endpoint carries build identity")
     func testHealthCarriesIdentity() async throws {
-        let app = try await Application.makeForTesting()
+        try await withTestApp { app in
+            // /health is documented as carrying build identity, and a blue/green
+            // cutover uses instanceId to tell which replica answered.
+            try await app.test(.GET, "/health") { res async throws in
+                #expect(res.status == .ok)
 
-        try await configure(app)
-
-        // /health is documented as carrying build identity, and a blue/green
-        // cutover uses instanceId to tell which replica answered.
-        try await app.test(.GET, "/health") { res async throws in
-            #expect(res.status == .ok)
-
-            let health = try res.content.decode(HealthResponse.self)
-            let identity = try #require(health.identity)
-            #expect(identity.instanceId == app.instanceIdentity.instanceId.uuidString)
+                let health = try res.content.decode(HealthResponse.self)
+                let identity = try #require(health.identity)
+                #expect(identity.instanceId == app.instanceIdentity.instanceId.uuidString)
+            }
         }
-        try await app.shutdownForTesting()
     }
 
 }

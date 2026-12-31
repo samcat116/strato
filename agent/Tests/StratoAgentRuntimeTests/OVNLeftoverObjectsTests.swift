@@ -292,15 +292,7 @@ final class OVNLeftoverObjectsTests {
     }
 
     private func withNorthbound(_ body: (RealNorthbound) async throws -> Void) async throws {
-        let northbound = try RealNorthbound(group: group)
-        do {
-            try northbound.start()
-            try await body(northbound)
-        } catch {
-            await northbound.shutDown()
-            throw error
-        }
-        await northbound.shutDown()
+        try await RealNorthbound.withServer(on: group, body)
     }
 }
 #endif

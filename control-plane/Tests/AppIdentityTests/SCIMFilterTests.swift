@@ -126,179 +126,70 @@ final class SCIMFilterTests: BaseTestCase {
         }
     }
 
-    // MARK: - User username filters
-
-    @Test("User co (contains) is case-insensitive")
-    func testUserContainsCaseInsensitive() async throws {
+    @Test("User co, sw and ew ignore case, eq is exact, wildcards are literal and other organizations stay out")
+    func testUserFilters() async throws {
         try await withTestApp { app in
             let builder = TestDataBuilder(db: app.db)
             let org = try await builder.createOrganization(name: "Org A")
+            let other = try await builder.createOrganization(name: "Org B")
             try await createUser(builder, username: "Alice", displayName: "Alice Anderson", org: org)
             try await createUser(builder, username: "bob", displayName: "Bob Builder", org: org)
             try await createUser(builder, username: "CAROL", displayName: "Carol Danvers", org: org)
-
-            // Lowercase query must match the mixed-case "Alice".
-            #expect(
-                try await searchUsernames(app, org: org, path: "userName", op: .contains, value: "lic") == ["Alice"])
-            // Uppercase query must match the lowercase "bob".
-            #expect(try await searchUsernames(app, org: org, path: "userName", op: .contains, value: "OB") == ["bob"])
-        }
-    }
-
-    @Test("User sw (startsWith) is case-insensitive")
-    func testUserStartsWithCaseInsensitive() async throws {
-        try await withTestApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let org = try await builder.createOrganization(name: "Org A")
-            try await createUser(builder, username: "Alice", displayName: "Alice Anderson", org: org)
-            try await createUser(builder, username: "bob", displayName: "Bob Builder", org: org)
-            try await createUser(builder, username: "CAROL", displayName: "Carol Danvers", org: org)
-
-            #expect(
-                try await searchUsernames(app, org: org, path: "userName", op: .startsWith, value: "ALI") == ["Alice"])
-            // "car" should match "CAROL" but not "Alice"/"bob".
-            #expect(
-                try await searchUsernames(app, org: org, path: "userName", op: .startsWith, value: "car") == ["CAROL"])
-        }
-    }
-
-    @Test("User ew (endsWith) is case-insensitive")
-    func testUserEndsWithCaseInsensitive() async throws {
-        try await withTestApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let org = try await builder.createOrganization(name: "Org A")
-            try await createUser(builder, username: "Alice", displayName: "Alice Anderson", org: org)
-            try await createUser(builder, username: "CAROL", displayName: "Carol Danvers", org: org)
-
-            #expect(
-                try await searchUsernames(app, org: org, path: "userName", op: .endsWith, value: "ROL") == ["CAROL"])
-            #expect(
-                try await searchUsernames(app, org: org, path: "userName", op: .endsWith, value: "ICE") == ["Alice"])
-        }
-    }
-
-    @Test("User eq (equal) matches exactly")
-    func testUserEqualExact() async throws {
-        try await withTestApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let org = try await builder.createOrganization(name: "Org A")
-            try await createUser(builder, username: "Alice", displayName: "Alice Anderson", org: org)
-            try await createUser(builder, username: "bob", displayName: "Bob Builder", org: org)
-
-            #expect(try await searchUsernames(app, org: org, path: "userName", op: .equal, value: "Alice") == ["Alice"])
-            #expect(try await searchUsernames(app, org: org, path: "userName", op: .equal, value: "nobody").isEmpty)
-        }
-    }
-
-    // MARK: - User displayName filters
-
-    @Test("User displayName co/sw/ew are case-insensitive")
-    func testUserDisplayNameFilters() async throws {
-        try await withTestApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let org = try await builder.createOrganization(name: "Org A")
-            try await createUser(builder, username: "alice", displayName: "Alice Anderson", org: org)
-            try await createUser(builder, username: "bob", displayName: "Bob Builder", org: org)
-
-            #expect(
-                try await searchUsernames(app, org: org, path: "displayName", op: .contains, value: "BUILD") == ["bob"])
-            #expect(
-                try await searchUsernames(app, org: org, path: "displayName", op: .startsWith, value: "alice") == [
-                    "alice"
-                ])
-            #expect(
-                try await searchUsernames(app, org: org, path: "displayName", op: .endsWith, value: "anderson") == [
-                    "alice"
-                ])
-        }
-    }
-
-    // MARK: - Escaping & scoping
-
-    @Test("User co escapes LIKE wildcards so they match literally")
-    func testUserContainsEscapesWildcards() async throws {
-        try await withTestApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let org = try await builder.createOrganization(name: "Org A")
             try await createUser(builder, username: "tenPercent", displayName: "No Symbol", org: org)
             try await createUser(builder, username: "ten_off", displayName: "Has % Percent", org: org)
+            try await createUser(builder, username: "AliceClone", displayName: "Alice Clone", org: other)
 
-            // Underscores are valid username characters; percent signs belong
-            // in display names. Both must match literally, not as SQL wildcards.
+            let cases: [(path: String, op: SCIMFilterOperator, value: String, found: [String])] = [
+                ("userName", .contains, "lic", ["Alice"]),
+                ("userName", .contains, "OB", ["bob"]),
+                ("userName", .startsWith, "ALI", ["Alice"]),
+                ("userName", .startsWith, "car", ["CAROL"]),
+                ("userName", .endsWith, "ROL", ["CAROL"]),
+                ("userName", .endsWith, "ICE", ["Alice"]),
+                ("userName", .equal, "Alice", ["Alice"]),
+                ("userName", .equal, "nobody", []),
+                ("displayName", .contains, "BUILD", ["bob"]),
+                ("displayName", .startsWith, "alice", ["Alice"]),
+                ("displayName", .endsWith, "anderson", ["Alice"]),
+                // Underscores are valid username characters; percent signs belong
+                // in display names. Both must match literally, not as SQL wildcards.
+                ("userName", .contains, "_", ["ten_off"]),
+                ("displayName", .contains, "%", ["ten_off"]),
+            ]
+            for (path, op, value, found) in cases {
+                let names = try await searchUsernames(app, org: org, path: path, op: op, value: value)
+                #expect(names == found, "\(path) \(op) \(value)")
+            }
             #expect(
-                try await searchUsernames(app, org: org, path: "userName", op: .contains, value: "_") == ["ten_off"])
-            #expect(
-                try await searchUsernames(app, org: org, path: "displayName", op: .contains, value: "%") == ["ten_off"])
+                try await searchUsernames(app, org: other, path: "userName", op: .contains, value: "alice")
+                    == ["AliceClone"])
         }
     }
 
-    @Test("User filter is scoped to the organization")
-    func testUserFilterRespectsOrganizationScope() async throws {
-        try await withTestApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let orgA = try await builder.createOrganization(name: "Org A")
-            let orgB = try await builder.createOrganization(name: "Org B")
-            try await createUser(builder, username: "Alice", displayName: "Alice Anderson", org: orgA)
-            try await createUser(builder, username: "AliceClone", displayName: "Alice Clone", org: orgB)
-
-            // "alice" matches both usernames case-insensitively, but only Org A's user
-            // should be returned when searching Org A.
-            #expect(
-                try await searchUsernames(app, org: orgA, path: "userName", op: .contains, value: "alice") == ["Alice"])
-            #expect(
-                try await searchUsernames(app, org: orgB, path: "userName", op: .contains, value: "alice") == [
-                    "AliceClone"
-                ])
-        }
-    }
-
-    // MARK: - Group displayName filters
-
-    @Test("Group displayName co/sw/ew/eq behave correctly and case-insensitively")
+    @Test("Group co, sw and ew ignore case, eq is exact and other organizations stay out")
     func testGroupDisplayNameFilters() async throws {
         try await withTestApp { app in
             let builder = TestDataBuilder(db: app.db)
             let org = try await builder.createOrganization(name: "Org A")
-            _ = try await builder.createGroup(name: "Platform", description: "", organization: org)
-            _ = try await builder.createGroup(name: "platform-eng", description: "", organization: org)
-            _ = try await builder.createGroup(name: "Design", description: "", organization: org)
+            let other = try await builder.createOrganization(name: "Org B")
+            for name in ["Platform", "platform-eng", "Design"] {
+                _ = try await builder.createGroup(name: name, description: "", organization: org)
+            }
+            _ = try await builder.createGroup(name: "PlatformClone", description: "", organization: other)
 
+            let cases: [(op: SCIMFilterOperator, value: String, found: [String])] = [
+                (.contains, "PLAT", ["Platform", "platform-eng"]),
+                (.startsWith, "plat", ["Platform", "platform-eng"]),
+                (.endsWith, "ENG", ["platform-eng"]),
+                (.equal, "Design", ["Design"]),
+            ]
+            for (op, value, found) in cases {
+                let names = try await searchGroupNames(app, org: org, path: "displayName", op: op, value: value)
+                #expect(names == found, "\(op) \(value)")
+            }
             #expect(
-                try await searchGroupNames(app, org: org, path: "displayName", op: .contains, value: "PLAT") == [
-                    "Platform", "platform-eng",
-                ])
-            #expect(
-                try await searchGroupNames(app, org: org, path: "displayName", op: .startsWith, value: "plat") == [
-                    "Platform", "platform-eng",
-                ])
-            #expect(
-                try await searchGroupNames(app, org: org, path: "displayName", op: .endsWith, value: "ENG") == [
-                    "platform-eng"
-                ])
-            #expect(
-                try await searchGroupNames(app, org: org, path: "displayName", op: .equal, value: "Design") == [
-                    "Design"
-                ])
-        }
-    }
-
-    @Test("Group filter is scoped to the organization")
-    func testGroupFilterRespectsOrganizationScope() async throws {
-        try await withTestApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let orgA = try await builder.createOrganization(name: "Org A")
-            let orgB = try await builder.createOrganization(name: "Org B")
-            _ = try await builder.createGroup(name: "Platform", description: "", organization: orgA)
-            _ = try await builder.createGroup(name: "PlatformClone", description: "", organization: orgB)
-
-            #expect(
-                try await searchGroupNames(app, org: orgA, path: "displayName", op: .contains, value: "platform") == [
-                    "Platform"
-                ])
-            #expect(
-                try await searchGroupNames(app, org: orgB, path: "displayName", op: .contains, value: "platform") == [
-                    "PlatformClone"
-                ])
+                try await searchGroupNames(app, org: other, path: "displayName", op: .contains, value: "platform")
+                    == ["PlatformClone"])
         }
     }
 

@@ -73,20 +73,4 @@ struct QuotaComplianceServiceTests {
         #expect(info.vmCompliance.limit == 5)
         #expect(info.vmCompliance.percentage == 40.0)
     }
-
-    @Test("complianceInfo reports zero usage as zero percentages")
-    func testComplianceInfoZeroUsage() {
-        let quota = ResourceQuota(
-            id: UUID(), name: "quota", projectID: UUID(),
-            maxVCPUs: 4, maxMemory: gib(16), maxStorage: gib(50), maxVMs: 3
-        )
-        let usage = QuotaUsage(vcpus: 0, memoryGB: 0, storageGB: 0, vms: 0, sandboxes: 0, volumes: 0, networks: 0)
-        let info = QuotaComplianceService.complianceInfo(for: quota, actualUsage: usage)
-
-        #expect(info.scope == "project")
-        #expect(info.cpuCompliance.percentage == 0.0)
-        #expect(info.memoryCompliance.percentage == 0.0)
-        #expect(info.vmCompliance.percentage == 0.0)
-        #expect(info.memoryCompliance.limit == 16)
-    }
 }

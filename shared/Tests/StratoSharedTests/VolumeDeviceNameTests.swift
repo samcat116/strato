@@ -61,19 +61,6 @@ struct VolumeDeviceNameTests {
 
     // MARK: - Wire format
 
-    @Test("Encodes as the bare string the field always was")
-    func encodesAsAString() throws {
-        let spec = VolumeSpec(
-            volumeId: UUID(uuidString: "00000000-0000-0000-0000-0000000000AA")!,
-            deviceName: VolumeDeviceName("disk1")!,
-            attachment: .file(path: "/var/lib/strato/volumes/a.qcow2", format: .qcow2),
-            readonly: false,
-            bootOrder: 1)
-
-        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(spec)) as? [String: Any]
-        #expect(json?["deviceName"] as? String == "disk1")
-    }
-
     @Test("Decoding validates, so a spec cannot carry an illegal name")
     func decodingValidates() throws {
         let legal = #"{"volumeId":"00000000-0000-0000-0000-0000000000AA","deviceName":"disk1","readonly":false}"#

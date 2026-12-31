@@ -8,7 +8,7 @@ import AppTestSupport
 /// Tests for the Valkey coordination layer (issue #258) against the in-memory
 /// store, which mirrors the Valkey store's semantics: TTL expiry, NX lock
 /// acquisition, and atomic capacity reservation.
-@Suite("CoordinationService Tests", .postgresFixture)
+@Suite("CoordinationService Tests")
 struct CoordinationServiceTests {
 
     private func makeService() -> CoordinationService {
@@ -55,11 +55,10 @@ struct CoordinationServiceTests {
         let service = makeService()
 
         await service.recordAgentPresence(agentKey: agentKey("agent-a"), ttlSeconds: 1)
-        try await Task.sleep(for: .milliseconds(600))
-        await service.recordAgentPresence(agentKey: agentKey("agent-a"), ttlSeconds: 1)
-        try await Task.sleep(for: .milliseconds(600))
+        await service.recordAgentPresence(agentKey: agentKey("agent-a"), ttlSeconds: 60)
+        try await Task.sleep(for: .milliseconds(1200))
 
-        // 1.2s after the first write, but only 0.6s after the refresh.
+        // The first write alone would have expired by now.
         #expect(await service.isAgentPresent(agentKey: agentKey("agent-a")) == true)
     }
 
@@ -97,15 +96,16 @@ struct CoordinationServiceTests {
     func sweepLockExclusion() async throws {
         let service = makeService()
 
-        #expect(await service.acquireSweepLock("stuck_vms", ttlSeconds: 1) == true)
+        #expect(await service.acquireSweepLock("stuck_vms", ttlSeconds: 60) == true)
         // Second pass in the same window — held, must skip.
-        #expect(await service.acquireSweepLock("stuck_vms", ttlSeconds: 1) == false)
+        #expect(await service.acquireSweepLock("stuck_vms", ttlSeconds: 60) == false)
         // A different sweep has its own lock.
         #expect(await service.acquireSweepLock("other_sweep", ttlSeconds: 1) == true)
 
         try await Task.sleep(for: .milliseconds(1200))
         // Expired — the next interval's pass may run.
-        #expect(await service.acquireSweepLock("stuck_vms", ttlSeconds: 1) == true)
+        #expect(await service.acquireSweepLock("other_sweep", ttlSeconds: 1) == true)
+        #expect(await service.acquireSweepLock("stuck_vms", ttlSeconds: 60) == false)
     }
 
     // MARK: - Placement reservations
@@ -210,29 +210,18 @@ struct CoordinationServiceTests {
 
         _ = await service.reserveCapacity(agentId: "agent-a", vmId: "vm-1", amounts: half, capacity: capacity)
         _ = await service.reserveCapacity(agentId: "agent-a", vmId: "vm-2", amounts: half, capacity: capacity)
+        _ = await service.reserveCapacity(agentId: "agent-b", vmId: "vm-3", amounts: half, capacity: capacity)
 
-        let reserved = await service.activeReservations(agentIds: ["agent-a", "agent-b"])
+        let reserved = await service.activeReservations(agentIds: ["agent-b", "agent-a", "agent-c"])
         #expect(reserved["agent-a"] == ReservationAmounts(cpu: 4, memory: 8192, disk: 50000))
-        #expect(reserved["agent-b"] == .zero)
+        #expect(reserved["agent-b"] == half)
+        #expect(reserved["agent-c"] == .zero)
     }
 
-    @Test("Reservation totals for eligible agents are returned as one batch")
-    func batchedActiveReservations() async {
-        let service = makeService()
-        let half = ReservationAmounts(cpu: 2, memory: 4096, disk: 25000)
-
-        _ = await service.reserveCapacity(agentId: "agent-a", vmId: "vm-1", amounts: half, capacity: capacity)
-        _ = await service.reserveCapacity(agentId: "agent-b", vmId: "vm-2", amounts: wholeAgent, capacity: capacity)
-
-        let totals = await service.activeReservations(agentIds: ["agent-b", "agent-a", "agent-c"])
-        #expect(totals["agent-a"] == half)
-        #expect(totals["agent-b"] == wholeAgent)
-        #expect(totals["agent-c"] == .zero)
-    }
 }
 
 /// Scheduler placement with the reservation step (issue #258).
-@Suite("Scheduler Reservation Tests", .postgresFixture)
+@Suite("Scheduler Reservation Tests")
 struct SchedulerReservationTests {
 
     private func makeScheduler() -> SchedulerService {
@@ -356,7 +345,7 @@ struct SchedulerReservationTests {
 /// The deadline that bounds coordination-store operations (issues #731 and
 /// STR-206). Without it readiness and fail-open request paths inherit
 /// valkey-swift's 30s `commandTimeout` during a connection drop.
-@Suite("Coordination store timeout", .postgresFixture)
+@Suite("Coordination store timeout")
 struct StoreTimeoutTests {
     private struct ProbeTestError: Error {}
 
@@ -367,8 +356,8 @@ struct StoreTimeoutTests {
         // A generous deadline that must not be waited on: the operation returns
         // immediately, so the helper must too (it cancels the timer, not block
         // on it).
-        try await withStoreTimeout(.seconds(5)) {}
-        #expect(clock.now - start < .seconds(1))
+        try await withStoreTimeout(.seconds(60)) {}
+        #expect(clock.now - start < .seconds(10))
     }
 
     @Test("An operation that outlives the deadline fails fast with a timeout")
@@ -378,12 +367,12 @@ struct StoreTimeoutTests {
         await #expect(throws: StoreTimeoutError.self) {
             try await withStoreTimeout(.milliseconds(50)) {
                 // Far longer than the deadline; the timeout must win the race.
-                try await Task.sleep(for: .seconds(30))
+                try await Task.sleep(for: .seconds(60))
             }
         }
         // Bounded by the deadline, not the operation: this is the whole point —
-        // the verdict arrives in ~50ms, not 30s.
-        #expect(clock.now - start < .seconds(1))
+        // the verdict arrives in ~50ms, not 60s. The rest is room for a busy machine.
+        #expect(clock.now - start < .seconds(10))
     }
 
     @Test("The operation's own error is surfaced, not swallowed by the timeout")

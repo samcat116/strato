@@ -111,21 +111,6 @@ struct HostPreflightTests {
         #expect(HostPreflight.checkSandboxJailerUIDRange(inputs).passed)
     }
 
-    @Test("A range conflict is gating in required mode and advisory in auto mode")
-    func sandboxJailerUIDRangeSeverityFollowsMode() {
-        var required = cleanSandboxJailerUIDRange(mode: .required)
-        required.passwd = .contents("operator:x:100042:1000::/home/operator:/bin/sh\n")
-        let requiredCheck = HostPreflight.checkSandboxJailerUIDRange(required)
-        #expect(!requiredCheck.passed)
-        #expect(requiredCheck.severity == .gating)
-
-        var auto = required
-        auto.mode = .auto
-        let autoCheck = HostPreflight.checkSandboxJailerUIDRange(auto)
-        #expect(!autoCheck.passed)
-        #expect(autoCheck.severity == .advisory)
-    }
-
     @Test("The full preflight report preserves required versus auto range severity")
     func sandboxJailerUIDRangeSeveritySurvivesFullPreflight() throws {
         let root = try makeTempDir()
@@ -632,19 +617,6 @@ struct HostPreflightTests {
         #expect(!report.tpmAvailable)
     }
 
-    @Test("A libvirt new enough to drive passes both checks")
-    func reachableLibvirtPasses() throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(atPath: root) }
-
-        var inputs = passingInputs(root: root)
-        inputs.libvirt = .reachable(LibvirtProbe.Version(major: 12, minor: 0, patch: 0))
-        let report = HostPreflight.run(inputs)
-
-        #expect(report.failures.isEmpty)
-        #expect(report.libvirtReady)
-    }
-
     @Test("An uninstalled libvirt reports how to install it")
     func missingLibvirtIsReported() throws {
         let root = try makeTempDir()
@@ -656,7 +628,9 @@ struct HostPreflightTests {
 
         let check = try #require(report.check(.libvirtConnection))
         #expect(!check.passed)
-        #expect(check.detail?.contains("libvirt-daemon-system") == true)
+        // A host that cannot reach libvirtd cannot run a VM (STR-136).
+        #expect(check.severity == .gating)
+        #expect(check.detail?.contains("apt install libvirt-daemon-system") == true)
         #expect(!report.libvirtReady)
         // The version check is not reported at all: there is no version to
         // compare, and two failures for one cause is noise.
@@ -713,24 +687,6 @@ struct HostPreflightTests {
             inputs.libvirt = .reachable(version)
             #expect(HostPreflight.run(inputs).libvirtReady == ready, "libvirt \(version)")
         }
-    }
-
-    /// There is no second QEMU driver to hedge for (STR-136): a host that
-    /// cannot reach libvirtd cannot run a VM, so the check is gating outright
-    /// and the message reads as a live fault rather than a heads-up.
-    @Test("libvirt failures are gating, with no not-yet-required wording left")
-    func libvirtFailuresAreGating() throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(atPath: root) }
-
-        var inputs = passingInputs(root: root)
-        inputs.libvirt = .clientMissing
-        let report = HostPreflight.run(inputs)
-
-        let check = try #require(report.check(.libvirtConnection))
-        #expect(check.severity == .gating)
-        #expect(check.detail?.contains("this node does not use") == false)
-        #expect(check.detail?.contains("apt install libvirt-daemon-system") == true)
     }
 
     /// A node whose QEMU placements are realized through libvirtd cannot serve

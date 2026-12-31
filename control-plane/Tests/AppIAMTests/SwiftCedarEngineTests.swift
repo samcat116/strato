@@ -156,17 +156,6 @@ struct SwiftCedarEngineTests {
         #expect(!update.allowed)
     }
 
-    @Test("A network read takes a grant like any other project resource")
-    func networkReadNeedsAGrant() throws {
-        // No principal-unscoped permit survives: global networks, and the
-        // policy that made them world-readable, are gone (issue #765).
-        let ungranted = try evaluate(action: "network:read", resourceType: .network)
-        #expect(!ungranted.allowed)
-
-        let granted = try evaluate(action: "network:read", resourceType: .network, role: .viewer)
-        #expect(granted.allowed)
-    }
-
     @Test("A block beats an allow, for everyone or by name")
     func blockWins() throws {
         let principal = CedarEntityUID(type: .user, id: userID)

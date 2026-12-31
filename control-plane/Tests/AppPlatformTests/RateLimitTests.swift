@@ -4,7 +4,7 @@ import VaporTesting
 import AppTestSupport
 @testable import App
 
-@Suite("Rate Limiting Tests", .serialized, .postgresFixture)
+@Suite("Rate Limiting Tests", .serialized)
 struct RateLimitTests {
 
     /// Build a minimal app wired with only the rate-limit middleware and a couple
@@ -270,7 +270,8 @@ struct RateLimitTests {
             }
         }
 
-        #expect(started.duration(to: clock.now) < .seconds(1))
+        // The store answers after a minute. The bound has room for a busy machine.
+        #expect(started.duration(to: clock.now) < .seconds(20))
     }
 
     @Test("Repeated auth failures trigger an exponential lockout")

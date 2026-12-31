@@ -8,22 +8,19 @@ struct VolumeNamingTests {
 
     // MARK: - Device naming
 
-    @Test("nextDeviceName starts at disk0 when nothing is attached")
-    func testNextDeviceNameEmpty() {
-        #expect(VolumeNaming.nextDeviceName(existingDeviceNames: []).rawValue == "disk0")
-        #expect(VolumeNaming.nextDeviceName(existingDeviceNames: [nil, nil]).rawValue == "disk0")
-    }
-
-    @Test("nextDeviceName picks one past the highest existing disk number")
-    func testNextDeviceNameIncrements() {
-        #expect(VolumeNaming.nextDeviceName(existingDeviceNames: ["disk0"]).rawValue == "disk1")
-        #expect(VolumeNaming.nextDeviceName(existingDeviceNames: ["disk0", "disk2", "disk1"]).rawValue == "disk3")
-    }
-
-    @Test("nextDeviceName ignores names that don't match the disk<N> shape")
-    func testNextDeviceNameIgnoresNonMatching() {
-        #expect(VolumeNaming.nextDeviceName(existingDeviceNames: ["cdrom", "vda", nil]).rawValue == "disk0")
-        #expect(VolumeNaming.nextDeviceName(existingDeviceNames: ["disk5", "sda", "cdrom"]).rawValue == "disk6")
+    @Test(
+        "nextDeviceName picks one past the highest disk<N>, ignoring other names and unrepresentable numbers",
+        arguments: [
+            ([], "disk0"),
+            ([nil, nil], "disk0"),
+            (["disk0"], "disk1"),
+            (["disk0", "disk2", "disk1"], "disk3"),
+            (["cdrom", "vda", nil], "disk0"),
+            (["disk5", "sda", "cdrom"], "disk6"),
+            (["disk1", "disk9223372036854775808"], "disk2"),
+        ] as [([String?], String)])
+    func testNextDeviceName(existing: [String?], next: String) {
+        #expect(VolumeNaming.nextDeviceName(existingDeviceNames: existing).rawValue == next)
     }
 
     @Test("nextDeviceName uses the lowest free slot when the highest number has no successor")
@@ -46,12 +43,6 @@ struct VolumeNamingTests {
         #expect(names.suffix(4) == ["disk\(Int.max)", "disk1", "disk2", "disk3"])
     }
 
-    @Test("nextDeviceName ignores numbers too large to represent")
-    func testNextDeviceNameIgnoresUnrepresentableNumbers() {
-        let names = ["disk1", "disk9223372036854775808"]
-        #expect(VolumeNaming.nextDeviceName(existingDeviceNames: names).rawValue == "disk2")
-    }
-
     @Test("A generated name is always one a hypervisor accepts")
     func testGeneratedNamesAreValid() {
         // The generator is non-failable, so this is the check that keeps it
@@ -63,33 +54,21 @@ struct VolumeNamingTests {
 
     // MARK: - Format parsing
 
-    @Test("parseFormat defaults to qcow2 and parses valid values")
+    @Test("parseFormat defaults to qcow2 and parses only valid values")
     func testParseFormat() throws {
         #expect(try VolumeNaming.parseFormat(nil) == .qcow2)
         #expect(try VolumeNaming.parseFormat("qcow2") == .qcow2)
         #expect(try VolumeNaming.parseFormat("raw") == .raw)
-    }
-
-    @Test("parseFormat rejects invalid values")
-    func testParseFormatInvalid() {
-        #expect(throws: Abort.self) {
-            try VolumeNaming.parseFormat("vmdk")
-        }
+        #expect(throws: Abort.self) { try VolumeNaming.parseFormat("vmdk") }
     }
 
     // MARK: - Volume-type parsing
 
-    @Test("parseVolumeType defaults to data and parses valid values")
+    @Test("parseVolumeType defaults to data and parses only valid values")
     func testParseVolumeType() throws {
         #expect(try VolumeNaming.parseVolumeType(nil) == .data)
         #expect(try VolumeNaming.parseVolumeType("boot") == .boot)
         #expect(try VolumeNaming.parseVolumeType("data") == .data)
-    }
-
-    @Test("parseVolumeType rejects invalid values")
-    func testParseVolumeTypeInvalid() {
-        #expect(throws: Abort.self) {
-            try VolumeNaming.parseVolumeType("swap")
-        }
+        #expect(throws: Abort.self) { try VolumeNaming.parseVolumeType("swap") }
     }
 }

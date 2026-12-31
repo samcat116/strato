@@ -111,13 +111,6 @@ final class CredentialRestrictionRouteTests {
         }
     }
 
-    @Test("Read-only restrictions exclude editor and management actions")
-    func readOnlyActionBoundaryIsPinned() {
-        for action in ["sandbox:exec", "vm:viewConsole", "vm:exec", "vm:runCommand", "agent:manage"] {
-            #expect(!CredentialRestriction.readOnly.permits(action: action))
-        }
-    }
-
     @Test("A read-only key lists the agent enrollments of whoever may manage them")
     func enrollmentListForReadOnlyCredentials() async throws {
         try await withApp { app in

@@ -273,22 +273,6 @@ final class DesiredStateAssemblerTests {
         }
     }
 
-    @Test("A VM whose registration was revoked is vended no identity")
-    func revokedIdentityIsNotVended() async throws {
-        try await withAssemblerApp { app, _, project in
-            let agentId = try await self.registerAgent(app: app, named: "revoked-agent")
-            let vm = try await self.placeVM(
-                app: app, project: project, named: "revoked-identity-vm", onAgent: agentId)
-
-            // No registration row — the shape an administrator's revocation
-            // leaves behind. Nil is the whole answer: the guest is told nothing
-            // rather than told an identity nothing will honour.
-            let sync = try await app.desiredStateAssembler.assemble(agentId: agentId)
-            let metadata = try #require(sync.vms.values.first { $0.vmID == vm.id?.uuidString }?.metadata)
-            #expect(!metadata.hasIdentity)
-        }
-    }
-
     @Test("Guest identity issuance policy is published sorted with the IMDS TTL ceiling")
     func guestIdentityPolicyIsPublished() async throws {
         try await withAssemblerApp { app, _, project in
@@ -315,12 +299,12 @@ final class DesiredStateAssemblerTests {
         }
     }
 
-    @Test("A VM with no NICs and no hostname still gets metadata")
+    @Test("A VM with no NICs, hostname, environment or identity still gets metadata, with those unset")
     func metadataForAVMWithoutNICs() async throws {
         try await withAssemblerApp { app, _, project in
             let agentId = try await self.registerAgent(app: app, named: "bare-agent")
             let vm = try await self.placeVM(
-                app: app, project: project, named: "bare-vm", onAgent: agentId)
+                app: app, project: project, named: "bare-vm", onAgent: agentId, environment: "")
 
             // A stale legacy key must never override an empty authorized-key list.
             vm.sshPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 revoked@example"
@@ -337,6 +321,13 @@ final class DesiredStateAssemblerTests {
             #expect(!metadata.hasHostname)
             #expect(metadata.instanceID == vm.id?.uuidString)
             #expect(metadata.projectID == project.id?.uuidString)
+            // The column is not optional, so "unset" can only arrive as an
+            // empty string, which must not become an environment named "".
+            #expect(!metadata.hasEnvironment)
+            // No registration row is what an administrator's revocation leaves
+            // behind: the guest is told nothing rather than told an identity
+            // nothing will honour.
+            #expect(!metadata.hasIdentity)
             #expect(metadata.sshAuthorizedKeys.values.isEmpty)
             #expect(!metadata.hasUserData)
             let agent = try #require(try await Agent.find(UUID(uuidString: agentId), on: app.db))
@@ -468,22 +459,6 @@ final class DesiredStateAssemblerTests {
             let entry = try #require(sync.vms.values.first { $0.vmID == vm.id?.uuidString })
             #expect(entry.desiredStatus == .absent)
             #expect(entry.spec.volumes.values.isEmpty)
-        }
-    }
-
-    @Test("An empty environment column publishes as unset, not as an environment named \"\"")
-    func metadataEmptyEnvironmentIsUnset() async throws {
-        try await withAssemblerApp { app, _, project in
-            // `VM.environment` is a non-optional column, so "unset" can only
-            // arrive as an empty string. The renderer decides what an unset
-            // environment looks like, and it cannot if it is handed one.
-            let agentId = try await self.registerAgent(app: app, named: "env-agent")
-            let vm = try await self.placeVM(
-                app: app, project: project, named: "env-vm", onAgent: agentId, environment: "")
-
-            let sync = try await app.desiredStateAssembler.assemble(agentId: agentId)
-            let metadata = try #require(sync.vms.values.first { $0.vmID == vm.id?.uuidString }?.metadata)
-            #expect(!metadata.hasEnvironment)
         }
     }
 

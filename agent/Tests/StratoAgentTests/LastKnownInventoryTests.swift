@@ -50,19 +50,6 @@ struct LastKnownInventoryTests {
         }
     }
 
-    /// The mirror-image failure, and its own test because the consequence is a
-    /// different one: an empty VM list is read as every VM on this host being
-    /// gone, not as this host being cheap to fill.
-    @Test("…and says so about the VM list too")
-    func neverAnsweredIsNotAnEmptyHost() {
-        let inventory = Self.vmIds()
-
-        guard case .neverAnswered = inventory.fallback() else {
-            Issue.record("a driver with no answer must report not knowing, never []")
-            return
-        }
-    }
-
     // MARK: - A recorded emptiness is a real answer
 
     /// The load-bearing distinction. STR-190's cached `(0, 0)` was recorded
@@ -85,68 +72,13 @@ struct LastKnownInventoryTests {
         #expect(badlyStale == false)
     }
 
-    /// An empty host is a legitimate host, and the fix must not make emptiness
-    /// unreportable — only unsynthesizable.
-    @Test("An empty VM list libvirtd actually gave is a real answer")
-    func aRecordedEmptyListIsServedAsAnAnswer() {
-        var inventory = Self.vmIds()
-        let recordedAt = ContinuousClock.now
-        inventory.record([], at: recordedAt)
-
-        guard case .lastKnown(let ids, _, _) = inventory.fallback(now: recordedAt) else {
-            Issue.record("an answer that was recorded must be served, empty or not")
-            return
-        }
-        #expect(ids.isEmpty)
-    }
-
     // MARK: - Ageing
 
-    /// The ordinary hiccup: one failed sweep against a driver that answered a
-    /// moment ago. Serving the last answer beats serving an empty one, and at
-    /// ten seconds old it is not worth escalating over.
-    @Test("A recorded answer is served back when the live query fails")
-    func aRecentAnswerIsServedBack() {
-        var inventory = Self.reservations()
-        let recordedAt = ContinuousClock.now
-        inventory.record((vcpus: 4, memoryBytes: 8 * 1024 * 1024 * 1024), at: recordedAt)
-
-        guard
-            case .lastKnown(let reserved, let age, let badlyStale) = inventory.fallback(
-                now: recordedAt.advanced(by: .seconds(10)))
-        else {
-            Issue.record("a recent answer must be served")
-            return
-        }
-        #expect(reserved.vcpus == 4)
-        #expect(reserved.memoryBytes == 8 * 1024 * 1024 * 1024)
-        #expect(age == .seconds(10))
-        #expect(badlyStale == false)
-    }
-
-    /// Stale beats empty, always — so the value still comes back. What the flag
-    /// buys is that "these are this second's figures" and "these are from an
-    /// hour ago" stop differing only by a log line nobody reads.
-    @Test("An answer nobody has refreshed in minutes is still served — and flagged")
-    func aBadlyStaleAnswerIsStillServed() {
-        var inventory = Self.reservations()
-        let recordedAt = ContinuousClock.now
-        inventory.record((vcpus: 4, memoryBytes: 8 * 1024 * 1024 * 1024), at: recordedAt)
-
-        guard
-            case .lastKnown(let reserved, _, let badlyStale) = inventory.fallback(
-                now: recordedAt.advanced(by: Self.threshold + .seconds(1)))
-        else {
-            Issue.record("a badly stale answer is still the best answer there is")
-            return
-        }
-        #expect(reserved.vcpus == 4)
-        #expect(badlyStale)
-    }
-
-    /// Pins the comparison at `>` rather than `>=`, so the escalation cannot be
-    /// flipped by a refactor without something failing.
-    @Test("An answer exactly at the threshold has not gone bad yet")
+    /// Stale beats empty, always, so the value still comes back past the
+    /// threshold. What the flag buys is that "these are this second's figures"
+    /// and "these are from an hour ago" stop differing only by a log line nobody
+    /// reads. The comparison is pinned at `>` rather than `>=`.
+    @Test("An answer past the threshold is still served, and flagged; one exactly at it is not flagged")
     func thresholdIsExclusive() {
         var inventory = Self.vmIds()
         let recordedAt = ContinuousClock.now
@@ -160,12 +92,13 @@ struct LastKnownInventoryTests {
         #expect(atThreshold == false)
 
         guard
-            case .lastKnown(_, _, let pastThreshold) = inventory.fallback(
+            case .lastKnown(let ids, _, let pastThreshold) = inventory.fallback(
                 now: recordedAt.advanced(by: Self.threshold + .nanoseconds(1)))
         else {
             Issue.record("an answer past the threshold is still an answer")
             return
         }
+        #expect(ids == ["a"])
         #expect(pastThreshold)
     }
 

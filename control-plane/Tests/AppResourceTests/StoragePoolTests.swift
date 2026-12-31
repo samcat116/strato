@@ -49,27 +49,22 @@ struct StoragePoolTests {
             lastHeartbeat: Date())
     }
 
-    @Test("local pool reachability remains replica-local")
+    @Test("Local pool reachability remains replica-local, and no pool behaves like local")
     func localPoolRequiresReplicaAgent() {
         let instant = ClusterInstant.testing(Date())
-        let pool = makePool(mode: .local)
         let holder = makeAgent()
         let other = makeAgent()
         let holderID = holder.id!.uuidString
 
-        #expect(StoragePool.agentCanReach(agent: holder, pool: pool, replicaAgentIds: [holderID], at: instant))
-        #expect(!StoragePool.agentCanReach(agent: other, pool: pool, replicaAgentIds: [holderID], at: instant))
-        #expect(StoragePool.agentCanReach(agent: other, pool: pool, replicaAgentIds: [], at: instant))
-    }
-
-    @Test("no pool behaves like local")
-    func nilPoolBehavesLikeLocal() {
-        let instant = ClusterInstant.testing(Date())
-        let holder = makeAgent()
-        let other = makeAgent()
-        let holderID = holder.id!.uuidString
-        #expect(StoragePool.agentCanReach(agent: holder, pool: nil, replicaAgentIds: [holderID], at: instant))
-        #expect(!StoragePool.agentCanReach(agent: other, pool: nil, replicaAgentIds: [holderID], at: instant))
+        for pool in [makePool(mode: .local), nil] {
+            let name: Comment = pool == nil ? "no pool" : "local pool"
+            func reaches(_ agent: Agent, holders: [String]) -> Bool {
+                StoragePool.agentCanReach(agent: agent, pool: pool, replicaAgentIds: holders, at: instant)
+            }
+            #expect(reaches(holder, holders: [holderID]), name)
+            #expect(!reaches(other, holders: [holderID]), name)
+            #expect(reaches(other, holders: []), name)
+        }
     }
 
     @Test("Ceph requires same site and a fresh healthy client capability")

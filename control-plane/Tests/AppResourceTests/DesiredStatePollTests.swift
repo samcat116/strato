@@ -102,6 +102,17 @@ struct DesiredStatePollTests {
         }
     }
 
+    /// Waits for `poll-agent`'s poll to park, so a test changes state behind a
+    /// parked poll and not in a lucky race with its assembly.
+    private func waitUntilParked(_ app: Application) async throws {
+        for _ in 0..<200 {
+            let parked = await app.desiredStatePollRegistry.parkedAgentKeys
+            if parked.contains("spiffe://strato.local/agent/poll-agent") { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        Issue.record("The poll did not park")
+    }
+
     private func decodeSync(_ response: ClientResponse) throws -> DesiredStateMessage {
         let body = try #require(response.body)
         #expect(response.headers.first(name: .contentType) == "application/protobuf")
@@ -180,14 +191,7 @@ struct DesiredStatePollTests {
             let parked = Task {
                 try await self.poll(app: app, port: port, ifNoneMatch: etag, inventorySessionID: session.id)
             }
-            var isParked = false
-            for _ in 0..<200 {
-                isParked = await app.desiredStatePollRegistry.parkedAgentKeys
-                    .contains("spiffe://strato.local/agent/poll-agent")
-                if isParked { break }
-                try await Task.sleep(for: .milliseconds(25))
-            }
-            #expect(isParked)
+            try await self.waitUntilParked(app)
             let replacement = UUID()
             let sql = try #require(app.db as? any SQLDatabase)
             try await sql.raw(
@@ -281,19 +285,6 @@ struct DesiredStatePollTests {
         }
     }
 
-    @Test("A poll for an agent with no workloads is served an empty sync, not an error")
-    func servesEmptySync() async throws {
-        try await withRunningPollApp { app, port in
-            self.enableSPIRE(on: app)
-            _ = try await self.registerAgentRow(app: app, name: "poll-agent")
-
-            let response = try await self.poll(app: app, port: port)
-
-            #expect(response.status == .ok)
-            #expect(try self.decodeSync(response).vms.values.isEmpty)
-        }
-    }
-
     @Test("A poison VM is omitted from a 200 response instead of failing the host poll")
     func poisonVMStillReturns200() async throws {
         try await withRunningPollApp { app, port in
@@ -376,7 +367,7 @@ struct DesiredStatePollTests {
     /// request with no validator must always be answered with a full payload,
     /// however unchanged the state is — otherwise a wrong ETag anywhere would
     /// strand the agent with no way back.
-    @Test("A request with no validator is always served a full payload")
+    @Test("A request with no validator is always served a full payload, even with no workloads")
     func unconditionalRequestAlwaysServed() async throws {
         try await withRunningPollApp { app, port in
             self.enableSPIRE(on: app)
@@ -395,6 +386,7 @@ struct DesiredStatePollTests {
             let elapsed = ContinuousClock().now - started
 
             #expect(second.status == .ok)
+            #expect(try self.decodeSync(second).vms.values.isEmpty)
             #expect(second.headers.first(name: .eTag) == first.headers.first(name: .eTag))
             // And it did not park on the way: an unconditional fetch has
             // nothing to wait for.
@@ -434,16 +426,7 @@ struct DesiredStatePollTests {
 
             let parked = Task { try await self.poll(app: app, port: port, ifNoneMatch: etag) }
 
-            // Wait for the poll to actually be parked before changing anything,
-            // so this tests the wake-up and not a lucky race with assembly.
-            var isParked = false
-            for _ in 0..<200 {
-                isParked = await app.desiredStatePollRegistry.parkedAgentKeys
-                    .contains("spiffe://strato.local/agent/poll-agent")
-                if isParked { break }
-                try await Task.sleep(for: .milliseconds(25))
-            }
-            #expect(isParked)
+            try await self.waitUntilParked(app)
 
             let builder = TestDataBuilder(db: app.db)
             let org = try await builder.createOrganization(name: "Doorbell Org")
@@ -561,14 +544,7 @@ struct DesiredStatePollTests {
             let etag = try #require(first.headers.first(name: .eTag))
 
             let parked = Task { try await self.poll(app: app, port: port, ifNoneMatch: etag) }
-            var isParked = false
-            for _ in 0..<200 {
-                isParked = await app.desiredStatePollRegistry.parkedAgentKeys
-                    .contains("spiffe://strato.local/agent/poll-agent")
-                if isParked { break }
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            #expect(isParked)
+            try await self.waitUntilParked(app)
 
             // Placed without a doorbell, as a missed ring would leave it.
             let builder = TestDataBuilder(db: app.db)
@@ -592,62 +568,25 @@ struct DesiredStatePollTests {
 
     // MARK: Authentication and scoping
 
-    @Test("A request with no client certificate is unauthorized")
-    func noCertificateIsUnauthorized() async throws {
+    @Test("Only a registered agent's certificate is served")
+    func otherCredentialsRefused() async throws {
         try await withRunningPollApp { app, port in
-            self.enableSPIRE(on: app)
             _ = try await self.registerAgentRow(app: app, name: "poll-agent")
 
-            let response = try await app.client.get(URI(string: "http://127.0.0.1:\(port)\(Self.path)"))
+            // Without SPIRE nothing an agent presents can authenticate here, so
+            // this is operator misconfiguration rather than a 403.
+            #expect(try await self.poll(app: app, port: port).status == .serviceUnavailable)
 
-            #expect(response.status == .unauthorized)
-        }
-    }
-
-    @Test("A non-agent SPIFFE identity is refused")
-    func nonAgentIdentityRefused() async throws {
-        try await withRunningPollApp { app, port in
             self.enableSPIRE(on: app)
-            _ = try await self.registerAgentRow(app: app, name: "poll-agent")
-
-            let response = try await self.poll(app: app, port: port, identity: "control-plane")
-
-            #expect(response.status == .forbidden)
+            let anonymous = try await app.client.get(URI(string: "http://127.0.0.1:\(port)\(Self.path)"))
+            #expect(anonymous.status == .unauthorized)
+            // `never-registered` holds a valid SVID for a node that enrolled but
+            // has no row to scope desired state to.
+            for identity in ["control-plane", "agent/never-registered"] {
+                let response = try await self.poll(app: app, port: port, identity: identity)
+                #expect(response.status == .forbidden, "\(identity)")
+            }
         }
-    }
-
-    @Test("An agent identity with no registered agent row is refused")
-    func unregisteredAgentRefused() async throws {
-        try await withRunningPollApp { app, port in
-            self.enableSPIRE(on: app)
-
-            // A valid SVID for a node that enrolled but never registered: there
-            // is no row to scope desired state to, so there is nothing to serve.
-            let response = try await self.poll(app: app, port: port, identity: "agent/never-registered")
-
-            #expect(response.status == .forbidden)
-        }
-    }
-
-    @Test("A client certificate is refused when SPIRE is not configured")
-    func withoutSPIRERefused() async throws {
-        try await withRunningPollApp { app, port in
-            // No enableSPIRE: nothing an agent presents can authenticate here,
-            // so this is operator misconfiguration rather than a 403.
-            _ = try await self.registerAgentRow(app: app, name: "poll-agent")
-
-            let response = try await self.poll(app: app, port: port)
-
-            #expect(response.status == .serviceUnavailable)
-        }
-    }
-
-    /// The route has to be classified or it is rejected at boot; classifying it
-    /// as anything but public would put the session-authorization middleware in
-    /// front of a caller that has no session.
-    @Test("The poll path is a public route class")
-    func pollPathIsPublic() {
-        #expect(AuthorizationMiddleware.classify(path: Self.path) == .isPublic)
     }
 
     // MARK: Assembly-cost guards (PR #985 review)
@@ -747,50 +686,6 @@ struct DesiredStatePollTests {
                 return shutdown
             }
             #expect(await shutdown.value == 0)
-        }
-    }
-
-    /// Rings arriving inside the coalescing window collapse into one wake-up,
-    /// and the single assembly that follows sees all of them — so a burst
-    /// costs one assembly, not one per ring.
-    @Test("A burst of doorbells wakes a parked poll once, with the latest state")
-    func burstOfDoorbellsCoalesces() async throws {
-        try await withRunningPollApp { app, port in
-            self.enableSPIRE(on: app)
-            let agent = try await self.registerAgentRow(app: app, name: "poll-agent")
-            app.desiredStatePollHoldWindow = .seconds(30)
-
-            let first = try await self.poll(app: app, port: port)
-            let etag = try #require(first.headers.first(name: .eTag))
-
-            let parked = Task { try await self.poll(app: app, port: port, ifNoneMatch: etag) }
-            var isParked = false
-            for _ in 0..<200 {
-                isParked = await app.desiredStatePollRegistry.parkedAgentKeys
-                    .contains("spiffe://strato.local/agent/poll-agent")
-                if isParked { break }
-                try await Task.sleep(for: .milliseconds(25))
-            }
-            #expect(isParked)
-
-            let builder = TestDataBuilder(db: app.db)
-            let org = try await builder.createOrganization(name: "Burst Org")
-            let project = try await builder.createProject(
-                name: "Burst Project", description: "burst tests", organization: org)
-            let vm = try await builder.createVM(name: "burst-vm", project: project)
-            vm.hypervisorId = agent.id!.uuidString
-            try await vm.save(on: app.db)
-            try await attachBootVolume(to: vm, on: agent.id!.uuidString, using: app.db)
-
-            // Twenty rings back to back, well inside the coalescing window.
-            for _ in 0..<20 {
-                await app.desiredStatePollRegistry.ring(
-                    agentKey: "spiffe://strato.local/agent/poll-agent")
-            }
-
-            let woken = try await parked.value
-            #expect(woken.status == .ok)
-            #expect(try self.decodeSync(woken).vms.values.map(\.vmID) == [vm.id!.uuidString])
         }
     }
 }

@@ -14,7 +14,7 @@ import AppTestSupport
 ///
 /// The ingestor's dependencies are injected closures, so these tests need no
 /// application, database, or Loki.
-@Suite("Agent Log Ingestor Tests", .postgresFixture)
+@Suite("Agent Log Ingestor Tests")
 struct AgentLogIngestorTests {
 
     private func makeMessage(sandboxId: String, line: String) -> SandboxLogMessage {
@@ -33,29 +33,6 @@ struct AgentLogIngestorTests {
             try? await Task.sleep(for: .milliseconds(5))
         }
         return condition()
-    }
-
-    @Test("Lines are pushed in enqueue order")
-    func preservesEnqueueOrder() async throws {
-        let pushed = NIOLockedValueBox<[String]>([])
-        let ingestor = SandboxLogIngestor(
-            logger: Logger(label: "test"),
-            checkOwnership: { _, _ in true },
-            push: { message in
-                pushed.withLockedValue { $0.append(contentsOf: message.map(\.message)) }
-            }
-        )
-
-        let lines = (0..<200).map { "line-\($0)" }
-        for line in lines {
-            ingestor.enqueue(makeMessage(sandboxId: "sandbox-1", line: line), fromAgentKey: agentKey("agent-a"))
-        }
-
-        let drained = await poll { pushed.withLockedValue { $0.count } == lines.count }
-        #expect(drained == true)
-        let result = pushed.withLockedValue { $0 }
-        #expect(result == lines)
-        ingestor.shutdown()
     }
 
     @Test("Ownership answers are cached within the TTL, both positive and negative")

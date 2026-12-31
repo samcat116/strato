@@ -341,42 +341,24 @@ struct SPIREServerAPIClientTests {
         }
     }
 
-    @Test("mintJWTSVID rejects a token with no expiry", .timeLimit(.minutes(1)))
-    func mintJWTSVIDRejectsExpiryless() async throws {
+    @Test("mintJWTSVID rejects a token with no expiry and an empty token", .timeLimit(.minutes(1)))
+    func mintJWTSVIDRejectsUnusableTokens() async throws {
         let state = FakeSPIREServerState()
-        var svid = Spire_Api_Types_JWTSVID()
-        svid.token = "minted-jwt-svid"
-        svid.expiresAt = 0
-        await state.setMintedJWTSVID(svid)
-
         try await withFakeSPIREServer(state: state) { client in
-            // A bearer token the caller would be entitled to cache forever.
-            await #expect(throws: SPIREServerAPIError.self) {
-                _ = try await client.mintJWTSVID(
-                    spiffeID: "spiffe://strato.local/vm/abc-123",
-                    audience: ["strato-control-plane"],
-                    ttlSeconds: 300
-                )
-            }
-        }
-    }
-
-    @Test("mintJWTSVID rejects an empty token", .timeLimit(.minutes(1)))
-    func mintJWTSVIDRejectsEmptyToken() async throws {
-        let state = FakeSPIREServerState()
-        var svid = Spire_Api_Types_JWTSVID()
-        svid.token = ""
-        svid.expiresAt = 1_800_000_000
-        await state.setMintedJWTSVID(svid)
-
-        try await withFakeSPIREServer(state: state) { client in
-            // A "successful" mint that produced no credential.
-            await #expect(throws: SPIREServerAPIError.self) {
-                _ = try await client.mintJWTSVID(
-                    spiffeID: "spiffe://strato.local/vm/abc-123",
-                    audience: ["strato-control-plane"],
-                    ttlSeconds: 300
-                )
+            // A bearer token the caller would be entitled to cache forever, and
+            // a "successful" mint that produced no credential.
+            for (token, expiresAt) in [("minted-jwt-svid", 0), ("", 1_800_000_000)] as [(String, Int64)] {
+                var svid = Spire_Api_Types_JWTSVID()
+                svid.token = token
+                svid.expiresAt = expiresAt
+                await state.setMintedJWTSVID(svid)
+                await #expect(throws: SPIREServerAPIError.self, "expires at \(expiresAt)") {
+                    _ = try await client.mintJWTSVID(
+                        spiffeID: "spiffe://strato.local/vm/abc-123",
+                        audience: ["strato-control-plane"],
+                        ttlSeconds: 300
+                    )
+                }
             }
         }
     }

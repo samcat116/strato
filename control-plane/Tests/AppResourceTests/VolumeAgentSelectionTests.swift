@@ -58,57 +58,30 @@ struct VolumeAgentSelectionTests {
         return agent
     }
 
-    @Test("skips a Firecracker-only agent in favor of a QEMU-capable one")
-    func testMixedClusterSelectsQEMUAgent() throws {
-        let agents = [
-            makeAgent(id: "fc-only", hypervisors: [hypervisor(.firecracker)]),
-            makeAgent(id: "qemu-capable", hypervisors: [hypervisor(.qemu)]),
-        ]
+    @Test("Only an online agent with a working QEMU is eligible, whatever else it runs")
+    func eligibility() {
+        let firecracker = makeAgent(id: "firecracker", hypervisors: [hypervisor(.firecracker)])
+        let otherFirecracker = makeAgent(id: "other-firecracker", hypervisors: [hypervisor(.firecracker)])
+        let qemu = makeAgent(id: "qemu", hypervisors: [hypervisor(.qemu)])
+        let offline = makeAgent(id: "offline", hypervisors: [hypervisor(.qemu)], status: .offline)
+        let broken = makeAgent(id: "broken", hypervisors: [hypervisor(.qemu, available: false)])
+        let dual = makeAgent(id: "dual", hypervisors: [hypervisor(.firecracker), hypervisor(.qemu)])
 
-        let selected = try #require(VolumeService.selectVolumeAgent(from: agents, at: .testing(Date())))
-        #expect(selected.name == "qemu-capable")
+        let cases: [(agents: [Agent], selected: String?)] = [
+            ([firecracker, qemu], "qemu"),
+            ([firecracker, otherFirecracker], nil),
+            ([offline, firecracker], nil),
+            ([broken, qemu], "qemu"),
+            ([dual], "dual"),
+        ]
+        for (agents, selected) in cases {
+            #expect(
+                VolumeService.selectVolumeAgent(from: agents, at: .testing(Date()))?.name == selected,
+                "\(agents.map(\.name))")
+        }
     }
 
-    @Test("returns nil when only Firecracker-only agents are online")
-    func testFirecrackerOnlyCluster() {
-        let agents = [
-            makeAgent(id: "fc-1", hypervisors: [hypervisor(.firecracker)]),
-            makeAgent(id: "fc-2", hypervisors: [hypervisor(.firecracker)]),
-        ]
-
-        #expect(VolumeService.selectVolumeAgent(from: agents, at: .testing(Date())) == nil)
-    }
-
-    @Test("ignores QEMU agents that are not online")
-    func testOfflineQEMUAgent() {
-        let agents = [
-            makeAgent(id: "qemu-offline", hypervisors: [hypervisor(.qemu)], status: .offline),
-            makeAgent(id: "fc-online", hypervisors: [hypervisor(.firecracker)]),
-        ]
-
-        #expect(VolumeService.selectVolumeAgent(from: agents, at: .testing(Date())) == nil)
-    }
-
-    @Test("ignores agents whose QEMU probe reported unavailable")
-    func testUnavailableQEMUProbe() {
-        let agents = [
-            makeAgent(id: "qemu-broken", hypervisors: [hypervisor(.qemu, available: false)]),
-            makeAgent(id: "qemu-good", hypervisors: [hypervisor(.qemu)]),
-        ]
-
-        #expect(VolumeService.selectVolumeAgent(from: agents, at: .testing(Date()))?.name == "qemu-good")
-    }
-
-    @Test("accepts an agent that supports both Firecracker and QEMU")
-    func testDualHypervisorAgent() {
-        let agents = [
-            makeAgent(id: "dual", hypervisors: [hypervisor(.firecracker), hypervisor(.qemu)])
-        ]
-
-        #expect(VolumeService.selectVolumeAgent(from: agents, at: .testing(Date()))?.name == "dual")
-    }
-
-    @Test("restricts selection to pool member agents when a member list is set")
+    @Test("restricts selection to pool member agents when a member list is set and isn't empty")
     func testPoolMemberRestriction() throws {
         let member = makeAgent(id: "member", hypervisors: [hypervisor(.qemu)])
         let outsider = makeAgent(id: "outsider", hypervisors: [hypervisor(.qemu)])
@@ -122,15 +95,10 @@ struct VolumeAgentSelectionTests {
         let outsiderOnly = VolumeService.selectVolumeAgent(
             from: [outsider], memberAgentIds: [memberId], at: .testing(Date()))
         #expect(outsiderOnly == nil)
-    }
 
-    @Test("an empty member list leaves every QEMU-capable agent eligible")
-    func testEmptyMemberListIsUnrestricted() {
-        let agents = [makeAgent(id: "any", hypervisors: [hypervisor(.qemu)])]
-
-        #expect(
-            VolumeService.selectVolumeAgent(
-                from: agents, memberAgentIds: [], at: .testing(Date()))?.name == "any")
+        let unrestricted = VolumeService.selectVolumeAgent(
+            from: [outsider], memberAgentIds: [], at: .testing(Date()))
+        #expect(unrestricted?.name == "outsider")
     }
 
     @Test("selection filters on committed disk rather than physical free bytes")

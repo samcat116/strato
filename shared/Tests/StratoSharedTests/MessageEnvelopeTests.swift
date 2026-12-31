@@ -11,6 +11,7 @@ struct MessageEnvelopeTests {
         let bytes = try WireProtocol.encodeEnvelope(message)
         let envelope = try WireProtocol.decodeEnvelope(bytes)
         #expect(envelope.type == .consoleConnect)
+        #expect(envelope.requiredCapabilities.isEmpty)
         let decoded = try envelope.decode(as: ConsoleConnectMessage.self)
         #expect(decoded == message)
         #expect(throws: (any Error).self) { try JSONSerialization.jsonObject(with: bytes) }

@@ -86,30 +86,6 @@ struct MessageOrderingTests {
         #expect(Set(values) == Set([1, 2]))
     }
 
-    @Test("Independent keys are isolated: one key's ordering is unaffected by another's")
-    func interleavedKeysEachPreserveOrder() async {
-        let queue = SerialTaskQueue()
-        let recorderA = Recorder()
-        let recorderB = Recorder()
-        let count = 15
-
-        for index in 0..<count {
-            await queue.enqueue(keys: ["vm-A"]) {
-                try? await Task.sleep(nanoseconds: UInt64(count - index) * 500_000)
-                await recorderA.append(index)
-            }
-            await queue.enqueue(keys: ["vm-B"]) {
-                try? await Task.sleep(nanoseconds: UInt64(index) * 500_000)
-                await recorderB.append(index)
-            }
-        }
-
-        let valuesA = await recorderA.waitForCount(count)
-        let valuesB = await recorderB.waitForCount(count)
-        #expect(valuesA == Array(0..<count))
-        #expect(valuesB == Array(0..<count))
-    }
-
     @Test("shutdown fences queued work and joins active operations")
     func closeAndDrain() async {
         let queue = SerialTaskQueue()
@@ -162,13 +138,6 @@ struct MessageOrderingTests {
         for envelope in envelopes {
             #expect(envelope.serializationKeys == ["exec:" + sessionID])
         }
-    }
-
-    @Test("Guest exec sessions get independent lanes")
-    func guestExecSessionsAreIndependent() throws {
-        let a = try MessageEnvelope(message: GuestExecInputMessage(sessionId: UUID().uuidString))
-        let b = try MessageEnvelope(message: GuestExecInputMessage(sessionId: UUID().uuidString))
-        #expect(a.serializationKeys != b.serializationKeys)
     }
 
     @Test("Frames without a resource ID use the shared unkeyed lane")

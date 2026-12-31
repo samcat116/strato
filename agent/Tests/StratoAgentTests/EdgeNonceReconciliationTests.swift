@@ -198,7 +198,9 @@ struct EdgeNonceReconciliationTests {
             DesiredStateMessage(vms: [Self.vm(vmId, generation: 5, rebootGeneration: 1)]))
         _ = await actuator.waitForPerformed(1)
         #expect(await actuator.performed.map(\.step) == [.reboot])
-        #expect(await actuator.nonces[vmId.uuidString] == AppliedEdgeNonces(reboot: 1))
+        #expect(
+            await actuator.waitForRecord(vmId.uuidString, expecting: AppliedEdgeNonces(reboot: 1))
+                == AppliedEdgeNonces(reboot: 1))
     }
 
     @Test("a volume never owes an edge record, so it plans no adoption item")
@@ -238,7 +240,8 @@ struct EdgeNonceReconciliationTests {
 
         await reconciler.apply(
             DesiredStateMessage(vms: [Self.vm(vmId, generation: 3, restoreGeneration: 2)]))
-        _ = await actuator.waitForPerformed(1)
+        // A sync that finds the adoption still in flight plans nothing for it.
+        await actuator.waitForReport()
 
         #expect(await actuator.performed.map(\.step) == [.adopt])
         #expect(await actuator.nonces[vmId.uuidString] == AppliedEdgeNonces(restore: 1))
@@ -319,7 +322,9 @@ struct EdgeNonceReconciliationTests {
             DesiredStateMessage(vms: [Self.vm(vmId, generation: 4, restoreGeneration: 2)]))
         _ = await actuator.waitForPerformed(3)
         #expect(await actuator.performed.map(\.step) == [.shutdown, .boot, .restore])
-        #expect(await actuator.nonces[vmId.uuidString] == AppliedEdgeNonces(restore: 2))
+        #expect(
+            await actuator.waitForRecord(vmId.uuidString, expecting: AppliedEdgeNonces(restore: 2))
+                == AppliedEdgeNonces(restore: 2))
     }
 
     @Test("a superseded reboot is still consumed, so it cannot fire later")
@@ -360,26 +365,6 @@ struct EdgeNonceReconciliationTests {
         #expect(await actuator.performed.map(\.step) == [.delete])
         // Untouched: there is no manifest entry left to record against.
         #expect(await actuator.nonces[vmId.uuidString] == AppliedEdgeNonces(reboot: 1))
-    }
-
-    // MARK: - Failure
-
-    @Test("a failed reboot is not recorded, so the next sync retries it")
-    func failedEdgeIsNotConsumed() async {
-        let vmId = UUID()
-        let actuator = MockEdgeActuator(presence: [vmId.uuidString: .managed(.running)])
-        await actuator.setNonces([vmId.uuidString: AppliedEdgeNonces()])
-        await actuator.setFailure(TestFailure())
-        let reconciler = Reconciler(
-            actuator: actuator, queue: SerialTaskQueue(), logger: Logger(label: "test"),
-            metadataStore: MetadataStore())
-
-        await reconciler.apply(
-            DesiredStateMessage(vms: [Self.vm(vmId, generation: 2, rebootGeneration: 1)]))
-        _ = await actuator.waitForPerformed(1)
-
-        #expect(await actuator.nonces[vmId.uuidString] == AppliedEdgeNonces())
-        #expect(await reconciler.lastError(for: vmId.uuidString) != nil)
     }
 
     // MARK: - Durable acknowledgement (STR-366)
@@ -510,6 +495,7 @@ struct EdgeNonceReconciliationTests {
         let first = Self.reconciler(actuator)
         await first.apply(DesiredStateMessage(vms: [entry]))
         #expect(await Self.waitForError(first, id) != nil)
+        #expect(await actuator.nonces[id] == AppliedEdgeNonces(reboot: 1))
         #expect(await actuator.durablePending[id] == nil)
 
         await actuator.restart()
@@ -576,7 +562,6 @@ private actor MockEdgeActuator: ReconcileActuator {
     private(set) var nonces: [String: AppliedEdgeNonces] = [:]
     private(set) var recorded: [String] = []
     private(set) var performed: [(step: ReconcileStep, id: String)] = []
-    private var failWith: (any Error)?
     private var failOn: ReconcileStep?
     /// What a restart would read back: the manifest as last durably written.
     private(set) var durable: [String: AppliedEdgeNonces] = [:]
@@ -593,7 +578,6 @@ private actor MockEdgeActuator: ReconcileActuator {
         self.nonces = nonces
         durable = nonces
     }
-    func setFailure(_ error: (any Error)?) { failWith = error }
     func setFailure(on step: ReconcileStep?) { failOn = step }
     func setIntentDurable(_ durable: Bool) { intentDurable = durable }
     func setAcknowledgementDurable(_ durable: Bool) { acknowledgementDurable = durable }
@@ -649,7 +633,6 @@ private actor MockEdgeActuator: ReconcileActuator {
     /// state its previous sync produced — which is what a deferred edge is
     /// about.
     func perform(_ step: ReconcileStep, item: ReconcileWorkItem) throws {
-        if let failWith { throw failWith }
         if step == .reboot || step == .restore { durablePendingAtPerform.append(durablePending[item.id]) }
         performed.append((step, item.id))
         if step == failOn { throw TestFailure() }
@@ -663,7 +646,13 @@ private actor MockEdgeActuator: ReconcileActuator {
         }
     }
 
-    func convergenceDidChange() {}
+    private var hasReported = false
+    func convergenceDidChange() { hasReported = true }
+
+    /// Waits until a work item has finished, not just run its last step.
+    func waitForReport() async {
+        for _ in 0..<12_000 where !hasReported { try? await Task.sleep(for: .milliseconds(5)) }
+    }
 
     func waitForPerformed(_ count: Int, timeoutMillis: Int = 60_000) async -> Int {
         var waited = 0

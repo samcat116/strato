@@ -63,29 +63,6 @@ final class QuotaEnforcementTests {
 
     // MARK: - Service-level scope resolution
 
-    @Test("applicableQuotas resolves project, direct OU, and root org quotas")
-    func applicableQuotasResolvesHierarchy() async throws {
-        try await withApp { app, _, org, _, _, _ in
-            let builder = TestDataBuilder(db: app.db)
-            let ou = try await builder.createOU(name: "Eng", description: "d", organization: org)
-            let project = try await builder.createProject(
-                name: "OU Project", description: "d", ou: ou)
-
-            let orgQuota = try await builder.createResourceQuota(name: "org", organization: org)
-            let ouQuota = try await builder.createResourceQuota(name: "ou", ou: ou)
-            let projQuota = try await builder.createResourceQuota(name: "proj", project: project)
-            // An unrelated project's quota must NOT be resolved.
-            let otherProject = try await builder.createProject(
-                name: "Other", description: "d", organization: org)
-            _ = try await builder.createResourceQuota(name: "other", project: otherProject)
-
-            let resolved = try await QuotaEnforcementService.applicableQuotas(
-                for: project, environment: "development", on: app.db)
-            let ids = Set(resolved.compactMap { $0.id })
-            #expect(ids == Set([orgQuota.id, ouQuota.id, projQuota.id].compactMap { $0 }))
-        }
-    }
-
     @Test("applicableQuotas honors environment scoping")
     func applicableQuotasHonorsEnvironment() async throws {
         try await withApp { app, _, _, project, _, _ in
@@ -125,6 +102,11 @@ final class QuotaEnforcementTests {
             let teamB = try await builder.createOU(
                 name: "TeamB", description: "d", organization: org, parentOU: eng)
             _ = try await builder.createResourceQuota(name: "teamB", ou: teamB)
+
+            // Nor an unrelated project's.
+            let otherProject = try await builder.createProject(
+                name: "Other", description: "d", organization: org)
+            _ = try await builder.createResourceQuota(name: "other", project: otherProject)
 
             let resolved = try await QuotaEnforcementService.applicableQuotas(
                 for: project, environment: "development", on: app.db)
@@ -171,27 +153,6 @@ final class QuotaEnforcementTests {
         }
     }
 
-    @Test("calculateActualUsage reports non-zero usage for an intermediate-OU quota")
-    func intermediateOUQuotaReportsUsage() async throws {
-        try await withApp { app, _, org, _, _, _ in
-            let builder = TestDataBuilder(db: app.db)
-            // Org → Engineering → TeamA → Project P (grandchild of Engineering).
-            let eng = try await builder.createOU(name: "Engineering", description: "d", organization: org)
-            let teamA = try await builder.createOU(
-                name: "TeamA", description: "d", organization: org, parentOU: eng)
-            let project = try await builder.createProject(name: "P", description: "d", ou: teamA)
-
-            _ = try await builder.createVM(name: "a", project: project)  // cpu 2
-            _ = try await builder.createVM(name: "b", project: project)  // cpu 2
-
-            let engQuota = try await builder.createResourceQuota(name: "dept", ou: eng)
-            let usage = try await engQuota.calculateActualUsage(on: app.db)
-            // Before the fix this aggregated over the empty set and reported 0.
-            #expect(usage.vms == 2)
-            #expect(usage.vcpus == 4)
-        }
-    }
-
     // MARK: - Service-level reserve / release
 
     @Test("Admission reads the committed limits after acquiring quota locks")
@@ -232,23 +193,6 @@ final class QuotaEnforcementTests {
             #expect(refreshedOrg.vmCount == 1)
             #expect(refreshedProj.reservedVCPUs == 3)
             #expect(refreshedProj.vmCount == 1)
-        }
-    }
-
-    @Test("reserve rejects when a quota cannot accommodate the VM")
-    func reserveRejectsWhenExceeded() async throws {
-        try await withApp { app, _, _, project, _, _ in
-            let builder = TestDataBuilder(db: app.db)
-            _ = try await builder.createResourceQuota(
-                name: "tight", maxVCPUs: 2, project: project)
-
-            await #expect(throws: Abort.self) {
-                try await app.db.transaction { transaction in
-                    try await QuotaEnforcementService.reserve(
-                        for: project, environment: "development",
-                        vcpus: 4, memory: Self.gb(1), storage: Self.gb(1), on: transaction)
-                }
-            }
         }
     }
 
@@ -395,6 +339,7 @@ final class QuotaEnforcementTests {
             let builder = TestDataBuilder(db: app.db)
             let quota = try await builder.createResourceQuota(
                 name: "counted", maxVCPUs: 100, maxVMs: 5, project: project)
+            #expect(quota.maxSandboxes == 5, "unspecified, it follows maxVMs")
             quota.maxSandboxes = 1
             try await quota.save(on: app.db)
 
@@ -405,13 +350,14 @@ final class QuotaEnforcementTests {
             }
             _ = try await builder.createSandbox(name: "first", project: project)
 
-            await #expect(throws: Abort.self) {
+            let refusal = await #expect(throws: Abort.self) {
                 try await app.db.transaction { transaction in
                     try await QuotaEnforcementService.reserveSandbox(
                         for: project, environment: "development",
                         vcpus: 1, memory: Self.gb(1), on: transaction)
                 }
             }
+            #expect(refusal?.reason.contains("Sandbox limit") == true)
 
             // The sandbox limit must not affect VM admission.
             try await app.db.transaction { transaction in

@@ -130,16 +130,6 @@ struct SandboxConfigDriveTests {
         #expect(decoded.schemaVersion == 2)
     }
 
-    /// A tiny document still fills at least one sector.
-    @Test("block image honors the minimum sector size")
-    func blockImageMinimumSize() throws {
-        let drive = SandboxConfigDrive(
-            sandboxId: "s", identityNonce: "n",
-            guestConfig: SandboxGuestConfig(entrypoint: [], cmd: ["/bin/true"], env: [], workingDir: nil, user: nil),
-            spec: spec())
-        #expect(try drive.blockImage().count >= 512)
-    }
-
     /// `decode(fromBlockImage:)` recovers the document (and its nonce) from the
     /// padded block image — the path the runtime uses to re-learn a sandbox's
     /// identity after an agent restart.
@@ -276,6 +266,7 @@ struct SandboxConfigDriveTests {
         // beside the identity rather than inside the block.
         #expect(obj["hostname"] as? String == "strato-0f1e2d3c4b5a")
         #expect(block["hostname"] == nil)
+        #expect(obj["schema_version"] as? Int == 2)
 
         #expect(block["mac_address"] as? String == "06:00:ac:10:00:05")
         #expect(block["mtu"] as? Int == 1442)
@@ -305,21 +296,6 @@ struct SandboxConfigDriveTests {
         #expect(obj["schema_version"] as? Int == 2)
         // The hostname is not gated on the NIC, so it is here either way.
         #expect(obj["hostname"] as? String == "strato-sb10")
-    }
-
-    @Test("the current schema is stamped with or without a network")
-    func currentSchemaIsAlwaysStamped() throws {
-        let networkFree = SandboxConfigDrive(
-            sandboxId: "sb-11", identityNonce: "n", guestConfig: guestConfig(), spec: spec())
-        #expect(networkFree.schemaVersion == SandboxConfigDrive.schemaVersion)
-        let network = try SandboxConfigDrive.network(for: attachment())
-        let drive = SandboxConfigDrive(
-            sandboxId: "sb-12", identityNonce: "n", guestConfig: guestConfig(), spec: spec(),
-            network: network)
-        #expect(drive.schemaVersion == 2)
-        let obj = try #require(
-            try JSONSerialization.jsonObject(with: try drive.encoded()) as? [String: Any])
-        #expect(obj["schema_version"] as? Int == 2)
     }
 
     @Test("encoding requires a non-empty sandbox identity and nonce")

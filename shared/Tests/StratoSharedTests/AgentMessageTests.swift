@@ -76,97 +76,44 @@ struct AgentMessageTests {
         #expect(decoded._jsonSupportsVolumeIOLimits == nil)
     }
 
-    @Test("Sandbox capability defaults to false unless the runtime advertises it")
-    func agentRegisterSandboxCapability() throws {
-        // Default: a build that merely links protocol v5 does not claim the
-        // capability — placement eligibility requires the explicit flag, so
-        // agents without the sandbox runtime stay out of sandbox scheduling.
-        let implicit = AgentRegisterMessage(
-            agentId: "agent-1",
-            hostname: "hv-01.example",
-            version: "1.2.3",
-            resources: Fixtures.resources
-        )
-        let decodedImplicit = try throughEnvelope(implicit)
-        #expect(decodedImplicit._jsonSandboxCapable == false)
+    private enum Capability: CaseIterable {
+        case sandbox, sandboxNetworking, tpm, resolver, metadataService
 
-        let capable = AgentRegisterMessage(
-            agentId: "agent-2",
-            hostname: "hv-02.example",
-            version: "1.2.3",
-            resources: Fixtures.resources,
-            sandboxCapable: true
-        )
-        let decodedCapable = try throughEnvelope(capable)
-        #expect(decodedCapable._jsonSandboxCapable == true)
+        static func advertised(in message: AgentRegisterMessage) -> [Capability] {
+            allCases.filter { capability in
+                switch capability {
+                case .sandbox: message._jsonSandboxCapable
+                case .sandboxNetworking: message._jsonSandboxNetworkingCapable
+                case .tpm: message._jsonTpmCapable
+                case .resolver: message._jsonResolverCapable
+                case .metadataService: message._jsonMetadataServiceCapable
+                }
+            }
+        }
     }
 
-    /// Sandbox *networking* (STR-103) is a second flag on the same contract,
-    /// and is deliberately independent of the first on the wire: a host that
-    /// runs sandboxes but cannot give them a NIC is a real state, and it is the
-    /// one an agent falls into when its separately-installed guest image lags.
-    @Test("Sandbox networking capability travels separately from the runtime one")
-    func agentRegisterSandboxNetworkingCapable() throws {
-        let runtimeOnly = AgentRegisterMessage(
-            agentId: "agent-1",
-            hostname: "hv-01.example",
-            version: "1.2.3",
-            resources: Fixtures.resources,
-            sandboxCapable: true
-        )
-        let decodedRuntimeOnly = try throughEnvelope(runtimeOnly)
-        #expect(decodedRuntimeOnly._jsonSandboxCapable == true)
-        #expect(decodedRuntimeOnly._jsonSandboxNetworkingCapable == false)
+    /// Placement needs the explicit flag, so a build that merely speaks the
+    /// protocol stays out. The flags are independent on purpose: a host that
+    /// runs sandboxes but cannot give them a NIC (STR-103) is a real state.
+    @Test("A capability is off unless advertised, and each travels on its own")
+    func agentRegisterCapabilities() throws {
+        let silent = AgentRegisterMessage(
+            agentId: "agent-1", hostname: "hv-01.example", version: "1.2.3", resources: Fixtures.resources)
+        #expect(try Capability.advertised(in: throughEnvelope(silent)) == [])
 
-        let networked = AgentRegisterMessage(
-            agentId: "agent-2",
-            hostname: "hv-02.example",
-            version: "1.2.3",
-            resources: Fixtures.resources,
-            sandboxCapable: true,
-            sandboxNetworkingCapable: true
-        )
-        #expect(try throughEnvelope(networked)._jsonSandboxNetworkingCapable == true)
-    }
-
-    @Test("TPM capability defaults to false and is carried when advertised")
-    func agentRegisterTPMCapable() throws {
-        let implicit = AgentRegisterMessage(
-            agentId: "agent-1",
-            hostname: "hv-01.example",
-            version: "1.2.3",
-            resources: Fixtures.resources
-        )
-        #expect(try throughEnvelope(implicit)._jsonTpmCapable == false)
-
-        let capable = AgentRegisterMessage(
-            agentId: "agent-2",
-            hostname: "hv-02.example",
-            version: "1.2.3",
-            resources: Fixtures.resources,
-            tpmCapable: true
-        )
-        #expect(try throughEnvelope(capable)._jsonTpmCapable == true)
-    }
-
-    @Test("Metadata service capability defaults to false")
-    func agentRegisterMetadataServiceCapable() throws {
-        let implicit = AgentRegisterMessage(
-            agentId: "agent-1",
-            hostname: "hv-01.example",
-            version: "1.2.3",
-            resources: Fixtures.resources
-        )
-        #expect(try throughEnvelope(implicit)._jsonMetadataServiceCapable == false)
-
-        let capable = AgentRegisterMessage(
-            agentId: "agent-2",
-            hostname: "hv-02.example",
-            version: "1.2.3",
-            resources: Fixtures.resources,
-            metadataServiceCapable: true
-        )
-        #expect(try throughEnvelope(capable)._jsonMetadataServiceCapable == true)
+        for capability in Capability.allCases {
+            let message = AgentRegisterMessage(
+                agentId: "agent-1",
+                hostname: "hv-01.example",
+                version: "1.2.3",
+                resources: Fixtures.resources,
+                sandboxCapable: capability == .sandbox,
+                sandboxNetworkingCapable: capability == .sandboxNetworking,
+                tpmCapable: capability == .tpm,
+                resolverCapable: capability == .resolver,
+                metadataServiceCapable: capability == .metadataService)
+            #expect(try Capability.advertised(in: throughEnvelope(message)) == [capability])
+        }
     }
 
     @Test("Operating system reporting defaults to the build platform")

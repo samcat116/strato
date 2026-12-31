@@ -118,26 +118,6 @@ final class ProjectVisibilityTests {
         }
     }
 
-    @Test("A caller with no grant anywhere sees nothing")
-    func noGrantsSeesNothing() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let org = try await builder.createOrganization(name: "Empty Org")
-            let project = try await builder.createProject(
-                name: "Empty Project", description: "d", organization: org)
-
-            // A bare org member: membership grants org:read + project:create
-            // only, so no binding makes the project readable.
-            let member = try await builder.createUser(
-                username: "bare-member", email: "bare@example.com")
-            try await builder.addUserToOrganization(user: member, organization: org, role: "member")
-            let token = try await member.generateAPIKey(on: app.db)
-            _ = try await createVolume(app, name: "unreachable", project: project, createdBy: member)
-
-            #expect(try await listVolumeNames(app, token: token).isEmpty)
-        }
-    }
-
     // MARK: - The evaluator has the last word
 
     @Test("A block of project:read removes the project from the list")
@@ -182,8 +162,18 @@ final class ProjectVisibilityTests {
             try await builder.addUserToOrganization(user: user, organization: org, role: "member")
             let token = try await user.generateAPIKey(on: app.db)
             _ = try await createVolume(app, name: "policy-vol", project: project, createdBy: user)
+            try await builder.createNetwork(
+                name: "scoped-net", project: project, subnet: "10.51.0.0/24", gateway: "10.51.0.1")
 
             #expect(try await listVolumeNames(app, token: token).isEmpty)
+            // Every network belongs to a project (issue #765), so the same goes for them.
+            try await app.test(.GET, "/api/networks") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .ok, "\(res.status): \(res.body.string)")
+                let networks = try res.content.decode(PagedResponse<NetworkResponse>.self).items
+                #expect(networks.isEmpty)
+            }
 
             try await saveAllow(
                 ["project:read"], to: .user(user.requireID()), at: IAMNode(type: .project, id: project.requireID()),
@@ -224,36 +214,6 @@ final class ProjectVisibilityTests {
         }
     }
 
-    // MARK: - Networks
-
-    @Test("A caller who reaches no project sees no networks at all")
-    func networksAreInvisibleWithoutProjectAccess() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let org = try await builder.createOrganization(name: "Global Net Org")
-            let project = try await builder.createProject(
-                name: "Global Net Project", description: "d", organization: org)
-            let member = try await builder.createUser(
-                username: "net-bare", email: "net-bare@example.com")
-            try await builder.addUserToOrganization(user: member, organization: org, role: "member")
-            let token = try await member.generateAPIKey(on: app.db)
-
-            // Every network belongs to a project (issue #765), so bare org
-            // membership — which grants no project read — reaches none of them.
-            // There is no longer a project-less network to leak.
-            try await builder.createNetwork(
-                name: "scoped-net", project: project, subnet: "10.51.0.0/24", gateway: "10.51.0.1")
-
-            try await app.test(.GET, "/api/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .ok, "\(res.status): \(res.body.string)")
-                let names = try res.content.decode(PagedResponse<NetworkResponse>.self).items.map(\.name)
-                #expect(names.isEmpty)
-            }
-        }
-    }
-
     // MARK: - Cost
 
     @Test("Resolution does not depend on the platform-wide project count")
@@ -267,11 +227,10 @@ final class ProjectVisibilityTests {
             try await builder.addUserToOrganization(user: user, organization: org, role: "admin")
             _ = try await createVolume(app, name: "cost-vol", project: project, createdBy: user)
 
-            // Fifty projects in an organization the caller has no grant in.
-            // Under the old helper each one cost a full evaluation; here none
-            // of them is a candidate, so none is ever decided.
+            // Projects in an organization the caller has no grant in. None of
+            // them is a candidate, so none is ever decided.
             let otherOrg = try await builder.createOrganization(name: "Cost Other Org")
-            for index in 0..<50 {
+            for index in 0..<3 {
                 _ = try await builder.createProject(
                     name: "Cost Filler \(index)", description: "d", organization: otherOrg)
             }

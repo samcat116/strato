@@ -40,10 +40,6 @@ extension Volume {
         setDesiredStatus(newDesired)
         generation += 1
     }
-
-    package func bumpFixtureGeneration() {
-        generation += 1
-    }
 }
 
 extension SnapshotArtifactResource {

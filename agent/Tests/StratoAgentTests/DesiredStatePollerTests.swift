@@ -182,22 +182,6 @@ struct DesiredStatePollerTests {
         #expect(await cp.validators == [nil, nil])
     }
 
-    @Test("The refetch interval is measured from the last unconditional fetch")
-    func conditionalUntilIntervalElapses() async throws {
-        let cp = FakeControlPlane(
-            responses: [.success(try Self.ok(etag: "\"a\""))],
-            fallback: .success(Self.notModified(etag: "\"a\"")))
-        let log = DeliveryLog()
-        let poller = makePoller(
-            controlPlane: cp, log: log, fullRefetchInterval: .seconds(300), clock: TestClock())
-
-        await poller.runOnce()
-        await poller.runOnce()
-        await poller.runOnce()
-
-        #expect(await cp.validators == [nil, "\"a\"", "\"a\""])
-    }
-
     // MARK: Payload handling
 
     @Test("A 200 delivers the envelope and adopts its ETag")
@@ -259,20 +243,6 @@ struct DesiredStatePollerTests {
         #expect(await log.envelopes.count == 1)
     }
 
-    @Test("A message of the wrong type is not delivered to the reconciler")
-    func wrongMessageTypeIgnored() async throws {
-        let cp = FakeControlPlane(
-            responses: [.success(try Self.wrongType())],
-            fallback: .success(Self.notModified(etag: "\"x\"")))
-        let log = DeliveryLog()
-        let poller = makePoller(controlPlane: cp, log: log, clock: TestClock())
-
-        await poller.runOnce()
-
-        #expect(await log.envelopes.isEmpty)
-        #expect(await poller.lastSuccessfulFullRefetchAt == nil)
-    }
-
     // MARK: Failures
 
     @Test("A failed fetch backs off and does not consume the refetch interval")
@@ -325,82 +295,41 @@ struct DesiredStatePollerTests {
         #expect(await poller.lastSuccessfulFullRefetchAt == afterSuccessfulResponse)
     }
 
-    @Test("An unexpected unconditional status does not advance the full-refetch clock")
-    func unexpectedStatusDoesNotAdvanceFullRefetchClock() async throws {
-        let unexpected = DesiredStatePollResponse(status: 503, etag: nil, body: Data())
-        let cp = FakeControlPlane(
-            responses: [.success(unexpected)],
-            fallback: .success(try Self.ok(etag: "\"a\"")))
-        let poller = makePoller(controlPlane: cp, log: DeliveryLog(), clock: TestClock())
-
-        await poller.runOnce()
-
-        #expect(await cp.validators == [nil])
-        #expect(await poller.lastSuccessfulFullRefetchAt == nil)
-    }
-
     // MARK: Pacing (STR-291)
 
-    /// The metastable case: an undecodable payload clears the ETag, so every
-    /// retry is an unconditional request the control plane must answer with a
-    /// freshly assembled full payload. Unpaced, the pair hot-loops.
-    @Test("An undecodable payload backs off, doubling across consecutive failures")
-    func undecodablePayloadBacksOff() async throws {
-        let cp = FakeControlPlane(responses: [], fallback: .success(Self.garbage()))
-        let clock = TestClock()
-        let poller = makePoller(controlPlane: cp, log: DeliveryLog(), clock: clock)
+    /// Every kind of answer the loop cannot use.
+    enum UnusableAnswer: CaseIterable {
+        case undecodable, wrongType, unconditionalNotModified, unexpectedStatus
+    }
 
-        await poller.runOnce()
-        await poller.runOnce()
-        await poller.runOnce()
+    /// The metastable case: an unusable answer leaves no ETag, so every retry
+    /// is an unconditional request the control plane must answer with a freshly
+    /// assembled full payload. Unpaced, the pair hot-loops.
+    @Test(
+        "An answer the agent cannot use is not delivered and backs off, doubling each time",
+        arguments: UnusableAnswer.allCases)
+    func unusableAnswerBacksOff(_ answer: UnusableAnswer) async throws {
+        let response =
+            switch answer {
+            case .undecodable: Self.garbage()
+            case .wrongType: try Self.wrongType()
+            case .unconditionalNotModified: Self.notModified(etag: "\"a\"")
+            case .unexpectedStatus: DesiredStatePollResponse(status: 503, etag: nil, body: Data())
+            }
+        let cp = FakeControlPlane(responses: [], fallback: .success(response))
+        let log = DeliveryLog()
+        let clock = TestClock()
+        let poller = makePoller(controlPlane: cp, log: log, clock: clock)
+
+        for _ in 0..<3 { await poller.runOnce() }
 
         #expect(clock.sleeps == [.seconds(1), .seconds(2), .seconds(4)])
         #expect(await poller.unusableResponses == 3)
-    }
-
-    @Test("A wrong-type payload backs off before the next attempt")
-    func wrongTypePayloadBacksOff() async throws {
-        let cp = FakeControlPlane(responses: [], fallback: .success(try Self.wrongType()))
-        let clock = TestClock()
-        let poller = makePoller(controlPlane: cp, log: DeliveryLog(), clock: clock)
-
-        await poller.runOnce()
-        await poller.runOnce()
-
-        #expect(clock.sleeps == [.seconds(1), .seconds(2)])
-        #expect(await poller.unusableResponses == 2)
-    }
-
-    @Test("An unconditional 304 backs off instead of re-polling immediately")
-    func unconditional304BacksOff() async throws {
-        // The first fetch is always unconditional, so a fallback of 304s is a
-        // server (or intermediary) answering every unconditional request with
-        // "not modified".
-        let cp = FakeControlPlane(responses: [], fallback: .success(Self.notModified(etag: "\"a\"")))
-        let clock = TestClock()
-        let poller = makePoller(controlPlane: cp, log: DeliveryLog(), clock: clock)
-
-        await poller.runOnce()
-        await poller.runOnce()
-
-        #expect(clock.sleeps == [.seconds(1), .seconds(2)])
-        #expect(await poller.unusableResponses == 2)
+        #expect(await cp.validators == [nil, nil, nil])
+        #expect(await log.envelopes.isEmpty)
+        #expect(await poller.lastSuccessfulFullRefetchAt == nil)
         // An unconditional 304 is a protocol violation, not the idle state.
         #expect(await poller.notModifiedResponses == 0)
-    }
-
-    @Test("An unexpected status backs off before the next attempt")
-    func unexpectedStatusBacksOff() async throws {
-        let unexpected = DesiredStatePollResponse(status: 503, etag: nil, body: Data())
-        let cp = FakeControlPlane(responses: [], fallback: .success(unexpected))
-        let clock = TestClock()
-        let poller = makePoller(controlPlane: cp, log: DeliveryLog(), clock: clock)
-
-        await poller.runOnce()
-        await poller.runOnce()
-
-        #expect(clock.sleeps == [.seconds(1), .seconds(2)])
-        #expect(await poller.unusableResponses == 2)
     }
 
     /// The backoff used to reset after any *completed* round trip, before the

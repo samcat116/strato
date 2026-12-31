@@ -14,7 +14,7 @@ vi.mock("@/components/vms/vm-guest-configuration-card", () => ({ VMGuestConfigur
 
 const mocks = vi.hoisted(() => ({
   vmExec: vi.fn(), sandboxExec: vi.fn(), terminals: [] as TestTerminal[],
-  vm: { id: "vm-1", name: "Test VM", status: "Running", guestAgentEnabled: true, conditions: {}, createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+  vm: { id: "vm-1", name: "Test VM", status: "Running", guestAgentEnabled: true as boolean | undefined, conditions: {}, createdAt: "2026-01-01", updatedAt: "2026-01-01" },
   allowed: true,
 }));
 vi.mock("@/lib/api/vms", () => ({ vmsApi: { exec: mocks.vmExec } }));
@@ -107,6 +107,7 @@ describe("VM exec UI", () => {
   it.each([
     ["Stopped", true, "VM is not running"],
     ["Running", false, "Strato guest agent channel is disabled"],
+    ["Running", undefined, "Guest-agent opt-in state is unavailable"],
   ])("explains %s / enabled=%s without minting", (status, enabled, text) => {
     mocks.vm.status = status; mocks.vm.guestAgentEnabled = enabled;
     render(<VMDetailPage id="vm-1" />);

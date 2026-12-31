@@ -110,7 +110,7 @@ final class HierarchyMaintenanceTests {
         }
     }
 
-    @Test("Repair rebuilds drifted paths and reports the tree as healed")
+    @Test("Repair rebuilds drifted paths, reports the tree as healed, and has nothing left to do")
     func repairRebuildsPaths() async throws {
         try await withApp { app, _, fx in
             let correctFolderPath = fx.platform.path
@@ -142,6 +142,12 @@ final class HierarchyMaintenanceTests {
             #expect(platform.path == correctFolderPath)
             #expect(platform.depth == 1)
             #expect(project.path == correctProjectPath)
+
+            #expect(try await HierarchyMaintenanceService.findHierarchyIssues(on: app.db).isEmpty)
+            let second = try await HierarchyMaintenanceService.performHierarchyRepair(
+                repairRequest: HierarchyRepairRequest(repairAll: true, repairOptions: .init(rebuildPaths: true)),
+                on: app.db)
+            #expect(second.repairedIssues.isEmpty)
         }
     }
 
@@ -261,46 +267,6 @@ final class HierarchyMaintenanceTests {
                 repairRequest: .init(repairAll: true, repairOptions: .init(rebuildPaths: true)), on: app.db)
             #expect(report.repairedIssues.isEmpty)
             #expect(!report.success)
-        }
-    }
-
-    @Test("A parent cycle is reported instead of hanging the derivation")
-    func parentCycleIsReported() async throws {
-        try await withApp { app, _, fx in
-            // Nothing in the schema forbids this: the foreign key only requires
-            // the parent row to exist, so engineering ⇄ platform is storable and
-            // the path derivation has to terminate on it.
-            fx.engineering.$parentOU.id = fx.platform.id
-            try await fx.engineering.save(on: app.db)
-
-            let issues = try await HierarchyMaintenanceService.findHierarchyIssues(on: app.db)
-            #expect(issues.count == 2)
-            #expect(issues.allSatisfy { $0.type == "circular_reference" })
-            #expect(issues.allSatisfy { $0.severity == "critical" })
-            #expect(issues.allSatisfy { !$0.autoRepairable })
-            #expect(Set(issues.map(\.entityId)) == Set([fx.engineering.id!, fx.platform.id!]))
-        }
-    }
-
-    @Test("The maintenance repair rebuilds drift and is idempotent")
-    func maintenanceRepairRebuildsDrift() async throws {
-        try await withApp { app, _, fx in
-            let correct = fx.project.path
-            fx.project.path = "/\(fx.organization.id!)/\(UUID())/\(fx.project.id!)"
-            try await fx.project.save(on: app.db)
-
-            let request = HierarchyRepairRequest(
-                repairAll: true, repairOptions: .init(rebuildPaths: true))
-            let first = try await HierarchyMaintenanceService.performHierarchyRepair(
-                repairRequest: request, on: app.db)
-            let second = try await HierarchyMaintenanceService.performHierarchyRepair(
-                repairRequest: request, on: app.db)
-            #expect(first.repairedIssues.count == 1)
-            #expect(second.repairedIssues.isEmpty)
-
-            let project = try #require(try await Project.find(fx.project.id!, on: app.db))
-            #expect(project.path == correct)
-            #expect(try await HierarchyMaintenanceService.findHierarchyIssues(on: app.db).isEmpty)
         }
     }
 

@@ -65,38 +65,23 @@ struct TracingContextPropagationTests {
 
     /// The regression this guards: a future-based middleware severs the Swift
     /// task, and everything below it loses the request's `ServiceContext`.
-    /// Without a restore, spans started downstream have no parent to attach to.
-    @Test("future-based middleware drops the task-local context")
-    func eventLoopChainSeversContext() async throws {
-        let app = try await Application.makeForTesting()
-        app.middleware.use(MarkerBindingMiddleware(marker: "request-span"))
-        app.middleware.use(EventLoopChainingMiddleware())
-        app.middleware.use(ContextProbeMiddleware())
-        app.get("probe") { _ in "ok" }
+    /// Without a restore, spans started downstream have no parent to attach to;
+    /// the first case shows that the chain here really severs it.
+    @Test(
+        "the restoring middleware puts back the context that a future-based one drops",
+        arguments: [(false, "absent"), (true, "request-span")])
+    func restoringMiddlewareRebindsContext(restores: Bool, expected: String) async throws {
+        try await withTestApp(configureApp: { _ in }) { app in
+            app.middleware.use(MarkerBindingMiddleware(marker: "request-span"))
+            app.middleware.use(EventLoopChainingMiddleware())
+            if restores { app.middleware.use(ServiceContextRestoringMiddleware()) }
+            app.middleware.use(ContextProbeMiddleware())
+            app.get("probe") { _ in "ok" }
 
-        try await app.test(.GET, "/probe") { res async throws in
-            let observed = res.headers.first(name: ContextProbeMiddleware.headerName)
-            #expect(observed == "absent")
+            try await app.test(.GET, "/probe") { res async throws in
+                #expect(res.headers.first(name: ContextProbeMiddleware.headerName) == expected)
+            }
         }
-
-        try await app.shutdownForTesting()
-    }
-
-    @Test("the restoring middleware puts the request's context back")
-    func restoringMiddlewareRebindsContext() async throws {
-        let app = try await Application.makeForTesting()
-        app.middleware.use(MarkerBindingMiddleware(marker: "request-span"))
-        app.middleware.use(EventLoopChainingMiddleware())
-        app.middleware.use(ServiceContextRestoringMiddleware())
-        app.middleware.use(ContextProbeMiddleware())
-        app.get("probe") { _ in "ok" }
-
-        try await app.test(.GET, "/probe") { res async throws in
-            let observed = res.headers.first(name: ContextProbeMiddleware.headerName)
-            #expect(observed == "request-span")
-        }
-
-        try await app.shutdownForTesting()
     }
 
     /// End-to-end over the real middleware stack: by the time a request reaches

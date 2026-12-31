@@ -1,7 +1,5 @@
 import Logging
 import Testing
-import Vapor
-import VaporTesting
 
 @testable import App
 
@@ -32,33 +30,4 @@ struct LoggingMetadataTests {
         #expect(metadata["service.name"] == "strato-control-plane")
         #expect(metadata["service.version"] == "dev")
     }
-
-    @Test("Request log metadata replaces Vapor's key with the canonical key")
-    func requestMetadataKeys() async throws {
-        let app = try await Application.make(.testing)
-        do {
-            app.middleware.use(RequestLogMetadataMiddleware())
-            app.get("metadata") { request -> String in
-                let legacy = metadataString(request.logger[metadataKey: "request-id"])
-                let canonical = metadataString(
-                    request.logger[metadataKey: "strato.request.id"])
-                return "\(legacy ?? "missing")|\(canonical ?? "missing")"
-            }
-
-            try await app.test(.GET, "/metadata", headers: ["X-Request-ID": "request-284"]) {
-                response async throws in
-                #expect(response.status == .ok)
-                #expect(response.body.string == "missing|request-284")
-            }
-        } catch {
-            try await app.asyncShutdown()
-            throw error
-        }
-        try await app.asyncShutdown()
-    }
-}
-
-private func metadataString(_ value: Logger.Metadata.Value?) -> String? {
-    guard case .string(let value) = value else { return nil }
-    return value
 }

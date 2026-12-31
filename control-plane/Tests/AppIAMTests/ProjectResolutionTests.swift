@@ -175,7 +175,9 @@ final class ProjectResolutionTests {
     /// on a project in it — the shape that used to succeed at all seven, landing
     /// in two different projects depending on which endpoint was asked. Having
     /// somewhere obvious to put the resource is exactly what no longer helps.
-    @Test("Naming no project is refused at every create, identically")
+    /// The refusal carries the endpoint's verb: floating IPs *allocate* where
+    /// the others *create*.
+    @Test("Naming no project is refused at every create, with the endpoint's own verb")
     func omittedProjectIsRefusedAtEveryCreate() async throws {
         try await withProjectResolutionApp { fixture in
             try await postEachCreate(fixture, projectId: nil, suffix: "noproject") { route, res in
@@ -183,121 +185,67 @@ final class ProjectResolutionTests {
                 #expect(
                     res.body.string.contains("projectId is required"),
                     "\(route) answered \(res.body.string)")
+                let phrase =
+                    switch route {
+                    case "/api/floating-ips": "name the project to allocate floating IPs in"
+                    case "/api/volumes": "name the project to create volumes in"
+                    default: "name the project to create"
+                    }
+                #expect(res.body.string.contains(phrase), "\(route) answered \(res.body.string)")
             }
         }
     }
 
-    /// The refusal above is not a symptom of the organization being empty or
-    /// ambiguous — nothing counts its projects any more. This is the scenario
-    /// the deleted `fallbackIsStableAcrossSeveralProjects` set up (an
-    /// organization with several projects, where the old fallback had to pick
-    /// one and be able to pick the same one twice); the answer is now that the
-    /// question is not asked.
-    @Test("Several projects in the organization are not chosen between")
-    func severalProjectsAreNotGuessedBetween() async throws {
-        try await withProjectResolutionApp { fixture in
-            for index in 0..<4 {
-                _ = try await fixture.builder.createProject(
-                    name: "Later Project \(index)",
-                    description: "A project the old fallback would have had to rank",
-                    organization: fixture.org
-                )
-            }
-
-            try await postEachCreate(fixture, projectId: nil, suffix: "several") { route, res in
-                #expect(res.status == .badRequest, "\(route) answered \(res.status)")
-                #expect(
-                    res.body.string.contains("projectId is required"),
-                    "\(route) answered \(res.body.string)")
-            }
-        }
-    }
-
-    /// The positive half: a named project is where the resource actually lands,
-    /// and it is the one named rather than whichever the old fallback would have
-    /// ranked first. Without this the suite would only prove refusals, and a
-    /// resolver returning the wrong row would pass everything above.
-    @Test("A named project is the one the resource lands in")
+    /// The positive half: a named project is where the resource actually lands.
+    /// Without this the suite would only prove refusals, and a resolver
+    /// returning the wrong row would pass everything above. Every create
+    /// authorizes its explicit project directly, so having no current
+    /// organization changes nothing. VMs and sandboxes are in
+    /// `ExternalProjectEditorTests`.
+    @Test("A named project is the one the resource lands in, with or without a current organization")
     func namedProjectIsWhereTheResourceLands() async throws {
         try await withProjectResolutionApp { fixture in
-            // Created after — and sorting after — the fixture's project, so
-            // neither of the two retired fallbacks would have chosen it.
+            // Created after the fixture's project, so neither the oldest
+            // project nor one named Default Project.
             let target = try await fixture.builder.createProject(
-                name: "Zulu Target Project",
-                description: "Neither the oldest project nor one named Default Project",
-                organization: fixture.org
-            )
+                name: "Zulu Target Project", description: "d", organization: fixture.org)
             let targetID = try target.requireID()
 
-            try await fixture.app.test(.POST, "/api/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
-                try req.content.encode(
-                    CreateNetworkRequest(
-                        name: "named-net", subnet: "10.92.0.0/24", projectId: targetID,
-                        siteId: fixture.siteID))
-            } afterResponse: { res in
-                #expect(res.status == .ok, "\(res.body.string)")
-                let network = try res.content.decode(NetworkResponse.self)
-                #expect(network.projectId == targetID)
-            }
+            let selections: [(name: String, organizationID: UUID?, subnet: String)] = [
+                ("selected", fixture.org.id, "10.92.0.0/24"), ("unselected", nil, "10.93.0.0/24"),
+            ]
+            for (name, selected, subnet) in selections {
+                fixture.user.currentOrganizationId = selected
+                try await fixture.user.save(on: fixture.app.db)
 
-            try await fixture.app.test(.POST, "/api/security-groups") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
-                try req.content.encode(CreateSecurityGroupRequest(name: "named-sg", projectId: targetID))
-            } afterResponse: { res in
-                #expect(res.status == .ok, "\(res.body.string)")
-                let securityGroup = try res.content.decode(SecurityGroupResponse.self)
-                #expect(securityGroup.projectId == targetID)
-            }
+                try await fixture.app.test(.POST, "/api/networks") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                    try req.content.encode(
+                        CreateNetworkRequest(
+                            name: "\(name)-net", subnet: subnet, projectId: targetID, siteId: fixture.siteID))
+                } afterResponse: { res in
+                    #expect(res.status == .ok, "\(name): \(res.body.string)")
+                    let decoded = try res.content.decode(NetworkResponse.self)
+                    #expect(decoded.projectId == targetID)
+                }
 
-            try await fixture.app.test(.POST, "/api/dns-zones") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
-                try req.content.encode(CreateDNSZoneRequest(name: "named.internal", projectId: targetID))
-            } afterResponse: { res in
-                #expect(res.status == .ok, "\(res.body.string)")
-                let dNSZone = try res.content.decode(DNSZoneResponse.self)
-                #expect(dNSZone.projectId == targetID)
-            }
-        }
-    }
+                try await fixture.app.test(.POST, "/api/security-groups") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                    try req.content.encode(CreateSecurityGroupRequest(name: "\(name)-sg", projectId: targetID))
+                } afterResponse: { res in
+                    #expect(res.status == .ok, "\(name): \(res.body.string)")
+                    let decoded = try res.content.decode(SecurityGroupResponse.self)
+                    #expect(decoded.projectId == targetID)
+                }
 
-    /// Every create authorizes its explicit project directly. VMs and sandboxes
-    /// are in `ExternalProjectEditorTests`.
-    @Test("An explicitly named project needs no current organization")
-    func explicitProjectNeedsNoCurrentOrganization() async throws {
-        try await withProjectResolutionApp { fixture in
-            fixture.user.currentOrganizationId = nil
-            try await fixture.user.save(on: fixture.app.db)
-            let projectID = try fixture.project.requireID()
-
-            try await fixture.app.test(.POST, "/api/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
-                try req.content.encode(
-                    CreateNetworkRequest(
-                        name: "no-org-net", subnet: "10.93.0.0/24", projectId: projectID,
-                        siteId: fixture.siteID))
-            } afterResponse: { res in
-                #expect(res.status == .ok, "\(res.body.string)")
-                let network = try res.content.decode(NetworkResponse.self)
-                #expect(network.projectId == projectID)
-            }
-
-            try await fixture.app.test(.POST, "/api/security-groups") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
-                try req.content.encode(CreateSecurityGroupRequest(name: "no-org-sg", projectId: projectID))
-            } afterResponse: { res in
-                #expect(res.status == .ok, "\(res.body.string)")
-                let securityGroup = try res.content.decode(SecurityGroupResponse.self)
-                #expect(securityGroup.projectId == projectID)
-            }
-
-            try await fixture.app.test(.POST, "/api/dns-zones") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
-                try req.content.encode(CreateDNSZoneRequest(name: "no-org.internal", projectId: projectID))
-            } afterResponse: { res in
-                #expect(res.status == .ok, "\(res.body.string)")
-                let dNSZone = try res.content.decode(DNSZoneResponse.self)
-                #expect(dNSZone.projectId == projectID)
+                try await fixture.app.test(.POST, "/api/dns-zones") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                    try req.content.encode(CreateDNSZoneRequest(name: "\(name).internal", projectId: targetID))
+                } afterResponse: { res in
+                    #expect(res.status == .ok, "\(name): \(res.body.string)")
+                    let decoded = try res.content.decode(DNSZoneResponse.self)
+                    #expect(decoded.projectId == targetID)
+                }
             }
         }
     }
@@ -447,37 +395,6 @@ final class ProjectResolutionTests {
                 #expect(res.status == .forbidden)
                 #expect(
                     res.body.string.contains("You don't have permission to create volumes"),
-                    "\(res.body.string)")
-            }
-        }
-    }
-
-    /// The missing-project refusal carries the endpoint's verb too, for the same
-    /// reason the permission refusal does — and it is the one place a caller
-    /// meets that wording without already having been denied.
-    @Test("The missing-project refusal keeps each endpoint's verb")
-    func missingProjectWordingKeepsTheEndpointsVerb() async throws {
-        try await withProjectResolutionApp { fixture in
-            try await fixture.app.test(.POST, "/api/floating-ips") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
-                try req.content.encode(CreateFloatingIPRequest(poolId: UUID(), projectId: nil))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-                #expect(
-                    res.body.string.contains("name the project to allocate floating IPs in"),
-                    "\(res.body.string)")
-            }
-
-            try await fixture.app.test(.POST, "/api/volumes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
-                try req.content.encode(
-                    CreateVolumeRequest(
-                        name: "verbless-vol", description: nil, projectId: nil, environment: nil, sizeGB: 1,
-                        format: nil, volumeType: nil, sourceImageId: nil, iopsTotal: nil, bpsTotal: nil))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-                #expect(
-                    res.body.string.contains("name the project to create volumes in"),
                     "\(res.body.string)")
             }
         }

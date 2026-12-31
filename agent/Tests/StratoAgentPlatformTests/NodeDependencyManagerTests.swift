@@ -666,11 +666,6 @@ private func commandHealth(
     }
 }
 
-private actor CallCounter {
-    private(set) var value = 0
-    func increment() { value += 1 }
-}
-
 private actor InspectionSequence {
     private var values: [NodeDependencyInspection]
     init(_ values: [NodeDependencyInspection]) { self.values = values }

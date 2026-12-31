@@ -60,47 +60,31 @@ final class NetworkControllerTests {
 
     // MARK: - List
 
-    @Test("GET /api/networks lists the caller's project's networks")
-    func listIncludesProjectNetworks() async throws {
-        try await withNetworkTestApp { app, _, project, token in
-            let mine = try await TestDataBuilder(db: app.db).createNetwork(
-                name: "listed-net", project: project, subnet: "10.8.0.0/24", gateway: "10.8.0.1")
-
-            try await app.test(.GET, "/api/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let networks = try res.content.decode(PagedResponse<NetworkResponse>.self).items
-                let listed = networks.first { $0.id == mine.id }
-                #expect(listed?.name == "listed-net")
-                #expect(listed?.projectId == project.id)
-            }
-        }
-    }
-
-    @Test("GET /api/networks?project_id excludes other projects' networks")
+    @Test("GET /api/networks lists the networks of the caller's projects, and project_id narrows it to one")
     func listScopesToProject() async throws {
         try await withNetworkTestApp { app, user, project, token in
-            // A network in a different project that must not appear — including
-            // one sharing the caller's network name, which is legal now.
+            // Two projects may share a network name.
             let builder = TestDataBuilder(db: app.db)
             let otherProject = try await builder.createProject(
                 name: "Other Project",
-                description: "not the caller's project",
+                description: "another project of the caller's",
                 organization: try await Organization.find(user.currentOrganizationId, on: app.db)
             )
-            try await builder.createNetwork(
+            let mine = try await builder.createNetwork(
                 name: "shared-name", project: project, subnet: "10.8.0.0/24", gateway: "10.8.0.1")
-            let hidden = try await builder.createNetwork(
+            let other = try await builder.createNetwork(
                 name: "shared-name", project: otherProject, subnet: "10.9.0.0/24", gateway: "10.9.0.1")
 
-            try await app.test(.GET, "/api/networks?project_id=\(project.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let items = try res.content.decode(PagedResponse<NetworkResponse>.self).items
-                #expect(items.allSatisfy { $0.projectId == project.id })
-                #expect(!items.contains { $0.id == hidden.id })
+            for (query, expected) in [("", [mine, other]), ("?project_id=\(project.id!)", [mine])] {
+                try await app.test(.GET, "/api/networks\(query)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == .ok)
+                    let items = try res.content.decode(PagedResponse<NetworkResponse>.self).items
+                    #expect(Set(items.map(\.id)) == Set(expected.map(\.id)), "\(query)")
+                    #expect(items.first { $0.id == mine.id }?.projectId == project.id)
+                    #expect(items.allSatisfy { $0.name == "shared-name" })
+                }
             }
         }
     }
@@ -215,7 +199,7 @@ final class NetworkControllerTests {
         }
     }
 
-    @Test("POST /api/networks persists a valid network (200)")
+    @Test("A network with an IPv4 subnet gets its first host as the gateway, and a generated ULA /64")
     func createValidNetwork() async throws {
         try await withNetworkTestApp { app, _, project, token in
             try await app.test(.POST, "/api/networks") { req in
@@ -228,9 +212,15 @@ final class NetworkControllerTests {
                 let network = try res.content.decode(NetworkResponse.self)
                 #expect(network.name == "app-net")
                 #expect(network.subnet == "10.20.0.0/24")
-                #expect(network.gateway == "10.20.0.1")  // defaulted to first host
+                #expect(network.gateway == "10.20.0.1")
                 #expect(network.projectId == project.id)
                 #expect(network.attachedInterfaceCount == 0)
+                let subnet6 = try #require(network.subnet6)
+                // RFC 4193 ULA: fd-prefixed, canonical, and always a /64.
+                #expect(subnet6.hasPrefix("fd"))
+                #expect(subnet6.hasSuffix("::/64"))
+                let gateway6 = try #require(network.gateway6)
+                #expect(gateway6 == subnet6.replacingOccurrences(of: "::/64", with: "::1"))
             }
 
             let persisted = try await LogicalNetwork.query(on: app.db)
@@ -367,28 +357,6 @@ final class NetworkControllerTests {
             _ = try await builder.registerAgent(
                 on: app, named: "old-host", protocolCapabilities: current, siteID: Self.fixtureSiteID)
             #expect(try await create("six").status == .ok)
-        }
-    }
-
-    @Test("A network with an IPv4 subnet also gets a generated ULA /64")
-    func createDefaultsToGeneratedULA() async throws {
-        try await withNetworkTestApp { app, _, project, token in
-            try await app.test(.POST, "/api/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateNetworkRequest(
-                        name: "dual-net", subnet: "10.21.0.0/24", gateway: nil, projectId: project.id!))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let network = try res.content.decode(NetworkResponse.self)
-                #expect(network.subnet == "10.21.0.0/24")
-                let subnet6 = try #require(network.subnet6)
-                // RFC 4193 ULA: fd-prefixed, canonical, and always a /64.
-                #expect(subnet6.hasPrefix("fd"))
-                #expect(subnet6.hasSuffix("::/64"))
-                let gateway6 = try #require(network.gateway6)
-                #expect(gateway6 == subnet6.replacingOccurrences(of: "::/64", with: "::1"))
-            }
         }
     }
 
@@ -548,27 +516,6 @@ final class NetworkControllerTests {
         }
     }
 
-    @Test("POST /api/networks rejects an IPv6 subnet overlapping a project sibling (409)")
-    func createRejectsOverlappingSubnet6() async throws {
-        try await withNetworkTestApp { app, user, project, token in
-            let existing = LogicalNetwork(
-                name: "sibling6-net", subnet: "10.26.0.0/24", gateway: "10.26.0.1",
-                subnet6: "fd00:aa:bb:cc::/64", gateway6: "fd00:aa:bb:cc::1",
-                projectID: project.id!, createdByID: user.id!)
-            try await existing.save(on: app.db)
-
-            try await app.test(.POST, "/api/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateNetworkRequest(
-                        name: "clash6-net", subnet: "10.27.0.0/24", gateway: nil,
-                        subnet6: "fd00:00aa:bb:cc::/64", projectId: project.id!))
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-            }
-        }
-    }
-
     @Test("PUT /api/networks adds IPv6 to an in-use v4-only network, bumping the generation")
     func updateAddsIPv6ToInUseNetwork() async throws {
         try await withNetworkTestApp { app, user, project, token in
@@ -646,99 +593,21 @@ final class NetworkControllerTests {
         }
     }
 
-    @Test("POST /api/networks rejects an invalid subnet (400)")
+    @Test("POST /api/networks rejects an invalid subnet, and a gateway outside the subnet (400)")
     func createRejectsInvalidSubnet() async throws {
         try await withNetworkTestApp { app, _, project, token in
-            try await app.test(.POST, "/api/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateNetworkRequest(
-                        name: "bad-net", subnet: "10.0.0.0/31", gateway: nil, projectId: project.id!))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
+            for (subnet, gateway, reason) in [
+                ("10.0.0.0/31", nil, "Invalid subnet"),
+                ("10.30.0.0/24", "10.31.0.1", "is not a host address inside subnet"),
+            ] as [(String, String?, String)] {
+                let response = try await send(
+                    .POST, "", token: token,
+                    body: CreateNetworkRequest(
+                        name: "bad-net", subnet: subnet, gateway: gateway, projectId: project.id!),
+                    in: app)
+                #expect(response.status == .badRequest, "\(subnet)")
+                #expect(try response.content.decode(ErrorBody.self).reason.contains(reason))
             }
-        }
-    }
-
-    @Test("POST /api/networks rejects a gateway outside the subnet (400)")
-    func createRejectsGatewayOutsideSubnet() async throws {
-        try await withNetworkTestApp { app, _, project, token in
-            try await app.test(.POST, "/api/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateNetworkRequest(
-                        name: "bad-gw", subnet: "10.30.0.0/24", gateway: "10.31.0.1", projectId: project.id!))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-        }
-    }
-
-    @Test("POST /api/networks rejects a name already used in the same project (409)")
-    func createRejectsDuplicateNameInProject() async throws {
-        try await withNetworkTestApp { app, _, project, token in
-            try await TestDataBuilder(db: app.db).createNetwork(
-                name: "taken-net", project: project, subnet: "10.39.0.0/24", gateway: "10.39.0.1")
-
-            try await app.test(.POST, "/api/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateNetworkRequest(
-                        name: "taken-net", subnet: "10.40.0.0/24", gateway: nil,
-                        projectId: project.id!))
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-            }
-        }
-    }
-
-    @Test("A non-current agent cannot register into a fleet that already has colliding names")
-    func registrationRefusedWhenNamesAlreadyCollide() async throws {
-        try await withNetworkTestApp { app, user, project, _ in
-            let builder = TestDataBuilder(db: app.db)
-            let org = try #require(try await Organization.find(user.currentOrganizationId, on: app.db))
-            let neighbour = try await builder.createProject(
-                name: "Late Rollback Neighbour", description: "p", organization: org)
-
-            // Two projects legitimately own "default" because every supported
-            // agent understands project-scoped network identity. Registration
-            // must reject older agents before they can endanger that state.
-            try await builder.createNetwork(
-                name: "default", project: project, subnet: "10.50.0.0/24", gateway: "10.50.0.1")
-            try await builder.createNetwork(
-                name: "default", project: neighbour, subnet: "10.51.0.0/24", gateway: "10.51.0.1")
-
-            func register(protocolMajor: Int, named name: String) async throws -> UUID {
-                let message = AgentRegisterMessage(
-                    agentId: name,
-                    hostname: "rollback-host",
-                    version: "1.0.0",
-                    resources: AgentResources(
-                        totalCPU: 8, availableCPU: 8,
-                        totalMemory: 1 << 33, availableMemory: 1 << 33,
-                        totalDisk: 1 << 39, availableDisk: 1 << 39
-                    ),
-                    protocolOffer: .with { $0.major = UInt32(protocolMajor) }
-                )
-                return try await app.agentService.registerAgent(
-                    message, agentName: name, siteID: Self.fixtureSiteID,
-                    organizationScope: .organization(org.id!))
-            }
-
-            await #expect(throws: AgentServiceError.self) {
-                _ = try await register(
-                    protocolMajor: Int(AgentProtocolCompatibility.major) - 1,
-                    named: "rolled-back-agent")
-            }
-            // The refusal is total: no half-registered row survives it.
-            let rows = try await Agent.query(on: app.db).filter(\.$name == "rolled-back-agent").count()
-            #expect(rows == 0)
-
-            // A current agent joins the same fleet without complaint.
-            _ = try await register(
-                protocolMajor: Int(AgentProtocolCompatibility.major), named: "current-agent")
-            let current = try await Agent.query(on: app.db).filter(\.$name == "current-agent").count()
-            #expect(current == 1)
         }
     }
 
@@ -835,25 +704,6 @@ final class NetworkControllerTests {
                 }
             }
             #expect(try await LogicalNetwork.find(networkID, on: app.db)?.subnet == "10.63.0.0/24")
-        }
-    }
-
-    @Test("PUT /api/networks allows a gateway change on an unused network (200)")
-    func updateGatewayOnUnusedNetwork() async throws {
-        try await withNetworkTestApp { app, user, project, token in
-            let network = LogicalNetwork(
-                name: "editable-net", subnet: "10.60.0.0/24", gateway: "10.60.0.1",
-                projectID: project.id!, createdByID: user.id!)
-            try await network.save(on: app.db)
-
-            try await app.test(.PUT, "/api/networks/\(network.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(UpdateNetworkRequest(name: nil, subnet: nil, gateway: "10.60.0.254"))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let updated = try res.content.decode(NetworkResponse.self)
-                #expect(updated.gateway == "10.60.0.254")
-            }
         }
     }
 
@@ -977,7 +827,7 @@ final class NetworkControllerTests {
         }
     }
 
-    @Test("The resolver defaults on and toggles with an observed generation")
+    @Test("The resolver defaults on, toggles with an observed generation, and stays when an edit omits it")
     func resolverEnabledDefaultsOnAndBumpsGeneration() async throws {
         try await withNetworkTestApp { app, user, project, token in
             var created: NetworkResponse?
@@ -1038,6 +888,19 @@ final class NetworkControllerTests {
             // guests were told over DHCP and strand every lease until it
             // renewed, so re-enabling reuses what the network already holds.
             #expect(reEnabled?.resolverIndex == allocated)
+
+            // Every dialog resubmits the whole form, so an older client that
+            // does not know the field must not turn the resolver off by
+            // leaving it out.
+            try await app.test(.PUT, "/api/networks/\(networkID)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try req.content.encode(UpdateNetworkRequest(dnsServers: ["9.9.9.9"]))
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+            }
+            let edited = try await LogicalNetwork.find(networkID, on: app.db)
+            #expect(edited?.resolverEnabled == true)
+            #expect(edited?.dnsServers == ["9.9.9.9"])
         }
     }
 
@@ -1101,41 +964,8 @@ final class NetworkControllerTests {
         }
     }
 
-    @Test("An update that omits the resolver leaves it alone")
-    func resolverIsUntouchedByUnrelatedEdits() async throws {
-        // Every dialog resubmits the whole form, so an older client that does
-        // not know the field must not be able to turn a network's resolver off
-        // by omission.
-        try await withNetworkTestApp { app, user, project, token in
-            var created: NetworkResponse?
-            try await app.test(.POST, "/api/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateNetworkRequest(
-                        name: "res-keep", subnet: "10.67.0.0/24", projectId: project.id!,
-                        resolverEnabled: true))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                created = try res.content.decode(NetworkResponse.self)
-                #expect(created?.resolverEnabled == true)
-            }
-            let networkID = try #require(created?.id)
-
-            try await app.test(.PUT, "/api/networks/\(networkID)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(UpdateNetworkRequest(dnsServers: ["9.9.9.9"]))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-            }
-            let after = try await LogicalNetwork.find(networkID, on: app.db)
-            #expect(after?.resolverEnabled == true)
-            // The list itself is unchanged in shape; only what consumes it moved.
-            #expect(after?.dnsServers == ["9.9.9.9"])
-        }
-    }
-
     @Test("The zone-resolution warning names whichever thing is withholding the resolver")
-    func zoneResolutionWarningBranches() {
+    func zoneResolutionWarningBranches() throws {
         let network = LogicalNetwork(
             name: "warn", subnet: "10.90.0.0/24", projectID: UUID(), resolverIndex: 400)
 
@@ -1146,7 +976,7 @@ final class NetworkControllerTests {
             ResolverCapability.zoneResolutionWarning(
                 network: network, attachedZoneCount: 0, incapableAgentNames: ["old-host"]) == nil)
 
-        let off = try! #require(
+        let off = try #require(
             ResolverCapability.zoneResolutionWarning(
                 network: network, attachedZoneCount: 1, incapableAgentNames: []))
         #expect(off.contains("resolver is off"))
@@ -1157,7 +987,7 @@ final class NetworkControllerTests {
             ResolverCapability.zoneResolutionWarning(
                 network: network, attachedZoneCount: 2, incapableAgentNames: []) == nil)
 
-        let incapable = try! #require(
+        let incapable = try #require(
             ResolverCapability.zoneResolutionWarning(
                 network: network, attachedZoneCount: 2, incapableAgentNames: ["hv-1", "hv-2"]))
         #expect(incapable.contains("hv-1, hv-2"))
@@ -1166,79 +996,53 @@ final class NetworkControllerTests {
 
         // The pre-STR-40 state the backfill exists to remove.
         network.resolverIndex = nil
-        let unallocated = try! #require(
+        let unallocated = try #require(
             ResolverCapability.zoneResolutionWarning(
                 network: network, attachedZoneCount: 1, incapableAgentNames: []))
         #expect(unallocated.contains("no address allocated"))
     }
 
-    @Test("The capability index answers per site")
-    func capabilityIndexScopesBySite() {
-        let siteA = UUID()
-        let siteB = UUID()
-        let index = ResolverCapability.Index(incapable: [
-            .init(siteID: siteB, name: "old-b"),
-            .init(siteID: siteA, name: "old-a2"),
-            .init(siteID: siteA, name: "old-a1"),
-        ])
-
-        #expect(index.incapableAgentNames(forSite: siteA) == ["old-a1", "old-a2"])
-        #expect(index.incapableAgentNames(forSite: siteB) == ["old-b"])
-        // A site with nothing holding it back is capable, not unknown.
-        #expect(index.incapableAgentNames(forSite: UUID()).isEmpty)
-    }
-
-    @Test("subnetsOverlap detects containment, equality, and disjoint ranges")
-    func subnetOverlapLogic() {
+    /// `IPAddressingTests` covers the comparison within a family.
+    @Test("Subnets of different families never overlap, and one that can't be parsed always does")
+    func subnetOverlapAcrossFamilies() {
         #expect(NetworkController.subnetsOverlap("10.0.0.0/16", "10.0.1.0/24"))
-        #expect(NetworkController.subnetsOverlap("10.0.1.0/24", "10.0.0.0/16"))
-        #expect(NetworkController.subnetsOverlap("10.0.0.0/24", "10.0.0.0/24"))
+        #expect(NetworkController.subnetsOverlap("fd00:1::/64", "fd00:1::/64"))
         #expect(!NetworkController.subnetsOverlap("10.0.0.0/24", "10.0.1.0/24"))
-        #expect(!NetworkController.subnetsOverlap("192.168.1.0/24", "10.0.0.0/8"))
+        #expect(!NetworkController.subnetsOverlap("10.0.0.0/8", "::/0"))
+        #expect(NetworkController.subnetsOverlap("10.0.0.0/24", "nonsense"))
+        #expect(NetworkController.subnetsOverlap("nonsense", "fd00:1::/64"))
     }
 
-    @Test("POST /api/networks rejects a subnet overlapping a sibling in the same project (409)")
-    func createRejectsOverlappingSubnet() async throws {
+    @Test("POST /api/networks rejects a name or a range that another network of the project has (409)")
+    func createRejectsClashWithSibling() async throws {
         try await withNetworkTestApp { app, user, project, token in
             let existing = LogicalNetwork(
-                name: "net-a", subnet: "10.50.0.0/16", gateway: "10.50.0.1",
+                name: "taken", subnet: "10.50.0.0/16", gateway: "10.50.0.1",
+                subnet6: "fd00:aa:bb:cc::/64", gateway6: "fd00:aa:bb:cc::1",
                 projectID: project.id!, createdByID: user.id!)
             try await existing.save(on: app.db)
 
-            try await app.test(.POST, "/api/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateNetworkRequest(name: "net-b", subnet: "10.50.1.0/24", projectId: project.id))
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
+            for (name, subnet, subnet6, reason) in [
+                ("taken", "10.60.0.0/24", nil, "A network named 'taken' already exists"),
+                ("inside", "10.50.1.0/24", nil, "Subnet 10.50.1.0/24 overlaps network 'taken'"),
+                (
+                    "same-ipv6", "10.61.0.0/24", "fd00:00aa:bb:cc::/64",
+                    "IPv6 subnet fd00:aa:bb:cc::/64 overlaps network 'taken'"
+                ),
+            ] as [(String, String, String?, String)] {
+                let response = try await send(
+                    .POST, "", token: token,
+                    body: CreateNetworkRequest(
+                        name: name, subnet: subnet, subnet6: subnet6, projectId: project.id!),
+                    in: app)
+                #expect(response.status == .conflict, "\(name)")
+                #expect(try response.content.decode(ErrorBody.self).reason.contains(reason))
             }
         }
     }
 
-    @Test("PUT /api/networks rejects a gateway change while the network is in use (409)")
-    func updateRejectsGatewayChangeWhileInUse() async throws {
-        try await withNetworkTestApp { app, user, project, token in
-            let network = LogicalNetwork(
-                name: "gw-net", subnet: "10.71.0.0/24", gateway: "10.71.0.1",
-                projectID: project.id!, createdByID: user.id!)
-            try await network.save(on: app.db)
-
-            let vm = try await TestDataBuilder(db: app.db).createVM(name: "gw-vm", project: project)
-            let nic = VMNetworkInterface(
-                vmID: vm.id!, logicalNetworkID: network.id!, macAddress: MACAllocator.generateCandidate().description)
-            try await nic.save(on: app.db)
-
-            try await app.test(.PUT, "/api/networks/\(network.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(UpdateNetworkRequest(gateway: "10.71.0.254"))
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-            }
-        }
-    }
-
-    @Test("PUT /api/networks renames a network that is in use")
-    func updateRenamesWhileInUse() async throws {
+    @Test("PUT /api/networks renames a network that is in use, but doesn't change its gateway (409)")
+    func updateWhileInUse() async throws {
         try await withNetworkTestApp { app, user, project, token in
             let network = LogicalNetwork(
                 name: "used-net", subnet: "10.70.0.0/24", gateway: "10.70.0.1",
@@ -1250,16 +1054,18 @@ final class NetworkControllerTests {
                 vmID: vm.id!, logicalNetworkID: network.id!, macAddress: MACAllocator.generateCandidate().description)
             try await nic.save(on: app.db)
 
+            let refused = try await send(
+                .PUT, "/\(network.id!)", token: token, body: UpdateNetworkRequest(gateway: "10.70.0.254"), in: app)
+            #expect(refused.status == .conflict)
+
             // Safe since issue #765: the NIC references the row by id, so the
             // name is a label nothing resolves through.
-            try await app.test(.PUT, "/api/networks/\(network.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(UpdateNetworkRequest(name: "renamed-net", subnet: nil, gateway: nil))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let renamed = try res.content.decode(NetworkResponse.self)
-                #expect(renamed.name == "renamed-net")
-            }
+            let response = try await send(
+                .PUT, "/\(network.id!)", token: token, body: UpdateNetworkRequest(name: "renamed-net"), in: app)
+            #expect(response.status == .ok)
+            let renamed = try response.content.decode(NetworkResponse.self)
+            #expect(renamed.name == "renamed-net")
+            #expect(renamed.gateway == "10.70.0.1")
 
             let reloaded = try await VMNetworkInterface.find(nic.id, on: app.db)
             #expect(reloaded?.logicalNetworkID == network.id)
@@ -1268,68 +1074,38 @@ final class NetworkControllerTests {
 
     // MARK: - Delete
 
-    @Test("DELETE /api/networks removes an unused project network (204)")
-    func deleteUnusedNetwork() async throws {
-        try await withNetworkTestApp { app, user, project, token in
-            let network = LogicalNetwork(
-                name: "throwaway-net", subnet: "10.80.0.0/24", gateway: "10.80.0.1",
-                projectID: project.id!, createdByID: user.id!)
-            try await network.save(on: app.db)
-
-            try await app.test(.DELETE, "/api/networks/\(network.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .noContent)
-            }
-
-            let gone = try await LogicalNetwork.find(network.id, on: app.db)
-            #expect(gone == nil)
-        }
-    }
-
-    @Test("DELETE /api/networks rejects a network in use (409)")
-    func deleteRejectsNetworkInUse() async throws {
-        try await withNetworkTestApp { app, user, project, token in
-            let network = LogicalNetwork(
-                name: "busy-net", subnet: "10.90.0.0/24", gateway: "10.90.0.1",
-                projectID: project.id!, createdByID: user.id!)
-            try await network.save(on: app.db)
-
-            let vm = try await TestDataBuilder(db: app.db).createVM(name: "busy-vm", project: project)
-            let nic = VMNetworkInterface(
-                vmID: vm.id!, logicalNetworkID: network.id!, macAddress: MACAllocator.generateCandidate().description)
-            try await nic.save(on: app.db)
-
-            try await app.test(.DELETE, "/api/networks/\(network.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-            }
-        }
-    }
-
-    @Test("DELETE /api/networks rejects a network carrying only sandbox interfaces (409)")
-    func deleteRejectsNetworkWithSandboxInterface() async throws {
+    @Test("DELETE /api/networks refuses a network with a VM or sandbox interface, and removes an unused one")
+    func deleteOnlyWhenUnused() async throws {
         try await withNetworkTestApp { app, _, project, token in
             let builder = TestDataBuilder(db: app.db)
             let network = try await builder.createNetwork(
-                name: "sandbox-net", project: project, subnet: "10.91.0.0/24", gateway: "10.91.0.1")
-            let sandbox = try await builder.createSandbox(name: "sb", project: project)
-            let nic = SandboxNetworkInterface(
-                sandboxID: try sandbox.requireID(), logicalNetworkID: try network.requireID(),
+                name: "busy-net", project: project, subnet: "10.90.0.0/24", gateway: "10.90.0.1")
+            let networkID = try network.requireID()
+            func delete() async throws -> HTTPStatus {
+                try await send(.DELETE, "/\(networkID)", token: token, body: [String: String](), in: app).status
+            }
+
+            let vm = try await builder.createVM(name: "busy-vm", project: project)
+            let vmNIC = VMNetworkInterface(
+                vmID: try vm.requireID(), logicalNetworkID: networkID,
                 macAddress: MACAllocator.generateCandidate().description)
-            try await nic.save(on: app.db)
+            try await vmNIC.save(on: app.db)
+            #expect(try await delete() == .conflict)
+            try await vmNIC.delete(on: app.db)
 
             // A sandbox NIC holds an address from the same pool, so the network
             // is in use — the guard used to count VM interfaces only.
-            try await app.test(.DELETE, "/api/networks/\(network.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-            }
+            let sandbox = try await builder.createSandbox(name: "sb", project: project)
+            let sandboxNIC = SandboxNetworkInterface(
+                sandboxID: try sandbox.requireID(), logicalNetworkID: networkID,
+                macAddress: MACAllocator.generateCandidate().description)
+            try await sandboxNIC.save(on: app.db)
+            #expect(try await delete() == .conflict)
+            #expect(try await LogicalNetwork.find(networkID, on: app.db) != nil)
+            try await sandboxNIC.delete(on: app.db)
 
-            let stillThere = try await LogicalNetwork.find(network.id, on: app.db)
-            #expect(stillThere != nil)
+            #expect(try await delete() == .noContent)
+            #expect(try await LogicalNetwork.find(networkID, on: app.db) == nil)
         }
     }
 
@@ -1340,25 +1116,31 @@ final class NetworkControllerTests {
     // DHCP option map (issue #876). Held to the DNS zone grammar on write, so a
     // value that would restructure either document never reaches the row.
 
-    @Test("POST /api/networks normalizes the search domain to the zone-name spelling")
+    @Test("POST /api/networks stores a search domain in the zone-name spelling, and a blank one as absent")
     func createNormalizesDomainName() async throws {
         try await withNetworkTestApp { app, _, project, token in
-            try await app.test(.POST, "/api/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateNetworkRequest(
-                        name: "domain-net", subnet: "10.92.0.0/24", projectId: project.id!,
-                        domainName: "  Corp.Example.COM.  "))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let created = try res.content.decode(NetworkResponse.self)
-                #expect(created.domainName == "corp.example.com")
+            // Unlike a zone name, which is a name to serve, one label is enough:
+            // `internal` is a legitimate thing to append to an unqualified
+            // lookup. The structural safety comes from the label grammar, not
+            // from the label count.
+            let cases: [(typed: String, stored: String?)] = [
+                ("  Corp.Example.COM.  ", "corp.example.com"), ("internal", "internal"), ("   ", nil),
+            ]
+            for (index, domain) in cases.enumerated() {
+                let response = try await send(
+                    .POST, "", token: token,
+                    body: CreateNetworkRequest(
+                        name: "domain-net-\(index)", subnet: "10.92.\(index).0/24", projectId: project.id!,
+                        domainName: domain.typed),
+                    in: app)
+                #expect(response.status == .ok, "'\(domain.typed)'")
+                #expect(try response.content.decode(NetworkResponse.self).domainName == domain.stored)
             }
         }
     }
 
-    @Test("POST /api/networks rejects a search domain carrying netplan structure (400)")
-    func createRejectsStructuredDomainName() async throws {
+    @Test("POST /api/networks rejects search domains that break the documents they land in (400)")
+    func createRejectsMalformedDomainNames() async throws {
         try await withNetworkTestApp { app, _, project, token in
             // The interior newlines used to survive the trim and land at
             // netplan's key indentation, giving every static NIC on the network
@@ -1369,30 +1151,10 @@ final class NetworkControllerTests {
                       - to: 0.0.0.0/0
                         via: 10.0.0.99
                 """
-
-            try await app.test(.POST, "/api/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateNetworkRequest(
-                        name: "smuggle-net", subnet: "10.93.0.0/24", projectId: project.id!,
-                        domainName: smuggled))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-
-            let stored = try await LogicalNetwork.query(on: app.db).filter(\.$name == "smuggle-net").first()
-            #expect(stored == nil)
-        }
-    }
-
-    @Test("POST /api/networks rejects search domains that break the documents they land in (400)")
-    func createRejectsMalformedDomainNames() async throws {
-        try await withNetworkTestApp { app, _, project, token in
             // `]`/`,`/`#` make netplan's flow sequence unparseable — cloud-init
             // then discards the whole network-config and the VM boots with no
             // addressing; `"` ends OVN's quoted option early, failing DHCP.
-            let rejected = ["corp.example.com]", "a,b.example.com", "corp.example.com # x", "corp\".com"]
-
+            let rejected = [smuggled, "corp.example.com]", "a,b.example.com", "corp.example.com # x", "corp\".com"]
             for (index, domain) in rejected.enumerated() {
                 try await app.test(.POST, "/api/networks") { req in
                     req.headers.bearerAuthorization = BearerAuthorization(token: token)
@@ -1404,44 +1166,7 @@ final class NetworkControllerTests {
                     #expect(res.status == .badRequest, "'\(domain)' should be rejected")
                 }
             }
-        }
-    }
-
-    @Test("POST /api/networks accepts a single-label search domain")
-    func createAcceptsSingleLabelDomainName() async throws {
-        try await withNetworkTestApp { app, _, project, token in
-            // Unlike a zone name, which is a name to serve: `internal` is a
-            // legitimate thing to append to an unqualified lookup, and both
-            // delivery paths take it. The structural safety comes from the
-            // label grammar, not from the label count.
-            try await app.test(.POST, "/api/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateNetworkRequest(
-                        name: "single-label-net", subnet: "10.97.0.0/24", projectId: project.id!,
-                        domainName: "internal"))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let created = try res.content.decode(NetworkResponse.self)
-                #expect(created.domainName == "internal")
-            }
-        }
-    }
-
-    @Test("POST /api/networks treats a blank search domain as absent")
-    func createTreatsBlankDomainNameAsAbsent() async throws {
-        try await withNetworkTestApp { app, _, project, token in
-            try await app.test(.POST, "/api/networks") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    CreateNetworkRequest(
-                        name: "blank-domain-net", subnet: "10.95.0.0/24", projectId: project.id!,
-                        domainName: "   "))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let created = try res.content.decode(NetworkResponse.self)
-                #expect(created.domainName == nil)
-            }
+            #expect(try await LogicalNetwork.query(on: app.db).count() == 0)
         }
     }
 
@@ -1474,23 +1199,6 @@ final class NetworkControllerTests {
                 #expect(cleared.domainName == nil)
             }
         }
-    }
-
-    @Test("A primary-zone update preserves a domain claimed before the row lock")
-    func primaryZoneUpdateUsesLockedDomain() {
-        // The zone request originally saw old.example and would have prepared
-        // new.example. While it waited for the lock, an explicit domain update
-        // claimed operator.example. The locked value no longer follows the old
-        // zone and therefore survives the zone change.
-        let preserved = NetworkController.searchDomainAfterPrimaryZoneChange(
-            currentDomain: "operator.example", previousZoneName: "old.example",
-            nextZoneName: "new.example", domainNameExplicit: false)
-        #expect(preserved == "operator.example")
-
-        let followed = NetworkController.searchDomainAfterPrimaryZoneChange(
-            currentDomain: "old.example", previousZoneName: "old.example",
-            nextZoneName: "new.example", domainNameExplicit: false)
-        #expect(followed == "new.example")
     }
 
     @Test("The index scan is sequential and skips what it must not hand out")

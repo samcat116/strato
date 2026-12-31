@@ -88,6 +88,8 @@ final class ResolverCapabilityTests {
             let index = try await ResolverCapability.index(on: app.db)
             #expect(index.incapableAgentNames(forSite: siteID) == expected)
             #expect(index.incapableAgentNames(forSite: otherID) == ["elsewhere"])
+            // A site with nothing holding it back is capable, not unknown.
+            #expect(index.incapableAgentNames(forSite: UUID()).isEmpty)
         }
     }
 

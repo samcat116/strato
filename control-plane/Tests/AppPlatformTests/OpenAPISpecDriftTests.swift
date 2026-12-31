@@ -218,12 +218,6 @@ struct OpenAPISpecDriftTests {
             reason: "OpenAPI schema '\(name)' does not declare an inline enum")
     }
 
-    @Test("openapi.yaml is bundled and served from the App resources")
-    func specResourceIsBundled() async throws {
-        let yaml = try #require(OpenAPISpec.yaml, "openapi.yaml was not bundled into the App target")
-        #expect(yaml.contains("openapi: 3.0.3"))
-    }
-
     @Test("Operation resource kinds stay aligned with the backend enum")
     func operationResourceKindsMatchBackend() throws {
         let yaml = try #require(OpenAPISpec.yaml)
@@ -297,7 +291,7 @@ struct OpenAPISpecDriftTests {
 
     @Test("Every registered route is documented in openapi.yaml")
     func routesMatchSpec() async throws {
-        let yaml = try #require(OpenAPISpec.yaml)
+        let yaml = try #require(OpenAPISpec.yaml, "openapi.yaml was not bundled into the App target")
         let specKeys = Self.specOperationKeys(from: yaml)
         #expect(!specKeys.isEmpty, "Failed to parse any operations out of openapi.yaml")
 

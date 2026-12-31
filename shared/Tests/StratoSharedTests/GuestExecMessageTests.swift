@@ -131,7 +131,7 @@ struct GuestExecMessageTests {
         #expect(ack._jsonRequestId != state._jsonRequestId)
     }
 
-    @Test("input carries raw bytes through base64")
+    @Test("input carries raw bytes")
     func inputCarriesRawBytes() throws {
         let payload = Data([0x03, 0x0D, 0xFF])
         let message = GuestExecInputMessage(sessionId: "s-1", rawData: payload)

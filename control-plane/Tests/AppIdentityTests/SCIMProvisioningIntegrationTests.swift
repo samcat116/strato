@@ -149,20 +149,39 @@ struct SCIMProvisioningIntegrationTests {
         }
     }
 
-    @Test("Valid scim_ token lists users through the full middleware stack")
-    func validTokenListsUsers() async throws {
+    @Test("Only the organization's own live scim_ token lists its users; the SCIM handler refuses any other")
+    func onlyOwnLiveTokenListsUsers() async throws {
         try await withTestApp { app in
-            let fixture = try await makeSCIMFixture(app)
-            let orgID = fixture.organization.id!.uuidString
+            let fixture = try await makeSCIMFixture(app, orgName: "Org A", username: "scimadmina")
+            let other = try await makeSCIMFixture(app, orgName: "Org B", username: "scimadminb")
+            func list(token: String?) async throws -> TestingHTTPResponse {
+                try await app.sendRequest(
+                    .GET, "/organizations/\(fixture.organization.requireID())/scim/v2/Users",
+                    beforeRequest: { req in
+                        if let token { req.headers.bearerAuthorization = BearerAuthorization(token: token) }
+                    })
+            }
 
-            try await app.test(.GET, "/organizations/\(orgID)/scim/v2/Users") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.rawToken)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let contentType = res.headers.first(name: .contentType) ?? ""
-                #expect(contentType.contains("application/scim+json"))
-                let body = res.body.string
-                #expect(body.contains("urn:ietf:params:scim:api:messages:2.0:ListResponse"))
+            let listed = try await list(token: fixture.rawToken)
+            #expect(listed.status == .ok)
+            #expect(listed.headers.first(name: .contentType)?.contains("application/scim+json") == true)
+            #expect(listed.body.string.contains("urn:ietf:params:scim:api:messages:2.0:ListResponse"))
+
+            let token = try #require(
+                try await SCIMToken.query(on: app.db)
+                    .filter(\.$tokenHash == SCIMToken.hashToken(fixture.rawToken))
+                    .first()
+            )
+            token.isActive = false
+            try await token.save(on: app.db)
+
+            let refusals: [(String, String?)] = [
+                ("missing", nil), ("other organization", other.rawToken), ("revoked", fixture.rawToken),
+            ]
+            for (name, token) in refusals {
+                let refused = try await list(token: token)
+                #expect(refused.status == .unauthorized, "\(name)")
+                #expect(refused.body.string.contains(scimErrorSchema), "\(name)")
             }
         }
     }
@@ -262,62 +281,6 @@ struct SCIMProvisioningIntegrationTests {
             let memberships = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).count()
             #expect(memberships == 2)
-        }
-    }
-
-    @Test("Missing bearer token is rejected by the SCIM handler, not the session middleware")
-    func missingTokenRejectedByHandler() async throws {
-        try await withTestApp { app in
-            let fixture = try await makeSCIMFixture(app)
-            let orgID = fixture.organization.id!.uuidString
-
-            try await app.test(.GET, "/organizations/\(orgID)/scim/v2/Users") { _ in
-            } afterResponse: { res in
-                #expect(res.status == .unauthorized)
-                let body = res.body.string
-                #expect(body.contains(self.scimErrorSchema))
-            }
-        }
-    }
-
-    @Test("A scim_ token scoped to a different organization is rejected")
-    func crossOrganizationTokenRejected() async throws {
-        try await withTestApp { app in
-            let orgA = try await makeSCIMFixture(app, orgName: "Org A", username: "scimadmina")
-            let orgB = try await makeSCIMFixture(app, orgName: "Org B", username: "scimadminb")
-            let orgAID = orgA.organization.id!.uuidString
-
-            try await app.test(.GET, "/organizations/\(orgAID)/scim/v2/Users") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: orgB.rawToken)
-            } afterResponse: { res in
-                #expect(res.status == .unauthorized)
-                let body = res.body.string
-                #expect(body.contains(self.scimErrorSchema))
-            }
-        }
-    }
-
-    @Test("A revoked scim_ token is rejected")
-    func revokedTokenRejected() async throws {
-        try await withTestApp { app in
-            let fixture = try await makeSCIMFixture(app)
-            let orgID = fixture.organization.id!.uuidString
-
-            let token = try #require(
-                try await SCIMToken.query(on: app.db)
-                    .filter(\.$tokenHash == SCIMToken.hashToken(fixture.rawToken))
-                    .first()
-            )
-            token.isActive = false
-            try await token.save(on: app.db)
-
-            try await app.test(.GET, "/organizations/\(orgID)/scim/v2/Users") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.rawToken)
-            } afterResponse: { res in
-                #expect(res.status == .unauthorized)
-                let body = res.body.string
-                #expect(body.contains(self.scimErrorSchema))
-            }
         }
     }
 

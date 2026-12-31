@@ -7,12 +7,16 @@ import { metadataTargets } from "./metadata-target";
 const get = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/api/client", () => ({ api: { get } }));
 
-/** The paths that the API answers a GET on, as patterns. */
-const readable = readFileSync("../Sources/App/openapi.yaml", "utf8")
-  .split(/^ {2}(?=\/)/m)
+/**
+ * The paths that the API answers a GET on, as patterns. They come from the
+ * generated types, because CI runs these tests without the control plane's
+ * openapi.yaml beside them, and checks that the types match it.
+ */
+const readable = readFileSync("src/types/openapi.ts", "utf8")
+  .split(/^ {4}(?="\/)/m)
   .slice(1)
-  .filter((path) => /^ {4}get:/m.test(path))
-  .map((path) => new RegExp(`^${path.split(":\n")[0].replace(/\{\w+\}/g, "[^/]+")}$`));
+  .filter((path) => /^ {8}get: /m.test(path))
+  .map((path) => new RegExp(`^${path.split('"')[1].replace(/\{\w+\}/g, "[^/]+")}$`));
 
 const resource = { id: "r1", name: "nightly", volumeId: "v1", labels: { team: "web" }, annotations: {} };
 const targets = metadataTargets as unknown as Record<string, (value: unknown) => unknown>;

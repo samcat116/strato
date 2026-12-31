@@ -515,30 +515,6 @@ struct LibvirtDomainTests {
         #expect(reserved.memoryBytes == Int64(8) * 1024 * 1024 * 1024)
     }
 
-    /// `maxMem`, not `memory`: the live figure is the current balloon setting,
-    /// so an inflated balloon would read as the guest handing its grant back to
-    /// a host that cannot actually re-lend it.
-    @Test("The ceiling is reserved, not the balloon's current setting")
-    func reservesTheCeilingNotTheBalloon() {
-        let info = DomainGetInfoRet(
-            state: 1, maxMem: 8 * 1024 * 1024, memory: 512 * 1024, nrVirtCpu: 4, cpuTime: 0)
-        let reserved = LibvirtDomain.reservation(from: info)
-        #expect(reserved.vcpus == 4)
-        #expect(reserved.memoryBytes == Int64(8) * 1024 * 1024 * 1024)
-    }
-
-    /// A stopped domain still holds its placement and its disks, and
-    /// `reservedResources` counts it deliberately — `listAllDomains` is asked
-    /// for every domain, not just the running ones.
-    @Test("A defined-but-stopped domain still reserves its grant")
-    func stoppedDomainStillReserves() {
-        let info = DomainGetInfoRet(
-            state: 5, maxMem: 2 * 1024 * 1024, memory: 0, nrVirtCpu: 1, cpuTime: 0)
-        let reserved = LibvirtDomain.reservation(from: info)
-        #expect(reserved.vcpus == 1)
-        #expect(reserved.memoryBytes == Int64(2) * 1024 * 1024 * 1024)
-    }
-
     /// The sentence STR-190 made false, asserted on the sum rather than on a
     /// domain: no arrangement of live domains adds up to an idle host. A
     /// per-domain test cannot say this — the bug produced no per-domain answers

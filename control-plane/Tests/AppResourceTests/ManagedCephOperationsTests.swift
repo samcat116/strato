@@ -305,8 +305,6 @@ struct ManagedCephOperationsTests {
         }
     }
 
-    // MARK: Upgrades
-
     // MARK: Copies
 
     @Test("One host with a disk is enough for a single copy, and the cluster says what that means")

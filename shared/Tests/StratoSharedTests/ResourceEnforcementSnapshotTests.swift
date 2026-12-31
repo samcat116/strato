@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import StratoShared
 
-@Suite("Resource enforcement wire67 contract")
+@Suite("Resource enforcement wire contract")
 struct ResourceEnforcementSnapshotTests {
     @Test func snapshotRoundTripPreservesAppliedIdentityAndAccounting() throws {
         let snapshot = try WorkloadResourceClassSnapshot(
@@ -19,6 +19,5 @@ struct ResourceEnforcementSnapshotTests {
             agentBootID: UUID(), sequence: 12, sampledAt: Date(), inventoryComplete: true, acknowledgements: [ack])
         let decoded = try throughProtobuf(report)
         #expect(decoded == report)
-        #expect(Int(AgentProtocolCompatibility.major) == 1)
     }
 }

@@ -632,32 +632,24 @@ mod tests {
     }
 
     #[test]
-    fn an_older_schema_is_refused() {
-        let mut c = base_config();
-        c.schema_version = SCHEMA_VERSION - 1;
-        assert_eq!(
-            c.resolve_process(),
-            Err(ConfigError::UnsupportedSchema(SCHEMA_VERSION - 1))
-        );
-    }
-
-    #[test]
     fn a_missing_identity_is_refused() {
         let mut c = base_config();
         c.identity_nonce.clear();
         assert_eq!(c.resolve_process(), Err(ConfigError::MissingIdentity));
     }
 
-    /// A version past this build's is the one that must fail: it can only mean
-    /// the drive carries something this init would silently ignore.
+    /// A newer version must fail as well: it can only mean the drive carries
+    /// something this init would silently ignore.
     #[test]
-    fn a_newer_schema_is_refused() {
-        let mut c = base_config();
-        c.schema_version = SCHEMA_VERSION + 1;
-        assert_eq!(
-            c.resolve_process(),
-            Err(ConfigError::UnsupportedSchema(SCHEMA_VERSION + 1))
-        );
+    fn another_schema_version_is_refused() {
+        for version in [SCHEMA_VERSION - 1, SCHEMA_VERSION + 1] {
+            let mut c = base_config();
+            c.schema_version = version;
+            assert_eq!(
+                c.resolve_process(),
+                Err(ConfigError::UnsupportedSchema(version))
+            );
+        }
     }
 
     #[test]
@@ -678,21 +670,6 @@ mod tests {
         let cfg = GuestConfig::from_slice(json).expect("parse");
         assert!(cfg.warm_hold);
         assert_eq!(cfg.validate(), Ok(()));
-    }
-
-    #[test]
-    fn warm_hold_still_rejects_legacy_schema_and_missing_identity() {
-        let mut c = base_config();
-        c.warm_hold = true;
-        c.schema_version = SCHEMA_VERSION - 1;
-        assert_eq!(
-            c.validate(),
-            Err(ConfigError::UnsupportedSchema(SCHEMA_VERSION - 1))
-        );
-
-        c.schema_version = SCHEMA_VERSION;
-        c.identity_nonce.clear();
-        assert_eq!(c.validate(), Err(ConfigError::MissingIdentity));
     }
 
     #[test]

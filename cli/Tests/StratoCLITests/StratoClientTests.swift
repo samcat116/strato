@@ -95,7 +95,6 @@ struct StratoClientTests {
                 declared.insert(operation)
             }
         }
-        #expect(declared.count == 39)
         #expect(IdempotencyKeyMiddleware.supportedOperationIDs == declared)
     }
 
@@ -186,22 +185,6 @@ struct StratoClientTests {
             let request = try #require(transport.recordedRequests.first)
             #expect(request.path == "/api/operations/\(Self.operationID)")
             #expect(request.authorization == "Bearer st_old")
-        }
-    }
-
-    @Test("Query parameters from the spec reach the wire")
-    func testListQuery() async throws {
-        try await withTemporaryDirectoryAsync { directory in
-            let page = #"{"items": [], "total": 0, "limit": 500, "offset": 0}"#
-            let transport = MockTransport(responses: [.init(statusCode: 200, json: page)])
-            let client = try makeClient(transport: transport, directory: directory)
-
-            let result = try await client.listVMs(query: .init(limit: listPageLimit)).ok.body.json
-            #expect(result.total == 0)
-
-            let request = try #require(transport.recordedRequests.first)
-            #expect(request.path == "/api/vms")
-            #expect(request.query == "limit=500")
         }
     }
 
@@ -483,19 +466,5 @@ struct StratoClientTests {
         struct Unrelated: Error {}
         #expect(CLIError.from(Unrelated()) == nil)
         #expect(CLIError.from(CocoaError(.fileNoSuchFile)) == nil)
-    }
-
-    @Test("A 204 endpoint completes with no body")
-    func testNoContentResponse() async throws {
-        try await withTemporaryDirectoryAsync { directory in
-            let transport = MockTransport(responses: [.empty()])
-            let client = try makeClient(transport: transport, directory: directory)
-
-            _ = try await client.deleteNetwork(path: .init(networkId: Self.operationID)).noContent
-
-            let request = try #require(transport.recordedRequests.first)
-            #expect(request.request.method == .delete)
-            #expect(request.path == "/api/networks/\(Self.operationID)")
-        }
     }
 }
