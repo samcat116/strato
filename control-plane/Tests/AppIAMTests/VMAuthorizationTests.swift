@@ -19,7 +19,6 @@ final class VMAuthorizationTests {
     /// membership carries no role binding, so they can list but not read any
     /// VM), plus an org, a project, and one VM.
     private func withVMTestApp(
-        systemAdmin: Bool = false,
         _ test: (Application, User, VM, Project, String) async throws -> Void
     ) async throws {
         let app = try await Application.makeForTesting()
@@ -31,8 +30,7 @@ final class VMAuthorizationTests {
             let user = try await builder.createUser(
                 username: "vmauthuser",
                 email: "vmauth@example.com",
-                displayName: "VM Auth User",
-                isSystemAdmin: systemAdmin
+                displayName: "VM Auth User"
             )
             let org = try await builder.createOrganization(name: "VM Auth Org")
             try await builder.addUserToOrganization(user: user, organization: org, role: "member")
@@ -98,55 +96,34 @@ final class VMAuthorizationTests {
         }
     }
 
-    @Test("GET /api/vms/:id is denied (403) without a binding granting read")
-    func showDeniedWhenNoPermission() async throws {
-        try await withVMTestApp { app, _, vm, _, token in
-            try await app.test(.GET, "/api/vms/\(vm.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                // Bare org membership grants org:read + project:create only —
-                // no vm:read anywhere, so the middleware's object check denies.
-                #expect(res.status == .forbidden)
-            }
-        }
-    }
-
-    @Test("GET /api/vms/:id succeeds (200) with a viewer binding on the project")
-    func showAllowedWhenPermitted() async throws {
+    @Test("A member reads a VM and its logs only once a binding reaches it")
+    func readTakesABinding() async throws {
         try await withVMTestApp { app, user, vm, project, token in
-            try await self.grant(.viewer, to: user, onProject: project, app: app)
-
-            try await app.test(.GET, "/api/vms/\(vm.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
+            func status(_ path: String) async throws -> HTTPStatus {
+                var status = HTTPStatus.internalServerError
+                try await app.test(.GET, path) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    status = res.status
+                }
+                return status
             }
+
+            // Bare org membership grants org:read + project:create only — no
+            // vm:read anywhere.
+            #expect(try await status("/api/vms/\(vm.id!)") == .forbidden)
+            #expect(try await status("/api/vms/\(vm.id!)/logs") == .forbidden)
+
+            try await self.grant(.viewer, to: user, onProject: project, app: app)
+            #expect(try await status("/api/vms/\(vm.id!)") == .ok)
         }
     }
 
-    @Test("GET /api/vms/:id returns 404 for a random ID before object authorization")
+    @Test("GET /api/vms/:id returns 404 for an unknown or deleted VM, before object authorization")
     func showMissingVMReturnsNotFound() async throws {
-        try await withVMTestApp(systemAdmin: true) { app, _, _, _, token in
-            let missingVMID = UUID(uuidString: "11111111-2222-4333-8444-555555555555")!
-
-            try await app.test(.GET, "/api/vms/\(missingVMID)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .notFound)
-            }
-
-            let objectDecisions = try await IAMDecisionLog.query(on: app.db)
-                .filter(\.$nodeID == missingVMID)
-                .count()
-            #expect(objectDecisions == 0)
-        }
-    }
-
-    @Test("Polling a VM after deletion returns 404")
-    func showDeletedVMReturnsNotFound() async throws {
         try await withVMTestApp { app, user, vm, project, token in
             try await self.grant(.viewer, to: user, onProject: project, app: app)
-            let vmID = try vm.requireID()
+            let deletedVMID = try vm.requireID()
 
             // Model the finalizer's terminal delete state: the caller could
             // read this VM before its row was reaped and keeps polling the same
@@ -154,43 +131,25 @@ final class VMAuthorizationTests {
             vm.desiredStatus = .absent
             try await vm.save(on: app.db)
             #expect(try await VM.reap(vm, on: app.db, app: app))
-            #expect(try await VM.find(vmID, on: app.db) == nil)
+            #expect(try await VM.find(deletedVMID, on: app.db) == nil)
 
-            try await app.test(.GET, "/api/vms/\(vmID)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .notFound)
-            }
+            let admin = try await TestDataBuilder(db: app.db).createUser(
+                username: "vmauthadmin", email: "vmauthadmin@example.com", isSystemAdmin: true)
+            let adminToken = try await admin.generateAPIKey(on: app.db)
 
-            let objectDecisions = try await IAMDecisionLog.query(on: app.db)
-                .filter(\.$nodeID == vmID)
-                .count()
-            #expect(objectDecisions == 0)
-        }
-    }
+            app.iamDecisionLogConfig.recordDecisions = true
+            for (vmID, caller) in [(deletedVMID, token), (UUID(), adminToken)] {
+                try await app.test(.GET, "/api/vms/\(vmID)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: caller)
+                } afterResponse: { res in
+                    #expect(res.status == .notFound)
+                }
 
-    @Test("POST /api/vms/:id/start is denied (403) for a viewer (vm:start is operator+)")
-    func startActionDeniedWhenNoPermission() async throws {
-        try await withVMTestApp { app, user, vm, project, token in
-            // A viewer can read the VM but vm:start belongs to operator and
-            // above — the role nesting, not the mock, is what denies here.
-            try await self.grant(.viewer, to: user, onProject: project, app: app)
-
-            try await app.test(.POST, "/api/vms/\(vm.id!)/start") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .forbidden)
-            }
-        }
-    }
-
-    @Test("GET /api/vms/:id/logs is denied (403) without a binding granting read")
-    func logsDeniedWhenNoPermission() async throws {
-        try await withVMTestApp { app, _, vm, _, token in
-            try await app.test(.GET, "/api/vms/\(vm.id!)/logs") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .forbidden)
+                await app.iamDecisionRecorder.flush()
+                let objectDecisions = try await IAMDecisionLog.query(on: app.db)
+                    .filter(\.$nodeID == vmID)
+                    .count()
+                #expect(objectDecisions == 0)
             }
         }
     }

@@ -124,19 +124,6 @@ final class AgentOrganizationScopeTests {
 
     // MARK: - Registration scope stamping
 
-    @Test("Registration stamps the caller-supplied org scope")
-    func registrationStampsScope() async throws {
-        try await withScopedApp { app, org in
-            let agentUUID = try await self.registerAgent(
-                on: app, agentName: "scoped-agent",
-                organizationScope: .organization(org.id!))
-
-            let agent = try #require(try await Agent.find(agentUUID, on: app.db))
-            #expect(agent.$organization.id == org.id)
-            #expect(agent.$organizationalUnit.id == nil)
-        }
-    }
-
     @Test("A brand-new agent with no organization scope is refused")
     func newAgentWithoutScopeRefused() async throws {
         try await withScopedApp { app, _ in
@@ -175,12 +162,15 @@ final class AgentOrganizationScopeTests {
         }
     }
 
-    @Test("Reconnecting without a scope preserves the org assignment")
+    @Test("Registration stamps the caller's org scope, and reconnecting without one preserves it")
     func reconnectPreservesScope() async throws {
         try await withScopedApp { app, org in
             let agentUUID = try await self.registerAgent(
                 on: app, agentName: "sticky-agent",
                 organizationScope: .organization(org.id!))
+            let registered = try #require(try await Agent.find(agentUUID, on: app.db))
+            #expect(registered.$organization.id == org.id)
+            #expect(registered.$organizationalUnit.id == nil)
 
             // Every reconnect passes no scope; nil must not clear.
             _ = try await self.registerAgent(on: app, agentName: "sticky-agent")

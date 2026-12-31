@@ -57,7 +57,7 @@ final class EntitySliceLoaderTests {
 
     // MARK: - Chain shape
 
-    @Test("Chain entities carry the parent edges Cedar's `in` walks")
+    @Test("Chain entities carry the parent edges Cedar's `in` walks, and the target its environment")
     func chainParentEdges() async throws {
         try await withApp { app in
             let builder = TestDataBuilder(db: app.db)
@@ -78,6 +78,17 @@ final class EntitySliceLoaderTests {
             #expect(entity(slice, childOUUID)?.parents == [ouUID])
             #expect(entity(slice, ouUID)?.parents == [orgUID])
             #expect(entity(slice, orgUID)?.parents == [])
+
+            #expect(entity(slice, vmUID)?.attrs["environment"] == .string("production"))
+            // Containers genuinely have no environment.
+            #expect(entity(slice, projectUID)?.attrs["environment"] == nil)
+
+            let network = try await builder.createNetwork(
+                name: "proj-net", project: tree.project, subnet: "10.91.0.0/24", gateway: "10.91.0.1")
+            let networkSlice = try await EntitySliceLoader.load(
+                userID: user.id!, node: IAMNode(type: .network, id: network.id!), on: app.db)
+            let networkUID = CedarEntityUID(type: .network, id: network.id!)
+            #expect(entity(networkSlice, networkUID)?.parents == [projectUID])
         }
     }
 
@@ -90,48 +101,9 @@ final class EntitySliceLoaderTests {
 
             let slice = try await EntitySliceLoader.load(userID: user.id!, node: orphan, on: app.db)
 
+            #expect(try await IAMResourceTree.ancestors(of: orphan, on: app.db) == [orphan])
             #expect(entity(slice, orphan.cedarUID)?.parents == [])
             #expect(slice.allows.isEmpty)
-        }
-    }
-
-    // MARK: - Target attributes
-
-    @Test("The target resource carries its environment attribute")
-    func environmentAttribute() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let tree = try await buildTree(builder, prefix: "Env")
-            let user = try await builder.createUser(username: "env-user", email: "env@example.com")
-
-            let slice = try await EntitySliceLoader.load(userID: user.id!, node: tree.vmNode, on: app.db)
-
-            let vm = entity(slice, CedarEntityUID(type: .vm, id: tree.vm.id!))
-            #expect(vm?.attrs["environment"] == .string("production"))
-            // Containers genuinely have no environment.
-            let project = entity(slice, CedarEntityUID(type: .project, id: tree.project.id!))
-            #expect(project?.attrs["environment"] == nil)
-        }
-    }
-
-    @Test("A network's slice climbs to its project, carrying no open-to-all attribute")
-    func networkSliceClimbsToProject() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let tree = try await buildTree(builder, prefix: "Net")
-            let user = try await builder.createUser(username: "net-user", email: "net@example.com")
-
-            let network = try await builder.createNetwork(
-                name: "proj-net", project: tree.project, subnet: "10.91.0.0/24", gateway: "10.91.0.1")
-
-            let slice = try await EntitySliceLoader.load(
-                userID: user.id!, node: IAMNode(type: .network, id: network.id!), on: app.db)
-
-            // `openToAllUsers` is gone with global networks themselves (issue
-            // #765): a network is reachable only through its project's chain.
-            let networkEntity = entity(slice, CedarEntityUID(type: .network, id: network.id!))
-            #expect(networkEntity?.attrs["openToAllUsers"] == nil)
-            #expect(networkEntity?.parents.contains(CedarEntityUID(type: .project, id: tree.project.id!)) == true)
         }
     }
 
@@ -325,57 +297,24 @@ final class EntitySliceLoaderTests {
         }
     }
 
-    @Test("A binding outside the chain does not leak in")
+    @Test("A binding outside the chain, or of a group the caller isn't in, does not leak in")
     func bindingOutsideChain() async throws {
         try await withApp { app in
             let builder = TestDataBuilder(db: app.db)
             let tree = try await buildTree(builder, prefix: "Leak")
             let other = try await buildTree(builder, prefix: "LeakOther")
             let user = try await builder.createUser(username: "leak-user", email: "leak@example.com")
+            let group = try await builder.createGroup(name: "others", description: "d", organization: tree.org)
 
             try await RoleBindingService.grant(
                 principalType: .user, principalID: user.id!, role: .admin,
                 nodeType: .organization, nodeID: other.org.id!, createdBy: nil, on: app.db)
-
-            let slice = try await EntitySliceLoader.load(userID: user.id!, node: tree.vmNode, on: app.db)
-            #expect(slice.allows.isEmpty)
-        }
-    }
-
-    @Test("A group's policies name the group, reachable through the principal's parent edge")
-    func groupBindings() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let tree = try await buildTree(builder, prefix: "Group")
-            let user = try await builder.createUser(username: "group-user", email: "group@example.com")
-            let group = try await builder.createGroup(name: "ops", description: "d", organization: tree.org)
-            try await UserGroup(userID: user.id!, groupID: group.id!).save(on: app.db)
-
-            try await RoleBindingService.grant(
-                principalType: .group, principalID: group.id!, role: .operator,
-                nodeType: .project, nodeID: tree.project.id!, createdBy: nil, on: app.db)
-
-            let slice = try await EntitySliceLoader.load(userID: user.id!, node: tree.vmNode, on: app.db)
-
-            #expect(named(slice, .operator) == [IAMPrincipal(type: .group, id: group.id!)])
-            #expect(entity(slice, slice.principal)?.parents == [CedarEntityUID(type: .group, id: group.id!)])
-        }
-    }
-
-    @Test("Another group's binding is not loaded for a non-member")
-    func otherGroupsBindingExcluded() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let tree = try await buildTree(builder, prefix: "NonMember")
-            let user = try await builder.createUser(username: "nonmember", email: "nonmember@example.com")
-            let group = try await builder.createGroup(name: "others", description: "d", organization: tree.org)
+            #expect(try await EntitySliceLoader.load(userID: user.id!, node: tree.vmNode, on: app.db).allows.isEmpty)
 
             try await RoleBindingService.grant(
                 principalType: .group, principalID: group.id!, role: .admin,
                 nodeType: .organization, nodeID: tree.org.id!, createdBy: nil, on: app.db)
-
-            let slice = try await EntitySliceLoader.load(userID: user.id!, node: tree.vmNode, on: app.db)
-            #expect(slice.allows.isEmpty)
+            #expect(try await EntitySliceLoader.load(userID: user.id!, node: tree.vmNode, on: app.db).allows.isEmpty)
         }
     }
 

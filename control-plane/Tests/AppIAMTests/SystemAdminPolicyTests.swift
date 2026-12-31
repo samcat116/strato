@@ -185,28 +185,27 @@ struct SystemAdminPolicyTests {
         }
     }
 
-    @Test(
-        "It names people and nothing else, for the whole installation",
-        arguments: ["group", "block", "more permissions", "more places", "condition", "everyone", "platform action"])
-    func shape(_ fault: String) async throws {
+    @Test("It names people and nothing else, for the whole installation")
+    func shape() async throws {
         try await withFixture { fixture in
             let bob = Fixture.ref(fixture.bob)
             let platform = ["type": "platform", "id": IAMNode.platform.id.uuidString]
             let project = ["type": "project", "id": fixture.project.id!.uuidString]
-            let changes: [String: Any] =
-                switch fault {
-                case "group": ["who": [bob, ["type": "group", "id": fixture.group.id!.uuidString]]]
-                case "block": ["effect": "block"]
-                case "more permissions": ["permissions": ["system-admin", "viewer"]]
-                case "more places": ["where": [platform, project]]
-                case "condition": ["when": "true"]
-                case "everyone": ["everyone": true, "who": [] as [Any]]
-                default: ["permissions": ["platform:readAuditEvents"]]
-                }
-            let response = try await fixture.send(
-                .POST, "/api/policies", fixture.body("odd", who: [bob], changes))
-            #expect(response.status == .badRequest, "\(response.body.string)")
-            #expect(try await !fixture.isAdmin(fixture.bob))
+            let faults: [(name: String, changes: [String: Any])] = [
+                ("group", ["who": [bob, ["type": "group", "id": fixture.group.id!.uuidString]]]),
+                ("block", ["effect": "block"]),
+                ("more permissions", ["permissions": ["system-admin", "viewer"]]),
+                ("more places", ["where": [platform, project]]),
+                ("condition", ["when": "true"]),
+                ("everyone", ["everyone": true, "who": [] as [Any]]),
+                ("platform action", ["permissions": ["platform:readAuditEvents"]]),
+            ]
+            for (fault, changes) in faults {
+                let response = try await fixture.send(
+                    .POST, "/api/policies", fixture.body("odd", who: [bob], changes))
+                #expect(response.status == .badRequest, "\(fault): \(response.body.string)")
+                #expect(try await !fixture.isAdmin(fixture.bob), "\(fault)")
+            }
         }
     }
 

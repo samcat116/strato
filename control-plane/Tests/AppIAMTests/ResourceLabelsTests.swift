@@ -203,13 +203,15 @@ final class ResourceLabelsTests {
         }
     }
 
-    @Test("Labels or annotations that break the shared rules are refused", arguments: Kind.allCases)
-    func invalidMapsAreRefused(kind: Kind) async throws {
+    @Test("Labels or annotations that break the shared rules are refused on every type")
+    func invalidMapsAreRefused() async throws {
         try await withFixture { fixture in
-            let path = try fixture.path(kind)
-            for body in [Body(labels: ["": "x"]), Body(annotations: ["two\r\nlines": "x"])] {
-                let response = try await send(fixture, .PUT, path, as: fixture.admin, body)
-                #expect(response.status == .badRequest)
+            for kind in Kind.allCases {
+                let path = try fixture.path(kind)
+                for body in [Body(labels: ["": "x"]), Body(annotations: ["two\r\nlines": "x"])] {
+                    let response = try await send(fixture, .PUT, path, as: fixture.admin, body)
+                    #expect(response.status == .badRequest, "\(kind)")
+                }
             }
         }
     }

@@ -421,22 +421,30 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
         }
     }
 
-    @Test("Agent names unusable as SPIFFE path segments are rejected with 400")
-    func createEnrollmentRejectsInvalidSPIFFEName() async throws {
+    @Test("Enrolling an agent without a site or with a name SPIFFE can't hold is a 400 and persists nothing")
+    func createEnrollmentRejectsInvalidRequests() async throws {
         try await withTestApp { app in
             let adminToken = try await makeAdmin(on: app.db)
             let orgId = try await makeOrg(on: app.db)
-            installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
+            let siteId = try await makeSite(on: app.db, org: orgId)
+            let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
 
-            try await app.test(.POST, "/api/agent-enrollments") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: adminToken)
-                try req.content.encode(CreateEnrollmentBody(agentName: "node/../evil", organizationId: orgId))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
+            for (body, reason) in [
+                (CreateEnrollmentBody(agentName: "node/../evil", organizationId: orgId, siteId: siteId), "Agent name"),
+                (CreateEnrollmentBody(agentName: "node-a", organizationId: orgId), "site"),
+            ] {
+                try await app.test(.POST, "/api/agent-enrollments") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: adminToken)
+                    try req.content.encode(body)
+                } afterResponse: { res in
+                    #expect(res.status == .badRequest)
+                    #expect(res.body.string.contains(reason))
+                }
             }
 
-            let enrollmentCount = try await AgentEnrollment.query(on: app.db).count()
-            #expect(enrollmentCount == 0)
+            // Rejected before any SPIRE provisioning, so nothing is persisted.
+            #expect(try await AgentEnrollment.query(on: app.db).count() == 0)
+            #expect(await fake.createdEntries.isEmpty)
         }
     }
 
@@ -498,58 +506,52 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
         }
     }
 
-    @Test("Enrolling an agent without a site is rejected with 400 and persists nothing")
-    func createEnrollmentRequiresSite() async throws {
-        try await withTestApp { app in
-            let adminToken = try await makeAdmin(on: app.db)
-            let orgId = try await makeOrg(on: app.db)
-            let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
-
-            try await app.test(.POST, "/api/agent-enrollments") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: adminToken)
-                try req.content.encode(CreateEnrollmentBody(agentName: "node-a", organizationId: orgId))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-                #expect(res.body.string.contains("site"))
-            }
-
-            // Rejected before any SPIRE provisioning, so nothing is persisted.
-            let enrollmentCount = try await AgentEnrollment.query(on: app.db).count()
-            #expect(enrollmentCount == 0)
-            let joinTokenRequests = await fake.joinTokenRequests
-            #expect(joinTokenRequests.isEmpty)
-        }
-    }
-
     // MARK: - Enrollment revocation
 
-    @Test("Revoking an enrollment for an unregistered node deletes the SPIRE entry")
+    @Test("Revoking the enrollment of a node that isn't registered withdraws its SPIRE grant, used or expired too")
     func revokeEnrollmentDeprovisions() async throws {
         try await withTestApp { app in
             let adminToken = try await makeAdmin(on: app.db)
             let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
 
-            let enrollment = makeEnrollment()
-            try await enrollment.save(on: app.db)
+            // Expiry alone does not make the grant inert: the join token may
+            // have been redeemed before it expired (spire-agent attests before
+            // strato-agent registers), so the grant can still be live.
+            let expired = makeEnrollment(agentName: "node-expired")
+            expired.expiresAt = Date().addingTimeInterval(-3600)
+            // `isUsed` is informational; grant ownership is decided by whether
+            // an Agent row exists. A node that attested and was later
+            // deregistered must not keep a live grant behind a "used" flag.
+            let used = makeEnrollment(agentName: "node-used")
+            used.markAsUsed()
 
-            try await app.test(.DELETE, "/api/agent-enrollments/\(enrollment.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: adminToken)
-            } afterResponse: { res in
-                #expect(res.status == .noContent)
+            var deleted: [String] = []
+            var evicted: [String] = []
+            for enrollment in [
+                makeEnrollment(agentName: "node-unused"), expired, used, makeEnrollment(agentName: "node-unattested"),
+            ] {
+                let name = enrollment.agentName
+                // A never-redeemed join token means DeleteAgent hits "not an agent"
+                // (invalidArgument). Cancelling the grant must still succeed — there
+                // is nothing to evict — rather than 502 and strand the enrollment.
+                await fake.setEvictInvalidArgument(name == "node-unattested")
+                try await enrollment.save(on: app.db)
+
+                let path = try "/api/agent-enrollments/\(enrollment.requireID())"
+                #expect(try await app.send(.DELETE, path, token: adminToken).status == .noContent, "\(name)")
+
+                // Both the workload entry and the join-token node alias go: the
+                // alias is what an unredeemed join token would attest through.
+                deleted += ["spiffe://strato.local/agent/\(name)", "spiffe://strato.local/node/\(name)"]
+                #expect(await fake.deletedSPIFFEIDs == deleted, "\(name)")
+
+                // And an already-attested node is evicted, so it cannot regain
+                // issuance when a replacement grant recreates the entries.
+                if name != "node-unattested" { evicted.append("spiffe://strato.local/node/\(name)") }
+                #expect(await fake.evictedAgentIDs == evicted, "\(name)")
+
+                #expect(try await AgentEnrollment.query(on: app.db).count() == 0, "\(name)")
             }
-
-            // Both the workload entry and the join-token node alias go: the
-            // alias is what an unredeemed join token would attest through.
-            let deleted = await fake.deletedSPIFFEIDs
-            #expect(deleted == ["spiffe://strato.local/agent/node-a", "spiffe://strato.local/node/node-a"])
-
-            // And an already-attested node is evicted, so it cannot regain
-            // issuance when a replacement grant recreates the entries.
-            let evicted = await fake.evictedAgentIDs
-            #expect(evicted == ["spiffe://strato.local/node/node-a"])
-
-            let remaining = try await AgentEnrollment.query(on: app.db).count()
-            #expect(remaining == 0)
         }
     }
 
@@ -565,59 +567,30 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
             expirationHours: 1)
     }
 
-    @Test("Revoking a grant whose trust domain is unknown fails closed by default")
-    func revokeUnknownTrustDomainFailsClosed() async throws {
+    @Test("Revoking a grant whose trust domain is unknown fails closed, and overrides")
+    func revokeUnknownTrustDomain() async throws {
         try await withTestApp { app in
             let adminToken = try await makeAdmin(on: app.db)
             let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
 
             let enrollment = makeOrphanedDomainEnrollment()
             try await enrollment.save(on: app.db)
+            let path = try "/api/agent-enrollments/\(enrollment.requireID())"
 
-            try await app.test(.DELETE, "/api/agent-enrollments/\(enrollment.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: adminToken)
-            } afterResponse: { res in
-                #expect(res.status == .serviceUnavailable)
-            }
-
-            // Nothing was deleted anywhere — in particular not against the
-            // configured domain's server, which would have reported success while
-            // the other domain's entries stood.
-            let deleted = await fake.deletedSPIFFEIDs
-            #expect(deleted.isEmpty)
-
-            let remaining = try await AgentEnrollment.query(on: app.db).count()
-            #expect(remaining == 1)
-        }
-    }
-
-    @Test("skipSpireDeprovision lets an unknown trust domain be revoked anyway")
-    func revokeUnknownTrustDomainWithOverride() async throws {
-        try await withTestApp { app in
-            let adminToken = try await makeAdmin(on: app.db)
-            let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
-
-            let enrollment = makeOrphanedDomainEnrollment()
-            try await enrollment.save(on: app.db)
+            #expect(try await app.send(.DELETE, path, token: adminToken).status == .serviceUnavailable)
+            #expect(try await AgentEnrollment.query(on: app.db).count() == 1)
 
             // Without this escape hatch the row is permanently undeletable:
             // no server for its domain is configured, so there is nothing to
             // retry.
-            try await app.test(
-                .DELETE, "/api/agent-enrollments/\(enrollment.id!)?skipSpireDeprovision=true"
-            ) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: adminToken)
-            } afterResponse: { res in
-                #expect(res.status == .noContent)
-            }
+            let overridden = try await app.send(.DELETE, "\(path)?skipSpireDeprovision=true", token: adminToken)
+            #expect(overridden.status == .noContent)
+            #expect(try await AgentEnrollment.query(on: app.db).count() == 0)
 
-            // The override skips deprovisioning; it must not silently retarget
-            // the configured server.
-            let deleted = await fake.deletedSPIFFEIDs
-            #expect(deleted.isEmpty)
-
-            let remaining = try await AgentEnrollment.query(on: app.db).count()
-            #expect(remaining == 0)
+            // Nothing was deleted anywhere — in particular not against the
+            // configured domain's server, which would have reported success while
+            // the other domain's entries stood.
+            #expect(await fake.deletedSPIFFEIDs.isEmpty)
         }
     }
 
@@ -648,35 +621,6 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
 
             let deleted = await fake.deletedSPIFFEIDs
             #expect(deleted.isEmpty)
-        }
-    }
-
-    @Test("Revoking an expired enrollment still deprovisions")
-    func revokeExpiredEnrollmentDeprovisions() async throws {
-        try await withTestApp { app in
-            let adminToken = try await makeAdmin(on: app.db)
-            let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
-
-            // Expiry alone does not make the grant inert: the join token may
-            // have been redeemed before it expired (spire-agent attests before
-            // strato-agent registers), so the grant can still be live.
-            let enrollment = makeEnrollment()
-            enrollment.expiresAt = Date().addingTimeInterval(-3600)
-            try await enrollment.save(on: app.db)
-
-            try await app.test(.DELETE, "/api/agent-enrollments/\(enrollment.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: adminToken)
-            } afterResponse: { res in
-                #expect(res.status == .noContent)
-            }
-
-            let deleted = await fake.deletedSPIFFEIDs
-            #expect(deleted == ["spiffe://strato.local/agent/node-a", "spiffe://strato.local/node/node-a"])
-            let evicted = await fake.evictedAgentIDs
-            #expect(evicted == ["spiffe://strato.local/node/node-a"])
-
-            let remaining = try await AgentEnrollment.query(on: app.db).count()
-            #expect(remaining == 0)
         }
     }
 
@@ -711,30 +655,6 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
         }
     }
 
-    @Test("A used enrollment with no agent row still owns — and revokes — its grant")
-    func revokeUsedEnrollmentWithoutAgentDeprovisions() async throws {
-        try await withTestApp { app in
-            let adminToken = try await makeAdmin(on: app.db)
-            let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
-
-            // `isUsed` is informational; grant ownership is decided by whether
-            // an Agent row exists. A node that attested and was later
-            // deregistered must not keep a live grant behind a "used" flag.
-            let enrollment = makeEnrollment()
-            enrollment.markAsUsed()
-            try await enrollment.save(on: app.db)
-
-            try await app.test(.DELETE, "/api/agent-enrollments/\(enrollment.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: adminToken)
-            } afterResponse: { res in
-                #expect(res.status == .noContent)
-            }
-
-            let deleted = await fake.deletedSPIFFEIDs
-            #expect(deleted == ["spiffe://strato.local/agent/node-a", "spiffe://strato.local/node/node-a"])
-        }
-    }
-
     @Test("Revocation fails closed when SPIRE is unreachable")
     func revokeFailsClosedWhenSPIREUnreachable() async throws {
         try await withTestApp { app in
@@ -755,35 +675,6 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
             // The enrollment must remain revocable after SPIRE recovers
             let remaining = try await AgentEnrollment.query(on: app.db).count()
             #expect(remaining == 1)
-        }
-    }
-
-    @Test("Revoking an enrollment whose node never attested tolerates SPIRE invalidArgument on evict")
-    func revokeToleratesNeverAttestedEvict() async throws {
-        try await withTestApp { app in
-            let adminToken = try await makeAdmin(on: app.db)
-            let fake = FakeSPIREServerAPI()
-            // A never-redeemed join token means DeleteAgent hits "not an agent"
-            // (invalidArgument). Cancelling the grant must still succeed — there
-            // is nothing to evict — rather than 502 and strand the enrollment.
-            await fake.setEvictInvalidArgument(true)
-            installFakeSPIRE(on: app, fake: fake)
-
-            let enrollment = makeEnrollment()
-            try await enrollment.save(on: app.db)
-
-            try await app.test(.DELETE, "/api/agent-enrollments/\(enrollment.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: adminToken)
-            } afterResponse: { res in
-                #expect(res.status == .noContent)
-            }
-
-            // The entries were still deleted; only the (nonexistent) eviction
-            // was a no-op.
-            let deleted = await fake.deletedSPIFFEIDs
-            #expect(deleted == ["spiffe://strato.local/agent/node-a", "spiffe://strato.local/node/node-a"])
-            let remaining = try await AgentEnrollment.query(on: app.db).count()
-            #expect(remaining == 0)
         }
     }
 
@@ -1250,7 +1141,7 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
 
 // MARK: - Unit tests
 
-@Suite("SPIRE Registration Service Unit Tests", .postgresFixture)
+@Suite("SPIRE Registration Service Unit Tests")
 struct SPIRERegistrationServiceUnitTests {
 
     @Test("Bootstrap tokens are opaque, hashed at rest, and consumed by registration")

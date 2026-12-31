@@ -24,20 +24,11 @@ struct PasskeyCredentialRecordTests {
 
     // MARK: - Transports
 
-    @Test("Client-reported transports are kept in order, deduplicated")
-    func transportsArePreservedInOrder() {
-        let sanitized = WebAuthnService.sanitizedTransports(["hybrid", "internal", "hybrid"])
-        #expect(sanitized == ["hybrid", "internal"])
-    }
-
-    @Test("Unregistered transport values are dropped")
-    func unknownTransportsAreDropped() {
-        let sanitized = WebAuthnService.sanitizedTransports(["usb", "telepathy", "", "nfc"])
-        #expect(sanitized == ["usb", "nfc"])
-    }
-
-    @Test("A client that omits getTransports stores no transports")
-    func missingTransportsBecomeEmpty() {
+    @Test("Client-reported transports are kept in order, without duplicates and unregistered values")
+    func transportsAreSanitized() {
+        #expect(WebAuthnService.sanitizedTransports(["hybrid", "internal", "hybrid"]) == ["hybrid", "internal"])
+        #expect(WebAuthnService.sanitizedTransports(["usb", "telepathy", "", "nfc"]) == ["usb", "nfc"])
+        // A client that omits getTransports stores none.
         #expect(WebAuthnService.sanitizedTransports(nil).isEmpty)
     }
 

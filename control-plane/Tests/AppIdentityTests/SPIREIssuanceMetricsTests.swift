@@ -29,38 +29,13 @@ struct SPIREIssuanceMetricsTests {
         }
     }
 
-    @Test("Sums samples and rounds to a whole count")
+    @Test("Sums samples to a whole count, and a total no Int can hold to zero")
     func sumsAndRounds() {
-        let total = PrometheusIssuanceMetricsProvider.sumInstantVector([
-            PrometheusSample(value: 12.6),
-            PrometheusSample(value: 0.4),
-        ])
-        #expect(total == 13)
-    }
-
-    @Test("An empty result set sums to zero")
-    func emptySumsToZero() {
-        #expect(PrometheusIssuanceMetricsProvider.sumInstantVector([]) == 0)
-    }
-
-    @Test("A non-finite total collapses to zero rather than trapping")
-    func nonFiniteTotalIsZero() {
-        // Defense in depth: even if a non-finite value reached the summer, the
-        // conversion to Int must not trap.
-        let total = PrometheusIssuanceMetricsProvider.sumInstantVector([
-            PrometheusSample(value: .infinity)
-        ])
-        #expect(total == 0)
-    }
-
-    @Test("An oversized finite total collapses to zero rather than trapping")
-    func oversizedTotalIsZero() {
-        // A finite value far beyond Int.max would trap Int(_:); Int(exactly:)
-        // returns nil and we fall back to 0.
-        let total = PrometheusIssuanceMetricsProvider.sumInstantVector([
-            PrometheusSample(value: 1e30)
-        ])
-        #expect(total == 0)
+        // Int(_:) would trap on a non-finite value or one far beyond Int.max.
+        for (samples, total) in [([12.6, 0.4], 13), ([], 0), ([.infinity], 0), ([1e30], 0)] as [([Double], Int)] {
+            let sum = PrometheusIssuanceMetricsProvider.sumInstantVector(samples.map { PrometheusSample(value: $0) })
+            #expect(sum == total, "\(samples)")
+        }
     }
 
     @Test("Sanitizes credentials and path out of the Prometheus base URL")

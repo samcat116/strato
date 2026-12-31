@@ -57,7 +57,7 @@ struct GrantPlatformAdminCommandTests {
 
     /// An invite whose link was lost: the account has no passkey, so promotion
     /// alone leaves it unreachable.
-    @Test("--claim mints a live invite for a credential-less account")
+    @Test("--claim mints a live invite for a credential-less account, and an audit event says so")
     func claimMintsInviteForCredentiallessAccount() async throws {
         try await withTestApp { app in
             let user = try await makeUser(app)
@@ -75,6 +75,15 @@ struct GrantPlatformAdminCommandTests {
             #expect(claim.isValid)
             let promoted = try #require(try await User.find(user.id, on: app.db))
             #expect(try await promoted.isSystemAdmin(on: app.db))
+
+            let event = try #require(
+                try await AuditEvent.query(on: app.db)
+                    .filter(\.$eventType == "iam.platform_admin_granted")
+                    .first())
+            #expect(event.userID == user.id)
+            #expect(event.resourceID == user.id?.uuidString)
+            #expect(event.metadata?["claim_minted"] == "true")
+            #expect(event.metadata?["already_admin"] == "false")
         }
     }
 
@@ -127,25 +136,9 @@ struct GrantPlatformAdminCommandTests {
     }
 
     /// `--quiet` is an output modifier, not a mode switch: a scripted plain
-    /// promotion must work and must not mint anything.
-    @Test("--quiet without --claim promotes silently and mints nothing")
-    func quietWithoutClaimIsPurelyOutput() async throws {
-        try await withTestApp { app in
-            let user = try await makeUser(app)
-
-            let console = try await run(app, arguments: ["--quiet", "--email", "morpheus@example.com"])
-
-            #expect(console.lines.isEmpty)
-            let promoted = try #require(try await User.find(user.id, on: app.db))
-            #expect(try await promoted.isSystemAdmin(on: app.db))
-            let claimCount = try await AccountClaimToken.query(on: app.db).count()
-            #expect(claimCount == 0)
-        }
-    }
-
-    /// The sharp edge of the old coupling: quiet promotion of an already-enrolled
-    /// account used to hard-fail with no promotion at all.
-    @Test("--quiet promotes an enrolled account instead of refusing")
+    /// promotion must work and must not mint anything. Quiet promotion of an
+    /// already-enrolled account used to hard-fail with no promotion at all.
+    @Test("--quiet without --claim promotes silently and mints nothing, also for an enrolled account")
     func quietPromotesEnrolledAccount() async throws {
         try await withTestApp { app in
             let user = try await makeUser(app)
@@ -156,10 +149,12 @@ struct GrantPlatformAdminCommandTests {
             )
             try await credential.save(on: app.db)
 
-            try await run(app, arguments: ["--quiet", "--email", "morpheus@example.com"])
+            let console = try await run(app, arguments: ["--quiet", "--email", "morpheus@example.com"])
 
+            #expect(console.lines.isEmpty)
             let promoted = try #require(try await User.find(user.id, on: app.db))
             #expect(try await promoted.isSystemAdmin(on: app.db))
+            #expect(try await AccountClaimToken.query(on: app.db).count() == 0)
         }
     }
 
@@ -198,33 +193,7 @@ struct GrantPlatformAdminCommandTests {
         }
     }
 
-    @Test("Every run writes an audit event naming what it did")
-    func writesAnAuditEvent() async throws {
-        try await withTestApp { app in
-            let user = try await makeUser(app)
-            try await run(app, arguments: ["--claim", "--quiet", "--email", "morpheus@example.com"])
-
-            let event = try #require(
-                try await AuditEvent.query(on: app.db)
-                    .filter(\.$eventType == "iam.platform_admin_granted")
-                    .first())
-            #expect(event.userID == user.id)
-            #expect(event.resourceID == user.id?.uuidString)
-            #expect(event.metadata?["claim_minted"] == "true")
-            #expect(event.metadata?["already_admin"] == "false")
-        }
-    }
-
-    @Test("Refuses when no user matches")
-    func refusesUnknownUser() async throws {
-        try await withTestApp { app in
-            await #expect(throws: GrantPlatformAdminCommand.NotFoundError.self) {
-                try await run(app, arguments: ["--email", "nobody@example.com"])
-            }
-        }
-    }
-
-    @Test("Refuses without exactly one selector")
+    @Test("Refuses without exactly one selector, or when it matches no user")
     func refusesAmbiguousSelector() async throws {
         try await withTestApp { app in
             try await makeUser(app)
@@ -233,6 +202,9 @@ struct GrantPlatformAdminCommandTests {
             }
             await #expect(throws: GrantPlatformAdminCommand.SelectorError.self) {
                 try await run(app, arguments: ["--email", "morpheus@example.com", "--username", "morpheus"])
+            }
+            await #expect(throws: GrantPlatformAdminCommand.NotFoundError.self) {
+                try await run(app, arguments: ["--email", "nobody@example.com"])
             }
         }
     }

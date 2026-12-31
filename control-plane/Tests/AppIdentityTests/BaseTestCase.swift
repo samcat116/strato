@@ -13,12 +13,6 @@ class BaseTestCase {
     var testOrganization: Organization!
     var authToken: String!
 
-    /// Run a test with a fresh application instance and a pre-migrated
-    /// per-test database clone (see TestUtilities.swift).
-    func withApp(_ test: (Application) async throws -> Void) async throws {
-        try await withTestApp(test)
-    }
-
     /// Set up common test data
     func setupCommonTestData(on db: Database) async throws {
         // Create test user

@@ -162,6 +162,7 @@ struct CredentialRestrictionTests {
         #expect(!r.permits(action: "sandbox:exec"))
         #expect(!r.permits(action: "vm:viewConsole"))
         #expect(!r.permits(action: "vm:exec"))
+        #expect(!r.permits(action: "vm:runCommand"))
         #expect(!r.permits(action: "agent:manage"))
     }
 

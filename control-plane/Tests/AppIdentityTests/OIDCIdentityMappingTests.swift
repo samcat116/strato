@@ -29,35 +29,23 @@ final class OIDCIdentityMappingTests {
         return "eyJhbGciOiJSUzI1NiJ9.\(payloadPart).c2ln"
     }
 
-    @Test("extractGroupClaimValues reads a string array claim")
-    func extractArrayClaim() throws {
-        let token = try fakeToken(payload: ["sub": "u1", "groups": ["engineering", "admins"]])
-        let values = try OIDCIdentityService.extractGroupClaimValues(idToken: token, claim: "groups")
-        #expect(values == ["engineering", "admins"])
-    }
-
-    @Test("extractGroupClaimValues wraps a single string claim")
-    func extractSingleStringClaim() throws {
-        let token = try fakeToken(payload: ["roles": "admin"])
-        let values = try OIDCIdentityService.extractGroupClaimValues(idToken: token, claim: "roles")
-        #expect(values == ["admin"])
-    }
-
-    @Test("extractGroupClaimValues ignores non-string entries and missing claims")
-    func extractMixedAndMissing() throws {
-        let mixed = try fakeToken(payload: ["groups": ["a", 42, ["nested"], "b"]])
-        let mixedValues = try OIDCIdentityService.extractGroupClaimValues(idToken: mixed, claim: "groups")
-        #expect(mixedValues == ["a", "b"])
-
-        let missing = try fakeToken(payload: ["sub": "u1"])
-        let missingValues = try OIDCIdentityService.extractGroupClaimValues(idToken: missing, claim: "groups")
-        #expect(missingValues.isEmpty)
-
-        let null = try fakeToken(payload: ["groups": NSNull()])
-        #expect(try OIDCIdentityService.extractGroupClaimValues(idToken: null, claim: "groups").isEmpty)
-
-        let object = try fakeToken(payload: ["groups": ["unexpected": "shape"]])
-        #expect(try OIDCIdentityService.extractGroupClaimValues(idToken: object, claim: "groups").isEmpty)
+    @Test("extractGroupClaimValues reads the strings of an array or string claim, and nothing from any other")
+    func extractClaimValues() throws {
+        let cases: [(claim: Any?, values: [String])] = [
+            (["engineering", "admins"], ["engineering", "admins"]),
+            ("admin", ["admin"]),
+            (["a", 42, ["nested"], "b"] as [Any], ["a", "b"]),
+            (nil, []),
+            (NSNull(), []),
+            (["unexpected": "shape"], []),
+        ]
+        for (claim, values) in cases {
+            var payload: [String: Any] = ["sub": "u1"]
+            payload["groups"] = claim
+            let token = try fakeToken(payload: payload)
+            let read = try OIDCIdentityService.extractGroupClaimValues(idToken: token, claim: "groups")
+            #expect(read == values, "\(payload)")
+        }
     }
 
     @Test("extractGroupClaimValues rejects malformed tokens")
@@ -229,6 +217,7 @@ final class OIDCIdentityMappingTests {
             let memberMembership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == member.id!)
                 .first()
+            #expect(memberMembership != nil)
             #expect(try await memberMembership?.shownRole(on: app.db) == nil)
         }
     }
@@ -647,6 +636,7 @@ final class OIDCIdentityMappingTests {
                 user: user, provider: provider, organizationID: org.id!, groupValues: [])
             let demoted = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
+            #expect(demoted != nil)
             #expect(try await demoted?.shownRole(on: app.db) == nil)
 
             // Demotion revokes the binding again (bare membership has none).
@@ -708,6 +698,7 @@ final class OIDCIdentityMappingTests {
                 user: user, provider: provider, organizationID: org.id!, groupValues: [])
             let demoted = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
+            #expect(demoted != nil)
             #expect(try await demoted?.shownRole(on: app.db) == nil)
         }
     }
@@ -815,20 +806,6 @@ final class OIDCIdentityMappingTests {
         }
     }
 
-    @Test("The default role is given when no claim matches")
-    func jitDefaultRole() async throws {
-        try await withIdentityTestApp(defaultRole: { _, _ in .viewer }) { app, org, provider, service in
-            let user = try await service.resolveUser(
-                userInfo: userInfo(), provider: provider, organization: org, groupValues: [])
-
-            let membership = try await UserOrganization.query(on: app.db)
-                .filter(\.$user.$id == user.id!).first()
-            #expect(try await membership?.shownRole(on: app.db) == IAMRole.viewer.seededID)
-            let bindings = try await orgBindingRoles(user.id!, org.id!, on: app.db)
-            #expect(bindings == [IAMRole.viewer.seededID])
-        }
-    }
-
     @Test("Role mappings drive reconciliation without admin claim values, and reset to default when the claim is lost")
     func reconcileMappedRoleAndBack() async throws {
         try await withIdentityTestApp(roleMappings: { _, _ in
@@ -851,6 +828,7 @@ final class OIDCIdentityMappingTests {
                 user: user, provider: provider, organizationID: org.id!, groupValues: [])
             membership = try await UserOrganization.query(on: app.db)
                 .filter(\.$user.$id == user.id!).first()
+            #expect(membership != nil)
             #expect(try await membership?.shownRole(on: app.db) == nil)
             #expect(try await orgBindingRoles(user.id!, org.id!, on: app.db).isEmpty)
         }

@@ -139,25 +139,18 @@ final class IAMBatchDecisionTests {
 
     // MARK: - Agreement
 
-    @Test("A batched ancestor walk resolves every chain exactly as a lone walk does")
-    func batchedChainsMatchSingleWalks() async throws {
-        try await withApp { app in
-            let fixture = try await buildFixture(app, prefix: "chain")
-            let nodes = fixture.nodes
-
-            let batched = try await IAMResourceTree.resolve(nodes, on: app.db)
-            for node in nodes {
-                let single = try await IAMResourceTree.resolve(node, on: app.db)
-                let fromBatch = batched[node]
-                #expect(fromBatch == single, "chain for \(node.type.rawValue) diverged when batched")
-            }
-        }
-    }
-
-    @Test("Batched entity slices are identical to the per-node slices")
+    @Test("Batched ancestor walks and entity slices are identical to the per-node ones")
     func batchedSlicesMatchSingleSlices() async throws {
         try await withApp { app in
             let fixture = try await buildFixture(app, prefix: "slice")
+            let nodes = fixture.nodes
+            let chains = try await IAMResourceTree.resolve(nodes, on: app.db)
+            for node in nodes {
+                let single = try await IAMResourceTree.resolve(node, on: app.db)
+                let fromBatch = chains[node]
+                #expect(fromBatch == single, "chain for \(node.type.rawValue) diverged when batched")
+            }
+
             let targets = fixture.principals.flatMap { principal in
                 fixture.nodes.map { IAMCheckTarget(principal: principal, node: $0) }
             }

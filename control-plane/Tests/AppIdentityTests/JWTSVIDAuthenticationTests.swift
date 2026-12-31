@@ -32,48 +32,33 @@ struct JWTSVIDAuthenticationTests {
 
     // MARK: - JWK conversion
 
-    @Test("Converts an EC P-256 authority to a usable JWK")
-    func convertsECAuthority() async throws {
-        let key = P256.Signing.PrivateKey()
+    @Test("Converts P-256, P-384 and P-521 authorities to usable JWKs")
+    func convertsECAuthorities() async throws {
         let jwks = try #require(
-            JWTAuthorityJWK.makeJWKS(
-                authorities: [(keyID: "key-1", publicKeyDER: key.publicKey.derRepresentation)]))
+            JWTAuthorityJWK.makeJWKS(authorities: [
+                (keyID: "k256", publicKeyDER: P256.Signing.PrivateKey().publicKey.derRepresentation),
+                (keyID: "k384", publicKeyDER: P384.Signing.PrivateKey().publicKey.derRepresentation),
+                (keyID: "k521", publicKeyDER: P521.Signing.PrivateKey().publicKey.derRepresentation),
+            ]))
 
         let root = try #require(try JSONSerialization.jsonObject(with: jwks) as? [String: Any])
         let keys = try #require(root["keys"] as? [[String: String]])
-        #expect(keys.count == 1)
-        #expect(keys[0]["kty"] == "EC")
-        #expect(keys[0]["crv"] == "P-256")
-        #expect(keys[0]["kid"] == "key-1")
-        #expect(keys[0]["use"] == "sig")
-        // Coordinates are unpadded base64url of 32-byte values.
-        #expect(keys[0]["x"]?.contains("=") == false)
+        #expect(keys.map { $0["kid"] } == ["k256", "k384", "k521"])
+        #expect(keys.map { $0["crv"] } == ["P-256", "P-384", "P-521"])
+        #expect(keys.allSatisfy { $0["kty"] == "EC" && $0["use"] == "sig" })
+        // Coordinates are unpadded base64url of 32, 48 and 66 bytes.
+        for coordinate in ["x", "y"] {
+            #expect(keys.map { $0[coordinate]?.count } == [43, 64, 88])
+            #expect(keys.allSatisfy { $0[coordinate]?.contains("=") == false })
+        }
 
         // And the JWKS actually registers with JWTKit.
         let verifiers = try await JWTSVIDVerification.makeVerifiers(jwksJSON: jwks)
-        #expect(verifiers.knownKeyIDs == ["key-1"])
-    }
-
-    @Test("Converts P-384 and P-521 authorities with correct coordinate sizes")
-    func convertsLargerCurves() async throws {
-        let p384 = P384.Signing.PrivateKey()
-        let jwks384 = try #require(
-            JWTAuthorityJWK.makeJWKS(
-                authorities: [(keyID: "k384", publicKeyDER: p384.publicKey.derRepresentation)]))
-        let verifiers384 = try await JWTSVIDVerification.makeVerifiers(jwksJSON: jwks384)
-        #expect(verifiers384.knownKeyIDs == ["k384"])
-
-        let p521 = P521.Signing.PrivateKey()
-        let jwks521 = try #require(
-            JWTAuthorityJWK.makeJWKS(
-                authorities: [(keyID: "k521", publicKeyDER: p521.publicKey.derRepresentation)]))
-        let root = try #require(try JSONSerialization.jsonObject(with: jwks521) as? [String: Any])
-        let keys = try #require(root["keys"] as? [[String: String]])
-        #expect(keys[0]["crv"] == "P-521")
+        #expect(verifiers.knownKeyIDs == ["k256", "k384", "k521"])
     }
 
     @Test("Skips authorities that cannot be modelled, and refuses an empty result")
-    func skipsUnusableAuthorities() {
+    func skipsUnusableAuthorities() async throws {
         // Not a SubjectPublicKeyInfo at all.
         #expect(JWTAuthorityJWK.makeJWKS(authorities: [(keyID: "k", publicKeyDER: Data([0x01, 0x02]))]) == nil)
 
@@ -84,11 +69,12 @@ struct JWTSVIDAuthenticationTests {
                 == nil)
 
         // A good key alongside a bad one still yields the good one.
-        let mixed = JWTAuthorityJWK.makeJWKS(authorities: [
-            (keyID: "bad", publicKeyDER: Data([0x30, 0x00])),
-            (keyID: "good", publicKeyDER: key.publicKey.derRepresentation),
-        ])
-        #expect(mixed != nil)
+        let mixed = try #require(
+            JWTAuthorityJWK.makeJWKS(authorities: [
+                (keyID: "bad", publicKeyDER: Data([0x30, 0x00])),
+                (keyID: "good", publicKeyDER: key.publicKey.derRepresentation),
+            ]))
+        #expect(try await JWTSVIDVerification.makeVerifiers(jwksJSON: mixed).knownKeyIDs == ["good"])
     }
 
     // MARK: - Verification
@@ -108,76 +94,37 @@ struct JWTSVIDAuthenticationTests {
         #expect(verified.spiffeID.uri == "spiffe://strato.local/ci/builder")
     }
 
-    @Test("Rejects a token minted for another relying party")
-    func rejectsWrongAudience() async throws {
+    @Test("Rejects a token that isn't a current one, signed with a known key, for us and our trust domain")
+    func rejectsInvalidTokens() async throws {
         let signer = try TestJWTSVIDSigner()
-        let token = try await signer.sign(
-            subject: "spiffe://strato.local/ci/builder",
-            audience: ["spiffe://strato.local/some-other-service"])
-
-        await #expect(throws: JWTSVIDVerificationError.self) {
-            _ = try await signer.verifiers().verify(
-                token,
-                header: try JWTSVIDVerification.decodeHeader(token),
-                audience: Self.audience,
-                trustDomain: Self.trustDomain
-            )
-        }
-    }
-
-    @Test("Rejects a subject from a different trust domain")
-    func rejectsForeignTrustDomain() async throws {
-        let signer = try TestJWTSVIDSigner()
-        // Signed by *our* authorities but naming another domain's identity:
-        // one domain's keys must never speak for another's namespace.
-        let token = try await signer.sign(
-            subject: "spiffe://other.example/ci/builder", audience: [Self.audience])
-
-        await #expect(throws: JWTSVIDVerificationError.self) {
-            _ = try await signer.verifiers().verify(
-                token,
-                header: try JWTSVIDVerification.decodeHeader(token),
-                audience: Self.audience,
-                trustDomain: Self.trustDomain
-            )
-        }
-    }
-
-    @Test("Rejects an expired token")
-    func rejectsExpiredToken() async throws {
-        let signer = try TestJWTSVIDSigner()
-        let token = try await signer.sign(
-            subject: "spiffe://strato.local/ci/builder",
-            audience: [Self.audience],
-            expiresIn: -60
-        )
-
-        await #expect(throws: JWTSVIDVerificationError.self) {
-            _ = try await signer.verifiers().verify(
-                token,
-                header: try JWTSVIDVerification.decodeHeader(token),
-                audience: Self.audience,
-                trustDomain: Self.trustDomain
-            )
-        }
-    }
-
-    @Test("Rejects a token naming an unknown key id")
-    func rejectsUnknownKeyID() async throws {
-        let signer = try TestJWTSVIDSigner()
-        // Signed with a key the verifier does not hold — the shape of a
-        // rotated-out or forged authority.
-        let other = try TestJWTSVIDSigner(keyID: "rotated-key")
-        let token = try await other.sign(
-            subject: "spiffe://strato.local/ci/builder", audience: [Self.audience])
-
-        await #expect(throws: JWTSVIDVerificationError.self) {
-            _ = try await signer.verifiers().verify(
-                token,
-                header: try JWTSVIDVerification.decodeHeader(token),
-                audience: Self.audience,
-                trustDomain: Self.trustDomain
-            )
+        let verifiers = try await signer.verifiers()
+        let subject = "spiffe://strato.local/ci/builder"
+        let cases = [
+            (
+                "another relying party",
+                try await signer.sign(subject: subject, audience: ["spiffe://strato.local/some-other-service"])
+            ),
+            // Signed by *our* authorities but naming another domain's identity:
+            // one domain's keys must never speak for another's namespace.
+            (
+                "another trust domain",
+                try await signer.sign(subject: "spiffe://other.example/ci/builder", audience: [Self.audience])
+            ),
+            ("expired", try await signer.sign(subject: subject, audience: [Self.audience], expiresIn: -60)),
+            // Signed with a key the verifier does not hold — the shape of a
+            // rotated-out or forged authority.
+            (
+                "unknown key id",
+                try await TestJWTSVIDSigner(keyID: "rotated-key").sign(subject: subject, audience: [Self.audience])
+            ),
+            ("no key id", TestTokens.unsigned(header: ["alg": "ES256"], claims: ["sub": "x"])),
+        ]
+        for (name, token) in cases {
+            let header = try JWTSVIDVerification.decodeHeader(token)
+            await #expect(throws: JWTSVIDVerificationError.self, "\(name)") {
+                _ = try await verifiers.verify(
+                    token, header: header, audience: Self.audience, trustDomain: Self.trustDomain)
+            }
         }
     }
 
@@ -190,18 +137,6 @@ struct JWTSVIDAuthenticationTests {
             #expect(throws: JWTSVIDVerificationError.self) {
                 _ = try JWTSVIDVerification.decodeHeader(token)
             }
-        }
-    }
-
-    @Test("Rejects a header with no key id")
-    func rejectsMissingKeyID() async throws {
-        let signer = try TestJWTSVIDSigner()
-        let token = TestTokens.unsigned(header: ["alg": "ES256"], claims: ["sub": "x"])
-        let header = try JWTSVIDVerification.decodeHeader(token)
-
-        await #expect(throws: JWTSVIDVerificationError.self) {
-            _ = try await signer.verifiers().verify(
-                token, header: header, audience: Self.audience, trustDomain: Self.trustDomain)
         }
     }
 
@@ -426,18 +361,19 @@ struct JWTSVIDAuthenticationTests {
         }
     }
 
-    @Test("An unregistered SPIFFE identity authenticates as nobody")
-    func rejectsUnregisteredIdentity() async throws {
+    @Test("An unregistered SPIFFE identity and an unverifiable token authenticate as nobody")
+    func rejectsUnknownCredentials() async throws {
         try await withApp { app, signer in
-            let token = try await signer.sign(
+            let unregistered = try await signer.sign(
                 subject: "spiffe://strato.local/ci/unregistered", audience: [Self.audience])
+            // Correct shape, wrong signer.
+            let forged = try await TestJWTSVIDSigner(keyID: "attacker-key").sign(
+                subject: "spiffe://strato.local/ci/builder", audience: [Self.audience])
 
-            try await app.testing().test(
-                .GET, "/api/vms",
-                beforeRequest: { $0.headers.bearerAuthorization = BearerAuthorization(token: token) },
-                afterResponse: { response in
-                    #expect(response.status == .unauthorized)
-                })
+            for (name, token) in [("unregistered", unregistered), ("forged", forged)] {
+                let response = try await app.send(.GET, "/api/vms", token: token)
+                #expect(response.status == .unauthorized, "\(name)")
+            }
         }
     }
 
@@ -464,43 +400,11 @@ struct JWTSVIDAuthenticationTests {
         }
     }
 
-    @Test("A workload principal is refused on the self-scoped identity plane")
-    func refusesIdentityPlaneRoutes() async throws {
-        try await withApp { app, signer in
-            let builder = TestDataBuilder(db: app.db)
-            let org = try await builder.createOrganization(name: "Identity Plane Org")
-            let project = try await builder.createProject(
-                name: "Identity Plane Project", description: "d", organization: org)
-            let account = ServiceAccount(name: "ci", description: "", projectID: try project.requireID())
-            try await account.save(on: app.db)
-
-            try await WorkloadRegistration(
-                spiffeID: "spiffe://strato.local/ci/builder",
-                kind: .serviceAccount,
-                serviceAccountID: try account.requireID()
-            ).save(on: app.db)
-
-            let token = try await signer.sign(
-                subject: "spiffe://strato.local/ci/builder", audience: [Self.audience])
-
-            // "My API keys" has no meaning for a service account: the
-            // credential is fine, the surface is not for it.
-            try await app.testing().test(
-                .GET, "/api/api-keys",
-                beforeRequest: { $0.headers.bearerAuthorization = BearerAuthorization(token: token) },
-                afterResponse: { response in
-                    #expect(response.status == .forbidden)
-                })
-        }
-    }
-
     /// A handler that needs a user record used to answer the bare `401` of
     /// `req.auth.require(User.self)`, which tells a client its accepted token
-    /// is bad (STR-410). Few are left since #2001; these two are about a person.
-    @Test(
-        "A workload credential is told an endpoint needs a user, not that its token is bad",
-        arguments: ["/api/organizations", "/api/api-keys"])
-    func userOnlyHandlersAnswerForbidden(path: String) async throws {
+    /// is bad (STR-410). Few are left since #2001; these are about a person.
+    @Test("A workload credential is told an endpoint needs a user, not that its token is bad")
+    func userOnlyHandlersAnswerForbidden() async throws {
         try await withApp { app, signer in
             let builder = TestDataBuilder(db: app.db)
             let org = try await builder.createOrganization(name: "User Only Org")
@@ -516,37 +420,21 @@ struct JWTSVIDAuthenticationTests {
             let token = try await signer.sign(
                 subject: "spiffe://strato.local/ci/builder", audience: [Self.audience])
 
-            try await app.testing().test(
-                .POST, path,
-                beforeRequest: { $0.headers.bearerAuthorization = BearerAuthorization(token: token) },
-                afterResponse: { response in
-                    #expect(response.status == .forbidden, "\(response.status): \(response.body.string)")
-                    #expect(response.body.string.contains("only available to user principals"))
-                })
+            let routes: [(HTTPMethod, String)] = [
+                (.POST, "/api/organizations"), (.POST, "/api/api-keys"), (.GET, "/api/api-keys"),
+            ]
+            for (method, path) in routes {
+                let response = try await app.send(method, path, token: token)
+                #expect(response.status == .forbidden, "\(method) \(path): \(response.body.string)")
+                #expect(response.body.string.contains("only available to user principals"), "\(method) \(path)")
 
-            // No credential at all is still a 401: there, a token would help.
-            try await app.testing().test(
-                .POST, path,
-                afterResponse: { response in
-                    #expect(response.status == .unauthorized)
-                })
-        }
-    }
-
-    @Test("An unverifiable token is not accepted as a credential")
-    func rejectsUnverifiableToken() async throws {
-        try await withApp { app, signer in
-            // Correct shape, wrong signer.
-            let forged = try TestJWTSVIDSigner(keyID: "attacker-key")
-            let token = try await forged.sign(
-                subject: "spiffe://strato.local/ci/builder", audience: [Self.audience])
-
-            try await app.testing().test(
-                .GET, "/api/vms",
-                beforeRequest: { $0.headers.bearerAuthorization = BearerAuthorization(token: token) },
-                afterResponse: { response in
-                    #expect(response.status == .unauthorized)
-                })
+                // No credential at all is still a 401: there, a token would help.
+                try await app.testing().test(
+                    method, path,
+                    afterResponse: { response in
+                        #expect(response.status == .unauthorized, "\(method) \(path)")
+                    })
+            }
         }
     }
 

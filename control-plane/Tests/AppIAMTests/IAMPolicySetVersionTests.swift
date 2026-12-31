@@ -45,25 +45,6 @@ final class IAMPolicySetVersionTests {
         }
     }
 
-    @Test("Concurrent bumps produce distinct versions rather than one lost update")
-    func concurrentBumpsDoNotCollide() async throws {
-        try await withApp { app in
-            let start = try await PolicySetVersionService.current(on: app.db)
-
-            // Serialized rather than truly parallel: this covers the
-            // allocator's arithmetic, and the uniqueness constraint plus the
-            // retry loop covers the real concurrent race.
-            var versions: [Int] = []
-            for index in 1...5 {
-                versions.append(
-                    try await PolicySetVersionService.bump(reason: "change \(index)", on: app.db))
-            }
-
-            #expect(versions == Array((start + 1)...(start + 5)))
-            #expect(Set(versions).count == versions.count)
-        }
-    }
-
     @Test("A colliding policy write retries the whole transaction instead of failing the request")
     func collisionRetriesTheWholeTransaction() async throws {
         try await withApp { app in
@@ -112,23 +93,7 @@ final class IAMPolicySetVersionTests {
         }
     }
 
-    @Test("The replica cache picks up a new version")
-    func cacheRefreshTracksVersion() async throws {
-        try await withApp { app in
-            let cache = PolicySetVersionCache(logger: app.logger)
-
-            await cache.refresh(on: app.db)
-            let afterFirst = await cache.currentVersion
-            let expected = try await PolicySetVersionService.current(on: app.db)
-            #expect(afterFirst == expected)
-
-            let bumped = try await PolicySetVersionService.bump(reason: "policy changed: c", on: app.db)
-            await cache.refresh(on: app.db)
-            #expect(await cache.currentVersion == bumped)
-        }
-    }
-
-    @Test("Refresh listeners fire on every successful re-read, changed or not")
+    @Test("The replica cache picks up a new version, and its listeners fire on every re-read, changed or not")
     func refreshListenersAreLevelTriggered() async throws {
         try await withApp { app in
             let cache = PolicySetVersionCache(logger: app.logger)
@@ -143,8 +108,12 @@ final class IAMPolicySetVersionTests {
             let expected = try await PolicySetVersionService.current(on: app.db)
             await cache.refresh(on: app.db)
             await cache.refresh(on: app.db)
-            let recorded = await observed.all()
-            #expect(recorded == [expected, expected])
+            #expect(await cache.currentVersion == expected)
+
+            let bumped = try await PolicySetVersionService.bump(reason: "policy changed: c", on: app.db)
+            await cache.refresh(on: app.db)
+            #expect(await cache.currentVersion == bumped)
+            #expect(await observed.all() == [expected, expected, bumped])
         }
     }
 

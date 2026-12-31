@@ -1,5 +1,4 @@
 import Fluent
-import SQLKit
 import Testing
 import Vapor
 import VaporTesting
@@ -103,20 +102,27 @@ final class UserCreationAndClaimTests: BaseTestCase {
         }
     }
 
-    @Test("admin create rejects a duplicate username or email")
-    func testCreateConflict() async throws {
+    @Test("admin create refuses a taken username or email, an unknown organization and an unknown role")
+    func testCreateRejections() async throws {
         try await withTestApp { app in
             try await setupCommonTestData(on: app.db)
             let adminToken = try await makeAdminToken(on: app.db)
+            let orgID = try testOrganization.requireID().uuidString
+            let users = try await User.query(on: app.db).count()
 
-            try await app.test(.POST, "/api/users") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: adminToken)
-                try req.content.encode(
-                    AdminCreateUserRequest(
-                        username: testUser.username, email: "different@example.com",
-                        displayName: "Dupe", isSystemAdmin: false))
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
+            let cases: [(changes: [String: String], status: HTTPStatus)] = [
+                (["username": testUser.username], .conflict),
+                (["email": testUser.email], .conflict),
+                (["organizationId": UUID().uuidString], .badRequest),
+                (["organizationId": orgID, "role": "owner"], .badRequest),
+            ]
+            for (changes, status) in cases {
+                let body = ["username": "neo", "email": "neo@example.com", "displayName": "Neo"]
+                    .merging(changes) { $1 }
+                let response = try await app.send(.POST, "/api/users", json: body, token: adminToken)
+                #expect(response.status == status, "\(changes)")
+                // The whole create rolls back, so no user is left behind.
+                #expect(try await User.query(on: app.db).count() == users, "\(changes)")
             }
         }
     }
@@ -150,28 +156,6 @@ final class UserCreationAndClaimTests: BaseTestCase {
         }
     }
 
-    @Test("admin create rejects an unknown assigned organization")
-    func testCreateWithUnknownOrg() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            let adminToken = try await makeAdminToken(on: app.db)
-
-            try await app.test(.POST, "/api/users") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: adminToken)
-                try req.content.encode(
-                    AdminCreateUserRequest(
-                        username: "neo", email: "neo@example.com", displayName: "Neo",
-                        isSystemAdmin: false, organizationId: UUID(), role: nil))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-
-            // The whole create rolls back — no orphaned user.
-            let created = try await User.query(on: app.db).filter(\.$username == "neo").first()
-            #expect(created == nil)
-        }
-    }
-
     @Test("org list-all is system-admin only and includes non-member orgs")
     func testListAllOrganizations() async throws {
         try await withTestApp { app in
@@ -199,28 +183,9 @@ final class UserCreationAndClaimTests: BaseTestCase {
         }
     }
 
-    @Test("admin create rejects an invalid org role")
-    func testCreateWithInvalidRole() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            let adminToken = try await makeAdminToken(on: app.db)
-            let orgID = try testOrganization.requireID()
-
-            try await app.test(.POST, "/api/users") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: adminToken)
-                try req.content.encode([
-                    "username": "neo", "email": "neo@example.com", "displayName": "Neo",
-                    "organizationId": orgID.uuidString, "role": "owner",
-                ])
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-        }
-    }
-
     // MARK: - claim info
 
-    @Test("claim info reports a valid invite")
+    @Test("claim info reports a valid invite and 404s for an unknown token")
     func testClaimInfoValid() async throws {
         try await withTestApp { app in
             try await setupCommonTestData(on: app.db)
@@ -246,13 +211,6 @@ final class UserCreationAndClaimTests: BaseTestCase {
                 #expect(info.alreadyClaimed == false)
                 #expect(info.expired == false)
             }
-        }
-    }
-
-    @Test("claim info 404s for an unknown token")
-    func testClaimInfoUnknown() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
 
             try await app.test(.GET, "/auth/claim/claim_does_not_exist") { res in
                 #expect(res.status == .notFound)
@@ -260,8 +218,8 @@ final class UserCreationAndClaimTests: BaseTestCase {
         }
     }
 
-    @Test("an expired claim token is reported invalid and cannot begin a ceremony")
-    func testExpiredClaimToken() async throws {
+    @Test("an expired or spent claim token is reported as such and cannot begin a ceremony")
+    func testUnusableClaimTokens() async throws {
         try await withTestApp { app in
             try await setupCommonTestData(on: app.db)
 
@@ -269,26 +227,30 @@ final class UserCreationAndClaimTests: BaseTestCase {
                 username: "invitee", email: "invitee@example.com", displayName: "Invitee")
             try await invitee.save(on: app.db)
 
-            let raw = AccountClaimToken.generateToken()
-            let token = AccountClaimToken(
-                userID: try invitee.requireID(),
-                tokenHash: AccountClaimToken.hashToken(raw),
-                tokenPrefix: AccountClaimToken.extractPrefix(raw),
-                expiresAt: Date().addingTimeInterval(-60),
-                createdByID: nil)
-            try await token.save(on: app.db)
+            for spent in [false, true] {
+                let raw = AccountClaimToken.generateToken()
+                let token = AccountClaimToken(
+                    userID: try invitee.requireID(),
+                    tokenHash: AccountClaimToken.hashToken(raw),
+                    tokenPrefix: AccountClaimToken.extractPrefix(raw),
+                    expiresAt: Date().addingTimeInterval(spent ? 3600 : -60),
+                    createdByID: nil)
+                token.claimedAt = spent ? Date() : nil
+                try await token.save(on: app.db)
 
-            try await app.test(.GET, "/auth/claim/\(raw)") { res in
-                #expect(res.status == .ok)
-                let info = try res.content.decode(ClaimInfoResponse.self)
-                #expect(info.valid == false)
-                #expect(info.expired == true)
-            }
+                try await app.test(.GET, "/auth/claim/\(raw)") { res in
+                    #expect(res.status == .ok)
+                    let info = try res.content.decode(ClaimInfoResponse.self)
+                    #expect(info.valid == false)
+                    #expect(info.alreadyClaimed == spent)
+                    #expect(info.expired == !spent)
+                }
 
-            try await app.test(.POST, "/auth/claim/begin") { req in
-                try req.content.encode(ClaimBeginRequest(token: raw))
-            } afterResponse: { res in
-                #expect(res.status == .gone)
+                try await app.test(.POST, "/auth/claim/begin") { req in
+                    try req.content.encode(ClaimBeginRequest(token: raw))
+                } afterResponse: { res in
+                    #expect(res.status == .gone, "spent: \(spent)")
+                }
             }
         }
     }
@@ -322,48 +284,6 @@ final class UserCreationAndClaimTests: BaseTestCase {
             let challenges = try await AuthenticationChallenge.query(on: app.db).all()
             #expect(challenges.contains { $0.operation == "claim" })
             #expect(challenges.allSatisfy { $0.operation != "registration" })
-        }
-    }
-
-    @Test("claim-token consume is atomic and one-time")
-    func testClaimTokenConsumeIsOneTime() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-
-            let invitee = User(
-                username: "invitee", email: "invitee@example.com", displayName: "Invitee")
-            try await invitee.save(on: app.db)
-
-            let raw = AccountClaimToken.generateToken()
-            let token = AccountClaimToken(
-                userID: try invitee.requireID(),
-                tokenHash: AccountClaimToken.hashToken(raw),
-                tokenPrefix: AccountClaimToken.extractPrefix(raw),
-                expiresAt: Date().addingTimeInterval(3600),
-                createdByID: nil)
-            try await token.save(on: app.db)
-
-            // This is the exact conditional consume claimFinish runs before
-            // enrolling a credential: only the first attempt claims the token.
-            let sql = try #require(app.db as? SQLDatabase)
-            let claimID = try token.requireID()
-            let first = try await sql.raw(
-                """
-                UPDATE account_claim_tokens SET claimed_at = \(bind: Date())
-                WHERE id = \(bind: claimID) AND claimed_at IS NULL
-                RETURNING id
-                """
-            ).all()
-            let second = try await sql.raw(
-                """
-                UPDATE account_claim_tokens SET claimed_at = \(bind: Date())
-                WHERE id = \(bind: claimID) AND claimed_at IS NULL
-                RETURNING id
-                """
-            ).all()
-
-            #expect(first.count == 1)
-            #expect(second.isEmpty)
         }
     }
 

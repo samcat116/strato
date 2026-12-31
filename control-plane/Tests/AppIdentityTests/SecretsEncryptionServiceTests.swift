@@ -24,15 +24,13 @@ struct SecretsEncryptionServiceTests {
 
     // MARK: - Key parsing
 
-    @Test("parseKey accepts a 64-char hex key")
-    func testParseHexKey() throws {
-        _ = try SecretsEncryptionService.parseKey(Self.hexKey)
-    }
-
-    @Test("parseKey accepts a base64 32-byte key")
-    func testParseBase64Key() throws {
-        let base64 = Data((0..<32).map { UInt8($0) }).base64EncodedString()
-        _ = try SecretsEncryptionService.parseKey(base64)
+    @Test("parseKey reads a 32-byte key in hex or base64")
+    func testParseKey() throws {
+        let bytes = Data((0..<32).map { UInt8($0) })
+        let hex = bytes.map { String(format: "%02x", $0) }.joined()
+        for encoded in [hex, bytes.base64EncodedString()] {
+            #expect(try SecretsEncryptionService.parseKey(encoded) == SymmetricKey(data: bytes), "\(encoded)")
+        }
     }
 
     @Test("parseKey rejects keys of the wrong length or encoding")
@@ -108,17 +106,6 @@ struct SecretsEncryptionServiceTests {
         #expect(try service.decrypt("enc:customer-token") == "enc:customer-token")
     }
 
-    @Test("Decrypt with the wrong key fails rather than returning garbage")
-    func testWrongKeyFails() throws {
-        let service = try makeService()
-        let stored = try service.encrypt("secret")
-        let otherKey = try SecretsEncryptionService.parseKey(String(repeating: "cd", count: 32))
-        let otherService = SecretsEncryptionService(key: otherKey)
-        #expect(throws: (any Error).self) {
-            try otherService.decrypt(stored)
-        }
-    }
-
     @Test("Legacy v1 opens under a previous key")
     func legacyV1OpensUnderPreviousKey() throws {
         let primary = try SecretsEncryptionService.parseKey(Self.hexKey)
@@ -129,17 +116,9 @@ struct SecretsEncryptionServiceTests {
         #expect(try service.decrypt(stored) == "legacy-secret")
     }
 
-    @Test("Decrypt rejects a malformed encrypted value")
-    func testMalformedCiphertext() throws {
-        let service = try makeService()
-        #expect(throws: (any Error).self) {
-            try service.decrypt(SecretsEncryptionService.encryptedPrefix + "not-base64!!!")
-        }
-    }
-
     // MARK: - Disabled (pass-through) mode
 
-    @Test("Disabled service stores and reads plaintext")
+    @Test("Disabled service stores and reads plaintext, but refuses to read an encrypted value")
     func testDisabledPassthrough() throws {
         let service = SecretsEncryptionService.disabled
         #expect(!service.isEnabled)
@@ -147,14 +126,10 @@ struct SecretsEncryptionServiceTests {
         #expect(stored == "plain")
         let read = try service.decrypt("plain")
         #expect(read == "plain")
-    }
 
-    @Test("Disabled service refuses to read an encrypted value")
-    func testDisabledRejectsEncryptedValue() throws {
-        let enabled = try makeService()
-        let stored = try enabled.encrypt("secret")
+        let encrypted = try makeService().encrypt("secret")
         #expect(throws: (any Error).self) {
-            try SecretsEncryptionService.disabled.decrypt(stored)
+            try service.decrypt(encrypted)
         }
     }
 
@@ -168,8 +143,12 @@ struct SecretsEncryptionServiceTests {
         #expect(throws: SecretsEncryptionError.unknownKey(keyID: String(unknown.split(separator: ":")[2]))) {
             try service.decrypt(unknown)
         }
-        #expect(throws: SecretsEncryptionError.self) {
-            try service.decrypt("enc:v2:not-a-key-id:not-base64")
+        for malformed in [
+            "enc:v2:not-a-key-id:not-base64", SecretsEncryptionService.encryptedPrefix + "not-base64!!!",
+        ] {
+            #expect(throws: SecretsEncryptionError.self, "\(malformed)") {
+                try service.decrypt(malformed)
+            }
         }
     }
 

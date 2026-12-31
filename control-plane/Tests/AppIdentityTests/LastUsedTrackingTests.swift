@@ -116,34 +116,19 @@ struct LastUsedTrackingTests {
 
     // MARK: - Debounce predicate
 
-    @Test("A credential that has never been used is always stale")
-    func testNeverUsedIsStale() {
-        let key = APIKey(userID: UUID(), name: "k", keyHash: "h", keyPrefix: "p")
-        #expect(key.lastUsedIsStale())
-    }
-
-    @Test("A recently recorded timestamp is inside the debounce window")
-    func testRecentTimestampIsFresh() {
+    @Test("A credential is stale when never used, or last used before the debounce window")
+    func testDebouncePredicate() {
         let now = Date()
-        let key = APIKey(userID: UUID(), name: "k", keyHash: "h", keyPrefix: "p")
-        key.lastUsedAt = now.addingTimeInterval(-APIKey.lastUsedDebounceWindow + 60)
-        #expect(!key.lastUsedIsStale(now: now))
-    }
-
-    @Test("A timestamp older than the debounce window is stale")
-    func testOldTimestampIsStale() {
-        let now = Date()
-        let key = APIKey(userID: UUID(), name: "k", keyHash: "h", keyPrefix: "p")
-        key.lastUsedAt = now.addingTimeInterval(-APIKey.lastUsedDebounceWindow - 1)
-        #expect(key.lastUsedIsStale(now: now))
-    }
-
-    @Test("A timestamp ahead of now reads as fresh rather than being dragged back")
-    func testFutureTimestampIsFresh() {
-        let now = Date()
-        let session = CLISession()
-        session.lastUsedAt = now.addingTimeInterval(300)
-        #expect(!session.lastUsedIsStale(now: now))
+        let window = APIKey.lastUsedDebounceWindow
+        // A timestamp ahead of now (clock skew between replicas) reads as fresh
+        // rather than being dragged back.
+        for (age, isStale) in [(nil, true), (window + 1, true), (window - 60, false), (-300, false)]
+            as [(TimeInterval?, Bool)]
+        {
+            let session = CLISession()
+            session.lastUsedAt = age.map { now.addingTimeInterval(-$0) }
+            #expect(session.lastUsedIsStale(now: now) == isStale, "\(String(describing: age))")
+        }
     }
 
     // MARK: - API keys
