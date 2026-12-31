@@ -29,6 +29,11 @@ struct NAT64Tests {
         #expect(!render(id).contains("dns64"))
     }
 
+    @Test("Tayga gets four workers, or fewer on a small host", arguments: [(0, 1), (1, 1), (2, 2), (4, 4), (32, 4)])
+    func workers(cores: Int, workers: Int) {
+        #expect(NAT64.configuration(cores: cores).contains("\nworkers \(workers)\n"))
+    }
+
     @Test("The transit ports separate projects even with identical subnets")
     func addresses() throws {
         let a = NAT64.Port(key: "a")
@@ -158,7 +163,7 @@ struct NAT64Tests {
         let load = try #require(unit.range(of: "nft -f"))
         let route = try #require(unit.range(of: "route add"))
         #expect(load.lowerBound < route.lowerBound)
-        #expect(NAT64.configuration.contains("wkpf-strict yes"))
+        #expect(NAT64.configuration(cores: 32).contains("wkpf-strict yes"))
     }
 
     @Test("nft accepts both NAT64 bridge configurations", .enabled(if: UplinkFirewallRulesTests.canRunNFT))

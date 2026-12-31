@@ -326,8 +326,54 @@ eligibility. A move also moves native egress and resets open translated
 connections. If every candidate fails, the existing bindings stay in place.
 A probe checks the local translator. It cannot verify the internet path.
 
-Tayga runs one worker. Its throughput on real hosts hasn't been measured yet
-([#2156](https://github.com/samcat116/strato/issues/2156)).
+#### Measured gaps
+
+Measured on 2026-12-31 with Tayga 0.9.7 and one worker, on two KVM hosts that
+were VMs on one machine. One host was the network controller, the other the
+gateway. The gap is the longest time without a successful new HTTP request.
+
+| Event | LAN site | BGP site |
+| --- | --- | --- |
+| Tayga is killed once and restarts | 1.2 to 1.3 s | not measured |
+| Tayga fails for good, until the gateway moves | 12 to 29 s | not measured |
+| The gateway host loses power | 4.4 to 4.8 s | 3.4 to 3.6 s |
+| The gateway host loses all BGP sessions | | 0.5 to 3.4 s |
+| The gateway host or Tayga returns | none | none |
+
+- Open translated connections survive a single Tayga restart, with a pause of
+  about 1.7 s. Every gateway move resets them, also the move back.
+- If Tayga fails on both hosts, the gateway stays where it is. Native IPv6 and
+  floating IPs keep working.
+- After a boot the firewall rules load about 2 s before the translated route
+  exists.
+- After `systemctl restart nftables`, NAT64 can be off for up to 18 s
+  ([#2279](https://github.com/samcat116/strato/issues/2279)).
+- `network` mode was tested with a LAN's own translator and with a simulated one
+  on another prefix.
+
+After a change of the NAT64 setting, restart the site's agents until
+[#2277](https://github.com/samcat116/strato/issues/2277) is fixed. Until then a
+running resolver keeps its old answers.
+
+#### Throughput
+
+Tayga handles every packet alone, so it is much slower than native IPv6 and
+costs CPU time on the gateway host. Each busy worker uses one core. Strato gives
+it four workers, or as many as the host has cores if that is fewer.
+
+Tayga alone between network namespaces on a Ryzen 9 8945HX, 1500 byte MTU:
+
+| Workers | TCP, 1 flow | TCP, 16 flows | 64-byte UDP, 16 flows |
+| --- | --- | --- | --- |
+| 1 | 1.8 Gbit/s | 1.7 Gbit/s | 58,000 packets/s |
+| 2 | 1.8 to 2.7 Gbit/s | 3.4 Gbit/s | 336,000 packets/s |
+| 4 | 1.8 to 2.5 Gbit/s | 6.6 Gbit/s | 609,000 packets/s |
+| 8 | 1.8 to 2.7 Gbit/s | 9.6 Gbit/s | 884,000 packets/s |
+
+From a VM on the gateway host, one worker carried 1.2 to 1.3 Gbit/s. Native IPv6
+carried 16 to 28 Gbit/s on the same path. No physical network card was involved.
+Those measurements, and a site with three hosts, are still open in
+[#2156](https://github.com/samcat116/strato/issues/2156).
 
 ### CIDR admission
 

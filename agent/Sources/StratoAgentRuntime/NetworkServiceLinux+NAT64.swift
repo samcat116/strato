@@ -104,7 +104,9 @@ extension NetworkServiceLinux {
                 throw NetworkError.invalidConfiguration("The device \(NAT64.device) is already in use")
             }
             try FileManager.default.createDirectory(atPath: NAT64.directory, withIntermediateDirectories: true)
-            let config = try writeIfChanged(NAT64.configuration, at: NAT64.directory + "/tayga.conf")
+            let config = try writeIfChanged(
+                NAT64.configuration(cores: ProcessInfo.processInfo.processorCount),
+                at: NAT64.directory + "/tayga.conf")
             let unit = try writeIfChanged(NAT64.service(binary: binary, lan: lan, links: links), at: Self.unitPath)
             if unit { try await run("systemctl", ["daemon-reload"]) }
             if unit
