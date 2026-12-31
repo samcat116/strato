@@ -69,15 +69,24 @@ actor SwitchableCeph: CephStorageBackend {
 extension Agent {
     /// A volume in a Ceph pool that this host is told to hold.
     func addCephVolume(_ ceph: SwitchableCeph) throws -> VolumeSpec {
-        let id = UUID()
-        #expect(FileManager.default.createFile(atPath: ceph.path, contents: Data()))
-        desiredVolumeStates[id.uuidString] = DesiredVolumeState(
-            volumeId: id, desiredStatus: .present, generation: 1, sizeBytes: 1024, format: "raw",
+        let desired = try ceph.createDesiredVolume()
+        desiredVolumeStates[desired.volumeID] = desired
+        hasReceivedDesiredVolumes = true
+        return VolumeSpec(
+            volumeId: try UUID(protocolString: desired.volumeID), deviceName: .disk(1), attachment: ceph.attachment)
+    }
+}
+
+extension SwitchableCeph {
+    /// Creates the volume in the pool, without telling an agent about it.
+    nonisolated func createDesiredVolume() throws -> DesiredVolumeState {
+        #expect(FileManager.default.createFile(atPath: path, contents: Data()))
+        return DesiredVolumeState(
+            volumeId: UUID(), desiredStatus: .present, generation: 1, sizeBytes: 1024, format: "raw",
             storage: .ceph(
                 CephVolumeStorage(
                     clusterId: UUID(), fsid: UUID().uuidString, pool: "strato", namespace: "p1",
                     clientName: "client.p1", monEndpoints: ["v2:127.0.0.1:3300"], credentialId: UUID(),
                     keyring: "unused", messengerMode: .secure)))
-        return VolumeSpec(volumeId: id, deviceName: .disk(1), attachment: ceph.attachment)
     }
 }

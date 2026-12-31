@@ -139,6 +139,36 @@ struct AgentUpdateBridgeLifecycleTests {
         }
     }
 
+    @Test("An agent that just started says nothing about its volumes until it knows which ones to look for")
+    func withholdsVolumesBeforeTheFirstSync() async throws {
+        let reports = ReceivedReports()
+        try await withRegisteredAgent(reports: reports) { agent, _, _, _, _, directory in
+            let ceph = SwitchableCeph(path: directory + "/ceph.raw")
+            let vm = UUID()
+            _ = try await agent.installReportTestHost(vmId: vm.uuidString, ceph: ceph)
+            let spec = try #require(await agent.managedVMs[vm.uuidString]).spec
+            let volume = try ceph.createDesiredVolume()
+
+            try await agent.sendHeartbeat()
+            var report = try #require(await reports.next())
+            #expect(report.vms.values.count == 1)
+            #expect(!report.hasVolumes, "a list without the Ceph volume would claim that it is gone")
+
+            await agent.reconciler?.apply(
+                DesiredStateMessage(
+                    syncId: "first",
+                    vms: [
+                        DesiredVMState(
+                            vmId: vm, hypervisorType: .qemu, spec: spec, desiredStatus: .running, generation: 0)
+                    ],
+                    volumes: [volume]))
+            await agent.convergenceDidChange()
+            report = try #require(await reports.next())
+            while !report.hasVolumes { report = try #require(await reports.next()) }
+            #expect(report.volumes.values.map(\.volumeID) == [volume.volumeID])
+        }
+    }
+
     @Test("Volumes read before something converged are not reported with the generations after it")
     func dropsVolumesReadBeforeAConvergence() async throws {
         let reports = ReceivedReports()
