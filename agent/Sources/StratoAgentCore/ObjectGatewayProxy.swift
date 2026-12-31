@@ -134,7 +134,7 @@ public actor ObjectGatewayProxy {
             .serverChannelOption(.backlog, value: 128)
             .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
             .childChannelOption(.allowRemoteHalfClosure, value: true)
-            .childChannelOption(.socketOption(.tcp_nodelay), value: 1)
+            .childChannelOption(.tcpOption(.tcp_nodelay), value: 1)
             // Nothing is read before there is somewhere to send it.
             .childChannelOption(.autoRead, value: false)
             .childChannelInitializer { guest in
@@ -162,7 +162,7 @@ public actor ObjectGatewayProxy {
         ClientBootstrap(group: guest.eventLoop)
             .connectTimeout(.seconds(10))
             .channelOption(.allowRemoteHalfClosure, value: true)
-            .channelOption(.socketOption(.tcp_nodelay), value: 1)
+            .channelOption(.tcpOption(.tcp_nodelay), value: 1)
             .channelOption(.autoRead, value: false)
             .channelInitializer { gateway in
                 gateway.eventLoop.makeCompletedFuture {

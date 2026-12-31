@@ -51,8 +51,17 @@ struct ObjectGatewayProxyTests {
     private let group = MultiThreadedEventLoopGroup.singleton
     private let network = UUID()
 
+    /// Fails instead of leaving the test waiting for a connection that never comes.
+    private func received() -> EventLoopPromise<Int> {
+        let loop = group.any()
+        let received = loop.makePromise(of: Int.self)
+        let deadline = loop.scheduleTask(in: .seconds(60)) { received.fail(ChannelError.connectTimeout(.seconds(60))) }
+        received.futureResult.whenComplete { _ in deadline.cancel() }
+        return received
+    }
+
     private func gateway(replying reply: Int) async throws -> Gateway {
-        let received = group.any().makePromise(of: Int.self)
+        let received = received()
         let channel = try await ServerBootstrap(group: group)
             .childChannelOption(.allowRemoteHalfClosure, value: true)
             .childChannelInitializer { $0.pipeline.addHandler(Peer(reply: reply, received: received)) }
@@ -65,7 +74,7 @@ struct ObjectGatewayProxyTests {
     }
 
     private func guest(to port: Int) async throws -> (channel: any Channel, received: EventLoopFuture<Int>) {
-        let received = group.any().makePromise(of: Int.self)
+        let received = received()
         let connected = ClientBootstrap(group: group)
             .channelOption(.allowRemoteHalfClosure, value: true)
             .channelInitializer { $0.pipeline.addHandler(Peer(reply: nil, received: received)) }

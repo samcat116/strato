@@ -65,11 +65,6 @@ struct SystemAdminServiceAccountTests {
     private func withFixture(_ test: (Fixture) async throws -> Void) async throws {
         // Enough connections for a test that holds a lock while others wait for it.
         try await withTestApp(maxConnectionsPerEventLoop: 4) { app in
-            // Another suite allows only its own issuer, for the whole process.
-            app.controlPlaneConfiguration = try await ControlPlaneConfiguration.load(
-                environmentVariables: ProcessInfo.processInfo.environment.merging([
-                    "OIDC_DISCOVERY_ALLOWED_HOSTS": "token.actions.githubusercontent.com"
-                ]) { $1 }, for: .testing)
             let signer = try TestJWTSVIDSigner()
             app.jwtSVIDAuthorityStore = JWTSVIDAuthorityStore(
                 source: MutableJWTAuthoritySource(trustDomain: "strato.local", jwks: signer.jwks),

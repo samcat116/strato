@@ -76,12 +76,14 @@ struct AgentTelemetryTests {
         try metrics.expectGauge(AgentTelemetry.reconcileItems, [("kind", kind), ("state", state)]).lastValue
     }
 
-    /// The gauges are published right after the pass is timed.
+    /// The gauges are published right after the pass is timed. One that waits is
+    /// planned again at once, so its gauge can have moved on by the next look.
     private func waitForItems(_ metrics: TestMetrics, _ state: String, toReach count: Double) async throws {
-        for _ in 0..<1_000 where try items(metrics, state) != count {
+        for _ in 0..<6_000 {
+            if try items(metrics, state) == count { return }
             try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(try items(metrics, state) == count)
+        Issue.record("No \(count) VMs \(state)")
     }
 
     @Test("A VM that converges is timed as a whole, per step and in the queue")

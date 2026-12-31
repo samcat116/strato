@@ -1,6 +1,7 @@
 import Foundation
 import Dispatch
 import Logging
+import StratoAgentTestSupport
 import StratoShared
 import Synchronization
 import Testing
@@ -422,7 +423,7 @@ struct MetadataControlProtocolTests {
                 ttlSeconds: 300)
         }
 
-        let bytes = pipe.fileHandleForReading.availableData
+        let bytes = try await offPool { [reading = pipe.fileHandleForReading] in reading.availableData }
         var reader = MetadataFrameReader()
         let frames = try reader.append(bytes)
         let request = try JSONDecoder().decode(MetadataIdentityRequest.self, from: #require(frames.first))
@@ -455,7 +456,7 @@ struct MetadataControlProtocolTests {
                 ttlSeconds: 300)
         }
 
-        let bytes = pipe.fileHandleForReading.availableData
+        let bytes = try await offPool { [reading = pipe.fileHandleForReading] in reading.availableData }
         var reader = MetadataFrameReader()
         let frames = try reader.append(bytes)
         let request = try JSONDecoder().decode(MetadataIdentityRequest.self, from: #require(frames.first))

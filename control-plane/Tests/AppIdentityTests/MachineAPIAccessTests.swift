@@ -204,11 +204,6 @@ struct MachineAPIAccessTests {
     @Test("Changing a trust keeps the target and the outside actor distinct in audit")
     func outsideTokenTrustAudit() async throws {
         try await withFixture { fixture in
-            // Another suite allows only its own issuer, for the whole process.
-            fixture.app.controlPlaneConfiguration = try await ControlPlaneConfiguration.load(
-                environmentVariables: ProcessInfo.processInfo.environment.merging([
-                    "OIDC_DISCOVERY_ALLOWED_HOSTS": "token.actions.githubusercontent.com"
-                ]) { $1 }, for: .testing)
             let machine = try await fixture.machine("policy-writer", role: .admin, outsideToken: true)
             let response = try await fixture.send(
                 .POST, "/api/service-accounts/\(machine.id)/oidc-trusts", as: machine,

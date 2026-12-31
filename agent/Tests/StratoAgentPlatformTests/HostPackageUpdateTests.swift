@@ -586,8 +586,12 @@ struct HostPackageUpdateTests {
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let own = directory + "/policy-rc.d.before-strato"
         try "#!/bin/sh\n[ \"$1 $2\" = \"ssh restart\" ] && exit 104\n".write(
-            toFile: own, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: own)
+            toFile: own + ".source", atomically: true, encoding: .utf8)
+        // Another process writes the one that runs. A test that forks while this one
+        // holds it open for writing makes executing it fail with ETXTBSY.
+        let install = try Process.run(
+            URL(fileURLWithPath: "/usr/bin/install"), arguments: ["-m", "755", own + ".source", own])
+        install.waitUntilExit()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["\(directory)/policy", "ssh", "restart"]

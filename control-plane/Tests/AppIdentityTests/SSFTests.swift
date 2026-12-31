@@ -54,6 +54,19 @@ private let accountEnabledType = "https://schemas.openid.net/secevent/risc/event
 
 // MARK: - Shared fixtures
 
+/// Lets tests deliver unsigned SETs without standing up a JWKS-serving mock
+/// transmitter; honored only under .testing.
+private func withSSFApp(_ test: (Application) async throws -> Void) async throws {
+    try await withTestApp(
+        configureApp: { app in
+            let settings = [
+                "SSF_ALLOW_UNVERIFIED_TOKENS": "true", "SSF_TRANSMITTER_ALLOWED_SUFFIXES": ".example.com",
+            ]
+            try await configure(
+                app, environmentVariables: ProcessInfo.processInfo.environment.merging(settings) { $1 })
+        }, test)
+}
+
 private struct SSFFixture {
     let user: User
     let organization: Organization
@@ -97,13 +110,6 @@ private func makePushFixture(
 
 @Suite("SSF Push Delivery Tests", .serialized, .postgresFixture)
 final class SSFPushDeliveryTests {
-    init() {
-        // Honored only under .testing: lets tests deliver unsigned SETs
-        // without standing up a JWKS-serving mock transmitter.
-        setenv("SSF_ALLOW_UNVERIFIED_TOKENS", "true", 1)
-        setenv("SSF_TRANSMITTER_ALLOWED_SUFFIXES", ".example.com", 1)
-    }
-
     private func deliver(
         _ app: Application,
         streamID: UUID,
@@ -130,7 +136,7 @@ final class SSFPushDeliveryTests {
             "https://schemas.openid.net/secevent/risc/event-type/sessions-revoked",
         ])
     func scopedRevocation(event: String) async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let fixture = try await makePushFixture(app)
             let builder = TestDataBuilder(db: app.db)
             let local = try await builder.createUser()
@@ -166,7 +172,7 @@ final class SSFPushDeliveryTests {
             "add_subject_endpoint", "remove_subject_endpoint",
         ])
     func metadataIsValidated(field: String) async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let fixture = try await makePushFixture(app)
             let client = FakeIdPClient(on: app.eventLoopGroup.next())
             app.clients.use { _ in client }
@@ -184,7 +190,7 @@ final class SSFPushDeliveryTests {
 
     @Test("Discovery and management use the guarded transport and reuse validated metadata")
     func guardedManagement() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let fixture = try await makePushFixture(app)
             let client = FakeIdPClient(on: app.eventLoopGroup.next())
             app.clients.use { _ in client }
@@ -207,7 +213,7 @@ final class SSFPushDeliveryTests {
 
     @Test("Signed poll delivery fetches public keys without credentials and acknowledges only valid events")
     func signedPoll() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let fixture = try await makePushFixture(app)
             let client = FakeIdPClient(on: app.eventLoopGroup.next())
             app.clients.use { _ in client }
@@ -257,7 +263,7 @@ final class SSFPushDeliveryTests {
 
     @Test("Valid session-revoked SET revokes the user's sessions")
     func sessionRevokedBumpsEpoch() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let fixture = try await makePushFixture(app)
             let set = try makeUnsignedSET(
                 iss: "https://idp.example.com",
@@ -283,7 +289,7 @@ final class SSFPushDeliveryTests {
 
     @Test("Credential compromise revokes sessions and deactivates API keys")
     func credentialCompromiseDeactivatesKeys() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let fixture = try await makePushFixture(app)
             let set = try makeUnsignedSET(
                 iss: "https://idp.example.com",
@@ -307,7 +313,7 @@ final class SSFPushDeliveryTests {
 
     @Test("Account disabled and enabled toggle the user's disabled state")
     func accountDisableEnableCycle() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let fixture = try await makePushFixture(app)
 
             let disable = try makeUnsignedSET(
@@ -337,7 +343,7 @@ final class SSFPushDeliveryTests {
 
     @Test("Subjects outside the stream's organization are not acted on")
     func subjectOutsideOrgIgnored() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let fixture = try await makePushFixture(app)
             let outsider = try await TestDataBuilder(db: app.db)
                 .createUser(username: "outsider", email: "outsider@example.com")
@@ -363,7 +369,7 @@ final class SSFPushDeliveryTests {
 
     @Test("iss_sub subjects resolve scoped to the issuer's provider and organization")
     func issSubScopedToIssuer() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let fixture = try await makePushFixture(app)
             let builder = TestDataBuilder(db: app.db)
 
@@ -431,7 +437,7 @@ final class SSFPushDeliveryTests {
 
     @Test("Push delivery requires the stream's bearer token")
     func rejectsBadBearerToken() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let fixture = try await makePushFixture(app)
             let set = try makeUnsignedSET(
                 iss: "https://idp.example.com", events: [sessionRevokedType: [:]])
@@ -449,7 +455,7 @@ final class SSFPushDeliveryTests {
 
     @Test("Push delivery enforces the SET content type and issuer")
     func rejectsBadContentTypeAndIssuer() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let fixture = try await makePushFixture(app)
             let set = try makeUnsignedSET(
                 iss: "https://idp.example.com", events: [sessionRevokedType: [:]])
@@ -472,7 +478,7 @@ final class SSFPushDeliveryTests {
 
     @Test("Unknown, disabled, and unregistered streams reject push delivery")
     func rejectsUnknownAndDisabledStreams() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let fixture = try await makePushFixture(app)
             let set = try makeUnsignedSET(
                 iss: "https://idp.example.com", events: [sessionRevokedType: [:]])
@@ -499,12 +505,7 @@ final class SSFPushDeliveryTests {
 
     @Test("A transmitter that can't be reached or answers nonsense is a 502, not a 500")
     func transmitterFailures() async throws {
-        try await withTestApp { app in
-            // Another suite allows only its own issuer, for the whole process.
-            app.controlPlaneConfiguration = try await ControlPlaneConfiguration.load(
-                environmentVariables: ProcessInfo.processInfo.environment.merging([
-                    "SSF_TRANSMITTER_ALLOWED_HOSTS": "accounts.google.com"
-                ]) { $1 }, for: .testing)
+        try await withSSFApp { app in
             let fixture = try await makePushFixture(app)
             app.guardedHTTPClient = GuardedHTTPClient(
                 app: app,
@@ -530,7 +531,7 @@ final class SSFPushDeliveryTests {
 
     @Test("Poll endpoints outside the allow-list are never polled")
     func pollEndpointOutsideAllowListRejected() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let builder = TestDataBuilder(db: app.db)
             let user = try await builder.createUser(username: "polluser", email: "poll@example.com")
             let org = try await builder.createOrganization(name: "Poll Org")
@@ -564,13 +565,9 @@ final class SSFPushDeliveryTests {
 
 @Suite("SSF Stream API Tests", .serialized, .postgresFixture)
 final class SSFStreamAPITests {
-    init() {
-        setenv("SSF_TRANSMITTER_ALLOWED_SUFFIXES", ".example.com", 1)
-    }
-
     @Test("Stream CRUD via the organization-scoped API")
     func streamCRUD() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let builder = TestDataBuilder(db: app.db)
             let user = try await builder.createUser(username: "ssfadmin", email: "admin@example.com")
             let org = try await builder.createOrganization(name: "CRUD Org")
@@ -644,7 +641,7 @@ final class SSFStreamAPITests {
 
     @Test("Management auth tokens are stored encrypted at rest and re-encrypted on update")
     func authTokenEncryptedAtRest() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let key = try SecretsEncryptionService.parseKey(String(repeating: "ef", count: 32))
             app.secretsEncryption = SecretsEncryptionService(key: key)
 
@@ -709,7 +706,7 @@ final class SSFStreamAPITests {
 
     @Test("Receiver construction decrypts the stored management auth token")
     func receiverDecryptsStoredAuthToken() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let builder = TestDataBuilder(db: app.db)
             let user = try await builder.createUser(username: "ssfrecv", email: "recv@example.com")
             let org = try await builder.createOrganization(name: "Recv Org")
@@ -743,7 +740,7 @@ final class SSFStreamAPITests {
 
     @Test("Stream creation validates the transmitter URL")
     func createRejectsInvalidTransmitterURL() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let builder = TestDataBuilder(db: app.db)
             let user = try await builder.createUser(username: "ssfadmin2", email: "a2@example.com")
             let org = try await builder.createOrganization(name: "URL Org")
@@ -776,7 +773,7 @@ final class SSFStreamAPITests {
 
     @Test("Stream mutations require organization admin")
     func mutationsRequireAdmin() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let builder = TestDataBuilder(db: app.db)
             let user = try await builder.createUser(username: "member", email: "m@example.com")
             let org = try await builder.createOrganization(name: "Denied Org")
@@ -837,7 +834,7 @@ final class UserSecurityMiddlewareTests {
 
     @Test("Requests pass when the session epoch matches")
     func matchingEpochPasses() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let user = try await TestDataBuilder(db: app.db)
                 .createUser(username: "epoch0", email: "e0@example.com")
             let res = try await self.respond(app) { req in
@@ -850,7 +847,7 @@ final class UserSecurityMiddlewareTests {
 
     @Test("A bumped session epoch revokes existing sessions")
     func bumpedEpochRevokesSession() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let user = try await TestDataBuilder(db: app.db)
                 .createUser(username: "epoch1", email: "e1@example.com")
             let res = try await self.respond(app) { req in
@@ -866,7 +863,7 @@ final class UserSecurityMiddlewareTests {
 
     @Test("Sessions with no epoch stamp count as epoch zero")
     func missingStampCountsAsZero() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let user = try await TestDataBuilder(db: app.db)
                 .createUser(username: "legacy", email: "legacy@example.com")
 
@@ -889,7 +886,7 @@ final class UserSecurityMiddlewareTests {
 
     @Test("Disabled accounts are rejected on any authenticated request")
     func disabledAccountRejected() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let user = try await TestDataBuilder(db: app.db)
                 .createUser(username: "disabled", email: "d@example.com")
             user.disabledAt = Date()
@@ -905,7 +902,7 @@ final class UserSecurityMiddlewareTests {
 
     @Test("API-key requests survive an epoch mismatch and re-stamp the session")
     func apiKeyRequestsRestampStaleSessions() async throws {
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let user = try await TestDataBuilder(db: app.db)
                 .createUser(username: "keyed", email: "k@example.com")
             let res = try await self.respond(app) { req in
@@ -921,9 +918,7 @@ final class UserSecurityMiddlewareTests {
 
     @Test("End to end: a delivered session-revoked SET locks out the session")
     func endToEndSessionRevocation() async throws {
-        setenv("SSF_ALLOW_UNVERIFIED_TOKENS", "true", 1)
-        setenv("SSF_TRANSMITTER_ALLOWED_SUFFIXES", ".example.com", 1)
-        try await withTestApp { app in
+        try await withSSFApp { app in
             let fixture = try await makePushFixture(app)
 
             // A logged-in browser session established before the signal passes.

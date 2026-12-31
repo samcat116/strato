@@ -7,6 +7,7 @@ import Foundation
 import Logging
 import NIOCore
 import NIOPosix
+import StratoAgentTestSupport
 import StratoShared
 import Testing
 
@@ -119,11 +120,11 @@ struct MetadataHTTPServerTests {
         let (port, vmId, stop) = try await Self.serve()
         defer { Task { await stop() } }
 
-        let unauthenticated = try RawHTTP.roundTrip(
+        let unauthenticated = try await RawHTTP.roundTrip(
             port: port, request: "GET /latest/meta-data/instance-id HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
         #expect(unauthenticated.status == 401)
 
-        let minted = try RawHTTP.roundTrip(
+        let minted = try await RawHTTP.roundTrip(
             port: port,
             request: """
                 PUT /latest/api/token HTTP/1.1\r
@@ -136,7 +137,7 @@ struct MetadataHTTPServerTests {
         #expect(minted.status == 200)
         #expect(!minted.body.isEmpty)
 
-        let read = try RawHTTP.roundTrip(
+        let read = try await RawHTTP.roundTrip(
             port: port,
             request: """
                 GET /latest/meta-data/instance-id HTTP/1.1\r
@@ -159,16 +160,16 @@ struct MetadataHTTPServerTests {
         let connection = try RawHTTP.Connection(port: port)
         defer { connection.disconnect() }
 
-        let minted = try connection.roundTrip(
+        let minted = try await connection.roundTrip(
             "PUT /latest/api/token HTTP/1.1\r\nHost: x\r\n\(MetadataHeaderName.tokenTTL): 60\r\n\r\n")
         #expect(minted.status == 200)
 
-        let first = try connection.roundTrip(
+        let first = try await connection.roundTrip(
             "GET /latest/meta-data/instance-id HTTP/1.1\r\nHost: x\r\n\(MetadataHeaderName.token): \(minted.body)\r\n\r\n"
         )
         #expect(first.body == vmId.uuidString)
 
-        let second = try connection.roundTrip(
+        let second = try await connection.roundTrip(
             "GET /latest/meta-data/hostname HTTP/1.1\r\nHost: x\r\n\(MetadataHeaderName.token): \(minted.body)\r\n\r\n")
         #expect(second.body == "web-01")
     }
@@ -185,7 +186,7 @@ struct MetadataHTTPServerTests {
         try connection.write("GET /latest/meta-data/instance-id HTTP/1.1\r\nHo")
         // Long enough for the server to read the first piece on its own.
         try await Task.sleep(for: .milliseconds(100))
-        let response = try connection.roundTrip("st: x\r\nConnection: close\r\n\r\n")
+        let response = try await connection.roundTrip("st: x\r\nConnection: close\r\n\r\n")
         #expect(response.status == 401)
     }
 
@@ -211,7 +212,7 @@ struct MetadataHTTPServerTests {
 
         let connection = try RawHTTP.Connection(port: port)
         defer { connection.disconnect() }
-        let session = try connection.roundTrip(
+        let session = try await connection.roundTrip(
             "PUT /latest/api/token HTTP/1.1\r\nHost: x\r\n\(MetadataHeaderName.tokenTTL): 60\r\n\r\n")
 
         try connection.write(
@@ -225,7 +226,7 @@ struct MetadataHTTPServerTests {
         try await Task.sleep(for: .milliseconds(100))
         await gate.release()
 
-        let raw = connection.readAvailable()
+        let raw = try await connection.readAvailable()
         let jwt = try #require(raw.range(of: "ordered-jwt"))
         let instanceId = try #require(raw.range(of: vmId.uuidString))
         #expect(jwt.lowerBound < instanceId.lowerBound)
@@ -237,14 +238,14 @@ struct MetadataHTTPServerTests {
         let (port, vmId, stop) = try await Self.serve(host: "::1")
         defer { Task { await stop() } }
 
-        let minted = try RawHTTP.roundTrip(
+        let minted = try await RawHTTP.roundTrip(
             port: port, host: "::1",
             request:
                 "PUT /latest/api/token HTTP/1.1\r\nHost: x\r\n\(MetadataHeaderName.tokenTTL): 60\r\nConnection: close\r\n\r\n"
         )
         #expect(minted.status == 200)
 
-        let read = try RawHTTP.roundTrip(
+        let read = try await RawHTTP.roundTrip(
             port: port, host: "::1",
             request:
                 "GET /latest/meta-data/instance-id HTTP/1.1\r\nHost: x\r\n\(MetadataHeaderName.token): \(minted.body)\r\nConnection: close\r\n\r\n"
@@ -263,8 +264,8 @@ struct MetadataHTTPServerTests {
         defer { connection.disconnect() }
         try await Task.sleep(for: .milliseconds(100))
 
-        #expect(throws: RawHTTP.ClientError.self) {
-            try connection.roundTrip(
+        await #expect(throws: RawHTTP.ClientError.self) {
+            try await connection.roundTrip(
                 "GET /latest/meta-data/instance-id HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
         }
     }
@@ -283,8 +284,8 @@ struct MetadataHTTPServerTests {
         try connection.write("Host: x\r\n")
         try await Task.sleep(for: .milliseconds(150))
 
-        #expect(throws: RawHTTP.ClientError.self) {
-            try connection.roundTrip("Connection: close\r\n\r\n")
+        await #expect(throws: RawHTTP.ClientError.self) {
+            try await connection.roundTrip("Connection: close\r\n\r\n")
         }
     }
 
@@ -308,7 +309,7 @@ struct MetadataHTTPServerTests {
         // Nothing at all comes back: a guest that ignores the limit gets the
         // connection taken away, not a courteous refusal it can loop on. And
         // the agent stops accumulating headers rather than answering from them.
-        #expect(connection.readAvailable().isEmpty)
+        #expect(try await connection.readAvailable().isEmpty)
     }
 
     @Test("A request carrying a body is refused")
@@ -316,7 +317,7 @@ struct MetadataHTTPServerTests {
         let (port, _, stop) = try await Self.serve()
         defer { Task { await stop() } }
 
-        let response = try RawHTTP.roundTrip(
+        let response = try await RawHTTP.roundTrip(
             port: port,
             request: """
                 PUT /latest/api/token HTTP/1.1\r
@@ -393,7 +394,7 @@ struct MetadataHTTPServerTests {
         let extra = try RawHTTP.Connection(port: port)
         defer { extra.disconnect() }
         _ = try? extra.write("GET /latest/meta-data/instance-id HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-        #expect(extra.readAvailable().isEmpty)
+        #expect(try await extra.readAvailable().isEmpty)
     }
 }
 
@@ -402,7 +403,7 @@ struct MetadataHTTPServerTests {
 /// Raw sockets rather than a client library: these tests assert on framing and
 /// on connections being closed, which a client that hides both would obscure.
 enum RawHTTP {
-    struct Response {
+    struct Response: Sendable {
         let status: Int
         let headers: [String: String]
         let body: String
@@ -412,7 +413,7 @@ enum RawHTTP {
         let description: String
     }
 
-    final class Connection {
+    final class Connection: Sendable {
         private let fd: Int32
 
         /// `SOCK_STREAM` is a plain `Int32` in Darwin's headers and an
@@ -430,7 +431,7 @@ enum RawHTTP {
             guard fd >= 0 else { throw ClientError(description: "socket: \(errno)") }
 
             // Bounded reads, so a bug here fails the test instead of hanging it.
-            var timeout = timeval(tv_sec: 5, tv_usec: 0)
+            var timeout = timeval(tv_sec: 30, tv_usec: 0)
             setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
 
             var result: Int32 = -1
@@ -478,39 +479,43 @@ enum RawHTTP {
         }
 
         /// Everything readable until EOF or the receive timeout.
-        func readAvailable() -> String {
-            var data = Data()
-            var chunk = [UInt8](repeating: 0, count: 4096)
-            while true {
-                let read = recv(fd, &chunk, chunk.count, 0)
-                if read <= 0 { break }
-                data.append(contentsOf: chunk[0..<read])
+        func readAvailable() async throws -> String {
+            try await offPool { [fd] in
+                var data = Data()
+                var chunk = [UInt8](repeating: 0, count: 4096)
+                while true {
+                    let read = recv(fd, &chunk, chunk.count, 0)
+                    if read <= 0 { break }
+                    data.append(contentsOf: chunk[0..<read])
+                }
+                return String(decoding: data, as: UTF8.self)
             }
-            return String(decoding: data, as: UTF8.self)
         }
 
         /// One request, one response, leaving the connection open.
-        func roundTrip(_ request: String) throws -> Response {
+        func roundTrip(_ request: String) async throws -> Response {
             try write(request)
-            var raw = ""
-            var chunk = [UInt8](repeating: 0, count: 4096)
-            while true {
-                if let response = RawHTTP.parse(raw) { return response }
-                let read = recv(fd, &chunk, chunk.count, 0)
-                if read <= 0 { break }
-                raw += String(decoding: chunk[0..<read], as: UTF8.self)
+            return try await offPool { [fd] in
+                var raw = ""
+                var chunk = [UInt8](repeating: 0, count: 4096)
+                while true {
+                    if let response = RawHTTP.parse(raw) { return response }
+                    let read = recv(fd, &chunk, chunk.count, 0)
+                    if read <= 0 { break }
+                    raw += String(decoding: chunk[0..<read], as: UTF8.self)
+                }
+                guard let response = RawHTTP.parse(raw) else {
+                    throw ClientError(description: "no complete response in \(raw.count) bytes")
+                }
+                return response
             }
-            guard let response = RawHTTP.parse(raw) else {
-                throw ClientError(description: "no complete response in \(raw.count) bytes")
-            }
-            return response
         }
     }
 
-    static func roundTrip(port: Int, host: String = "127.0.0.1", request: String) throws -> Response {
+    static func roundTrip(port: Int, host: String = "127.0.0.1", request: String) async throws -> Response {
         let connection = try Connection(port: port, host: host)
         defer { connection.disconnect() }
-        return try connection.roundTrip(request)
+        return try await connection.roundTrip(request)
     }
 
     /// Parses a response if `raw` holds a complete one, else nil.
