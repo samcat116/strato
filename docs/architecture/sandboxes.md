@@ -1220,7 +1220,8 @@ once:
 - **The host's request.** On `launch`, `reidentify` and `sync_clock`, PID 1 adds
   the host's entropy and forces a reseed (`RNDADDENTROPY`, then
   `RNDRESEEDCRNG`). A failed reseed fails a launch or a fork. After a restore in
-  place it is tried three times and then logged as an error.
+  place it is tried three times and then logged as an error. Guests older than this
+  are asked once.
 - **The VM generation id.** Firecracker changes it on every snapshot load, and
   the guest kernel reseeds on it as it resumes, before the host has connected.
   This covers processes that were already running in a checkpoint. It works on

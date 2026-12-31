@@ -1077,7 +1077,9 @@ extension FirecrackerSandboxRuntime {
 
         // Clock first, launch second: the workload should start with a sane
         // wall clock. Best-effort, mirroring the restore-in-place flow.
-        await resyncRestoredGuest(sandboxId: sandboxId, udsPath: managed.vsockUdsPath)
+        await resyncRestoredGuest(
+            sandboxId: sandboxId, udsPath: managed.vsockUdsPath,
+            restartsRandomGenerator: capability.restartsRandomGenerator)
 
         // Fresh randomness, because every sandbox launched from this template
         // resumes with the same RNG state. The guest refuses to launch without.
@@ -1167,9 +1169,9 @@ extension FirecrackerSandboxRuntime {
     ///
     /// A failure is only logged: the workload is already running again, and
     /// stopping it would undo nothing.
-    func resyncRestoredGuest(sandboxId: String, udsPath: String) async {
+    func resyncRestoredGuest(sandboxId: String, udsPath: String, restartsRandomGenerator: Bool) async {
         do {
-            try await sendClockAndRandomness(udsPath: udsPath)
+            try await sendClockAndRandomness(udsPath: udsPath, restartsRandomGenerator: restartsRandomGenerator)
         } catch {
             logger.error(
                 "Guest did not accept the clock and randomness resync; it may repeat random numbers",
@@ -1183,7 +1185,11 @@ extension FirecrackerSandboxRuntime {
     /// Three attempts, because one lost request would leave the old random state
     /// in use on a guest whose kernel doesn't reseed by itself. They are short, as
     /// a restore waits for them and the guest has already answered a ping.
-    func sendClockAndRandomness(udsPath: String) async throws {
+    ///
+    /// An older guest gets one longer attempt: it has no reseed to lose, and it
+    /// doesn't know attempt numbers, so a late one could move its clock back.
+    func sendClockAndRandomness(udsPath: String, restartsRandomGenerator: Bool) async throws {
+        let (attempts, timeout): (Int, TimeInterval) = restartsRandomGenerator ? (3, 2) : (1, 5)
         let syncId = UUID()
         var attempt = 1
         while true {
@@ -1192,10 +1198,10 @@ extension FirecrackerSandboxRuntime {
                 _ = try await sendControl(
                     .syncClock(
                         unixNanos: unixNanos, entropy: Self.freshEntropy(), syncId: syncId, attempt: attempt),
-                    udsPath: udsPath, timeout: 2)
+                    udsPath: udsPath, timeout: timeout)
                 return
             } catch {
-                guard attempt < 3 else { throw error }
+                guard attempt < attempts else { throw error }
                 attempt += 1
                 try await Task.sleep(for: .milliseconds(200))
             }

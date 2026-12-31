@@ -103,8 +103,26 @@ struct SandboxAdoptedFenceReleaseTests {
             minimumQuietMilliseconds: 1,
             exchange: { _, _ in throw SandboxSuspensionGuard.GateError.stale }, validate: { _ in })
         let runtime = try Self.makeRuntime(root: root, transport: transport)
-        try await runtime.sendClockAndRandomness(udsPath: socketPath)
+        try await runtime.sendClockAndRandomness(udsPath: socketPath, restartsRandomGenerator: true)
         #expect(try await fixture.requests.value == ["sync_clock", "sync_clock"])
+    }
+
+    @Test func resyncAfterRestoreAsksAnOldGuestOnce() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let socketPath = root.path + "/guest.sock"
+        // It would answer a second attempt, so only a single one can fail.
+        let fixture = try AdoptedGuestSocketFixture(
+            path: socketPath, replies: [Data(), Data(#"{"type":"clock_synced","nonce":"n"}"#.utf8)])
+        defer { fixture.closeListener() }
+        let transport = SandboxIdleFenceTransport(
+            minimumQuietMilliseconds: 1,
+            exchange: { _, _ in throw SandboxSuspensionGuard.GateError.stale }, validate: { _ in })
+        let runtime = try Self.makeRuntime(root: root, transport: transport)
+        await #expect(throws: GuestControlError.self) {
+            try await runtime.sendClockAndRandomness(udsPath: socketPath, restartsRandomGenerator: false)
+        }
     }
 
     private static func makeRuntime(
