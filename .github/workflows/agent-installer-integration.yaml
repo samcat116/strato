@@ -1,6 +1,8 @@
 name: Agent Installer Integration
-# Real apt, systemd and an isolated control plane. Only run on install/fixture
+# Real apt, systemd and an isolated control plane. PRs run it only for install/fixture
 # changes, rather than rebuilding Swift or installing host packages on every PR.
+# Changes to the agent, `host setup` among them, are tested once a main build has
+# published them.
 on:
   pull_request:
     branches: [main]
@@ -13,6 +15,10 @@ on:
       - 'deploy/compose/spiffe/**'
       - 'deploy/compose/key-service/**'
       - '.github/workflows/agent-installer-integration.yaml'
+  workflow_run:
+    workflows: [Main Branch Build]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       release_tag:
@@ -24,12 +30,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: agent-installer-integration-${{ github.ref }}
+  # A main build that a newer merge cancelled also starts a run, which does nothing.
+  # In a group with the others it would cancel a test that is under way.
+  group: agent-installer-integration-${{ github.event.workflow_run.id || github.ref }}
   cancel-in-progress: true
 
 jobs:
   installer:
     name: Ubuntu systemd installer (${{ matrix.networking }} networking)
+    # `push`, because a fork's pull request can run a workflow of the same name.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     # The privileged test host must be on an ephemeral hosted VM, never ARC,
     # a developer machine, or a real hypervisor.
     runs-on: ubuntu-24.04
@@ -42,13 +54,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # After a main build, the commit it built. Otherwise empty: the default.
+          ref: ${{ github.event.workflow_run.head_sha }}
       - name: Resolve immutable published release pair
         env:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_RELEASE: ${{ inputs.release_tag }}
+          BUILT_COMMIT: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
           release_tag="$REQUESTED_RELEASE"
+          if [[ -n "$BUILT_COMMIT" ]]; then
+            release_tag="main-${BUILT_COMMIT:0:12}"
+          fi
           if [[ -z "$release_tag" ]]; then
             release_tag="$(gh release list --exclude-drafts --limit 100 --json tagName \
               --jq '[.[].tagName | select(test("^main-[0-9a-f]{12}$"))][0] // empty')"
@@ -59,7 +77,7 @@ jobs:
           previous="$(gh release view --json tagName --jq .tagName)"
           printf 'INSTALLER_TEST_RELEASE=%s\n' "$release_tag" >> "$GITHUB_ENV"
           printf 'INSTALLER_TEST_PREVIOUS_RELEASE=%s\n' "$previous" >> "$GITHUB_ENV"
-          echo "Installer checkout: $GITHUB_SHA"
+          echo "Installer checkout: $(git rev-parse HEAD)"
           echo "Released agent/control-plane under test: $release_tag"
           echo "Last stable release: $previous"
       - name: Check fixture syntax and lint

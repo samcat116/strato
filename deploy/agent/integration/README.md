@@ -9,6 +9,10 @@ agent, selected from released artifacts (or explicitly via manual dispatch).
 The installer downloads and verifies that agent's checksum. This tests the
 current script against the named released pair, not unreleased Swift code.
 
+On a pull request it runs when the installer or the fixture changes. After each
+main build it runs with the release that build published, so a change to the agent
+or to `strato-agent host setup` is tested there, after its merge.
+
 Two scenarios run as jobs of their own. `lib.sh` has what they share.
 
 ## `ovn-networking.sh`
@@ -25,8 +29,8 @@ each host at it as that page tells an operator to.
 - After every run of the installer, `strato-agent host setup --dry-run` finds
   nothing left to change. The installer and the agent each have their own list of
   what belongs on a host, and this compares them on a real one. It fails if a
-  checkout changes both, until a published release has the change: run the workflow
-  by hand with that release then.
+  checkout changes both, until a published release has the change. The run after the
+  main build tells whether they agree.
 - A rerun without options keeps the agent's identity and `config.toml`, and
   restarts the agent.
 - `strato-agent host setup` on the same host, after it was made to look older (old
