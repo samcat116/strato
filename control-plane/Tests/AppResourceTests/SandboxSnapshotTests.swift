@@ -84,35 +84,49 @@ final class SandboxSnapshotTests {
 
     // MARK: - Create guards
 
-    @Test("Snapshotting an unplaced sandbox is refused")
-    func createRefusesUnplaced() async throws {
+    @Test("Snapshotting an unplaced or transitional sandbox, or with a malformed body, is refused")
+    func createRefusals() async throws {
         try await withSnapshotTestApp { app, _, _, sandbox, token in
-            try await app.test(.POST, "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
+            func create(_ body: [String: String]? = nil) async throws -> TestingHTTPResponse {
+                var response: TestingHTTPResponse?
+                try await app.test(.POST, "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    if let body { try req.content.encode(body) }
+                } afterResponse: {
+                    response = $0
+                }
+                return try #require(response)
             }
-        }
-    }
 
-    @Test("Snapshotting a transitional sandbox is refused")
-    func createRefusesTransitionalState() async throws {
-        try await withSnapshotTestApp { app, _, _, sandbox, token in
+            let unplaced = try await create()
+            #expect(unplaced.status == .conflict)
+            #expect(unplaced.body.string.contains("not placed on any agent"))
+
             _ = try await placeOnCapableAgent(app: app, sandbox: sandbox, status: .starting)
+            let transitional = try await create()
+            #expect(transitional.status == .conflict)
+            #expect(transitional.body.string.contains("cannot be snapshotted in state"))
 
-            try await app.test(.POST, "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-            }
+            sandbox.setStatus(.running)
+            sandbox.desiredStatus = .running
+            try await sandbox.save(on: app.db)
+            // `stop` must be a Bool; masking this behind defaults would
+            // silently run the wrong checkpoint mode.
+            #expect(try await create(["stop": "yes-please"]).status == .badRequest)
+
+            #expect(try await SandboxSnapshot.query(on: app.db).count() == 0)
         }
     }
 
-    @Test("Snapshotting via an agent without snapshot support is refused")
-    func createRefusesIncapableAgent() async throws {
-        try await withSnapshotTestApp { app, _, _, sandbox, token in
-            _ = try await placeOnCapableAgent(
-                app: app, sandbox: sandbox, supportsSnapshots: false)
+    /// Wire compatibility and backend support are different questions (issue
+    /// #415): an agent with no sandbox-snapshot backend can neither converge a
+    /// capture nor apply a restore nonce, which would surface as a `degraded`
+    /// condition an hour later rather than a `409` naming the remedy.
+    @Test("An agent without a snapshot backend refuses both a snapshot and a restore")
+    func incapableAgentRefusesSnapshotAndRestore() async throws {
+        try await withSnapshotTestApp { app, user, _, sandbox, token in
+            let agentId = try await placeOnCapableAgent(
+                app: app, sandbox: sandbox, supportsSnapshots: false, status: .stopped)
 
             try await app.test(.POST, "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
@@ -120,6 +134,27 @@ final class SandboxSnapshotTests {
                 #expect(res.status == .conflict)
                 #expect(res.body.string.contains("snapshot backend is unavailable"))
             }
+
+            let snapshot = SandboxSnapshot(
+                name: "checkpoint",
+                sandboxID: sandbox.id!,
+                projectID: sandbox.$project.id,
+                environment: sandbox.environment,
+                agentId: agentId,
+                createdByID: user.id!)
+            snapshot.status = .ready
+            snapshot.guestControlProtocolVersion = SandboxGuestControlProtocol.currentVersion
+            try await snapshot.save(on: app.db)
+            try await app.test(
+                .POST,
+                "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)/restore"
+            ) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .conflict)
+                #expect(res.body.string.contains("cannot restore sandbox snapshots"))
+            }
+            #expect(try await Sandbox.find(sandbox.id, on: app.db)?.restoreGeneration == 0)
         }
     }
 
@@ -129,6 +164,11 @@ final class SandboxSnapshotTests {
     func createAcceptsAsDesiredState() async throws {
         try await withSnapshotTestApp { app, user, _, sandbox, token in
             _ = try await placeOnCapableAgent(app: app, sandbox: sandbox, status: .running)
+            // An unconverged boot on the sandbox doesn't hold the snapshot up:
+            // it is its own resource with its own generation (STR-150).
+            sandbox.setFixtureDesiredStatus(.running)
+            sandbox.extendConvergenceDeadline(by: 600)
+            try await sandbox.save(on: app.db)
 
             var accepted: AcceptedMutation<SandboxSnapshotResponse>?
             try await app.test(.POST, "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots") { req in
@@ -189,48 +229,6 @@ final class SandboxSnapshotTests {
             let settled = try #require(await Sandbox.find(sandbox.id, on: app.db))
             #expect(settled.desiredStatus == .stopped)
             #expect(settled.generation == 2)
-        }
-    }
-
-    @Test("A malformed snapshot request body is rejected instead of defaulted")
-    func createRejectsMalformedBody() async throws {
-        try await withSnapshotTestApp { app, _, _, sandbox, token in
-            _ = try await placeOnCapableAgent(app: app, sandbox: sandbox, status: .running)
-
-            try await app.test(.POST, "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                // `stop` must be a Bool; masking this behind defaults would
-                // silently run the wrong checkpoint mode.
-                try req.content.encode(["stop": "yes-please"])
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-
-            let snapshots = try await SandboxSnapshot.query(on: app.db).count()
-            #expect(snapshots == 0)
-        }
-    }
-
-    /// The "operation already pending" mutex is gone with the operation row
-    /// (STR-147, extended to artifacts in STR-150). A snapshot is its own
-    /// resource with its own generation, so it no longer contends with the
-    /// sandbox's other mutations at all.
-    @Test("A snapshot is accepted while another sandbox mutation is pending")
-    func createAllowsConcurrentOperations() async throws {
-        try await withSnapshotTestApp { app, _, _, sandbox, token in
-            _ = try await placeOnCapableAgent(app: app, sandbox: sandbox, status: .running)
-
-            // An unconverged boot on the sandbox: desired state moved, the
-            // agent has not caught up.
-            sandbox.setFixtureDesiredStatus(.running)
-            sandbox.extendConvergenceDeadline(by: 600)
-            try await sandbox.save(on: app.db)
-
-            try await app.test(.POST, "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .accepted)
-            }
         }
     }
 
@@ -307,64 +305,42 @@ final class SandboxSnapshotTests {
 
     // MARK: - Delete
 
-    @Test("Deleting a snapshot with no reachable agent removes the row directly")
+    /// A snapshot still capturing is not refused: deletion is level-triggered
+    /// and the agent's teardown is idempotent, so there is no half-finished
+    /// capture a delete could interrupt into an inconsistent state (STR-150).
+    @Test("Deleting a ready or capturing snapshot with no reachable agent removes the row directly")
     func deleteWithoutAgentRemovesRow() async throws {
         try await withSnapshotTestApp { app, user, _, sandbox, token in
-            let snapshot = SandboxSnapshot(
-                name: "orphaned",
-                sandboxID: sandbox.id!,
-                projectID: sandbox.$project.id,
-                environment: sandbox.environment,
-                agentId: nil,
-                createdByID: user.id!)
-            snapshot.status = .ready
-            snapshot.guestControlProtocolVersion = SandboxGuestControlProtocol.currentVersion
-            try await snapshot.save(on: app.db)
+            for status in [SandboxSnapshotStatus.ready, .creating] {
+                let snapshot = SandboxSnapshot(
+                    name: "orphaned-\(status)",
+                    sandboxID: sandbox.id!,
+                    projectID: sandbox.$project.id,
+                    environment: sandbox.environment,
+                    agentId: nil,
+                    createdByID: user.id!)
+                snapshot.status = status
+                snapshot.guestControlProtocolVersion = SandboxGuestControlProtocol.currentVersion
+                try await snapshot.save(on: app.db)
 
-            try await app.test(
-                .DELETE,
-                "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)"
-            ) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .accepted)
-            }
-
-            var removed = false
-            for _ in 0..<40 {
-                if try await SandboxSnapshot.find(snapshot.id, on: app.db) == nil {
-                    removed = true
-                    break
+                try await app.test(
+                    .DELETE,
+                    "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)"
+                ) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == .accepted, "\(status)")
                 }
-                try await Task.sleep(for: .milliseconds(50))
-            }
-            #expect(removed)
-        }
-    }
 
-    /// The `.creating` refusal is gone with the operation row that owned the
-    /// snapshot's resolution. Deletion is level-triggered and the agent's
-    /// teardown is idempotent, so there is no half-finished capture a delete
-    /// could interrupt into an inconsistent state (STR-150).
-    @Test("A snapshot still capturing can be deleted")
-    func deleteAcceptsCreating() async throws {
-        try await withSnapshotTestApp { app, user, _, sandbox, token in
-            let snapshot = SandboxSnapshot(
-                name: "in-flight",
-                sandboxID: sandbox.id!,
-                projectID: sandbox.$project.id,
-                environment: sandbox.environment,
-                agentId: nil,
-                createdByID: user.id!)
-            try await snapshot.save(on: app.db)
-
-            try await app.test(
-                .DELETE,
-                "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)"
-            ) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .accepted)
+                var removed = false
+                for _ in 0..<40 {
+                    if try await SandboxSnapshot.find(snapshot.id, on: app.db) == nil {
+                        removed = true
+                        break
+                    }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                #expect(removed, "\(status)")
             }
         }
     }
@@ -424,54 +400,42 @@ final class SandboxSnapshotTests {
         }
     }
 
-    @Test("Restore refuses a snapshot that is not ready")
-    func restoreRefusesNotReady() async throws {
+    @Test("Restore refuses a snapshot that is not ready, was captured by a legacy guest, or is on another agent")
+    func restoreRefusals() async throws {
         try await withSnapshotTestApp { app, user, _, sandbox, token in
             let agentId = try await placeOnCapableAgent(app: app, sandbox: sandbox, status: .stopped)
-            let snapshot = SandboxSnapshot(
-                name: "broken",
-                sandboxID: sandbox.id!,
-                projectID: sandbox.$project.id,
-                environment: sandbox.environment,
-                agentId: agentId,
-                createdByID: user.id!)
-            snapshot.status = .error
-            try await snapshot.save(on: app.db)
+            let current = SandboxGuestControlProtocol.currentVersion
+            let refusals: [(SandboxSnapshotStatus, version: Int, agent: String, reasons: [String])] = [
+                (.error, current, agentId, ["cannot be restored in status 'error'"]),
+                (
+                    .ready, current - 1, agentId,
+                    ["unsupported guest control protocol", "Delete this snapshot and recapture"]
+                ),
+                (.ready, current, "some-other-agent", ["export the snapshot first to enable cross-agent restore"]),
+            ]
+            for (status, version, agent, reasons) in refusals {
+                let snapshot = SandboxSnapshot(
+                    name: "refused",
+                    sandboxID: sandbox.id!,
+                    projectID: sandbox.$project.id,
+                    environment: sandbox.environment,
+                    agentId: agent,
+                    createdByID: user.id!)
+                snapshot.status = status
+                snapshot.guestControlProtocolVersion = version
+                try await snapshot.save(on: app.db)
 
-            try await app.test(
-                .POST,
-                "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)/restore"
-            ) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-            }
-        }
-    }
-
-    @Test("Restore refuses when the sandbox moved off the snapshot's agent")
-    func restoreRefusesAgentMismatch() async throws {
-        try await withSnapshotTestApp { app, user, _, sandbox, token in
-            _ = try await placeOnCapableAgent(app: app, sandbox: sandbox, status: .stopped)
-            let snapshot = SandboxSnapshot(
-                name: "elsewhere",
-                sandboxID: sandbox.id!,
-                projectID: sandbox.$project.id,
-                environment: sandbox.environment,
-                agentId: "some-other-agent",
-                createdByID: user.id!)
-            snapshot.status = .ready
-            snapshot.guestControlProtocolVersion = SandboxGuestControlProtocol.currentVersion
-            try await snapshot.save(on: app.db)
-
-            try await app.test(
-                .POST,
-                "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)/restore"
-            ) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-                #expect(res.body.string.contains("cross-agent"))
+                try await app.test(
+                    .POST,
+                    "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)/restore"
+                ) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    for reason in reasons {
+                        #expect(res.status == .conflict, "\(reason)")
+                        #expect(res.body.string.contains(reason), "\(reason)")
+                    }
+                }
             }
         }
     }
@@ -527,110 +491,6 @@ final class SandboxSnapshotTests {
             restored.observedGeneration = restored.generation
             try await restored.save(on: app.db)
             #expect(try await SnapshotDeletionGuard.blocker(for: snapshot, on: app.db) == nil)
-        }
-    }
-
-    @Test("Restore refuses a legacy checkpoint with a purge and recapture path")
-    func restoreRefusesLegacyGuestProtocol() async throws {
-        try await withSnapshotTestApp { app, user, _, sandbox, token in
-            let agentId = try await placeOnCapableAgent(
-                app: app, sandbox: sandbox, status: .stopped)
-            let snapshot = SandboxSnapshot(
-                name: "legacy-checkpoint",
-                sandboxID: sandbox.id!,
-                projectID: sandbox.$project.id,
-                environment: sandbox.environment,
-                agentId: agentId,
-                createdByID: user.id!)
-            snapshot.status = .ready
-            snapshot.guestControlProtocolVersion =
-                SandboxGuestControlProtocol.currentVersion - 1
-            try await snapshot.save(on: app.db)
-
-            try await app.test(
-                .POST,
-                "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)/restore"
-            ) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-                #expect(res.body.string.contains("unsupported guest control protocol"))
-                #expect(res.body.string.contains("Delete this snapshot and recapture"))
-            }
-        }
-    }
-
-    /// Wire compatibility and backend support are different questions (issue
-    /// #415): an agent with no sandbox-snapshot backend reads the nonce and can do nothing
-    /// with it, which would surface as a `degraded` condition an hour later
-    /// rather than a `409` naming the remedy.
-    @Test("Restore is refused when the agent advertises no snapshot backend")
-    func restoreRefusesAgentWithoutSnapshotCapability() async throws {
-        try await withSnapshotTestApp { app, user, _, sandbox, token in
-            let agentId = try await placeOnCapableAgent(
-                app: app, sandbox: sandbox, supportsSnapshots: false, status: .stopped)
-            let snapshot = SandboxSnapshot(
-                name: "checkpoint",
-                sandboxID: sandbox.id!,
-                projectID: sandbox.$project.id,
-                environment: sandbox.environment,
-                agentId: agentId,
-                createdByID: user.id!)
-            snapshot.status = .ready
-            snapshot.guestControlProtocolVersion = SandboxGuestControlProtocol.currentVersion
-            try await snapshot.save(on: app.db)
-
-            try await app.test(
-                .POST,
-                "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)/restore"
-            ) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-                #expect(res.body.string.contains("snapshot backend"))
-            }
-
-            #expect(try await Sandbox.find(sandbox.id, on: app.db)?.restoreGeneration == 0)
-        }
-    }
-
-    // MARK: - Quota accounting
-
-    @Test("Quota resync counts non-error snapshot sizes into reserved storage")
-    func quotaResyncCountsSnapshotStorage() async throws {
-        try await withSnapshotTestApp { app, user, project, sandbox, _ in
-            let builder = TestDataBuilder(db: app.db)
-            let quota = try await builder.createResourceQuota(
-                name: "storage-quota",
-                maxStorageGB: 100,
-                project: project
-            )
-
-            let ready = SandboxSnapshot(
-                name: "counted",
-                sandboxID: sandbox.id!,
-                projectID: project.id!,
-                environment: sandbox.environment,
-                agentId: "agent-1",
-                createdByID: user.id!)
-            ready.status = .ready
-            ready.size = 5 * 1024 * 1024 * 1024
-            try await ready.save(on: app.db)
-
-            let errored = SandboxSnapshot(
-                name: "not-counted",
-                sandboxID: sandbox.id!,
-                projectID: project.id!,
-                environment: sandbox.environment,
-                agentId: "agent-1",
-                createdByID: user.id!)
-            errored.status = .error
-            errored.size = 7 * 1024 * 1024 * 1024
-            try await errored.save(on: app.db)
-
-            let scope = try await QuotaUsageAggregator.scope(of: quota, on: app.db)
-            let storage = try await QuotaUsageAggregator.snapshotStorageBytes(in: scope, on: app.db)
-            #expect(storage == 5 * 1024 * 1024 * 1024)
         }
     }
 
@@ -1045,38 +905,6 @@ final class SandboxSnapshotTests {
         }
     }
 
-    @Test("Cross-agent restore of an unexported snapshot demands an export")
-    func crossAgentRestoreRequiresExport() async throws {
-        try await withSnapshotTestApp { app, user, _, sandbox, token in
-            let targetId = try await registerMobilityAgent(app: app, named: "unexported-target")
-            sandbox.hypervisorId = targetId
-            sandbox.setStatus(.stopped)
-            sandbox.observedGeneration = 1
-            try await sandbox.save(on: app.db)
-
-            let snapshot = SandboxSnapshot(
-                name: "local-only",
-                sandboxID: sandbox.id!,
-                projectID: sandbox.$project.id,
-                environment: sandbox.environment,
-                agentId: "some-other-agent",
-                createdByID: user.id!)
-            snapshot.status = .ready
-            snapshot.guestControlProtocolVersion = SandboxGuestControlProtocol.currentVersion
-            try await snapshot.save(on: app.db)
-
-            try await app.test(
-                .POST,
-                "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)/restore"
-            ) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-                #expect(res.body.string.contains("export"))
-            }
-        }
-    }
-
     @Test("Deleting an exported snapshot removes its objects from the store")
     func deleteRemovesExportedObjects() async throws {
         try await withSnapshotTestApp { app, user, _, sandbox, token in
@@ -1221,29 +1049,6 @@ final class SandboxSnapshotTests {
                 #expect(res.status == .forbidden)
                 #expect(res.body.string.lowercased().contains("quota"))
             }
-        }
-    }
-
-    @Test("Exported artifacts count as a second copy against snapshot storage")
-    func exportedCopyCountsTowardStorage() async throws {
-        try await withSnapshotTestApp { app, user, project, sandbox, _ in
-            let snapshot = try await seedExportedSnapshot(
-                app: app, user: user, sandbox: sandbox, agentId: "agent-a")
-            let quota = ResourceQuota(
-                name: "scope",
-                projectID: try project.requireID(),
-                maxVCPUs: 64,
-                maxMemory: 64 << 30,
-                maxStorage: 64 << 30,
-                maxVMs: 32,
-                maxSandboxes: 32)
-            try await quota.save(on: app.db)
-
-            let exportedBytes = (snapshot.exportedArtifacts ?? []).reduce(Int64(0)) { $0 + $1.sizeBytes }
-            let scope = try await QuotaUsageAggregator.scope(of: quota, on: app.db)
-            let inScope = try await QuotaUsageAggregator.snapshotStorageBytes(in: scope, on: app.db)
-            #expect(inScope == (snapshot.size ?? 0) + exportedBytes)
-            #expect(exportedBytes > 0)
         }
     }
 

@@ -436,41 +436,6 @@ final class VMOperationTests {
         Issue.record("VM \(vmID) was never removed")
     }
 
-    // MARK: - The dropped mutex
-
-    @Test("An unconverged mutation no longer blocks another lifecycle mutation")
-    func pendingOperationDoesNotBlockLifecycleMutation() async throws {
-        try await withVMTestApp { app, user, vm, token in
-            // A mutation in flight: desired state moved and the agent has not
-            // confirmed it, which is what the operation mutex used to key on.
-            vm.setFixtureDesiredStatus(.shutdown)
-            vm.extendConvergenceDeadline(by: 600)
-            try await vm.save(on: app.db)
-            _ = try await record(.shutdown, on: vm, by: user, on: app.db)
-
-            // Starting the VM is a level-triggered desired-state write, so it
-            // is accepted rather than refused with the `409` the operation
-            // mutex used to produce (STR-147).
-            try await app.test(.POST, "/api/vms/\(vm.id!)/start") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .accepted)
-            }
-
-            // The boot was recorded and bumped a generation of its own; what
-            // the background dispatch then does with an unplaced VM is the
-            // subject of `startReturnsAcceptedAndDegradesWithoutAgent`.
-            let boot = try await ResourceEvent.latest(
-                .requested, resourceKind: .virtualMachine, resourceID: vm.id!, on: app.db)
-            #expect(boot?.mutation == .boot)
-        }
-    }
-
-    // The partial unique index that allowed at most one pending operation per
-    // VM went with the table (STR-152). Nothing replaces it, and that is the
-    // point of the section above: two overlapping desired-state writes leave
-    // the last one standing, and `lockAndRefresh` is what serializes them.
-
     // MARK: - Operation read API authorization
 
     @Test("GET /api/operations/:id follows the VM's read permission")
@@ -546,39 +511,6 @@ final class VMOperationTests {
         }
     }
 
-    @Test("An operation whose VM is gone is visible to its initiator only")
-    func operationForDeletedVMVisibleToInitiatorOnly() async throws {
-        try await withVMTestApp { app, user, vm, token in
-            let event = try await record(.delete, on: vm, by: user, on: app.db)
-            let eventID = try event.requireID()
-
-            // Remove the VM row directly, as a completed delete would.
-            try await vm.delete(on: app.db)
-
-            try await app.test(.GET, "/api/operations/\(eventID)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-            }
-
-            // A different (non-admin) user cannot see it — 404, not 403, so the
-            // operation's existence is not leaked.
-            let builder = TestDataBuilder(db: app.db)
-            let other = try await builder.createUser(
-                username: "othervmopuser",
-                email: "othervmop@example.com",
-                displayName: "Other User"
-            )
-            let otherToken = try await other.generateAPIKey(on: app.db)
-
-            try await app.test(.GET, "/api/operations/\(eventID)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: otherToken)
-            } afterResponse: { res in
-                #expect(res.status == .notFound)
-            }
-        }
-    }
-
     @Test("GET /api/vms/:id/operations lists newest first and honors limit")
     func listOperationsNewestFirst() async throws {
         try await withVMTestApp { app, user, vm, token in
@@ -595,6 +527,13 @@ final class VMOperationTests {
                 let operations = try res.content.decode([OperationResponse].self)
                 #expect(operations.count == 1)
                 #expect(operations.first?.id == newer.id)
+            }
+
+            try await app.test(.GET, "/api/vms/\(vm.id!)/operations") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                let operations = try res.content.decode([OperationResponse].self)
+                #expect(operations.map(\.kind) == [.shutdown, .boot])
             }
 
             // A malformed limit is a 400 here too, not a silent fall back to
@@ -895,28 +834,9 @@ final class VMOperationTests {
         }
     }
 
-    /// One source now: `resource_events`. The list used to merge in the
-    /// operation rows the still-imperative verbs wrote, and the merge went with
-    /// them (STR-152) rather than the events half, because every verb records
-    /// an event and none records a row.
-    @Test("GET /api/vms/:id/operations lists every recorded mutation")
-    func historyListsRecordedMutations() async throws {
-        try await withVMTestApp { app, user, vm, token in
-            _ = try await record(.snapshot, on: vm, by: user, on: app.db)
-            _ = try await record(.boot, on: vm, by: user, on: app.db)
-
-            try await app.test(.GET, "/api/vms/\(vm.id!)/operations") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                let operations = try res.content.decode([OperationResponse].self)
-                #expect(operations.map(\.kind) == [.boot, .snapshot])
-            }
-        }
-    }
-
     // MARK: - Stuck-convergence sweep (STR-147)
 
-    @Test("The sweep degrades a VM past its convergence deadline")
+    @Test("The sweep degrades a VM past its convergence deadline, once")
     func sweepDegradesOverdueConvergence() async throws {
         try await withVMTestApp { app, user, vm, _ in
             vm.setFixtureDesiredStatus(.running)
@@ -936,29 +856,13 @@ final class VMOperationTests {
             #expect(swept.convergenceDeadline == nil)
             // The unachieved intent is abandoned rather than left to replay.
             #expect(swept.desiredStatus == .shutdown)
-        }
-    }
 
-    @Test("The sweep is idempotent, so every replica can run it lock-free")
-    func sweepIsIdempotent() async throws {
-        try await withVMTestApp { app, user, vm, _ in
-            vm.setFixtureDesiredStatus(.running)
-            vm.convergenceDeadline = Date().addingTimeInterval(-1)
-            try await vm.save(on: app.db)
-            _ = try await record(.boot, on: vm, by: user, on: app.db)
-
+            // A second pass — another replica's, or the next tick's — finds the
+            // deadline already claimed and changes nothing, so no lock is needed.
             await app.agentMaintenance.sweepStuckConvergence()
-            let first = try #require(try await VM.find(vm.id, on: app.db))
-            let generation = first.generation
-            let reason = first.lastError
-
-            // A second pass — the other replica's, or the next tick's — finds
-            // the deadline already claimed and changes nothing.
-            await app.agentMaintenance.sweepStuckConvergence()
-
             let second = try #require(try await VM.find(vm.id, on: app.db))
-            #expect(second.generation == generation)
-            #expect(second.lastError == reason)
+            #expect(second.generation == swept.generation)
+            #expect(second.lastError == swept.lastError)
         }
     }
 

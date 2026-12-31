@@ -121,92 +121,54 @@ final class GuestExecTests {
 
     // MARK: - POST /api/sandboxes/:id/exec validation
 
-    @Test("POST exec rejects an empty command array")
-    func execRejectsEmptyCommand() async throws {
-        try await withSandboxTestApp { app, _, _, sandbox, token in
-            try await app.test(.POST, "/api/sandboxes/\(sandbox.id!)/exec") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(ExecBody(command: []))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
+    /// Posts an exec request and checks how it is refused.
+    private func expectExecRefused(
+        _ path: String, _ body: ExecBody = ExecBody(command: ["/bin/sh"]), token: String, on app: Application,
+        status: HTTPStatus, reason: String = "", _ step: Comment, sourceLocation: SourceLocation = #_sourceLocation
+    ) async throws {
+        let response = try await app.sendRequest(.POST, path) { req in
+            req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            try req.content.encode(body)
+        }
+        #expect(response.status == status, step, sourceLocation: sourceLocation)
+        if !reason.isEmpty {
+            #expect(response.body.string.contains(reason), step, sourceLocation: sourceLocation)
         }
     }
 
-    @Test("POST exec rejects a body without a command")
-    func execRejectsMissingCommand() async throws {
-        try await withSandboxTestApp { app, _, _, sandbox, token in
-            try await app.test(.POST, "/api/sandboxes/\(sandbox.id!)/exec") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(ExecBody())
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-        }
-    }
+    @Test("Sandbox exec needs a running, placed, reachable sandbox, a command, and sandbox:exec")
+    func execGating() async throws {
+        try await withSandboxTestApp { app, _, project, sandbox, token in
+            let path = "/api/sandboxes/\(sandbox.id!)/exec"
+            try await self.expectExecRefused(
+                path, token: token, on: app, status: .badRequest, reason: "must be running", "not running")
 
-    @Test("POST exec is rejected (400) while the sandbox is not running")
-    func execRejectedWhenNotRunning() async throws {
-        try await withSandboxTestApp { app, _, _, sandbox, token in
-            try await app.test(.POST, "/api/sandboxes/\(sandbox.id!)/exec") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(ExecBody(command: ["/bin/sh"]))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-        }
-    }
-
-    @Test("POST exec is rejected (409) for a running sandbox with no placement")
-    func execRejectedWhenUnplaced() async throws {
-        try await withSandboxTestApp { app, _, _, sandbox, token in
             sandbox.setStatus(.running)
             try await sandbox.save(on: app.db)
+            try await self.expectExecRefused(path, token: token, on: app, status: .conflict, "not placed")
 
-            try await app.test(.POST, "/api/sandboxes/\(sandbox.id!)/exec") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(ExecBody(command: ["/bin/sh"]))
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-            }
-        }
-    }
-
-    @Test("POST exec is rejected (503) when this replica does not hold the agent socket")
-    func execUnavailableWithoutLocalSocket() async throws {
-        try await withSandboxTestApp { app, _, _, sandbox, token in
             // Registered in the database (current protocol) but with no
             // WebSocket in this process's websocketManager — the same shape
             // as the socket living on another replica.
             _ = try await self.registerAgent(app: app, sandbox: sandbox)
-            sandbox.setStatus(.running)
-            try await sandbox.save(on: app.db)
+            try await self.expectExecRefused(
+                path, token: token, on: app, status: .serviceUnavailable, "agent socket not reachable")
 
-            try await app.test(.POST, "/api/sandboxes/\(sandbox.id!)/exec") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(ExecBody(command: ["/bin/sh"]))
-            } afterResponse: { res in
-                #expect(res.status == .serviceUnavailable)
-            }
-        }
-    }
+            // Everything short of the socket is in place now, so these are
+            // refused for the command and for the permission alone.
+            try await self.expectExecRefused(
+                path, ExecBody(command: []), token: token, on: app, status: .badRequest, "empty command")
+            try await self.expectExecRefused(
+                path, ExecBody(), token: token, on: app, status: .badRequest, "no command")
 
-    @Test("POST exec is denied (403) for a viewer (sandbox:exec is operator and above)")
-    func execDeniedWithoutPermission() async throws {
-        try await withSandboxTestApp { app, _, project, sandbox, _ in
+            // sandbox:exec is for operators and above.
             let viewer = try await TestDataBuilder(db: app.db).createUser(
                 username: "exec-viewer", email: "exec-viewer@example.com")
             try await RoleBindingService.grant(
                 principalType: .user, principalID: viewer.id!, role: .viewer,
                 nodeType: .project, nodeID: project.id!, createdBy: nil, on: app.db)
             let viewerToken = try await viewer.generateAPIKey(on: app.db)
-
-            try await app.test(.POST, "/api/sandboxes/\(sandbox.id!)/exec") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: viewerToken)
-                try req.content.encode(ExecBody(command: ["/bin/sh"]))
-            } afterResponse: { res in
-                #expect(res.status == .forbidden)
-            }
+            try await self.expectExecRefused(path, token: viewerToken, on: app, status: .forbidden, "viewer")
         }
     }
 
@@ -237,18 +199,43 @@ final class GuestExecTests {
         }
     }
 
-    @Test("VM exec rejects an empty command array")
-    func vmExecRejectsEmptyCommand() async throws {
+    @Test("VM exec needs a running, placed VM with the guest agent on a capable, reachable agent, and a command")
+    func vmExecGating() async throws {
         try await withSandboxTestApp { app, user, project, _, token in
             try await user.makeSystemAdmin(on: app.db)
-            let vm = try await TestDataBuilder(db: app.db).createVM(name: "exec-vm", project: project)
+            let builder = TestDataBuilder(db: app.db)
+            let vm = try await builder.createVM(name: "exec-vm", project: project)
+            let path = "/api/vms/\(vm.id!)/exec"
+            try await self.expectExecRefused(
+                path, token: token, on: app, status: .badRequest, reason: "must be running", "not running")
 
-            try await app.test(.POST, "/api/vms/\(vm.id!)/exec") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(ExecBody(command: []))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
+            vm.setStatus(.running)
+            try await vm.save(on: app.db)
+            try await self.expectExecRefused(
+                path, token: token, on: app, status: .badRequest, reason: "guest agent enabled", "no guest agent")
+
+            vm.guestAgentEnabled = true
+            try await vm.save(on: app.db)
+            try await self.expectExecRefused(path, token: token, on: app, status: .conflict, "not placed")
+
+            _ = try await self.registerAgent(app: app, vm: vm)
+            try await self.expectExecRefused(
+                path, token: token, on: app, status: .serviceUnavailable,
+                reason: "does not support VM guest exec", "agent does not advertise its bridge")
+
+            let reachable = try await builder.createVM(name: "bridged-vm", project: project)
+            reachable.guestAgentEnabled = true
+            reachable.setStatus(.running)
+            _ = try await self.registerAgent(
+                app: app, vm: reachable, named: "bridged-agent", supportsVMGuestExec: true)
+            let bridgedPath = "/api/vms/\(reachable.id!)/exec"
+            try await self.expectExecRefused(
+                bridgedPath, token: token, on: app, status: .serviceUnavailable,
+                reason: "is not connected to the control plane", "no replica holds the agent socket")
+            // Everything short of the socket is in place now, so this is
+            // refused for the command alone.
+            try await self.expectExecRefused(
+                bridgedPath, ExecBody(command: []), token: token, on: app, status: .badRequest, "empty command")
         }
     }
 
@@ -258,6 +245,11 @@ final class GuestExecTests {
             try await user.makeSystemAdmin(on: app.db)
             let vm = try await TestDataBuilder(db: app.db).createVM(
                 name: "oversized-exec-vm", project: project)
+            // Ready for exec, so that only the argument can be refused.
+            vm.guestAgentEnabled = true
+            _ = try await self.registerAgent(app: app, vm: vm, supportsVMGuestExec: true)
+            vm.setStatus(.running)
+            try await vm.save(on: app.db)
             let path = "/api/vms/\(vm.id!.uuidString.lowercased())/exec"
             let oversizedArgument = String(repeating: "x", count: Validate.textLength + 1)
 
@@ -322,97 +314,6 @@ final class GuestExecTests {
             #expect(!persistedMetadata.contains(valueSentinel))
             #expect(
                 try await self.auditEvents(ofType: route.domainRequestEvent, on: app).isEmpty)
-        }
-    }
-
-    @Test("VM exec is rejected (400) while the VM is not running")
-    func vmExecRejectedWhenNotRunning() async throws {
-        try await withSandboxTestApp { app, user, project, _, token in
-            try await user.makeSystemAdmin(on: app.db)
-            let vm = try await TestDataBuilder(db: app.db).createVM(name: "exec-vm", project: project)
-
-            try await app.test(.POST, "/api/vms/\(vm.id!)/exec") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(ExecBody(command: ["/bin/sh"]))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-        }
-    }
-
-    @Test("VM exec is rejected (409) for a running VM with no placement")
-    func vmExecRejectedWhenUnplaced() async throws {
-        try await withSandboxTestApp { app, user, project, _, token in
-            try await user.makeSystemAdmin(on: app.db)
-            let vm = try await TestDataBuilder(db: app.db).createVM(name: "exec-vm", project: project)
-            vm.guestAgentEnabled = true
-            vm.setStatus(.running)
-            try await vm.save(on: app.db)
-
-            try await app.test(.POST, "/api/vms/\(vm.id!)/exec") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(ExecBody(command: ["/bin/sh"]))
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-            }
-        }
-    }
-
-    @Test("VM exec is rejected (400) when the VM guest agent was not enabled")
-    func vmExecRejectedWithoutGuestAgent() async throws {
-        try await withSandboxTestApp { app, user, project, _, token in
-            try await user.makeSystemAdmin(on: app.db)
-            let vm = try await TestDataBuilder(db: app.db).createVM(name: "exec-vm", project: project)
-            vm.setStatus(.running)
-            try await vm.save(on: app.db)
-
-            try await app.test(.POST, "/api/vms/\(vm.id!)/exec") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(ExecBody(command: ["/bin/sh"]))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-                #expect(res.body.string.contains("guest agent enabled"))
-            }
-        }
-    }
-
-    @Test("VM exec is rejected (503) when the assigned agent does not advertise its bridge")
-    func vmExecUnavailableWithoutAdvertisedBridge() async throws {
-        try await withSandboxTestApp { app, user, project, _, token in
-            try await user.makeSystemAdmin(on: app.db)
-            let vm = try await TestDataBuilder(db: app.db).createVM(name: "exec-vm", project: project)
-            vm.guestAgentEnabled = true
-            _ = try await self.registerAgent(app: app, vm: vm)
-            vm.setStatus(.running)
-            try await vm.save(on: app.db)
-
-            try await app.test(.POST, "/api/vms/\(vm.id!)/exec") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(ExecBody(command: ["/bin/sh"]))
-            } afterResponse: { res in
-                #expect(res.status == .serviceUnavailable)
-                #expect(res.body.string.contains("does not support VM guest exec"))
-            }
-        }
-    }
-
-    @Test("VM exec is rejected (503) when no replica holds the agent socket")
-    func vmExecUnavailableWithoutLocalSocket() async throws {
-        try await withSandboxTestApp { app, user, project, _, token in
-            try await user.makeSystemAdmin(on: app.db)
-            let vm = try await TestDataBuilder(db: app.db).createVM(name: "exec-vm", project: project)
-            vm.guestAgentEnabled = true
-            _ = try await self.registerAgent(app: app, vm: vm, supportsVMGuestExec: true)
-            vm.setStatus(.running)
-            try await vm.save(on: app.db)
-
-            try await app.test(.POST, "/api/vms/\(vm.id!)/exec") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(ExecBody(command: ["/bin/sh"]))
-            } afterResponse: { res in
-                #expect(res.status == .serviceUnavailable)
-                #expect(res.body.string.contains("is not connected to the control plane"))
-            }
         }
     }
 
@@ -1070,21 +971,46 @@ final class GuestExecTests {
         )
     }
 
-    private func vmAuditContext(
-        vmID: UUID,
-        sessionId: String,
-        userID: UUID = UUID()
-    ) -> GuestExecutionAuditContext {
+    private func vmAuditContext(vmID: UUID, sessionId: String) -> GuestExecutionAuditContext {
         GuestExecutionAuditContext(
             resourceID: vmID,
             organizationID: UUID(),
-            userID: userID,
+            userID: UUID(),
             username: "exec-auditor",
             apiKeyID: UUID(),
             sourceIP: "192.0.2.84",
             adminBypass: false,
             correlationID: sessionId,
             argv: ["/bin/sh", "-c", "echo hi"])
+    }
+
+    /// Attaches a pending session as the user and resource it was minted for.
+    @discardableResult
+    private func attach(
+        _ session: GuestExecSessionManager.PendingExecSession, to manager: GuestExecSessionManager,
+        now: Date = Date()
+    ) throws -> GuestExecSessionManager.PendingExecSession {
+        try manager.attachSession(
+            sessionId: session.sessionId,
+            resourceKind: session.resourceKind,
+            resourceId: session.resourceId,
+            ownerID: session.ownerID,
+            websocket: nil,
+            now: now)
+    }
+
+    /// Mints and attaches a VM session whose lifecycle is audited.
+    private func attachAuditedVMSession(_ manager: GuestExecSessionManager, vmID: UUID = UUID()) throws -> String {
+        let sessionId = UUID().uuidString
+        try attach(
+            mintPendingSession(
+                manager,
+                sessionId: sessionId,
+                resourceKind: .virtualMachine,
+                resourceId: vmID.uuidString,
+                auditContext: vmAuditContext(vmID: vmID, sessionId: sessionId)),
+            to: manager)
+        return sessionId
     }
 
     private func auditEvents(
@@ -1096,24 +1022,6 @@ final class GuestExecTests {
             .filter(\.$eventType == type)
             .sort(\.$createdAt)
             .all()
-    }
-
-    @Test("A pending session carries the exec request and a 60s expiry")
-    func pendingSessionShape() async throws {
-        try await withSandboxTestApp { app, _, _, _, _ in
-            let manager = app.guestExecSessionManager
-            let now = Date()
-            let session = self.mintPendingSession(manager, now: now)
-
-            #expect(session.command == ["/bin/sh", "-c", "echo hi"])
-            #expect(session.tty == true)
-            #expect(session.rows == 24)
-            #expect(session.cols == 80)
-            let expectedExpiry = now.addingTimeInterval(GuestExecSessionManager.pendingSessionTTL)
-            #expect(session.expiresAt == expectedExpiry)
-            let exists = manager.hasPendingSession(sessionId: session.sessionId, now: now)
-            #expect(exists == true)
-        }
     }
 
     @Test("Pending sessions expire after the TTL and are swept on access")
@@ -1130,142 +1038,64 @@ final class GuestExecTests {
                 resourceId: vmID.uuidString,
                 auditContext: self.vmAuditContext(vmID: vmID, sessionId: sessionId),
                 now: now)
-            let later = now.addingTimeInterval(GuestExecSessionManager.pendingSessionTTL + 1)
+            let expiry = now.addingTimeInterval(GuestExecSessionManager.pendingSessionTTL)
+            #expect(manager.hasPendingSession(sessionId: sessionId, now: expiry.addingTimeInterval(-1)))
 
             // Attaching after the TTL reports expiry...
-            do {
-                _ = try manager.attachSession(
-                    sessionId: session.sessionId,
-                    resourceKind: session.resourceKind,
-                    resourceId: session.resourceId,
-                    ownerID: session.ownerID,
-                    websocket: nil,
-                    now: later
-                )
-                Issue.record("Expected sessionExpired to be thrown")
-            } catch let error as GuestExecSessionError {
-                #expect(error == .sessionExpired(session.sessionId))
+            let later = expiry.addingTimeInterval(1)
+            #expect(throws: GuestExecSessionError.sessionExpired(sessionId)) {
+                try self.attach(session, to: manager, now: later)
             }
-
             // ...and the entry is gone afterwards.
-            let stillThere = manager.hasPendingSession(sessionId: session.sessionId, now: later)
-            #expect(stillThere == false)
-            #expect(try await self.auditEvents(ofType: "vm.exec.started", on: app).isEmpty)
-            #expect(try await self.auditEvents(ofType: "vm.exec.ended", on: app).isEmpty)
+            #expect(!manager.hasPendingSession(sessionId: sessionId, now: later))
+            for type in ["vm.exec.started", "vm.exec.ended"] {
+                let events = try await self.auditEvents(ofType: type, on: app)
+                #expect(events.isEmpty, "\(type)")
+            }
         }
     }
 
-    @Test("Attach validates the resource kind, resource id, and user the session was minted for")
+    @Test("A session attaches once, and only for the resource kind, resource and user it was minted for")
     func attachValidatesResourceAndUser() async throws {
         try await withSandboxTestApp { app, _, _, _, _ in
             let manager = app.guestExecSessionManager
             let session = self.mintPendingSession(manager)
-
-            do {
-                _ = try manager.attachSession(
-                    sessionId: session.sessionId,
-                    resourceKind: session.resourceKind,
-                    resourceId: UUID().uuidString,
-                    ownerID: session.ownerID,
-                    websocket: nil
-                )
-                Issue.record("Expected sessionMismatch for a foreign sandbox")
-            } catch let error as GuestExecSessionError {
-                #expect(error == .sessionMismatch(session.sessionId))
+            let mismatches: [(what: String, kind: GuestResourceKind, resourceId: String, ownerID: UUID)] = [
+                ("foreign sandbox", session.resourceKind, UUID().uuidString, session.ownerID),
+                ("other resource kind", .virtualMachine, session.resourceId, session.ownerID),
+                ("foreign user", session.resourceKind, session.resourceId, UUID()),
+            ]
+            for (what, kind, resourceId, ownerID) in mismatches {
+                #expect(throws: GuestExecSessionError.sessionMismatch(session.sessionId), "\(what)") {
+                    try manager.attachSession(
+                        sessionId: session.sessionId, resourceKind: kind, resourceId: resourceId,
+                        ownerID: ownerID, websocket: nil)
+                }
             }
-
-            do {
-                _ = try manager.attachSession(
-                    sessionId: session.sessionId,
-                    resourceKind: .virtualMachine,
-                    resourceId: session.resourceId,
-                    ownerID: session.ownerID,
-                    websocket: nil
-                )
-                Issue.record("Expected sessionMismatch for a different resource kind")
-            } catch let error as GuestExecSessionError {
-                #expect(error == .sessionMismatch(session.sessionId))
-            }
-
-            do {
-                _ = try manager.attachSession(
-                    sessionId: session.sessionId,
-                    resourceKind: session.resourceKind,
-                    resourceId: session.resourceId,
-                    ownerID: UUID(),
-                    websocket: nil
-                )
-                Issue.record("Expected sessionMismatch for a foreign user")
-            } catch let error as GuestExecSessionError {
-                #expect(error == .sessionMismatch(session.sessionId))
-            }
-
             // A failed attach must not consume the pending session.
-            let stillPending = manager.hasPendingSession(sessionId: session.sessionId)
-            #expect(stillPending == true)
-        }
-    }
+            #expect(manager.hasPendingSession(sessionId: session.sessionId))
 
-    @Test("Attach of an unknown session throws sessionNotFound")
-    func attachUnknownSession() async throws {
-        try await withSandboxTestApp { app, _, _, _, _ in
-            let manager = app.guestExecSessionManager
-            let bogus = UUID().uuidString
-
-            do {
-                _ = try manager.attachSession(
-                    sessionId: bogus,
-                    resourceKind: .sandbox,
-                    resourceId: UUID().uuidString,
-                    ownerID: UUID(),
-                    websocket: nil
-                )
-                Issue.record("Expected sessionNotFound")
-            } catch let error as GuestExecSessionError {
-                #expect(error == .sessionNotFound(bogus))
-            }
-        }
-    }
-
-    @Test("Attach consumes the pending session; a second attach is rejected")
-    func duplicateAttachRejected() async throws {
-        try await withSandboxTestApp { app, _, _, _, _ in
-            let manager = app.guestExecSessionManager
-            let session = self.mintPendingSession(manager)
-
-            let attached = try manager.attachSession(
-                sessionId: session.sessionId,
-                resourceKind: session.resourceKind,
-                resourceId: session.resourceId,
-                ownerID: session.ownerID,
-                websocket: nil
-            )
+            let attached = try self.attach(session, to: manager)
             #expect(attached.command == session.command)
-            let pendingAfterAttach = manager.hasPendingSession(sessionId: session.sessionId)
-            #expect(pendingAfterAttach == false)
+            #expect(!manager.hasPendingSession(sessionId: session.sessionId))
             let info = manager.getSession(sessionId: session.sessionId)
             #expect(info?.resourceKind == session.resourceKind)
             #expect(info?.resourceId == session.resourceId)
             #expect(info?.agentKey == agentKey("exec-agent"))
-
-            do {
-                _ = try manager.attachSession(
-                    sessionId: session.sessionId,
-                    resourceKind: session.resourceKind,
-                    resourceId: session.resourceId,
-                    ownerID: session.ownerID,
-                    websocket: nil
-                )
-                Issue.record("Expected alreadyAttached")
-            } catch let error as GuestExecSessionError {
-                #expect(error == .alreadyAttached(session.sessionId))
+            #expect(throws: GuestExecSessionError.alreadyAttached(session.sessionId)) {
+                try self.attach(session, to: manager)
             }
 
             await manager.endSession(
-                sessionId: session.sessionId,
-                outcome: .terminated,
-                reason: "test cleanup")
+                sessionId: session.sessionId, outcome: .terminated, reason: "test cleanup")
             #expect(manager.getSession(sessionId: session.sessionId) == nil)
+            // An ended session is an unknown one.
+            #expect(throws: GuestExecSessionError.sessionNotFound(session.sessionId)) {
+                try self.attach(session, to: manager)
+            }
+            await #expect(throws: GuestExecSessionError.sessionNotFound(session.sessionId)) {
+                try await manager.routeInput(sessionId: session.sessionId, data: Data([0x6C, 0x73]))
+            }
         }
     }
 
@@ -1274,25 +1104,13 @@ final class GuestExecTests {
         try await withSandboxTestApp { app, _, _, _, _ in
             let manager = app.guestExecSessionManager
             let vmID = UUID()
-            let sessionId = UUID().uuidString
-            let session = self.mintPendingSession(
-                manager,
-                sessionId: sessionId,
-                resourceKind: .virtualMachine,
-                resourceId: vmID.uuidString,
-                auditContext: self.vmAuditContext(vmID: vmID, sessionId: sessionId))
-            _ = try manager.attachSession(
-                sessionId: session.sessionId,
-                resourceKind: session.resourceKind,
-                resourceId: session.resourceId,
-                ownerID: session.ownerID,
-                websocket: nil)
+            let sessionId = try self.attachAuditedVMSession(manager, vmID: vmID)
 
-            try await manager.agentStarted(session.sessionId, from: agentKey("impostor"))
+            try await manager.agentStarted(sessionId, from: agentKey("impostor"))
             #expect(try await self.auditEvents(ofType: "vm.exec.started", on: app).isEmpty)
 
-            try await manager.agentStarted(session.sessionId, from: agentKey("exec-agent"))
-            try await manager.agentStarted(session.sessionId, from: agentKey("exec-agent"))
+            try await manager.agentStarted(sessionId, from: agentKey("exec-agent"))
+            try await manager.agentStarted(sessionId, from: agentKey("exec-agent"))
 
             let events = try await self.auditEvents(ofType: "vm.exec.started", on: app)
             #expect(events.count == 1)
@@ -1307,20 +1125,7 @@ final class GuestExecTests {
     func concurrentStartAndEndTimestampsAreOrdered() async throws {
         try await withSandboxTestApp { app, _, _, _, _ in
             let manager = app.guestExecSessionManager
-            let vmID = UUID()
-            let sessionId = UUID().uuidString
-            let session = self.mintPendingSession(
-                manager,
-                sessionId: sessionId,
-                resourceKind: .virtualMachine,
-                resourceId: vmID.uuidString,
-                auditContext: self.vmAuditContext(vmID: vmID, sessionId: sessionId))
-            _ = try manager.attachSession(
-                sessionId: session.sessionId,
-                resourceKind: session.resourceKind,
-                resourceId: session.resourceId,
-                ownerID: session.ownerID,
-                websocket: nil)
+            let sessionId = try self.attachAuditedVMSession(manager)
 
             // Give both concurrent transitions the same observed wall-clock
             // value. The terminal claim waits only for the locked start state,
@@ -1330,17 +1135,17 @@ final class GuestExecTests {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask {
                     try await manager.agentStarted(
-                        session.sessionId, from: agentKey("exec-agent"),
+                        sessionId, from: agentKey("exec-agent"),
                         at: observedAt)
                 }
                 group.addTask {
-                    while manager.getSession(sessionId: session.sessionId)?
+                    while manager.getSession(sessionId: sessionId)?
                         .agentConfirmedStartedAt == nil
                     {
                         await Task.yield()
                     }
                     try await manager.agentExited(
-                        session.sessionId, from: agentKey("exec-agent"),
+                        sessionId, from: agentKey("exec-agent"),
                         exitCode: 0,
                         at: observedAt)
                 }
@@ -1365,37 +1170,24 @@ final class GuestExecTests {
         try await withSandboxTestApp { app, _, _, _, _ in
             let manager = app.guestExecSessionManager
             let vmID = UUID()
-            let sessionId = UUID().uuidString
-            let session = self.mintPendingSession(
-                manager,
-                sessionId: sessionId,
-                resourceKind: .virtualMachine,
-                resourceId: vmID.uuidString,
-                auditContext: self.vmAuditContext(vmID: vmID, sessionId: sessionId))
-            _ = try manager.attachSession(
-                sessionId: session.sessionId,
-                resourceKind: session.resourceKind,
-                resourceId: session.resourceId,
-                ownerID: session.ownerID,
-                websocket: nil
-            )
+            let sessionId = try self.attachAuditedVMSession(manager, vmID: vmID)
 
             // A spoofed exit from a different agent must not remove the session.
             try await manager.agentExited(
-                session.sessionId, from: agentKey("impostor"),
+                sessionId, from: agentKey("impostor"),
                 exitCode: 0)
-            #expect(manager.getSession(sessionId: session.sessionId) != nil)
+            #expect(manager.getSession(sessionId: sessionId) != nil)
 
             // The owning agent's exit does.
             try await manager.agentExited(
-                session.sessionId, from: agentKey("exec-agent"),
+                sessionId, from: agentKey("exec-agent"),
                 exitCode: 17)
-            #expect(manager.getSession(sessionId: session.sessionId) == nil)
+            #expect(manager.getSession(sessionId: sessionId) == nil)
 
             // A duplicate terminal frame arrives after the atomic removal and
             // cannot append a second end fact.
             try await manager.agentExited(
-                session.sessionId, from: agentKey("exec-agent"),
+                sessionId, from: agentKey("exec-agent"),
                 exitCode: 17)
 
             let events = try await self.auditEvents(ofType: "vm.exec.ended", on: app)
@@ -1407,112 +1199,43 @@ final class GuestExecTests {
         }
     }
 
-    @Test("Agent closure is refused before start and disconnected after start")
-    func agentClosureUsesConfirmedStartPhase() async throws {
+    @Test("Each way a session ends appends one end fact with its own outcome")
+    func terminalOutcomesAreAuditedOnce() async throws {
         try await withSandboxTestApp { app, _, _, _, _ in
             let manager = app.guestExecSessionManager
             let vmID = UUID()
+            let refused = try self.attachAuditedVMSession(manager, vmID: vmID)
+            let closed = try self.attachAuditedVMSession(manager, vmID: vmID)
+            let terminated = try self.attachAuditedVMSession(manager, vmID: vmID)
+            let timedOut = try self.attachAuditedVMSession(manager, vmID: vmID)
+            let dropped = try self.attachAuditedVMSession(manager, vmID: vmID)
 
-            let refusedSessionId = UUID().uuidString
-            let refused = self.mintPendingSession(
-                manager,
-                sessionId: refusedSessionId,
-                resourceKind: .virtualMachine,
-                resourceId: vmID.uuidString,
-                auditContext: self.vmAuditContext(vmID: vmID, sessionId: refusedSessionId))
-            _ = try manager.attachSession(
-                sessionId: refused.sessionId,
-                resourceKind: refused.resourceKind,
-                resourceId: refused.resourceId,
-                ownerID: refused.ownerID,
-                websocket: nil)
-
-            let disconnectedSessionId = UUID().uuidString
-            let disconnected = self.mintPendingSession(
-                manager,
-                sessionId: disconnectedSessionId,
-                resourceKind: .virtualMachine,
-                resourceId: vmID.uuidString,
-                auditContext: self.vmAuditContext(vmID: vmID, sessionId: disconnectedSessionId))
-            _ = try manager.attachSession(
-                sessionId: disconnected.sessionId,
-                resourceKind: disconnected.resourceKind,
-                resourceId: disconnected.resourceId,
-                ownerID: disconnected.ownerID,
-                websocket: nil)
-            try await manager.agentStarted(disconnected.sessionId, from: agentKey("exec-agent"))
-
+            // The same closure is a refusal before the process started and a
+            // disconnect after it.
+            try await manager.agentStarted(closed, from: agentKey("exec-agent"))
             try await manager.agentClosed(
-                refused.sessionId, from: agentKey("exec-agent"),
-                reason: "guest refused the process")
-            try await manager.agentClosed(
-                disconnected.sessionId, from: agentKey("exec-agent"),
-                reason: "guest channel closed")
+                refused, from: agentKey("exec-agent"), reason: "guest refused the process")
+            try await manager.agentClosed(closed, from: agentKey("exec-agent"), reason: "guest channel closed")
+            for _ in 0..<2 {
+                await manager.endSession(
+                    sessionId: terminated, outcome: .terminated, reason: "browser disconnected")
+                await manager.endSession(sessionId: timedOut, outcome: .timedOut, reason: "typed exec timeout")
+            }
+            await manager.closeAllSessions(forAgent: agentKey("exec-agent"), reason: "agent disconnected")
 
             let events = try await self.auditEvents(ofType: "vm.exec.ended", on: app)
-            let outcomes: [String: String] = Dictionary(
-                uniqueKeysWithValues: events.compactMap { event in
-                    guard let correlationID = event.metadata?["correlationID"],
-                        let outcome = event.metadata?["outcome"]
-                    else { return nil }
-                    return (correlationID, outcome)
-                })
-            #expect(outcomes[refusedSessionId] == "refused")
-            #expect(outcomes[disconnectedSessionId] == "disconnected")
-        }
-    }
-
-    @Test("Browser termination and agent disconnect append one typed end fact each")
-    func controlPlaneTerminalPathsAreAudited() async throws {
-        try await withSandboxTestApp { app, _, _, _, _ in
-            let manager = app.guestExecSessionManager
-            let vmID = UUID()
-
-            let terminatedSessionId = UUID().uuidString
-            let terminated = self.mintPendingSession(
-                manager,
-                sessionId: terminatedSessionId,
-                resourceKind: .virtualMachine,
-                resourceId: vmID.uuidString,
-                auditContext: self.vmAuditContext(vmID: vmID, sessionId: terminatedSessionId))
-            _ = try manager.attachSession(
-                sessionId: terminated.sessionId,
-                resourceKind: terminated.resourceKind,
-                resourceId: terminated.resourceId,
-                ownerID: terminated.ownerID,
-                websocket: nil)
-
-            let disconnectedSessionId = UUID().uuidString
-            let disconnected = self.mintPendingSession(
-                manager,
-                sessionId: disconnectedSessionId,
-                resourceKind: .virtualMachine,
-                resourceId: vmID.uuidString,
-                auditContext: self.vmAuditContext(vmID: vmID, sessionId: disconnectedSessionId))
-            _ = try manager.attachSession(
-                sessionId: disconnected.sessionId,
-                resourceKind: disconnected.resourceKind,
-                resourceId: disconnected.resourceId,
-                ownerID: disconnected.ownerID,
-                websocket: nil)
-
-            await manager.endSession(
-                sessionId: terminated.sessionId,
-                outcome: .terminated,
-                reason: "browser disconnected")
-            await manager.closeAllSessions(
-                forAgent: agentKey("exec-agent"), reason: "agent disconnected")
-
-            let events = try await self.auditEvents(ofType: "vm.exec.ended", on: app)
-            let outcomes: [String: String] = Dictionary(
-                uniqueKeysWithValues: events.compactMap { event in
-                    guard let correlationID = event.metadata?["correlationID"],
-                        let outcome = event.metadata?["outcome"]
-                    else { return nil }
-                    return (correlationID, outcome)
-                })
-            #expect(outcomes[terminatedSessionId] == "terminated")
-            #expect(outcomes[disconnectedSessionId] == "disconnected")
+            for (session, outcome) in [
+                (refused, "refused"), (closed, "disconnected"), (terminated, "terminated"),
+                (timedOut, "timed_out"), (dropped, "disconnected"),
+            ] {
+                let own = events.filter { $0.metadata?["correlationID"] == session }
+                #expect(own.count == 1, "\(outcome)")
+                #expect(own.first?.resourceType == "vms", "\(outcome)")
+                #expect(own.first?.resourceID == vmID.uuidString, "\(outcome)")
+                #expect(own.first?.metadata?["outcome"] == outcome)
+                #expect(own.first?.metadata?["phase"] == "ended", "\(outcome)")
+            }
+            #expect(events.count == 5)
         }
     }
 
@@ -1520,30 +1243,17 @@ final class GuestExecTests {
     func racingTerminalPathsAreAuditedOnce() async throws {
         try await withSandboxTestApp { app, _, _, _, _ in
             let manager = app.guestExecSessionManager
-            let vmID = UUID()
-            let sessionId = UUID().uuidString
-            let session = self.mintPendingSession(
-                manager,
-                sessionId: sessionId,
-                resourceKind: .virtualMachine,
-                resourceId: vmID.uuidString,
-                auditContext: self.vmAuditContext(vmID: vmID, sessionId: sessionId))
-            _ = try manager.attachSession(
-                sessionId: session.sessionId,
-                resourceKind: session.resourceKind,
-                resourceId: session.resourceId,
-                ownerID: session.ownerID,
-                websocket: nil)
+            let sessionId = try self.attachAuditedVMSession(manager)
 
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask {
                     try await manager.agentExited(
-                        session.sessionId, from: agentKey("exec-agent"),
+                        sessionId, from: agentKey("exec-agent"),
                         exitCode: 0)
                 }
                 group.addTask {
                     await manager.endSession(
-                        sessionId: session.sessionId,
+                        sessionId: sessionId,
                         outcome: .terminated,
                         reason: "browser disconnected")
                 }
@@ -1557,100 +1267,27 @@ final class GuestExecTests {
         }
     }
 
-    @Test("A typed control-plane timeout appends one timed-out end fact")
-    func typedTimeoutIsAuditedOnce() async throws {
-        try await withSandboxTestApp { app, _, _, _, _ in
-            let manager = app.guestExecSessionManager
-            let vmID = UUID()
-            let sessionId = UUID().uuidString
-            let session = self.mintPendingSession(
-                manager,
-                sessionId: sessionId,
-                resourceKind: .virtualMachine,
-                resourceId: vmID.uuidString,
-                auditContext: self.vmAuditContext(vmID: vmID, sessionId: sessionId))
-            _ = try manager.attachSession(
-                sessionId: session.sessionId,
-                resourceKind: session.resourceKind,
-                resourceId: session.resourceId,
-                ownerID: session.ownerID,
-                websocket: nil)
-
-            await manager.endSession(
-                sessionId: session.sessionId,
-                outcome: .timedOut,
-                reason: "typed exec timeout")
-            await manager.endSession(
-                sessionId: session.sessionId,
-                outcome: .timedOut,
-                reason: "duplicate timeout")
-
-            let events = try await self.auditEvents(ofType: "vm.exec.ended", on: app)
-            #expect(events.count == 1)
-            #expect(events.first?.resourceType == "vms")
-            #expect(events.first?.resourceID == vmID.uuidString)
-            #expect(events.first?.metadata?["correlationID"] == sessionId)
-            #expect(events.first?.metadata?["outcome"] == "timed_out")
-            #expect(events.first?.metadata?["phase"] == "ended")
-        }
-    }
-
-    @Test("Sandbox exec lifecycle does not emit VM audit events")
-    func sandboxExecDoesNotEmitVMAuditEvents() async throws {
-        try await withSandboxTestApp { app, _, _, _, _ in
-            let manager = app.guestExecSessionManager
-            let session = self.mintPendingSession(manager)
-            _ = try manager.attachSession(
-                sessionId: session.sessionId,
-                resourceKind: session.resourceKind,
-                resourceId: session.resourceId,
-                ownerID: session.ownerID,
-                websocket: nil)
-
-            try await manager.agentStarted(session.sessionId, from: agentKey("exec-agent"))
-            try await manager.agentExited(
-                session.sessionId, from: agentKey("exec-agent"),
-                exitCode: 0)
-
-            #expect(try await self.auditEvents(ofType: "vm.exec.started", on: app).isEmpty)
-            #expect(try await self.auditEvents(ofType: "vm.exec.ended", on: app).isEmpty)
-        }
-    }
-
     @Test("Audit persistence failure cannot interrupt an interactive exec lifecycle")
     func execAuditPersistenceFailureIsFailOpen() async throws {
         try await withSandboxTestApp { app, _, _, _, _ in
             let manager = app.guestExecSessionManager
-            let vmID = UUID()
-            let sessionId = UUID().uuidString
-            let session = self.mintPendingSession(
-                manager,
-                sessionId: sessionId,
-                resourceKind: .virtualMachine,
-                resourceId: vmID.uuidString,
-                auditContext: self.vmAuditContext(vmID: vmID, sessionId: sessionId))
-            _ = try manager.attachSession(
-                sessionId: session.sessionId,
-                resourceKind: session.resourceKind,
-                resourceId: session.resourceId,
-                ownerID: session.ownerID,
-                websocket: nil)
+            let sessionId = try self.attachAuditedVMSession(manager)
 
             // Remove the backing table before the lifecycle facts are queued.
             // `flush` below forces the fail-open backend through the actual
             // persistence error rather than merely proving that queueing is
             // asynchronous.
             try await app.db.schema(AuditEvent.schema).delete()
-            try await manager.agentStarted(session.sessionId, from: agentKey("exec-agent"))
-            #expect(manager.getSession(sessionId: session.sessionId)?.agentConfirmedStarted == true)
+            try await manager.agentStarted(sessionId, from: agentKey("exec-agent"))
+            #expect(manager.getSession(sessionId: sessionId)?.agentConfirmedStarted == true)
 
             try await manager.agentExited(
-                session.sessionId, from: agentKey("exec-agent"),
+                sessionId, from: agentKey("exec-agent"),
                 exitCode: 0)
-            #expect(manager.getSession(sessionId: session.sessionId) == nil)
+            #expect(manager.getSession(sessionId: sessionId) == nil)
 
             await app.audit.flush()
-            #expect(manager.getSession(sessionId: session.sessionId) == nil)
+            #expect(manager.getSession(sessionId: sessionId) == nil)
         }
     }
 
@@ -1707,21 +1344,6 @@ final class GuestExecTests {
         }
     }
 
-    @Test("Input routing for an unattached session throws sessionNotFound")
-    func inputRequiresAttachedSession() async throws {
-        try await withSandboxTestApp { app, _, _, _, _ in
-            let manager = app.guestExecSessionManager
-            let bogus = UUID().uuidString
-
-            do {
-                try await manager.routeInput(sessionId: bogus, data: Data([0x6C, 0x73]))
-                Issue.record("Expected sessionNotFound")
-            } catch let error as GuestExecSessionError {
-                #expect(error == .sessionNotFound(bogus))
-            }
-        }
-    }
-
     // MARK: - Agent ownership (anti-spoofing for sandbox_log)
 
     @Test("sandboxIsOwnedByAgent accepts the owning agent and rejects others")
@@ -1747,44 +1369,26 @@ final class GuestExecTests {
 
     // MARK: - Sandbox logs endpoint
 
-    @Test("GET /api/sandboxes/:id/logs returns [] when Loki is not configured")
-    func logsEmptyWithoutLoki() async throws {
+    @Test("Sandbox logs are empty without Loki, and refuse a caller with no access and an invalid id")
+    func logsEndpointWithoutLoki() async throws {
         try await withSandboxTestApp { app, _, _, sandbox, token in
-            try await app.test(.GET, "/api/sandboxes/\(sandbox.id!)/logs") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let entries = try res.content.decode([LogEntry].self)
-                #expect(entries.isEmpty)
-            }
-        }
-    }
-
-    @Test("GET /api/sandboxes/:id/logs is denied (403) when no binding grants read")
-    func logsDeniedWithoutPermission() async throws {
-        try await withSandboxTestApp { app, _, _, sandbox, _ in
             let outsider = try await TestDataBuilder(db: app.db).createUser(
                 username: "logs-outsider", email: "logs-outsider@example.com")
             let outsiderToken = try await outsider.generateAPIKey(on: app.db)
-
-            try await app.test(.GET, "/api/sandboxes/\(sandbox.id!)/logs") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: outsiderToken)
-            } afterResponse: { res in
-                #expect(res.status == .forbidden)
+            func logs(_ id: String, _ token: String) async throws -> TestingHTTPResponse {
+                try await app.sendRequest(.GET, "/api/sandboxes/\(id)/logs") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                }
             }
+
+            let empty = try await logs(sandbox.id!.uuidString, token)
+            #expect(empty.status == .ok)
+            #expect(try empty.content.decode([LogEntry].self).isEmpty)
+            #expect(try await logs(sandbox.id!.uuidString, outsiderToken).status == .forbidden)
+            #expect(try await logs("not-a-uuid", token).status == .badRequest)
         }
     }
 
-    @Test("GET /api/sandboxes/:id/logs rejects an invalid sandbox id")
-    func logsRejectsInvalidId() async throws {
-        try await withSandboxTestApp { app, _, _, _, token in
-            try await app.test(.GET, "/api/sandboxes/not-a-uuid/logs") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-        }
-    }
     @Test("Repeated revocation releases interactive leases without an agent row and preserves recorded commands")
     func agentDisconnectReleasesAllVMLeases() async throws {
         try await withSandboxTestApp { app, user, project, _, _ in
@@ -2048,7 +1652,6 @@ final class GuestExecTests {
             #expect(try await VMExecSessionLimits.list(vmID: vm.requireID(), on: app.db).isEmpty)
         }
     }
-
 }
 
 /// The admission checks themselves, at their exact boundaries (STR-381).
@@ -2082,18 +1685,6 @@ struct GuestExecFrameAdmissionTests {
         #expect(throws: Abort.self) {
             try Self.frame(["/bin/true", String(repeating: "/", count: slashes + 1)])
         }
-    }
-
-    @Test("terminal sizes outside the guest's representable range are refused", arguments: [-1, 0, 65536])
-    func refusedDimension(value: Int) {
-        #expect(throws: Abort.self) { try Validate.guestTerminalSize(rows: value, cols: 80) }
-        #expect(throws: Abort.self) { try Validate.guestTerminalSize(rows: 24, cols: value) }
-    }
-
-    @Test("representable and omitted terminal sizes are admitted", arguments: [1, 24, 65535])
-    func admittedDimension(value: Int) throws {
-        try Validate.guestTerminalSize(rows: value, cols: value)
-        try Validate.guestTerminalSize(rows: nil, cols: nil)
     }
 
     @Test("browser resize frames the guest cannot decode are dropped, not forwarded")

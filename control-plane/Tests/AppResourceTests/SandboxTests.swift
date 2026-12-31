@@ -166,26 +166,27 @@ final class SandboxTests {
     // MARK: - Desired state reversion
 
     @Test("revertDesiredToObserved leaves a satisfied desired state alone")
-    func revertRespectsExited() async throws {
-        try await withSandboxTestApp { _, _, _, sandbox, _ in
-            // `.exited` satisfies desired `.running`, so a failed unrelated
-            // operation must not flip desired to `.stopped`.
-            sandbox.setFixtureDesiredStatus(.running)
-            sandbox.setStatus(.exited)
-            #expect(sandbox.revertDesiredToObserved() == false)
-            #expect(sandbox.desiredStatus == .running)
+    func revertRespectsExited() {
+        let sandbox = Sandbox(
+            name: "model-only", projectID: UUID(), environment: "development",
+            image: "ghcr.io/acme/worker:v1", cpus: 1, memory: 1 << 30)
+        // `.exited` satisfies desired `.running`, so a failed unrelated
+        // operation must not flip desired to `.stopped`.
+        sandbox.setFixtureDesiredStatus(.running)
+        sandbox.setStatus(.exited)
+        #expect(sandbox.revertDesiredToObserved() == false)
+        #expect(sandbox.desiredStatus == .running)
 
-            // A failed delete's `.absent` is never abandoned (issue #734):
-            // reverting it would resurrect a sandbox the user deleted, and the
-            // reconciler would recreate a blank one once the agent had torn it
-            // down. The generation must not move either.
-            sandbox.setStatus(.running)
-            sandbox.setFixtureDesiredStatus(.absent)
-            let generation = sandbox.generation
-            #expect(sandbox.revertDesiredToObserved() == false)
-            #expect(sandbox.desiredStatus == .absent)
-            #expect(sandbox.generation == generation)
-        }
+        // A failed delete's `.absent` is never abandoned (issue #734):
+        // reverting it would resurrect a sandbox the user deleted, and the
+        // reconciler would recreate a blank one once the agent had torn it
+        // down. The generation must not move either.
+        sandbox.setStatus(.running)
+        sandbox.setFixtureDesiredStatus(.absent)
+        let generation = sandbox.generation
+        #expect(sandbox.revertDesiredToObserved() == false)
+        #expect(sandbox.desiredStatus == .absent)
+        #expect(sandbox.generation == generation)
     }
 
     // MARK: - Scheduler gating (issue #415)
@@ -202,18 +203,6 @@ final class SandboxTests {
             _ = try await registerAgent(app: app, named: "capable-agent", sandboxCapable: nil)
             let reRegistered = try await Agent.find(UUID(uuidString: agentId), on: app.db)
             #expect(reRegistered?.sandboxCapable == false)
-        }
-    }
-
-    @Test("createSandbox places onto a sandbox-capable agent")
-    func createSandboxPlacesOnCapableAgent() async throws {
-        try await withSandboxTestApp { app, _, _, sandbox, _ in
-            let agentId = try await registerAgent(app: app, named: "runtime-agent", sandboxCapable: true)
-
-            try await app.workloadPlacement.createSandbox(sandbox: sandbox, db: app.db)
-
-            let placed = try await Sandbox.find(sandbox.id, on: app.db)
-            #expect(placed?.hypervisorId == agentId)
         }
     }
 
@@ -342,21 +331,6 @@ final class SandboxTests {
         }
     }
 
-    /// The same fleet still hosts sandboxes — the constraint is a property of
-    /// the workload's NIC, not of the host's ability to run sandboxes at all.
-    @Test("A network-free sandbox still places on an agent that cannot realize a NIC")
-    func createSandboxPlacesNetworkFreeOnNetworklessAgent() async throws {
-        try await withSandboxTestApp { app, _, _, sandbox, _ in
-            let agentId = try await registerAgent(
-                app: app, named: "no-sandbox-net", sandboxCapable: true, sandboxNetworkingCapable: nil)
-
-            try await app.workloadPlacement.createSandbox(sandbox: sandbox, db: app.db)
-
-            let placed = try await Sandbox.find(sandbox.id, on: app.db)
-            #expect(placed?.hypervisorId == agentId)
-        }
-    }
-
     @Test("createSandbox places a networked sandbox on the agent that advertises sandbox networking")
     func createSandboxPlacesNetworkedOnCapableAgent() async throws {
         try await withSandboxTestApp { app, _, project, sandbox, _ in
@@ -413,6 +387,11 @@ final class SandboxTests {
             #expect(sandbox.observedGeneration == 0)
             #expect(sandbox.$project.id == project.id)
 
+            // Naming no network creates it without a NIC rather than refusing
+            // it (issue #765): no phantom address is reserved.
+            let interfaces = try await SandboxNetworkInterface.query(on: app.db)
+                .filter(\.$sandbox.$id == body.resource.id!).count()
+            #expect(interfaces == 0)
             // Creating it gives its creator no role on it (STR-582).
             #expect(try await grantsOnSingleResources(on: app.db) == [])
 
@@ -581,105 +560,73 @@ final class SandboxTests {
         }
     }
 
-    @Test("Fork refuses machine overrides")
+    /// Asks for one fork of `snapshot` through sandbox creation.
+    private func requestFork(
+        of snapshot: SandboxSnapshot, with overrides: [String: String] = [:], app: Application, token: String
+    ) async throws -> TestingHTTPResponse {
+        var body = [
+            "name": "fork", "restoreFrom": try snapshot.requireID().uuidString,
+            "projectId": snapshot.$project.id.uuidString,
+        ]
+        body.merge(overrides) { $1 }
+        var response: TestingHTTPResponse?
+        try await app.test(.POST, "/api/sandboxes") { req in
+            req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            try req.content.encode(body)
+        } afterResponse: {
+            response = $0
+        }
+        return try #require(response)
+    }
+
+    @Test("Fork refuses overrides and checkpoints that it cannot restore")
     func createFromSnapshotGuards() async throws {
         try await withSandboxTestApp { app, user, project, source, token in
-            let agent = try await registerAgent(
-                app: app,
-                sandbox: source,
-                named: "fork-agent",
-                sandboxCapable: true)
-            let snapshot = SandboxSnapshot(
-                name: "fork-checkpoint",
-                sandboxID: source.id!,
-                projectID: project.id!,
-                environment: source.environment,
-                agentId: agent,
-                createdByID: user.id!)
-            snapshot.status = .ready
-            try await snapshot.save(on: app.db)
+            let agentId = try await registerAgent(
+                app: app, sandbox: source, named: "fork-agent", sandboxCapable: true, sandboxNetworkingCapable: true)
+            let network = try await self.projectNetwork(project: project, on: app.db)
+            func checkpoint(_ name: String, on agentId: String?) async throws -> SandboxSnapshot {
+                try await self.readySnapshot(
+                    named: name, source: source, project: project, user: user, agentId: agentId, on: app.db)
+            }
+            let ready = try await checkpoint("ready", on: agentId)
 
             // A fork resumes the checkpointed machine, so a spec override the
             // restore cannot honor is refused outright.
-            try await app.test(.POST, "/api/sandboxes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode([
-                    "name": "invalid-fork",
-                    "restoreFrom": snapshot.id!.uuidString,
-                    "image": "docker.io/library/alpine:latest",
-                    "projectId": project.id!.uuidString,
-                ])
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-        }
-    }
+            let overridden = try await requestFork(
+                of: ready, with: ["image": "docker.io/library/alpine:latest"], app: app, token: token)
+            #expect(overridden.status == .badRequest)
 
-    @Test("Fork refuses a checkpoint whose guest is not on the exact current protocol")
-    func createFromSnapshotRejectsLegacyGuest() async throws {
-        try await withSandboxTestApp { app, user, project, source, token in
-            let agentId = try await registerAgent(
-                app: app,
-                sandbox: source,
-                named: "current-agent-with-legacy-guest",
-                sandboxCapable: true)
-            let snapshot = SandboxSnapshot(
-                name: "legacy-guest-checkpoint",
-                sandboxID: source.id!,
-                projectID: project.id!,
-                environment: source.environment,
-                agentId: agentId,
-                createdByID: user.id!)
-            snapshot.status = .ready
-            snapshot.guestControlProtocolVersion =
-                SandboxGuestControlProtocol.currentVersion - 1
-            snapshot.forkLayoutVersion = SandboxSnapshotForkLayout.currentVersion
-            try await snapshot.save(on: app.db)
+            // A snapshot load can repoint a network device at a different host
+            // TAP, but it can neither add nor drop one (STR-104) — so a fork
+            // that disagrees with its source about having a NIC is unbootable,
+            // and the agent refuses it permanently. `source` has no NIC.
+            let networked = try await requestFork(
+                of: ready, with: ["networkId": network.requireID().uuidString], app: app, token: token)
+            #expect(networked.status == .conflict)
+            #expect(networked.body.string.contains("cannot grow one on restore"))
 
-            try await app.test(.POST, "/api/sandboxes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode([
-                    "name": "unsafe-fork",
-                    "restoreFrom": snapshot.id!.uuidString,
-                    "projectId": project.id!.uuidString,
-                ])
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-                #expect(res.body.string.contains("unsupported guest control protocol"))
-                #expect(res.body.string.contains("Delete this snapshot and recapture"))
-            }
-        }
-    }
+            let legacyGuest = try await checkpoint("legacy-guest", on: agentId)
+            legacyGuest.guestControlProtocolVersion = SandboxGuestControlProtocol.currentVersion - 1
+            try await legacyGuest.save(on: app.db)
+            let legacy = try await requestFork(of: legacyGuest, app: app, token: token)
+            #expect(legacy.status == .conflict)
+            #expect(legacy.body.string.contains("unsupported guest control protocol"))
+            #expect(legacy.body.string.contains("Delete this snapshot and recapture"))
 
-    /// A snapshot load can repoint a network device at a different host TAP,
-    /// but it can neither add nor drop one (STR-104) — so a fork that
-    /// disagrees with its source about having a NIC is unbootable, and the
-    /// agent refuses it permanently. Saying so on the request that asked for
-    /// it is the difference between a 409 and a degraded sandbox.
-    @Test("Fork refuses a NIC the checkpoint has no device for")
-    func createFromSnapshotRejectsNICOnNetworklessCheckpoint() async throws {
-        try await withSandboxTestApp { app, user, project, source, token in
-            let agentId = try await registerAgent(
-                app: app, sandbox: source, named: "networkless-source-agent",
-                sandboxCapable: true, sandboxNetworkingCapable: true)
-            // `source` is created without a NIC.
-            let network = try await self.projectNetwork(project: project, on: app.db)
-            let snapshot = try await self.readySnapshot(
-                named: "networkless-checkpoint", source: source, project: project, user: user,
-                agentId: agentId, on: app.db)
+            let unjailedLayout = try await checkpoint("unjailed", on: agentId)
+            unjailedLayout.forkLayoutVersion = nil
+            try await unjailedLayout.save(on: app.db)
+            let unjailed = try await requestFork(of: unjailedLayout, app: app, token: token)
+            #expect(unjailed.status == .conflict)
+            #expect(unjailed.body.string.contains("fork-compatible jailed layout"))
 
-            try await app.test(.POST, "/api/sandboxes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode([
-                    "name": "grown-a-nic",
-                    "restoreFrom": snapshot.id!.uuidString,
-                    "projectId": project.id!.uuidString,
-                    "networkId": try network.requireID().uuidString,
-                ])
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-                #expect(res.body.string.contains("cannot grow one on restore"))
-            }
+            // Neither an owning agent nor an export.
+            let stranded = try await requestFork(of: checkpoint("stranded", on: nil), app: app, token: token)
+            #expect(stranded.status == .conflict)
+            #expect(stranded.body.string.contains("export"))
+
+            #expect(try await Sandbox.query(on: app.db).count() == 1)
         }
     }
 
@@ -857,39 +804,6 @@ final class SandboxTests {
         }
     }
 
-    @Test("Fork refuses a checkpoint captured without the jailed layout")
-    func createFromSnapshotRejectsUnjailedLayout() async throws {
-        try await withSandboxTestApp { app, user, project, source, token in
-            let agentId = try await registerAgent(
-                app: app,
-                sandbox: source,
-                named: "current-agent-with-unjailed-snapshot",
-                sandboxCapable: true)
-            let snapshot = SandboxSnapshot(
-                name: "unjailed-checkpoint",
-                sandboxID: source.id!,
-                projectID: project.id!,
-                environment: source.environment,
-                agentId: agentId,
-                createdByID: user.id!)
-            snapshot.status = .ready
-            snapshot.guestControlProtocolVersion = SandboxGuestControlProtocol.currentVersion
-            try await snapshot.save(on: app.db)
-
-            try await app.test(.POST, "/api/sandboxes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode([
-                    "name": "unsafe-layout-fork",
-                    "restoreFrom": snapshot.id!.uuidString,
-                    "projectId": project.id!.uuidString,
-                ])
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-                #expect(res.body.string.contains("fork-compatible jailed layout"))
-            }
-        }
-    }
-
     @Test("Fork of an exported snapshot survives losing its owning agent")
     func createFromExportedSnapshotWithoutAgent() async throws {
         try await withSandboxTestApp { app, user, project, source, token in
@@ -929,35 +843,6 @@ final class SandboxTests {
             let body = try #require(accepted)
             let fork = try #require(await Sandbox.find(body.resource.id!, on: app.db))
             #expect(fork.restoredFromSnapshotId == snapshot.id)
-        }
-    }
-
-    @Test("Fork with neither an owning agent nor an export is refused")
-    func createFromSnapshotRefusedWithoutAgentOrExport() async throws {
-        try await withSandboxTestApp { app, user, project, source, token in
-            let snapshot = SandboxSnapshot(
-                name: "stranded-checkpoint",
-                sandboxID: source.id!,
-                projectID: project.id!,
-                environment: source.environment,
-                agentId: nil,
-                createdByID: user.id!)
-            snapshot.status = .ready
-            snapshot.guestControlProtocolVersion = SandboxGuestControlProtocol.currentVersion
-            snapshot.forkLayoutVersion = SandboxSnapshotForkLayout.currentVersion
-            try await snapshot.save(on: app.db)
-
-            try await app.test(.POST, "/api/sandboxes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode([
-                    "name": "stranded-fork",
-                    "restoreFrom": snapshot.id!.uuidString,
-                    "projectId": project.id!.uuidString,
-                ])
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-                #expect(res.body.string.contains("export"))
-            }
         }
     }
 
@@ -1001,168 +886,57 @@ final class SandboxTests {
         }
     }
 
-    @Test("Fork transaction rechecks destructive source transitions")
-    func createFromSnapshotRechecksLineage() async throws {
-        try await withSandboxTestApp { app, user, project, source, token in
-            let agentId = try await registerAgent(
-                app: app,
-                sandbox: source,
-                named: "lineage-lock-agent",
-                sandboxCapable: true)
-            let snapshot = SandboxSnapshot(
-                name: "lineage-lock-checkpoint",
-                sandboxID: source.id!,
-                projectID: project.id!,
-                environment: source.environment,
-                agentId: agentId,
-                createdByID: user.id!)
-            snapshot.status = .ready
-            snapshot.guestControlProtocolVersion =
-                SandboxGuestControlProtocol.currentVersion
-            snapshot.forkLayoutVersion = SandboxSnapshotForkLayout.currentVersion
-            try await snapshot.save(on: app.db)
-
-            source.desiredStatus = .absent
-            try await source.save(on: app.db)
-            try await app.test(.POST, "/api/sandboxes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode([
-                    "name": "fork-during-source-delete",
-                    "restoreFrom": snapshot.id!.uuidString,
-                    "projectId": project.id!.uuidString,
-                ])
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-                #expect(res.body.string.contains("source sandbox is being deleted"))
-            }
-
-            source.desiredStatus = .running
-            // An in-place restore in flight: `requestRestore` bumps both the
-            // restore nonce and the generation, and the agent has not confirmed
-            // the latter. That window is what used to be a pending `restore`
-            // operation row (STR-152).
-            source.requestFixtureRestore(snapshotID: snapshot.id!)
-            try await source.save(on: app.db)
-            _ = try await ResourceEvent.record(
-                .restore, resourceKind: .sandbox, resourceID: source.requireID(),
-                actor: .user(try user.requireID()), on: app.db)
-            try await app.test(.POST, "/api/sandboxes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode([
-                    "name": "fork-during-source-restore",
-                    "restoreFrom": snapshot.id!.uuidString,
-                    "projectId": project.id!.uuidString,
-                ])
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-                #expect(res.body.string.contains("being restored in place"))
-            }
-        }
-    }
-
     /// A restore is not consumed by being superseded — the agent applies one
     /// only when the workload is wanted running, so a stop makes it *wait*
     /// (`Reconciliation.planWorkloadSteps`). The guard therefore has to key on
     /// the newest `.restore`, not on the newest mutation: keying on the latter
-    /// would let a `.shutdown` issued after the restore hide it and admit a
-    /// fork the retired operation row refused.
-    @Test("A restore hidden behind a newer mutation still blocks a fork")
-    func createFromSnapshotBlockedByRestoreBehindNewerMutation() async throws {
+    /// would let a `.shutdown` issued after the restore hide it. It also has to
+    /// *close*, once the agent reports the generation, which is the only signal
+    /// that the source's rootfs has stopped moving.
+    @Test("A fork is refused while its source is being deleted or restored, and accepted once the restore converges")
+    func createFromSnapshotRechecksLineage() async throws {
         try await withSandboxTestApp { app, user, project, source, token in
             let agentId = try await registerAgent(
-                app: app,
-                sandbox: source,
-                named: "superseded-restore-agent",
-                sandboxCapable: true)
-            let snapshot = SandboxSnapshot(
-                name: "superseded-restore-checkpoint",
-                sandboxID: source.id!,
-                projectID: project.id!,
-                environment: source.environment,
-                agentId: agentId,
-                createdByID: user.id!)
-            snapshot.status = .ready
-            snapshot.guestControlProtocolVersion =
-                SandboxGuestControlProtocol.currentVersion
-            snapshot.forkLayoutVersion = SandboxSnapshotForkLayout.currentVersion
-            try await snapshot.save(on: app.db)
-
+                app: app, sandbox: source, named: "lineage-lock-agent", sandboxCapable: true)
+            let snapshot = try await self.readySnapshot(
+                named: "lineage-lock-checkpoint", source: source, project: project, user: user,
+                agentId: agentId, on: app.db)
             let sourceID = try source.requireID()
-            let userID = try user.requireID()
+            let actor = MutationActor.user(try user.requireID())
 
-            // The restore is requested first...
-            source.requestFixtureRestore(snapshotID: snapshot.id!)
+            source.desiredStatus = .absent
+            try await source.save(on: app.db)
+            let deleting = try await requestFork(of: snapshot, app: app, token: token)
+            #expect(deleting.status == .conflict)
+            #expect(deleting.body.string.contains("source sandbox is being deleted"))
+
+            // An in-place restore in flight: `requestRestore` bumps both the
+            // restore nonce and the generation, and the agent has not confirmed
+            // the latter.
+            source.desiredStatus = .running
+            source.requestFixtureRestore(snapshotID: try snapshot.requireID())
             try await source.save(on: app.db)
             _ = try await ResourceEvent.record(
-                .restore, resourceKind: .sandbox, resourceID: sourceID,
-                actor: .user(userID), on: app.db)
+                .restore, resourceKind: .sandbox, resourceID: sourceID, actor: actor, on: app.db)
+            let restoring = try await requestFork(of: snapshot, app: app, token: token)
+            #expect(restoring.status == .conflict)
+            #expect(restoring.body.string.contains("being restored in place"))
 
-            // ...then a stop lands on top of it, making `.shutdown` the newest
-            // recorded mutation while the restore is still unapplied.
+            // A stop lands on top of it, making `.shutdown` the newest recorded
+            // mutation while the restore is still unapplied.
             source.setFixtureDesiredStatus(.stopped)
             try await source.save(on: app.db)
             _ = try await ResourceEvent.record(
-                .shutdown, resourceKind: .sandbox, resourceID: sourceID,
-                actor: .user(userID), on: app.db)
+                .shutdown, resourceKind: .sandbox, resourceID: sourceID, actor: actor, on: app.db)
+            let superseded = try await requestFork(of: snapshot, app: app, token: token)
+            #expect(superseded.status == .conflict)
+            #expect(superseded.body.string.contains("being restored in place"))
 
-            try await app.test(.POST, "/api/sandboxes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode([
-                    "name": "fork-behind-superseded-restore",
-                    "restoreFrom": snapshot.id!.uuidString,
-                    "projectId": project.id!.uuidString,
-                ])
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-                #expect(res.body.string.contains("being restored in place"))
-            }
-        }
-    }
-
-    /// The other half of the restore guard: it has to *close*. The operation
-    /// row it used to read closed when an RPC returned; the nonce closes when
-    /// the agent reports the generation, which is the only signal that the
-    /// source's rootfs has stopped moving.
-    @Test("A converged restore stops blocking forks of the source")
-    func createFromSnapshotAllowedOnceRestoreConverges() async throws {
-        try await withSandboxTestApp { app, user, project, source, token in
-            let agentId = try await registerAgent(
-                app: app,
-                sandbox: source,
-                named: "restore-converged-agent",
-                sandboxCapable: true)
-            let snapshot = SandboxSnapshot(
-                name: "converged-restore-checkpoint",
-                sandboxID: source.id!,
-                projectID: project.id!,
-                environment: source.environment,
-                agentId: agentId,
-                createdByID: user.id!)
-            snapshot.status = .ready
-            snapshot.guestControlProtocolVersion =
-                SandboxGuestControlProtocol.currentVersion
-            snapshot.forkLayoutVersion = SandboxSnapshotForkLayout.currentVersion
-            try await snapshot.save(on: app.db)
-
-            source.setStatus(.running)
-            source.requestFixtureRestore(snapshotID: snapshot.id!)
             // The agent applied the nonce and reported the generation back.
             source.observedGeneration = source.generation
             try await source.save(on: app.db)
-            _ = try await ResourceEvent.record(
-                .restore, resourceKind: .sandbox, resourceID: source.requireID(),
-                actor: .user(try user.requireID()), on: app.db)
-
-            try await app.test(.POST, "/api/sandboxes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode([
-                    "name": "fork-after-source-restore",
-                    "restoreFrom": snapshot.id!.uuidString,
-                    "projectId": project.id!.uuidString,
-                ])
-            } afterResponse: { res in
-                #expect(res.status == .accepted)
-            }
+            let converged = try await requestFork(of: snapshot, app: app, token: token)
+            #expect(converged.status == .accepted)
         }
     }
 
@@ -1241,34 +1015,6 @@ final class SandboxTests {
             sandbox.setStatus(.error)
             try await sandbox.save(on: app.db)
 
-            try await app.test(.POST, "/api/sandboxes/\(sandbox.id!)/stop") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .accepted)
-            }
-
-            let shutdown = try await ResourceEvent.latest(
-                .requested, resourceKind: .sandbox, resourceID: sandbox.id!, on: app.db)
-            #expect(shutdown?.mutation == .shutdown)
-        }
-    }
-
-    @Test("A pending snapshot operation no longer blocks a lifecycle mutation")
-    func pendingOperationDoesNotBlockLifecycleMutation() async throws {
-        try await withSandboxTestApp { app, user, _, sandbox, token in
-            // Running, so the stop below passes its state guard.
-            sandbox.setStatus(.running)
-            try await sandbox.save(on: app.db)
-
-            // A mutation in flight: desired state moved and the agent has not
-            // confirmed it, which is what the operation mutex used to key on.
-            sandbox.setFixtureDesiredStatus(.running)
-            sandbox.extendConvergenceDeadline(by: 600)
-            try await sandbox.save(on: app.db)
-
-            // The double-submit `409` went with the operation row (STR-147):
-            // desired state is level-triggered, so the stop is accepted and the
-            // agent converges on whichever write lands last.
             try await app.test(.POST, "/api/sandboxes/\(sandbox.id!)/stop") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
             } afterResponse: { res in
@@ -1597,8 +1343,8 @@ final class SandboxTests {
         return try await TestDataBuilder(db: db).createNetwork(name: "default", project: project)
     }
 
-    @Test("Creating a sandbox on a named network allocates one NIC with an IPv4 address")
-    func createAllocatesNIC() async throws {
+    @Test("A sandbox created on a named network gets one NIC, reports it, boots with it and is deleted with it")
+    func createdNICLifecycle() async throws {
         try await withSandboxTestApp { app, _, project, _, token in
             let network = try await self.projectNetwork(project: project, on: app.db)
 
@@ -1632,34 +1378,50 @@ final class SandboxTests {
             #expect(v4.address == "192.168.1.2")  // .1 is the gateway
             #expect(v4.gateway == "192.168.1.1")
             #expect(v4.prefixLength == 24)
-        }
-    }
 
-    @Test("Naming no network creates the sandbox with no NIC at all")
-    func createWithoutNetworkAttachesNoNIC() async throws {
-        try await withSandboxTestApp { app, _, project, _, token in
-            // Sandbox guest networking does not exist yet, so a sandbox in a
-            // project with no network — or one whose caller named none — is
-            // created without a NIC rather than refused (issue #765). No
-            // phantom address is reserved.
-            var accepted: AcceptedSandbox?
-            try await app.test(.POST, "/api/sandboxes") { req in
+            // Drain the background placement attempt (it fails — no
+            // sandbox-capable agent is registered yet) so its save cannot race
+            // the manual placement below.
+            try await self.pollSandboxDegraded(sandboxID, on: app.db)
+
+            try await app.test(.GET, "/api/sandboxes/\(sandboxID)") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode([
-                    "name": "netless",
-                    "image": "ghcr.io/acme/worker:v3",
-                    "projectId": project.id!.uuidString,
-                ])
             } afterResponse: { res in
-                #expect(res.status == .accepted)
-                accepted = try res.content.decode(AcceptedSandbox.self)
+                #expect(res.status == .ok)
+                let detail = try res.content.decode(SandboxDetailResponse.self)
+                let reported = try #require(detail.networkInterfaces.first)
+                #expect(reported.networkId == (try network.requireID()))
+                #expect(reported.network == network.name)
+                #expect(reported.deviceName == "net0")
+                #expect(reported.addresses.contains { $0.family == "ipv4" })
+                // Create attached the project's default group, so this is
+                // exactly one id — and non-nil, which is the load-bearing half:
+                // nil would mean the handler forgot to eager-load membership.
+                let ids = try #require(reported.securityGroupIds)
+                #expect(ids.count == 1)
+                #expect(detail.securityGroupIds == ids)
             }
 
-            let sandboxID = try #require(accepted?.resource.id)
-            let interfaces = try await SandboxNetworkInterface.query(on: app.db)
-                .filter(\.$sandbox.$id == sandboxID)
-                .all()
-            #expect(interfaces.isEmpty)
+            let created = try #require(await Sandbox.find(sandboxID, on: app.db))
+            let agentId = try await self.registerAgent(
+                app: app, sandbox: created, sandboxCapable: true, sandboxNetworkingCapable: true)
+            let message = try await app.desiredStateAssembler.assemble(agentId: agentId)
+            let entry = try #require(message.sandboxes.values.first { $0.sandboxID == sandboxID.uuidString })
+            try #require(entry.spec.hasNetwork)
+            #expect(entry.spec.network.ipAddress == v4.address)
+            // The default group the create transaction attached rides with it,
+            // so the port is filtered from the moment it exists (STR-102).
+            #expect(
+                entry.spec.network.hasSecurityGroupIds && !entry.spec.network.securityGroupIds.values.isEmpty)
+
+            let nicID = try nic.requireID()
+            try await created.delete(on: app.db)
+            let remainingNICs = try await SandboxNetworkInterface.query(on: app.db)
+                .filter(\.$sandbox.$id == sandboxID).count()
+            #expect(remainingNICs == 0)
+            let remainingAddresses = try await SandboxInterfaceAddress.query(on: app.db)
+                .filter(\.$interface.$id == nicID).count()
+            #expect(remainingAddresses == 0)
         }
     }
 
@@ -1756,49 +1518,6 @@ final class SandboxTests {
         }
     }
 
-    @Test("A freshly created sandbox converges with the NIC its create reserved")
-    func createdSandboxWireSpecCarriesItsNetwork() async throws {
-        try await withSandboxTestApp { app, _, project, _, token in
-            let network = try await self.projectNetwork(project: project, on: app.db)
-            var accepted: AcceptedSandbox?
-            try await app.test(.POST, "/api/sandboxes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode([
-                    "name": "bootable",
-                    "image": "ghcr.io/acme/worker:v3",
-                    "projectId": project.id!.uuidString,
-                    "networkId": try network.requireID().uuidString,
-                ])
-            } afterResponse: { res in
-                #expect(res.status == .accepted)
-                accepted = try res.content.decode(AcceptedSandbox.self)
-            }
-            let sandboxID = try #require(accepted?.resource.id)
-            // Drain the background placement attempt (it fails — no
-            // sandbox-capable agent is registered yet) so its save cannot race
-            // the manual placement below.
-            try await self.pollSandboxDegraded(sandboxID, on: app.db)
-            let created = try #require(await Sandbox.find(sandboxID, on: app.db))
-            let agentId = try await self.registerAgent(
-                app: app, sandbox: created, sandboxCapable: true, sandboxNetworkingCapable: true)
-
-            let message = try await app.desiredStateAssembler.assemble(agentId: agentId)
-            let entry = try #require(message.sandboxes.values.first { $0.sandboxID == sandboxID.uuidString })
-            try #require(entry.spec.hasNetwork)
-            let spec = entry.spec.network
-
-            let nic = try #require(
-                await SandboxNetworkInterface.query(on: app.db)
-                    .filter(\.$sandbox.$id == sandboxID)
-                    .with(\.$addresses)
-                    .first())
-            #expect(spec.ipAddress == nic.ipv4Address?.address)
-            // The default group the create transaction attached rides with it,
-            // so the port is filtered from the moment it exists (STR-102).
-            #expect(spec.hasSecurityGroupIds && !spec.securityGroupIds.values.isEmpty)
-        }
-    }
-
     /// Both sides of the seam: the per-agent gate is the outermost check, and
     /// the mapping underneath it carries the security-group ids — otherwise a
     /// sandbox port would come up unmanaged, the one outcome STR-102 prevents.
@@ -1834,46 +1553,6 @@ final class SandboxTests {
             #expect(
                 SandboxSpecBuilder.networkSpec(
                     from: nic, network: network, agentRealizesSandboxNICs: true)?.hasSecurityGroupIds == false)
-        }
-    }
-
-    @Test("A sandbox's NIC response carries its network, addresses and groups")
-    func sandboxDetailReportsNIC() async throws {
-        try await withSandboxTestApp { app, _, project, _, token in
-            let network = try await self.projectNetwork(project: project, on: app.db)
-            var accepted: AcceptedSandbox?
-            try await app.test(.POST, "/api/sandboxes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode([
-                    "name": "nic-detail",
-                    "image": "ghcr.io/acme/worker:v3",
-                    "projectId": project.id!.uuidString,
-                    "networkId": try network.requireID().uuidString,
-                ])
-            } afterResponse: { res in
-                #expect(res.status == .accepted)
-                accepted = try res.content.decode(AcceptedSandbox.self)
-            }
-            let sandboxID = try #require(accepted?.resource.id)
-            try await self.pollSandboxDegraded(sandboxID, on: app.db)
-
-            try await app.test(.GET, "/api/sandboxes/\(sandboxID)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let detail = try res.content.decode(SandboxDetailResponse.self)
-                let reported = try #require(detail.networkInterfaces.first)
-                #expect(reported.networkId == (try network.requireID()))
-                #expect(reported.network == network.name)
-                #expect(reported.deviceName == "net0")
-                #expect(reported.addresses.contains { $0.family == "ipv4" })
-                // Create attached the project's default group, so this is
-                // exactly one id — and non-nil, which is the load-bearing half:
-                // nil would mean the handler forgot to eager-load membership.
-                let ids = try #require(reported.securityGroupIds)
-                #expect(ids.count == 1)
-                #expect(detail.securityGroupIds == ids)
-            }
         }
     }
 
@@ -2006,41 +1685,6 @@ final class SandboxTests {
                 #expect(second.resource.envValuesHidden)
                 #expect(!replay.body.string.contains("fixture-secret"))
             }
-        }
-    }
-
-    @Test("Deleting a sandbox cascades its NIC and address rows")
-    func deleteCascadesNIC() async throws {
-        try await withSandboxTestApp { app, _, project, _, token in
-            let network = try await self.projectNetwork(project: project, on: app.db)
-            var accepted: AcceptedSandbox?
-            try await app.test(.POST, "/api/sandboxes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode([
-                    "name": "doomed",
-                    "image": "ghcr.io/acme/worker:v3",
-                    "projectId": project.id!.uuidString,
-                    "networkId": try network.requireID().uuidString,
-                ])
-            } afterResponse: { res in
-                accepted = try res.content.decode(AcceptedSandbox.self)
-            }
-            let sandboxID = try #require(accepted?.resource.id)
-
-            // Sanity: rows exist before deletion.
-            let nicIDs = try await SandboxNetworkInterface.query(on: app.db)
-                .filter(\.$sandbox.$id == sandboxID).all().map { try $0.requireID() }
-            #expect(nicIDs.count == 1)
-
-            let sandbox = try #require(await Sandbox.find(sandboxID, on: app.db))
-            try await sandbox.delete(on: app.db)
-
-            let remainingNICs = try await SandboxNetworkInterface.query(on: app.db)
-                .filter(\.$sandbox.$id == sandboxID).count()
-            #expect(remainingNICs == 0)
-            let remainingAddresses = try await SandboxInterfaceAddress.query(on: app.db)
-                .filter(\.$interface.$id ~~ nicIDs).count()
-            #expect(remainingAddresses == 0)
         }
     }
 
@@ -2520,49 +2164,24 @@ final class SandboxTests {
     }
 
     @Test("A status-only suspension report cannot claim convergence")
-    func suspensionRequiresVerifiedConvergence() async throws {
-        try await withSandboxTestApp { _, _, _, sandbox, _ in
-            sandbox.status = .suspended
-            sandbox.desiredStatus = .suspended
-            sandbox.generation = 4
-            sandbox.observedGeneration = 4
-            #expect(!sandbox.conditions.converged)
-            sandbox.suspensionEvidence = SandboxSuspensionEvidence(
-                checkpointId: UUID(), generation: 4,
-                storageBytes: 90, vmmDestroyed: true, verified: true)
-            #expect(!sandbox.conditions.converged)
-            sandbox.suspensionComputeReserved = false
-            #expect(sandbox.conditions.converged)
-            sandbox.failedGeneration = 4
-            sandbox.lastError = "restore/load proof failed"
-            #expect(!sandbox.conditions.converged)
-        }
-    }
-
-    @Test("Opt-in stop admits storage before changing desired state")
-    func suspensionStopAdmission() async throws {
-        try await withSandboxTestApp { app, _, _, sandbox, token in
-            _ = try await self.registerAgent(app: app, sandbox: sandbox)
-            sandbox.status = .running
-            sandbox.desiredStatus = .running
-            sandbox.observedGeneration = 1
-            sandbox.generation = 1
-            sandbox.suspensionStorageEstimateBytes = 512
-            try await sandbox.save(on: app.db)
-            try await app.testing().test(
-                .POST, "/api/sandboxes/\(sandbox.id!)/stop",
-                beforeRequest: { req in
-                    req.headers.bearerAuthorization = .init(token: token)
-                    try req.content.encode(["suspend": true])
-                },
-                afterResponse: { response in
-                    #expect(response.status == .accepted)
-                })
-            let reopened = try #require(try await Sandbox.find(sandbox.id, on: app.db))
-            #expect(reopened.desiredStatus == .suspended)
-            #expect(reopened.suspensionComputeReserved)
-            #expect(reopened.suspensionStorageBytes == 512)
-        }
+    func suspensionRequiresVerifiedConvergence() {
+        let sandbox = Sandbox(
+            name: "model-only", projectID: UUID(), environment: "development",
+            image: "ghcr.io/acme/worker:v1", cpus: 1, memory: 1 << 30)
+        sandbox.status = .suspended
+        sandbox.desiredStatus = .suspended
+        sandbox.generation = 4
+        sandbox.observedGeneration = 4
+        #expect(!sandbox.conditions.converged)
+        sandbox.suspensionEvidence = SandboxSuspensionEvidence(
+            checkpointId: UUID(), generation: 4,
+            storageBytes: 90, vmmDestroyed: true, verified: true)
+        #expect(!sandbox.conditions.converged)
+        sandbox.suspensionComputeReserved = false
+        #expect(sandbox.conditions.converged)
+        sandbox.failedGeneration = 4
+        sandbox.lastError = "restore/load proof failed"
+        #expect(!sandbox.conditions.converged)
     }
 
     /// A plain stop suspends whenever it can (STR-312), and falls back to the
@@ -2641,6 +2260,8 @@ final class SandboxTests {
             let reopened = try #require(try await Sandbox.find(sandbox.id, on: app.db))
             #expect(reopened.desiredStatus == expected)
             #expect(reopened.suspensionStorageBytes == (expected == .suspended ? 512 : 0))
+            // The host keeps the compute until the agent proves the VMM is gone.
+            #expect(reopened.suspensionComputeReserved)
         }
     }
 

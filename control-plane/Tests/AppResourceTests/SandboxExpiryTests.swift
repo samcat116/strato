@@ -107,11 +107,12 @@ final class SandboxExpiryTests {
 
     // MARK: - expiresAt
 
-    @Test("expiresAt starts at creation plus the idle TTL, and nil without one")
+    @Test("expiresAt starts at creation plus the idle TTL, reaches the response, and is nil without one")
     func expiresAtDerivation() async throws {
         try await withSandboxTestApp { app, _, _, sandbox in
             #expect(sandbox.expiresAt == nil)
             #expect(sandbox.isExpired() == false)
+            #expect(SandboxDetailResponse(from: sandbox).expiresAt == nil)
 
             sandbox.ttlSeconds = 3600
             try await sandbox.save(on: app.db)
@@ -120,24 +121,13 @@ final class SandboxExpiryTests {
             let expiresAt = try #require(sandbox.expiresAt)
             #expect(abs(expiresAt.timeIntervalSince(createdAt) - 3600) < 1)
             #expect(sandbox.isExpired() == false)
+            let response = SandboxDetailResponse(from: sandbox)
+            #expect(response.ttlSeconds == 3600)
+            #expect(response.expiresAt == expiresAt)
 
             // A sandbox created before its own budget elapsed is expired now.
             try await backdateCreation(sandbox, bySeconds: 7200, on: app.db)
             #expect(sandbox.isExpired())
-        }
-    }
-
-    @Test("The response DTO surfaces expiresAt for clients to count down from")
-    func detailResponseCarriesExpiresAt() async throws {
-        try await withSandboxTestApp { app, _, _, sandbox in
-            #expect(SandboxDetailResponse(from: sandbox).expiresAt == nil)
-
-            sandbox.ttlSeconds = 600
-            try await sandbox.save(on: app.db)
-
-            let response = SandboxDetailResponse(from: sandbox)
-            #expect(response.ttlSeconds == 600)
-            #expect(response.expiresAt == sandbox.expiresAt)
         }
     }
 
@@ -224,23 +214,33 @@ final class SandboxExpiryTests {
         }
     }
 
-    @Test(
-        "Unmeasured guests and unverified suspension never imply idle",
-        arguments: [
-            SandboxStatus.running, .starting, .stopping, .unknown, .error, .suspended,
-        ])
-    func unknownGuestActivityDefersExpiry(status: SandboxStatus) async throws {
-        try await withSandboxTestApp { app, _, _, sandbox in
-            let id = try sandbox.requireID()
-            sandbox.ttlSeconds = 60
-            sandbox.createdAt = Date().addingTimeInterval(-120)
-            sandbox.lastActiveAt = sandbox.createdAt
-            sandbox.status = status
-            sandbox.statusChangedAt = Date()
-            try await sandbox.save(on: app.db)
+    @Test("Unmeasured guests and unverified suspension never imply idle")
+    func unknownGuestActivityDefersExpiry() async throws {
+        try await withSandboxTestApp { app, _, project, expired in
+            // Expired and measurably idle: shows that the sweep ran.
+            expired.ttlSeconds = 60
+            try await backdateCreation(expired, bySeconds: 120, on: app.db)
+
+            let statuses: [SandboxStatus] = [.running, .starting, .stopping, .unknown, .error, .suspended]
+            var sandboxes: [(SandboxStatus, UUID)] = []
+            for status in statuses {
+                let sandbox = try await TestDataBuilder(db: app.db).createSandbox(name: "\(status)", project: project)
+                sandbox.ttlSeconds = 60
+                sandbox.createdAt = Date().addingTimeInterval(-120)
+                sandbox.lastActiveAt = sandbox.createdAt
+                sandbox.status = status
+                sandbox.statusChangedAt = Date()
+                try await sandbox.save(on: app.db)
+                sandboxes.append((status, try sandbox.requireID()))
+            }
+
             await app.agentMaintenance.sweepExpiredSandboxes()
-            #expect(try await !deletionRequested(for: id, on: app.db))
-            #expect(try await Sandbox.find(id, on: app.db) != nil)
+
+            try await pollSandboxDeleted(expired.requireID(), on: app.db)
+            for (status, id) in sandboxes {
+                #expect(try await !deletionRequested(for: id, on: app.db), "\(status)")
+                #expect(try await Sandbox.find(id, on: app.db) != nil, "\(status)")
+            }
         }
     }
 
@@ -326,32 +326,41 @@ final class SandboxExpiryTests {
         }
     }
 
-    @Test("The sweep leaves a sandbox still inside its TTL alone")
-    func sweepKeepsUnexpiredSandbox() async throws {
-        try await withSandboxTestApp { app, _, _, sandbox in
-            let sandboxID = try sandbox.requireID()
-            sandbox.ttlSeconds = 3600
-            try await backdateCreation(sandbox, bySeconds: 60, on: app.db)
+    @Test("The sweep keeps sandboxes inside their TTL or retention window, and those with neither")
+    func sweepKeepsUnexpiredSandboxes() async throws {
+        try await withSandboxTestApp { app, _, project, expired in
+            // Expired: shows that the sweep ran.
+            expired.ttlSeconds = 60
+            try await backdateCreation(expired, bySeconds: 120, on: app.db)
+
+            let builder = TestDataBuilder(db: app.db)
+            let insideTTL = try await builder.createSandbox(name: "inside-ttl", project: project)
+            insideTTL.ttlSeconds = 3600
+            try await backdateCreation(insideTTL, bySeconds: 60, on: app.db)
+            let withoutTTL = try await builder.createSandbox(name: "old-without-ttl", project: project)
+            try await backdateCreation(withoutTTL, bySeconds: 86400 * 30, on: app.db)
+            let running = try await builder.createSandbox(name: "old-running", project: project)
+            running.setStatus(.running, at: Date().addingTimeInterval(-86400 * 30))
+            try await running.save(on: app.db)
+            let exited = try await builder.createSandbox(name: "recently-exited", project: project)
+            exited.setStatus(.exited, at: Date().addingTimeInterval(-3600))
+            exited.exitCode = 137
+            try await exited.save(on: app.db)
 
             await app.agentMaintenance.sweepExpiredSandboxes()
 
-            let refreshed = try #require(await Sandbox.find(sandboxID, on: app.db))
-            #expect(refreshed.desiredStatus == .stopped)
-            #expect(try await deletionRequested(for: sandboxID, on: app.db) == false)
-        }
-    }
-
-    @Test("A sandbox with no TTL never expires, however old it is")
-    func sweepIgnoresSandboxWithoutTTL() async throws {
-        try await withSandboxTestApp { app, _, _, sandbox in
-            let sandboxID = try sandbox.requireID()
-            try await backdateCreation(sandbox, bySeconds: 86400 * 30, on: app.db)
-
-            await app.agentMaintenance.sweepExpiredSandboxes()
-
-            let survivor = try await Sandbox.find(sandboxID, on: app.db)
-            #expect(survivor != nil)
-            #expect(try await deletionRequested(for: sandboxID, on: app.db) == false)
+            try await pollSandboxDeleted(expired.requireID(), on: app.db)
+            for sandbox in [insideTTL, withoutTTL, running, exited] {
+                let id = try sandbox.requireID()
+                let kept = try #require(await Sandbox.find(id, on: app.db), "\(sandbox.name)")
+                #expect(kept.desiredStatus != .absent, "\(sandbox.name)")
+                #expect(try await !deletionRequested(for: id, on: app.db), "\(sandbox.name)")
+            }
+            // The whole point of the retention window: status and exit code
+            // stay readable after the workload is gone.
+            let record = try #require(await Sandbox.find(exited.requireID(), on: app.db))
+            #expect(record.status == .exited)
+            #expect(record.exitCode == 137)
         }
     }
 
@@ -420,25 +429,6 @@ final class SandboxExpiryTests {
         }
     }
 
-    @Test("A recently exited sandbox keeps its terminal record for inspection")
-    func sweepKeepsRecentTerminalSandbox() async throws {
-        try await withSandboxTestApp { app, _, _, sandbox in
-            let sandboxID = try sandbox.requireID()
-            sandbox.setStatus(.exited, at: Date().addingTimeInterval(-3600))
-            sandbox.exitCode = 137
-            try await sandbox.save(on: app.db)
-
-            await app.agentMaintenance.sweepExpiredSandboxes()
-
-            // The whole point of the retention window: status and exit code
-            // stay readable after the workload is gone.
-            let refreshed = try #require(await Sandbox.find(sandboxID, on: app.db))
-            #expect(refreshed.status == .exited)
-            #expect(refreshed.exitCode == 137)
-            #expect(refreshed.desiredStatus != .absent)
-        }
-    }
-
     @Test("A terminal sandbox with no status timestamp is aged off updatedAt")
     func sweepAgesTerminalSandboxOffUpdatedAtWhenStatusTimestampIsMissing() async throws {
         try await withSandboxTestApp { app, _, _, sandbox in
@@ -463,20 +453,6 @@ final class SandboxExpiryTests {
             await app.agentMaintenance.sweepExpiredSandboxes()
 
             try await pollSandboxDeleted(sandboxID, on: app.db)
-        }
-    }
-
-    @Test("A running sandbox is never reaped by retention, however old")
-    func sweepKeepsOldRunningSandbox() async throws {
-        try await withSandboxTestApp { app, _, _, sandbox in
-            let sandboxID = try sandbox.requireID()
-            sandbox.setStatus(.running, at: Date().addingTimeInterval(-86400 * 30))
-            try await sandbox.save(on: app.db)
-
-            await app.agentMaintenance.sweepExpiredSandboxes()
-
-            let survivor = try await Sandbox.find(sandboxID, on: app.db)
-            #expect(survivor != nil)
         }
     }
 

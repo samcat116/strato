@@ -118,32 +118,45 @@ final class VolumeObservedSizeTests {
         )
     }
 
-    @Test("A reported size is recorded and surfaced next to the requested one")
+    /// Nothing invents a size: before the first report the column and the
+    /// response field are null, rather than an echo of `size`. After it, nil is
+    /// "the agent said nothing", never "zero bytes", so a report without a size
+    /// does not replace a real measurement with a blank.
+    @Test("A reported size is recorded and surfaced next to the requested one, and only a report changes it")
     func reportedSizeIsRecorded() async throws {
         try await withVolumeApp { app, user, project in
             let agentId = try await self.registerAgent(app: app, named: "observed-size-agent")
             let volume = try await self.makeVolume(
                 app: app, user: user, project: project, agentId: agentId, size: 3 << 30)
+            let unreported = VolumeResponse(from: volume)
+            #expect(unreported.observedSize == nil)
+            #expect(unreported.observedSizeFormatted == nil)
 
-            _ = try await app.observedStateApplier.apply(
-                self.report(
-                    agentId: agentId,
-                    volumes: [
-                        ObservedVolumeState(
-                            volumeId: volume.id!,
-                            present: true,
-                            attachment: .file(
-                                path: "/var/lib/strato/volumes/v/volume.qcow2", format: .qcow2),
-                            sizeBytes: 3 << 30,
-                            observedGeneration: 1)
-                    ]))
+            func apply(sizeBytes: Int64?) async throws -> Volume {
+                _ = try await app.observedStateApplier.apply(
+                    self.report(
+                        agentId: agentId,
+                        volumes: [
+                            ObservedVolumeState(
+                                volumeId: volume.id!,
+                                present: true,
+                                attachment: .file(
+                                    path: "/var/lib/strato/volumes/v/volume.qcow2", format: .qcow2),
+                                sizeBytes: sizeBytes,
+                                observedGeneration: 1)
+                        ]))
+                return try #require(try await Volume.find(volume.id!, on: app.db))
+            }
 
-            let stored = try #require(try await Volume.find(volume.id!, on: app.db))
+            let stored = try await apply(sizeBytes: 3 << 30)
             #expect(stored.observedSizeBytes == 3 << 30)
             let response = VolumeResponse(from: stored)
             #expect(response.size == 3 << 30)
             #expect(response.observedSize == 3 << 30)
             #expect(response.observedSizeFormatted == response.sizeFormatted)
+
+            let silent = try await apply(sizeBytes: nil)
+            #expect(silent.observedSizeBytes == 3 << 30)
         }
     }
 
@@ -435,51 +448,6 @@ final class VolumeObservedSizeTests {
             // And the conditions still say the grow has not landed, so the two
             // readings of "did it work?" agree.
             #expect(stored.isConverged == false)
-        }
-    }
-
-    /// The echo rule the applied I/O ceilings already follow: nil is "the agent
-    /// said nothing", never "zero bytes". A pre-v38 agent reports no size at
-    /// all, and writing that through would replace a real measurement with a
-    /// blank on every heartbeat.
-    @Test("An agent that reports no size does not clear the recorded one")
-    func silentAgentDoesNotClearTheRecordedSize() async throws {
-        try await withVolumeApp { app, user, project in
-            let agentId = try await self.registerAgent(app: app, named: "silent-size-agent")
-            let volume = try await self.makeVolume(
-                app: app, user: user, project: project, agentId: agentId,
-                size: 3 << 30, observedSizeBytes: 3 << 30)
-
-            _ = try await app.observedStateApplier.apply(
-                self.report(
-                    agentId: agentId,
-                    volumes: [
-                        ObservedVolumeState(
-                            volumeId: volume.id!,
-                            present: true,
-                            attachment: .file(
-                                path: "/var/lib/strato/volumes/v/volume.qcow2", format: .qcow2),
-                            sizeBytes: nil,
-                            observedGeneration: 1)
-                    ]))
-
-            let stored = try #require(try await Volume.find(volume.id!, on: app.db))
-            #expect(stored.observedSizeBytes == 3 << 30)
-        }
-    }
-
-    /// Nothing invents a size, either: a volume no agent has reported on has a
-    /// null column and a null response field, rather than an echo of `size`.
-    @Test("A volume no agent has reported on has no observed size")
-    func unreportedVolumeHasNoObservedSize() async throws {
-        try await withVolumeApp { app, user, project in
-            let agentId = try await self.registerAgent(app: app, named: "unreported-size-agent")
-            let volume = try await self.makeVolume(
-                app: app, user: user, project: project, agentId: agentId, size: 3 << 30)
-
-            let response = VolumeResponse(from: volume)
-            #expect(response.observedSize == nil)
-            #expect(response.observedSizeFormatted == nil)
         }
     }
 }

@@ -349,7 +349,7 @@ final class ResourceMutationTests {
         }
     }
 
-    @Test("a short-budget mutation never shortens a long one's deadline")
+    @Test("a longer budget pushes the deadline out, and a shorter one never pulls it in")
     func deadlineTakesTheMaximum() async throws {
         // The review finding this design answers: with the "operation already
         // pending" mutex dropped, a reboot issued while a 600s create is still
@@ -363,10 +363,13 @@ final class ResourceMutationTests {
             // Committed, as the create transaction leaves it — `accept`
             // refreshes the reconciliation-owned columns under its row lock, so
             // an unsaved deadline is not what the reboot composes against.
+            vm.extendConvergenceDeadline(by: 120)
+            let shortDeadline = try #require(vm.convergenceDeadline)
             vm.extendConvergenceDeadline(
                 by: OperationResourceKind.virtualMachine.completionBudgetSeconds(for: .create))
             try await vm.save(on: app.db)
             let createDeadline = try #require(vm.convergenceDeadline)
+            #expect(createDeadline > shortDeadline)
 
             _ = try await self.mutation(app, fake).accept(
                 .reboot, on: vm, actor: .user(UUID()), dispatch: .stateSync, on: app.db, app: app
@@ -379,17 +382,6 @@ final class ResourceMutationTests {
             #expect(abs(deadline.timeIntervalSince(createDeadline)) < 1)
 
             await app.backgroundTasks.drain(timeout: .seconds(10))
-        }
-    }
-
-    @Test("a longer budget pushes the deadline out")
-    func deadlineExtendsForward() async throws {
-        try await withVM { app, vm in
-            vm.extendConvergenceDeadline(by: 120)
-            let short = try #require(vm.convergenceDeadline)
-            vm.extendConvergenceDeadline(by: 600)
-            let long = try #require(vm.convergenceDeadline)
-            #expect(long > short)
         }
     }
 

@@ -598,42 +598,37 @@ final class SnapshotConvergenceTests {
         }
     }
 
+    /// A ready snapshot that its agent has confirmed. Convergence is derived
+    /// from the row's own fields, so it needs no database.
+    private func confirmedSnapshot() -> SandboxSnapshot {
+        let snapshot = SandboxSnapshot(
+            name: "confirmed", sandboxID: UUID(), projectID: UUID(), environment: "development",
+            agentId: "agent-1", createdByID: nil)
+        snapshot.status = .ready
+        snapshot.observedGeneration = snapshot.generation
+        return snapshot
+    }
+
     /// A bare export request must not read as converged the moment the agent's
     /// generation catches up: `isConverged` (which fires the convergence event
     /// and the completion webhook) and `conditions.converged` (which answers the
     /// client) are one derivation, so both wait for the copy.
     @Test("An outstanding export keeps the snapshot unconverged on both readers")
-    func outstandingExportBlocksConvergence() async throws {
-        try await withSnapshotApp { app, builder, user, project in
-            let agentId = try await registerAgent(app: app, named: "export-converge")
-            let sandbox = try await builder.createSandbox(name: "sb", project: project)
-            sandbox.hypervisorId = agentId
-            try await sandbox.save(on: app.db)
+    func outstandingExportBlocksConvergence() {
+        let snapshot = confirmedSnapshot()
+        snapshot.exportDesired = true
 
-            let snapshot = SandboxSnapshot(
-                name: "awaiting-export",
-                sandboxID: try sandbox.requireID(),
-                projectID: try project.requireID(),
-                environment: sandbox.environment,
-                agentId: agentId,
-                createdByID: try user.requireID())
-            snapshot.status = .ready
-            snapshot.observedGeneration = snapshot.generation
-            snapshot.exportDesired = true
-            try await snapshot.save(on: app.db)
+        #expect(!snapshot.isConverged)
+        #expect(!snapshot.conditions.converged)
 
-            #expect(!snapshot.isConverged)
-            #expect(!snapshot.conditions.converged)
-
-            // The upload route's completion is what settles it — never the
-            // agent's word.
-            snapshot.exportedArtifacts = SandboxSnapshotArtifactKind.knownCases.map {
-                SandboxSnapshotExportedArtifact(kind: $0, sizeBytes: 1, sha256: "abc")
-            }
-            snapshot.exportedAt = Date()
-            #expect(snapshot.isConverged)
-            #expect(snapshot.conditions.converged)
+        // The upload route's completion is what settles it — never the
+        // agent's word.
+        snapshot.exportedArtifacts = SandboxSnapshotArtifactKind.knownCases.map {
+            SandboxSnapshotExportedArtifact(kind: $0, sizeBytes: 1, sha256: "abc")
         }
+        snapshot.exportedAt = Date()
+        #expect(snapshot.isConverged)
+        #expect(snapshot.conditions.converged)
     }
 
     /// STR-191, on the artifact families. Their resolution for a failed mutation
@@ -641,67 +636,36 @@ final class SnapshotConvergenceTests {
     /// a new mutation moves the target — which is exactly the state that used to
     /// read `converged` and `degraded` at once.
     @Test("A failure at the current generation un-converges an artifact on both readers")
-    func currentGenerationFailureUnconvergesArtifact() async throws {
-        try await withSnapshotApp { app, builder, user, project in
-            let agentId = try await registerAgent(app: app, named: "artifact-degraded")
-            let sandbox = try await builder.createSandbox(name: "sb", project: project)
-            sandbox.hypervisorId = agentId
-            try await sandbox.save(on: app.db)
+    func currentGenerationFailureUnconvergesArtifact() {
+        let snapshot = confirmedSnapshot()
+        snapshot.errorMessage = "capture failed: no space left on device"
+        snapshot.failedGeneration = snapshot.generation
 
-            let snapshot = SandboxSnapshot(
-                name: "failed-capture",
-                sandboxID: try sandbox.requireID(),
-                projectID: try project.requireID(),
-                environment: sandbox.environment,
-                agentId: agentId,
-                createdByID: try user.requireID())
-            snapshot.status = .ready
-            snapshot.observedGeneration = snapshot.generation
-            snapshot.errorMessage = "capture failed: no space left on device"
-            snapshot.failedGeneration = snapshot.generation
-            try await snapshot.save(on: app.db)
+        #expect(!snapshot.isConverged)
+        #expect(!snapshot.conditions.converged)
+        #expect(snapshot.conditions.degraded?.sinceGeneration == snapshot.generation)
 
-            #expect(!snapshot.isConverged)
-            #expect(!snapshot.conditions.converged)
-            #expect(snapshot.conditions.degraded?.sinceGeneration == snapshot.generation)
-
-            // A failure a newer mutation already moved past still stands, but it
-            // is not this generation's verdict.
-            snapshot.generation += 1
-            snapshot.observedGeneration = snapshot.generation
-            #expect(snapshot.isConverged)
-            #expect(snapshot.conditions.converged)
-            #expect(snapshot.conditions.degraded != nil)
-        }
+        // A failure a newer mutation already moved past still stands, but it
+        // is not this generation's verdict.
+        snapshot.generation += 1
+        snapshot.observedGeneration = snapshot.generation
+        #expect(snapshot.isConverged)
+        #expect(snapshot.conditions.converged)
+        #expect(snapshot.conditions.degraded != nil)
     }
 
     @Test("A terminating artifact reads unconverged on both readers")
-    func terminatingArtifactIsNeverConverged() async throws {
-        try await withSnapshotApp { app, builder, user, project in
-            let agentId = try await registerAgent(app: app, named: "artifact-terminating")
-            let sandbox = try await builder.createSandbox(name: "sb", project: project)
-            sandbox.hypervisorId = agentId
-            try await sandbox.save(on: app.db)
+    func terminatingArtifactIsNeverConverged() {
+        let snapshot = confirmedSnapshot()
+        snapshot.setFixtureDesiredStatus(.absent)
+        snapshot.observedGeneration = snapshot.generation
 
-            let snapshot = SandboxSnapshot(
-                name: "going-away",
-                sandboxID: try sandbox.requireID(),
-                projectID: try project.requireID(),
-                environment: sandbox.environment,
-                agentId: agentId,
-                createdByID: try user.requireID())
-            snapshot.status = .ready
-            snapshot.setFixtureDesiredStatus(.absent)
-            snapshot.observedGeneration = snapshot.generation
-            try await snapshot.save(on: app.db)
-
-            // Absence is confirmed by omission from the agent's report, which
-            // reaps the row — a still-present row has not converged. Unifying the
-            // derivation is what brought the client-facing half in line with the
-            // reconciliation half here (STR-191).
-            #expect(!snapshot.isConverged)
-            #expect(!snapshot.conditions.converged)
-        }
+        // Absence is confirmed by omission from the agent's report, which
+        // reaps the row — a still-present row has not converged. Unifying the
+        // derivation is what brought the client-facing half in line with the
+        // reconciliation half here (STR-191).
+        #expect(!snapshot.isConverged)
+        #expect(!snapshot.conditions.converged)
     }
 
     // MARK: - Retention
@@ -751,28 +715,12 @@ final class SnapshotConvergenceTests {
                     on: app.db))
             #expect(event.mutation == .delete)
             #expect(event.actorType == .system)
-        }
-    }
 
-    /// Idempotent by construction: an artifact already heading for `.absent` is
-    /// excluded by the query, so a second pass does not bump its generation
-    /// again and re-arm a convergence that is already under way.
-    @Test("A second retention pass does not re-delete an expiring artifact")
-    func retentionSweepIsIdempotent() async throws {
-        try await withSnapshotApp { app, builder, user, project in
-            let agentId = try await registerAgent(app: app, named: "retention-twice")
-            let vm = try await placedVM(builder, project: project, agentId: agentId)
-            let expired = try await makeCheckpoint(
-                on: app, user: user, project: project, vm: vm, agentId: agentId,
-                name: "expired", expiresAt: Date().addingTimeInterval(-60))
-
-            await SnapshotRetentionSweep.run(app: app)
-            let first = try #require(await VMSnapshot.find(expired.id, on: app.db))
-            let generation = first.generation
-
-            await SnapshotRetentionSweep.run(app: app)
-            let second = try #require(await VMSnapshot.find(expired.id, on: app.db))
-            #expect(second.generation == generation)
+            // An artifact already heading for `.absent` is no longer a
+            // candidate, so the next pass does not bump its generation again.
+            // Asked of the query, because the sweep's cluster lock is still
+            // held and would skip a second pass whatever it found.
+            #expect(try await VMSnapshot.expired(at: .testing(Date()), on: app.db).isEmpty)
         }
     }
 

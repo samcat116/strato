@@ -111,18 +111,19 @@ final class VolumeSizeValidationTests {
 
     // MARK: - Create
 
-    @Test(
-        "POST /api/volumes rejects invalid sizeGB with 400",
-        arguments: [0, -5, Volume.maxSizeGB + 1, 9_000_000_000, Int.max]
-    )
-    func createRejectsInvalidSize(sizeGB: Int) async throws {
+    /// Before the fix, an oversized value trapped the process.
+    private static let invalidSizesGB = [0, -5, Volume.maxSizeGB + 1, 9_000_000_000, Int.max]
+
+    @Test("POST /api/volumes rejects invalid sizeGB with 400")
+    func createRejectsInvalidSize() async throws {
         try await withVolumeTestApp { app, _, project, token in
-            try await app.test(.POST, "/api/volumes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(self.createBody(project: project, sizeGB: sizeGB))
-            } afterResponse: { res in
-                // Before the fix, an oversized value trapped the process here.
-                #expect(res.status == .badRequest)
+            for sizeGB in Self.invalidSizesGB {
+                try await app.test(.POST, "/api/volumes") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(self.createBody(project: project, sizeGB: sizeGB))
+                } afterResponse: { res in
+                    #expect(res.status == .badRequest, "\(sizeGB) GB")
+                }
             }
 
             // A rejected request must not have left a volume behind.
@@ -357,21 +358,19 @@ final class VolumeSizeValidationTests {
 
     // MARK: - Resize
 
-    @Test(
-        "POST /api/volumes/:id/resize rejects invalid sizeGB with 400",
-        arguments: [0, -5, Volume.maxSizeGB + 1, 9_000_000_000, Int.max]
-    )
-    func resizeRejectsInvalidSize(sizeGB: Int) async throws {
+    @Test("POST /api/volumes/:id/resize rejects invalid sizeGB with 400")
+    func resizeRejectsInvalidSize() async throws {
         try await withVolumeTestApp { app, user, project, token in
             let volume = try await self.makeAvailableVolume(
                 app: app, user: user, project: project, sizeGB: 10)
 
-            try await app.test(.POST, "/api/volumes/\(volume.id!)/resize") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(ResizeVolumeRequest(sizeGB: sizeGB))
-            } afterResponse: { res in
-                // Before the fix, an oversized value trapped the process here.
-                #expect(res.status == .badRequest)
+            for sizeGB in Self.invalidSizesGB {
+                try await app.test(.POST, "/api/volumes/\(volume.id!)/resize") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(ResizeVolumeRequest(sizeGB: sizeGB))
+                } afterResponse: { res in
+                    #expect(res.status == .badRequest, "\(sizeGB) GB")
+                }
             }
 
             // The volume's stored size must be untouched by a rejected resize.
@@ -395,7 +394,7 @@ final class VolumeSizeValidationTests {
     /// yet, so the volume will sit unconverged until the agent-side work lands —
     /// which is the deliberate trade for not gating the request on whichever
     /// agent happens to hold the volume.
-    @Test("POST /api/volumes/:id/resize grows an attached volume")
+    @Test("POST /api/volumes/:id/resize grows an attached volume, but never shrinks it")
     func resizeAcceptsAnAttachedVolume() async throws {
         try await withVolumeTestApp { app, builder, user, project, token in
             let agentId = try await self.registerAgent(app: app, named: "resize-agent")
@@ -409,6 +408,15 @@ final class VolumeSizeValidationTests {
             try await placeVolume(volume, on: agentId, using: app.db)
             let generationBefore = volume.generation
 
+            // One grow-only rule, whether or not the volume is attached.
+            try await app.test(.POST, "/api/volumes/\(volume.id!)/resize") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try req.content.encode(ResizeVolumeRequest(sizeGB: 5))
+            } afterResponse: { res in
+                #expect(res.status == .badRequest)
+            }
+            #expect(try await Volume.find(volume.id!, on: app.db)?.size == 10.gbToBytes!)
+
             try await app.test(.POST, "/api/volumes/\(volume.id!)/resize") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
                 try req.content.encode(ResizeVolumeRequest(sizeGB: 20))
@@ -421,33 +429,6 @@ final class VolumeSizeValidationTests {
             #expect(reloaded.generation == generationBefore + 1)
             // Accepted, not done: the agent has not seen the new generation.
             #expect(reloaded.conditions.converged == false)
-        }
-    }
-
-    /// Shrinking stays refused whether or not the volume is attached — one
-    /// grow-only rule, not a separate attached-shrink guard.
-    @Test("POST /api/volumes/:id/resize still refuses to shrink an attached volume")
-    func resizeRefusesAnAttachedShrink() async throws {
-        try await withVolumeTestApp { app, builder, user, project, token in
-            let agentId = try await self.registerAgent(app: app, named: "shrink-agent")
-            let vm = try await builder.createVM(name: "shrink-vm", project: project)
-            let volume = try await self.makeAvailableVolume(
-                app: app, user: user, project: project, sizeGB: 10)
-            volume.$vm.id = try vm.requireID()
-            volume.deviceName = "disk1"
-            volume.status = .attached
-            try await volume.save(on: app.db)
-            try await placeVolume(volume, on: agentId, using: app.db)
-
-            try await app.test(.POST, "/api/volumes/\(volume.id!)/resize") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(ResizeVolumeRequest(sizeGB: 5))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-
-            let reloaded = try await Volume.find(volume.id!, on: app.db)
-            #expect(reloaded?.size == 10.gbToBytes!)
         }
     }
 

@@ -32,8 +32,16 @@ struct ImageDownloadMTLSTests {
         app.spireService = SPIREService(config: config, logger: app.logger, httpClient: app.client)
     }
 
-    private func xfccHeader(identity: String) -> (name: String, value: String) {
-        ("X-Forwarded-Client-Cert", "URI=spiffe://strato.local/\(identity)")
+    /// Downloads as `identity`, or with no credential at all.
+    private func download(
+        _ path: String, as identity: String?, from host: String = "127.0.0.1", port: Int, on app: Application
+    ) async throws -> ClientResponse {
+        try await app.client.get(URI(string: "http://\(host):\(port)\(path)")) { req in
+            if let identity {
+                req.headers.add(
+                    name: "X-Forwarded-Client-Cert", value: "URI=spiffe://strato.local/\(identity)")
+            }
+        }
     }
 
     /// Registers `name` as an agent row and grants it `image`, standing in for
@@ -85,165 +93,78 @@ struct ImageDownloadMTLSTests {
         "/api/projects/\(project.id!)/images/\(image.id!)/download?artifact=\(artifact.protocolValue)"
     }
 
-    @Test("An agent SVID identity downloads an image it was assigned")
+    @Test("An agent SVID identity downloads an image it was assigned, and gets 404 for a kind it lacks")
     func agentIdentityDownloads() async throws {
         try await withRunningImageApp { app, port in
             self.enableSPIRE(on: app)
             let (project, image, bytes) = try await self.makeReadyImage(app: app)
             try await self.grantImage(app: app, agentName: "dl-agent", image: image)
 
-            let header = self.xfccHeader(identity: "agent/dl-agent")
-            let response = try await app.client.get(
-                URI(string: "http://127.0.0.1:\(port)\(self.downloadPath(project: project, image: image))")
-            ) { req in
-                req.headers.add(name: header.name, value: header.value)
-            }
-
+            let response = try await self.download(
+                self.downloadPath(project: project, image: image), as: "agent/dl-agent", port: port, on: app)
             #expect(response.status == .ok)
-            let body = response.body.map { String(buffer: $0) } ?? ""
-            #expect(body == bytes)
+            #expect(response.body.map { String(buffer: $0) } == bytes)
+
+            let missing = try await self.download(
+                self.downloadPath(project: project, image: image, artifact: .kernel),
+                as: "agent/dl-agent", port: port, on: app)
+            #expect(missing.status == .notFound)
         }
     }
 
-    @Test("A non-agent SPIFFE identity is refused")
-    func nonAgentIdentityRefused() async throws {
+    @Test("Only an enrolled agent that was assigned the image may download it")
+    func otherCredentialsRefused() async throws {
         try await withRunningImageApp { app, port in
-            self.enableSPIRE(on: app)
             let (project, image, _) = try await self.makeReadyImage(app: app)
+            let path = self.downloadPath(project: project, image: image)
+            // `dl-agent` is enrolled and authenticated, but holds a claim on
+            // another image only: before issue #562 any agent identity could pull
+            // any ready image in any project given the UUIDs.
+            let other = try await self.makeReadyImage(app: app, suffix: "-other")
+            try await self.grantImage(app: app, agentName: "dl-agent", image: other.image)
 
-            // Trust-domain membership is not enough: the control plane's own
-            // identity must not be able to pull tenant images.
-            let header = self.xfccHeader(identity: "control-plane")
-            let response = try await app.client.get(
-                URI(string: "http://127.0.0.1:\(port)\(self.downloadPath(project: project, image: image))")
-            ) { req in
-                req.headers.add(name: header.name, value: header.value)
+            // Without SPIRE nothing an agent presents can authenticate, so this
+            // is surfaced as operator misconfiguration, not 403.
+            let unconfigured = try await self.download(path, as: "agent/dl-agent", port: port, on: app)
+            #expect(unconfigured.status == .serviceUnavailable)
+
+            self.enableSPIRE(on: app)
+            let cases: [(identity: String?, status: HTTPStatus)] = [
+                (nil, .unauthorized),
+                // Trust-domain membership is not enough: the control plane's own
+                // identity must not be able to pull tenant images.
+                ("control-plane", .forbidden),
+                // A valid SVID for a node that never registered holds no
+                // placements, so it can hold no grant either.
+                ("agent/never-registered", .forbidden),
+                ("agent/dl-agent", .forbidden),
+            ]
+            for (identity, status) in cases {
+                let response = try await self.download(path, as: identity, port: port, on: app)
+                #expect(response.status == status, "\(identity ?? "no credential")")
             }
-
-            #expect(response.status == .forbidden)
         }
     }
 
-    @Test("An agent asking for an artifact kind the image lacks gets 404")
-    func missingArtifactKindIs404() async throws {
-        try await withRunningImageApp { app, port in
-            self.enableSPIRE(on: app)
-            let (project, image, _) = try await self.makeReadyImage(app: app)
-            try await self.grantImage(app: app, agentName: "dl-agent", image: image)
-
-            let header = self.xfccHeader(identity: "agent/dl-agent")
-            let response = try await app.client.get(
-                URI(
-                    string:
-                        "http://127.0.0.1:\(port)\(self.downloadPath(project: project, image: image, artifact: .kernel))"
-                )
-            ) { req in
-                req.headers.add(name: header.name, value: header.value)
-            }
-
-            #expect(response.status == .notFound)
-        }
-    }
-
-    @Test("A request with neither certificate nor session is unauthorized")
-    func noCredentialIsUnauthorized() async throws {
-        try await withRunningImageApp { app, port in
-            self.enableSPIRE(on: app)
-            let (project, image, _) = try await self.makeReadyImage(app: app)
-
-            let response = try await app.client.get(
-                URI(string: "http://127.0.0.1:\(port)\(self.downloadPath(project: project, image: image))"))
-
-            #expect(response.status == .unauthorized)
-        }
-    }
-
-    @Test("A client certificate forwarded by a non-loopback peer is refused")
+    /// Only the co-located Envoy sidecar forwards on loopback. The very same
+    /// header from anywhere else is a spoofing attempt: an attacker who can reach
+    /// the control plane's plain HTTP listener must not be able to mint an agent
+    /// identity by setting a header.
+    @Test(
+        "A client certificate forwarded by a non-loopback peer is refused",
+        .enabled(if: nonLoopbackIPv4() != nil, "This host has only a loopback address"))
     func xfccFromNonLoopbackPeerRefused() async throws {
-        guard let hostIP = nonLoopbackIPv4() else {
-            // Nothing but loopback on this host, so the rejection path cannot
-            // be reached; the accept path above still covers the check.
-            return
-        }
-
+        let hostIP = try #require(nonLoopbackIPv4())
         try await withRunningImageApp { app, port in
             self.enableSPIRE(on: app)
             let (project, image, _) = try await self.makeReadyImage(app: app)
             // Granted, so a rejection here can only be the provenance check.
             try await self.grantImage(app: app, agentName: "dl-agent", image: image)
 
-            // Only the co-located Envoy sidecar forwards on loopback. The very
-            // same header from anywhere else is a spoofing attempt: an
-            // attacker who can reach the control plane's plain HTTP listener
-            // must not be able to mint an agent identity by setting a header.
-            let header = self.xfccHeader(identity: "agent/dl-agent")
-            let response = try await app.client.get(
-                URI(string: "http://\(hostIP):\(port)\(self.downloadPath(project: project, image: image))")
-            ) { req in
-                req.headers.add(name: header.name, value: header.value)
-            }
-
+            let response = try await self.download(
+                self.downloadPath(project: project, image: image),
+                as: "agent/dl-agent", from: hostIP, port: port, on: app)
             #expect(response.status == .forbidden)
-        }
-    }
-
-    @Test("An agent is refused an image it was never assigned")
-    func unassignedImageRefused() async throws {
-        try await withRunningImageApp { app, port in
-            self.enableSPIRE(on: app)
-            let (project, image, _) = try await self.makeReadyImage(app: app)
-
-            // Enrolled and authenticated, but holding no claim on this image:
-            // before issue #562 any agent identity could pull any ready image
-            // in any project given the UUIDs.
-            let other = try await self.makeReadyImage(app: app, suffix: "-other")
-            try await self.grantImage(app: app, agentName: "dl-agent", image: other.image)
-
-            let header = self.xfccHeader(identity: "agent/dl-agent")
-            let response = try await app.client.get(
-                URI(string: "http://127.0.0.1:\(port)\(self.downloadPath(project: project, image: image))")
-            ) { req in
-                req.headers.add(name: header.name, value: header.value)
-            }
-
-            #expect(response.status == .forbidden)
-        }
-    }
-
-    @Test("An agent identity with no registered agent is refused")
-    func unregisteredAgentRefused() async throws {
-        try await withRunningImageApp { app, port in
-            self.enableSPIRE(on: app)
-            let (project, image, _) = try await self.makeReadyImage(app: app)
-
-            // A valid SVID for a node that enrolled but never registered holds
-            // no placements, so it can hold no grant either.
-            let header = self.xfccHeader(identity: "agent/never-registered")
-            let response = try await app.client.get(
-                URI(string: "http://127.0.0.1:\(port)\(self.downloadPath(project: project, image: image))")
-            ) { req in
-                req.headers.add(name: header.name, value: header.value)
-            }
-
-            #expect(response.status == .forbidden)
-        }
-    }
-
-    @Test("A client certificate is refused when SPIRE is not configured")
-    func xfccWithoutSPIRERefused() async throws {
-        try await withRunningImageApp { app, port in
-            // No enableSPIRE: nothing an agent presents can authenticate here,
-            // so this is surfaced as operator misconfiguration, not 403.
-            let (project, image, _) = try await self.makeReadyImage(app: app)
-
-            let header = self.xfccHeader(identity: "agent/dl-agent")
-            let response = try await app.client.get(
-                URI(string: "http://127.0.0.1:\(port)\(self.downloadPath(project: project, image: image))")
-            ) { req in
-                req.headers.add(name: header.name, value: header.value)
-            }
-
-            #expect(response.status == .serviceUnavailable)
         }
     }
 }

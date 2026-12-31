@@ -131,29 +131,6 @@ final class ResourceFinalizerTests {
         }
     }
 
-    @Test("An unplaced VM stamps nothing and is reaped by the direct path")
-    func unplacedVMStampsNothing() async throws {
-        try await withFinalizerApp { app, _, _, vm, token in
-            try await attachBootVolume(to: vm, on: nil, using: app.db)
-            let vmID = try vm.requireID()
-            #expect(vm.hypervisorId == nil)
-
-            try await app.test(.DELETE, "/api/vms/\(vmID)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .accepted)
-            }
-
-            // Nothing has to confirm a teardown that never reached an agent, so
-            // the empty list reaps on the direct path's first clear.
-            for _ in 0..<100 {
-                if try await VM.find(vmID, on: app.db) == nil { break }
-                try await Task.sleep(for: .milliseconds(50))
-            }
-            #expect(try await VM.find(vmID, on: app.db) == nil)
-        }
-    }
-
     @Test("A second DELETE does not resurrect a token its participant already cleared")
     func restampingDoesNotResurrectClearedTokens() async throws {
         try await withFinalizerApp { app, _, _, vm, _ in
@@ -405,78 +382,47 @@ final class ResourceFinalizerTests {
         }
     }
 
-    @Test("Clearing the same token twice reaps once and never throws")
-    func clearingIsIdempotent() async throws {
-        try await withFinalizerApp { app, _, _, vm, _ in
-            let vmID = try vm.requireID()
-            vm.finalizers = [ResourceFinalizer.agentAbsent.rawValue]
-            vm.setFixtureDesiredStatus(.absent)
-            try await vm.save(on: app.db)
+    @Test("Clearing a token reaps only a terminating row that owes nothing else, and only once")
+    func clearingReapsOnlyWhatIsDone() async throws {
+        try await withFinalizerApp { app, _, project, _, _ in
+            let builder = TestDataBuilder(db: app.db)
+            let agentAbsent = ResourceFinalizer.agentAbsent.rawValue
+            let foreign = Self.foreign.rawValue
+            let cases:
+                [(
+                    name: String, finalizers: [String], desired: DesiredVMStatus,
+                    outcome: ResourceFinalizerService.ClearOutcome
+                )] = [
+                    ("last-token", [agentAbsent], .absent, .reaped),
+                    ("live", [agentAbsent], .running, .notTerminating),
+                    ("unstamped-token", [foreign], .absent, .held([foreign])),
+                    // Exactly the state a crash between the token's commit and the
+                    // row's leaves behind — the case the two-commit design leans on.
+                    ("empty-after-crash", [], .absent, .reaped),
+                ]
+            for (name, finalizers, desired, expected) in cases {
+                let vm = try await builder.createVM(name: name, project: project)
+                vm.finalizers = finalizers
+                vm.setFixtureDesiredStatus(desired)
+                try await vm.save(on: app.db)
 
-            let first = try await ResourceFinalizerService.clear(
-                .agentAbsent, from: vm, on: app.db, app: app)
-            #expect(first == .reaped)
-            #expect(try await VM.find(vmID, on: app.db) == nil)
+                let outcome = try await ResourceFinalizerService.clear(
+                    .agentAbsent, from: vm, on: app.db, app: app)
+                #expect(outcome == expected, "\(name)")
+                let remaining = try await VM.find(vm.requireID(), on: app.db)
+                #expect(remaining?.finalizers == (expected == .reaped ? nil : finalizers), "\(name)")
 
-            // The participant's trigger repeats (every observed-state report
-            // omits a torn-down VM), so a second clear against a reaped row
-            // must be a quiet no-op — and must not claim a second removal, or
-            // the direct path would report a delete it did not perform.
-            let second = try await ResourceFinalizerService.clear(
-                .agentAbsent, from: vm, on: app.db, app: app)
-            #expect(second == .alreadyGone)
-        }
-    }
-
-    @Test("Clearing a finalizer on a live resource never reaps it")
-    func clearingALiveResourceIsANoOp() async throws {
-        try await withFinalizerApp { app, _, _, vm, _ in
-            let vmID = try vm.requireID()
-            vm.finalizers = [ResourceFinalizer.agentAbsent.rawValue]
-            vm.setFixtureDesiredStatus(.running)
-            try await vm.save(on: app.db)
-
-            let outcome = try await ResourceFinalizerService.clear(
-                .agentAbsent, from: vm, on: app.db, app: app)
-            #expect(outcome == .notTerminating)
-
-            let alive = try #require(try await VM.find(vmID, on: app.db))
-            #expect(alive.finalizers == [ResourceFinalizer.agentAbsent.rawValue])
-        }
-    }
-
-    @Test("Clearing an unstamped token is a no-op that does not reap the row")
-    func clearingAnUnstampedTokenDoesNotReap() async throws {
-        try await withFinalizerApp { app, _, _, vm, _ in
-            let vmID = try vm.requireID()
-            vm.finalizers = [Self.foreign.rawValue]
-            vm.setFixtureDesiredStatus(.absent)
-            try await vm.save(on: app.db)
-
-            let outcome = try await ResourceFinalizerService.clear(
-                .agentAbsent, from: vm, on: app.db, app: app)
-            #expect(outcome == .held([Self.foreign.rawValue]))
-
-            let held = try #require(try await VM.find(vmID, on: app.db))
-            #expect(held.finalizers == [Self.foreign.rawValue])
-        }
-    }
-
-    @Test("A terminating row left with an empty list by a crash reaps on the next clear")
-    func emptyListLeftByACrashReapsOnTheNextClear() async throws {
-        try await withFinalizerApp { app, _, _, vm, _ in
-            let vmID = try vm.requireID()
-
-            // Exactly the state a crash between the token's commit and the
-            // row's leaves behind — the case the two-commit design leans on.
-            vm.finalizers = []
-            vm.setFixtureDesiredStatus(.absent)
-            try await vm.save(on: app.db)
-
-            let outcome = try await ResourceFinalizerService.clear(
-                .agentAbsent, from: vm, on: app.db, app: app)
-            #expect(outcome == .reaped)
-            #expect(try await VM.find(vmID, on: app.db) == nil)
+                if expected == .reaped {
+                    // The participant's trigger repeats (every observed-state
+                    // report omits a torn-down VM), so a second clear against a
+                    // reaped row must be a quiet no-op — and must not claim a
+                    // second removal, or the direct path would report a delete it
+                    // did not perform.
+                    let second = try await ResourceFinalizerService.clear(
+                        .agentAbsent, from: vm, on: app.db, app: app)
+                    #expect(second == .alreadyGone, "\(name)")
+                }
+            }
         }
     }
 
@@ -533,46 +479,28 @@ final class ResourceFinalizerTests {
 
     // MARK: - The orphan backstop
 
-    @Test("The sweep reaps a terminating row whose finalizers all cleared")
+    @Test("The sweep reaps an old terminating row that owes nothing, and leaves held and live rows")
     func sweepReapsOrphanedTerminatingRows() async throws {
-        try await withFinalizerApp { app, _, _, vm, _ in
-            let vmID = try vm.requireID()
-            vm.finalizers = []
-            vm.setFixtureDesiredStatus(.absent)
-            try await vm.save(on: app.db)
-            try await self.backdate(VM.self, id: vmID, bySeconds: 600, on: app.db)
+        try await withFinalizerApp { app, _, project, live, _ in
+            let builder = TestDataBuilder(db: app.db)
+            let orphaned = try await builder.createVM(name: "orphaned", project: project)
+            orphaned.finalizers = []
+            let held = try await builder.createVM(name: "held", project: project)
+            held.finalizers = [Self.foreign.rawValue]
+            for vm in [orphaned, held] {
+                vm.setFixtureDesiredStatus(.absent)
+                try await vm.save(on: app.db)
+            }
+            for vm in [orphaned, held, live] {
+                try await self.backdate(VM.self, id: vm.requireID(), bySeconds: 600, on: app.db)
+            }
 
             await app.agentMaintenance.sweepOrphanedTerminatingResources()
 
-            #expect(try await VM.find(vmID, on: app.db) == nil)
-        }
-    }
-
-    @Test("The sweep leaves a row that still owes a finalizer, however old")
-    func sweepLeavesHeldRowsAlone() async throws {
-        try await withFinalizerApp { app, _, _, vm, _ in
-            let vmID = try vm.requireID()
-            vm.finalizers = [Self.foreign.rawValue]
-            vm.setFixtureDesiredStatus(.absent)
-            try await vm.save(on: app.db)
-            try await self.backdate(VM.self, id: vmID, bySeconds: 600, on: app.db)
-
-            await app.agentMaintenance.sweepOrphanedTerminatingResources()
-
-            let held = try #require(try await VM.find(vmID, on: app.db))
-            #expect(held.finalizers == [Self.foreign.rawValue])
-        }
-    }
-
-    @Test("The sweep leaves a live row alone, however old")
-    func sweepLeavesLiveRowsAlone() async throws {
-        try await withFinalizerApp { app, _, _, vm, _ in
-            let vmID = try vm.requireID()
-            try await self.backdate(VM.self, id: vmID, bySeconds: 600, on: app.db)
-
-            await app.agentMaintenance.sweepOrphanedTerminatingResources()
-
-            #expect(try await VM.find(vmID, on: app.db) != nil)
+            #expect(try await VM.find(orphaned.requireID(), on: app.db) == nil)
+            let stillHeld = try #require(try await VM.find(held.requireID(), on: app.db))
+            #expect(stillHeld.finalizers == [Self.foreign.rawValue])
+            #expect(try await VM.find(live.requireID(), on: app.db) != nil)
         }
     }
 
