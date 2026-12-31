@@ -78,4 +78,31 @@ final class IAMRoleBindingTests {
             #expect(rows.isEmpty)
         }
     }
+
+    /// Bindings have no foreign key to their principal, so this check is all
+    /// that keeps a grant from outliving a principal deleted at the same time.
+    @Test(
+        "A membership grant to a principal that is gone is refused before anything is written",
+        arguments: [IAMPrincipalType.user, .group, .serviceAccount, .workload])
+    func grantToMissingPrincipal(type: IAMPrincipalType) async throws {
+        try await withApp { app in
+            let organization = try await TestDataBuilder(db: app.db).createOrganization()
+            let node = IAMNode(type: .organization, id: try organization.requireID())
+            let principal = UUID()
+
+            let error = await #expect(throws: Abort.self) {
+                try await RoleBindingService.withMembershipNodeLocked(node, to: (type, principal), on: app.db) { db in
+                    try await RoleBindingService.grant(
+                        principalType: type, principalID: principal, role: .admin,
+                        nodeType: .organization, nodeID: node.id, createdBy: nil, on: db)
+                }
+            }
+            #expect(error?.status == .notFound)
+            #expect(error?.reason == "The principal of this grant no longer exists")
+
+            let written = try await RoleBinding.query(on: app.db)
+                .filter(\.$principalID == principal).count()
+            #expect(written == 0)
+        }
+    }
 }
