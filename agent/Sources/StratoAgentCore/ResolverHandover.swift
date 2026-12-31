@@ -25,7 +25,8 @@ public struct ResolverHandover: Codable, Sendable, Equatable {
     public struct Program: Codable, Sendable, Equatable {
         /// As in the process's arguments.
         public let path: String
-        /// The file behind it, without links.
+        /// The file behind it, without links. For a process, as the kernel names
+        /// it: with " (deleted)" once another file has taken its place.
         public let executable: String
 
         public init(path: String, executable: String) {

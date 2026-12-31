@@ -106,7 +106,7 @@ struct ResolverUpdateLifecycleTests {
             let start = ContinuousClock.now
             await successor.reconcile(request)
             try await waitForAnswer()
-            print("names were away for at most \(ContinuousClock.now - start)")
+            #expect(ContinuousClock.now - start < .seconds(2))
             let replacement = try #require(new.adoptable(root: path))
             #expect(replacement.pid != pid && !replacement.isOutdated)
             #expect(!ProcessRunner.isAlive(pid: pid))
@@ -148,7 +148,7 @@ struct ResolverUpdateLifecycleTests {
 
     private func waitForAnswer() async throws {
         var serving = false
-        for _ in 0..<10 {
+        for _ in 0..<50 {
             if try await answers() {
                 serving = true
                 break

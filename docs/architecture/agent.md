@@ -1520,7 +1520,7 @@ names if no agent came back, so it stays for 30 minutes at most
 
 If the program behind the running CoreDNS was replaced, or another one is
 configured, the next agent restarts it at its first sync. Names are away for as
-long as CoreDNS takes to start, well below a second.
+long as CoreDNS takes to start, usually less than a second.
 
 An agent that is killed can't hand anything over. CoreDNS then goes on until the
 next agent's first sync, without a deadline. PID identity checks reduce, but
