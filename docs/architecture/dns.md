@@ -343,7 +343,9 @@ is not monotonic, and nothing transfers these zones.
 ### Forwarding
 
 A miss on the network's zones is forwarded to the upstreams in
-`LogicalNetwork.dnsServers`, through the hypervisor's routes and NAT.
+`LogicalNetwork.dnsServers`, through the hypervisor's routes and NAT. For an
+IPv6-only network at a site with NAT64, the resolver also makes AAAA answers for
+names that only have IPv4. See [NAT64](./networking.md#nat64).
 
 ::: warning Empty upstream list
 With no `dnsServers`, the resolver renders no `forward`: it answers its zones

@@ -147,8 +147,8 @@ The list of agents names those that don't work.
 
 ## Companion software
 
-The installer puts two programs on a host only for Strato, and the agent reports
-both:
+The installer puts three programs on a host only for Strato, and the agent reports
+all of them:
 
 - `coredns` is the resolver that the agent runs for the host's networks. It is
   unhealthy when it is missing, when the agent can't use it or write its
@@ -159,8 +159,12 @@ both:
   `spiffe-helper`. The agent looks for `strato-alloy.service`, and for an
   `alloy.service` only if Strato's installer wrote it. Without either it is
   `disabled`, so `--no-telemetry` and a host's own Alloy are fine.
+- `tayga` translates for IPv6-only networks
+  ([NAT64](./networking.md#nat64)). It is `disabled` unless the site has NAT64 on
+  its gateway hosts, and gates no placement. The ID goes only to a control plane
+  that agreed to `network/nat64-v1`.
 
-Both IDs and the `telemetry` role go only to a control plane that agreed to the
+The IDs of the first two and the `telemetry` role go only to a control plane that agreed to the
 `node-dependency/companion-software-v1` protocol capability. A control plane
 rolled back to a release without them can't decode the stored rows, as described
 for the [host runtime](#host-storage-and-runtime-health).
@@ -204,8 +208,8 @@ doesn't look at it. A host that the installer didn't set up reports nothing, and
   Linux marks as deleted once the package has replaced the file.
 - Open vSwitch's package would restart it and lose the flows. The installer holds
   that back with a temporary `/usr/sbin/policy-rc.d`, which asks the host's own
-  one about everything else, and then reloads the service, which saves the flows and puts them back. OVN's package restarts
-  `ovn-controller` without removing what it set up, so its own way is kept.
+  one about everything else, and then reloads the service, which saves the flows
+  and puts them back. OVN's package restarts `ovn-controller` without removing what it set up, so its own way is kept.
 - `needsOperator` separates what VMs can notice from what they can't.
   `--automatic` does only the second kind. It leaves a step alone that something
   is in the way of, and with it the other steps for the same service.

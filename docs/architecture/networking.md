@@ -326,31 +326,8 @@ eligibility. A move also moves native egress and resets open translated
 connections. If every candidate fails, the existing bindings stay in place.
 A probe checks the local translator. It cannot verify the internet path.
 
-#### Validation and sizing
-
-An isolated Linux container test with Tayga 0.9.7 and CoreDNS returned HTTP
-200 from an IPv4-only server by name to an IPv6-only client. The server
-observed the gateway IPv4 address. A dual-stack name retained its native
-answer with normal DNS64 and used the translated address with
-`translate_all`. A separate OVN northbound database test exercised paired
-two-host binding changes. Neither test measures physical failover.
-
-**Real-host measurements are pending** in [issue #2156](https://github.com/samcat116/strato/issues/2156).
-One worker is provisional. For a dedicated test site record the following
-before sizing a deployment.
-
-1. Compare native IPv6 and NAT64 throughput, packets per second and CPU on
-   the same physical NICs with the same MTU, offload settings and stream
-   counts. Repeat across worker counts and record the hardware and versions.
-2. On exactly two hosts, time the interval between successful fresh HTTP
-   requests during a local restart, sustained translator failure and gateway
-   power loss. Track long-lived connections separately. Repeat with three
-   hosts and verify native IPv6 and floating IPs after each move.
-3. Reboot a gateway and compare firewall and route timestamps. Verify
-   protection after a firewall reload and when a new host joins.
-4. Repeat DNS and traffic checks with an upstream NAT64 site and on a
-   routed site with live BGP sessions. Include two projects with identical
-   private ranges and a dual-stack control network.
+Tayga runs one worker. Its throughput on real hosts hasn't been measured yet
+([#2156](https://github.com/samcat116/strato/issues/2156)).
 
 ### CIDR admission
 
