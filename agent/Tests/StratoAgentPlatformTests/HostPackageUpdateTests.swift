@@ -32,6 +32,8 @@ struct HostPackageUpdateTests {
             /// FRR's state of its only BGP session.
             var session = "Established"
             var sessionAfterRestart = "Established"
+            /// Set while apt installs FRR's update.
+            var sessionAfterUpdate: String?
             /// What a restart leads to once the old version is back.
             var sessionAfterGoingBack = "Established"
             /// Whether Open vSwitch was kept from restarting while apt ran.
@@ -151,6 +153,7 @@ struct HostPackageUpdateTests {
                 state.policies.append(policy)
                 if isDowngrade { state.sessionAfterRestart = state.sessionAfterGoingBack }
                 guard !fails, !isDowngrade else { return }
+                if let session = state.sessionAfterUpdate { state.session = session }
                 for name in arguments {
                     if let newest = state.packages[name]?.last { state.packages[name] = [newest] }
                 }
@@ -449,6 +452,28 @@ struct HostPackageUpdateTests {
 
         packages.change { ($0.session, $0.sessionAfterRestart) = ("Active", "Active") }
         #expect(try await packages.installer.run(.everything).map(\.id) == ["frr-update"])
+    }
+
+    @Test("A BGP session that comes up while apt runs has to return too")
+    func sessionDuringUpdate() async throws {
+        let packages = try PackageHost()
+        defer { packages.setup.remove() }
+        packages.offer(["frr": "10.5.1-1ubuntu4.1"])
+        packages.change {
+            ($0.session, $0.sessionAfterUpdate, $0.sessionAfterRestart) = ("Active", "Established", "Active")
+        }
+        await #expect(throws: HostSetupInstaller.Failure.self) { try await packages.installer.run(.everything) }
+        #expect(packages.commands.contains(Self.apt + "--allow-downgrades frr=10.5.1-1ubuntu4"))
+    }
+
+    @Test("A lost BGP session is noticed when FRR stops answering while apt runs")
+    func silentAfterUpdate() async throws {
+        let packages = try PackageHost()
+        defer { packages.setup.remove() }
+        packages.offer(["frr": "10.5.1-1ubuntu4.1"])
+        packages.change { ($0.sessionAfterUpdate, $0.sessionAfterRestart) = ("", "Active") }
+        await #expect(throws: HostSetupInstaller.Failure.self) { try await packages.installer.run(.everything) }
+        #expect(packages.commands.contains(Self.apt + "--allow-downgrades frr=10.5.1-1ubuntu4"))
     }
 
     @Test("Without systemd, Strato can't load new versions and leaves the packages alone")

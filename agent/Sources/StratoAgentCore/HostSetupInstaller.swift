@@ -285,7 +285,7 @@ public struct HostSetupInstaller: Sendable {
             .sorted { $0 == AlloyDependencyModule.helperService && $1 != $0 }
         // From before the change, because a version that doesn't work can't say
         // what has to come back, also after undoing it.
-        let frr = restarts.contains(HostSetupService.frr) ? try await frrState(orElse: "FRR stays as it is") : nil
+        var frr = restarts.contains(HostSetupService.frr) ? try await frrState(orElse: "FRR stays as it is") : nil
         var record = HostSetupRecord.read(from: host)
         let owed = record.unfinishedRestarts
         // Written first: nothing else shows that a service still has to restart,
@@ -312,6 +312,8 @@ public struct HostSetupInstaller: Sendable {
                 current = steps.last { $0.restarts.contains(unit) } ?? current
                 log("Restarting \(unit)")
                 restarted.append(unit)
+                // apt can wait for minutes, and a session can come up meanwhile.
+                if unit == HostSetupService.frr, let peers = await bgpPeers() { frr?.peers.formUnion(peers) }
                 try await restart(unit, frr: frr)
             }
         } catch {
@@ -514,7 +516,7 @@ public struct HostSetupInstaller: Sendable {
         /// The files with their process ids.
         let daemons: Set<String>
         /// The BGP neighbors with a session.
-        let peers: Set<String>
+        var peers: Set<String>
     }
 
     /// - Parameter outcome: What it means for the host when FRR doesn't answer.
