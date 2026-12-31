@@ -62,7 +62,7 @@ schema-v1 `agent-manifest.json` also carries `gitSHA` and `workloadWireVersion`.
   enrollment or assign an update; an already opted-in rollout follows its
   configured target once that target's artifacts are available.
 
-**Build.** The pinned Swift 6.4.0 compiler uses the native build backend for
+**Build.** The pinned Swift 6.4.4 compiler uses the native build backend for
 static Foundation linkage. XML is compiled from Ubuntu's signed,
 security-patched Noble source package with its optional ICU backend disabled,
 then linked into the binary. A companion probe exercises Unicode XML/XPath,

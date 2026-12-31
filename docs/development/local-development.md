@@ -10,7 +10,7 @@ deployment operators use.
 ## Prerequisites
 
 - **Swift 6.4 or later** — all six Swift packages declare tools version 6.4.
-  CI, remote setup, and Dockerfiles pin Swift 6.4.0. Linux release compilers
+  CI, remote setup, and Dockerfiles pin Swift 6.4.4. Linux release compilers
   must match the Swift runtime copied from the Docker build image.
 - **Python 3** — for the guest-agent bootstrap fixtures in the shared and agent tests,
   and protocol validation generation

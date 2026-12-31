@@ -370,7 +370,7 @@ jobs:
     name: Agent Release Build (${{ matrix.arch }})
     if: inputs.validation_scope == 'agent-artifacts'
     runs-on: ${{ matrix.arch == 'x64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
-    container: swift:6.4.0-noble
+    container: swift:6.4.4-noble
     timeout-minutes: 90
     strategy:
       fail-fast: false

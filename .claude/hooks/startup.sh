@@ -14,8 +14,8 @@ echo "=== Claude Code Remote Environment Detected ==="
 echo "Installing Swift and dependencies for Strato..."
 
 # Swift toolchain version. Must be >= the swift-tools-version in the package
-# manifests (6.4); pinned to match the swift:6.4.0-noble container CI builds in.
-SWIFT_VERSION="6.4.0"
+# manifests (6.4); pinned to match the swift:6.4.4-noble container CI builds in.
+SWIFT_VERSION="6.4.4"
 
 # System packages the toolchain and the builds need. Checked separately from
 # Swift: a preinstalled toolchain says nothing about its dependencies.

@@ -92,7 +92,7 @@ type StratoCi {
   }
 
   let swiftBase: Container! {
-    container.from("swift:6.4.0-noble")
+    container.from("swift:6.4.4-noble")
       .withExec(["sh", "-ec", "apt-get update && apt-get install -y --no-install-recommends libjemalloc-dev libxml2-dev liblzma-dev zlib1g-dev pkg-config automake libtool qemu-utils"])
       .withExec(["sh", "-ec", "git config --global http.version HTTP/1.1; git config --global http.lowSpeedLimit 1024; git config --global http.lowSpeedTime 60"])
       .withWorkdir("/work")
@@ -147,7 +147,7 @@ type StratoCi {
 
   """Compile the Linux agent and its path dependencies."""
   pub agentBuild(ws: Workspace!): Void @check {
-    swiftEnv(ws, "agent", "swift-6.4-nodebug-", ["agent/**", "shared/**", "vendor/SwiftFirecracker/**"])
+    swiftEnv(ws, "agent", "swift-6.4.4-nodebug-", ["agent/**", "shared/**", "vendor/SwiftFirecracker/**"])
       .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "--quiet", "-j", "4", "--force-resolved-versions", "-debug-info-format", "none"])
       .sync
     null
@@ -155,7 +155,7 @@ type StratoCi {
 
   """Compile the Linux CLI and run its loopback integration suites."""
   pub cliBuild(ws: Workspace!): Void @check {
-    swiftEnv(ws, "cli", "swift-6.4-", ["cli/**", "shared/**", "clients/swift/**", "control-plane/Sources/App/openapi.yaml"])
+    swiftEnv(ws, "cli", "swift-6.4.4-", ["cli/**", "shared/**", "clients/swift/**", "control-plane/Sources/App/openapi.yaml"])
       .withExec(["sh", "-ec", "apt-get update && apt-get install -y --no-install-recommends python3"])
       .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "--quiet", "-j", "4", "--force-resolved-versions"])
       .withExec(["bash", "Tests/Integration/run.sh", ".build/debug/strato"])
@@ -165,7 +165,7 @@ type StratoCi {
 
   """Compile the generated Swift API client."""
   pub clientBuild(ws: Workspace!): Void @check {
-    swiftEnv(ws, "clients/swift", "swift-6.4-", ["clients/swift/**", "control-plane/Sources/App/openapi.yaml"])
+    swiftEnv(ws, "clients/swift", "swift-6.4.4-", ["clients/swift/**", "control-plane/Sources/App/openapi.yaml"])
       .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "--quiet", "-j", "4", "--force-resolved-versions"])
       .sync
     null
@@ -173,7 +173,7 @@ type StratoCi {
 
   """Compile the Linux control plane; this does not run its database tests."""
   pub controlPlaneBuild(ws: Workspace!): Void @check {
-    swiftEnv(ws, "control-plane", "swift-6.4-nodebug-", ["control-plane/**", "shared/**"])
+    swiftEnv(ws, "control-plane", "swift-6.4.4-nodebug-", ["control-plane/**", "shared/**"])
       .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "--quiet", "-j", "4", "--force-resolved-versions", "-debug-info-format", "none"])
       .sync
     null
@@ -193,7 +193,7 @@ type StratoCi {
     if (package == "control-plane") {
       raise "Use the manual Full Test Suite workflow for control-plane tests with PostgreSQL."
     }
-    swiftEnv(ws, package, "swift-6.4-test-", [package + "/**", "shared/**", "vendor/SwiftFirecracker/**", "clients/swift/**", "control-plane/Sources/App/openapi.yaml"])
+    swiftEnv(ws, package, "swift-6.4.4-test-", [package + "/**", "shared/**", "vendor/SwiftFirecracker/**", "clients/swift/**", "control-plane/Sources/App/openapi.yaml"])
       .withExec(["sh", "-ec", "apt-get update && apt-get install -y --no-install-recommends python3"])
       .withFile("/work/scripts/tests/test-guest-daemon-bootstrap.py", ws.file("/scripts/tests/test-guest-daemon-bootstrap.py"))
       .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "test", "-j", "4", "--force-resolved-versions"])

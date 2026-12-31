@@ -24,7 +24,7 @@ jobs:
     # takes the control plane's App module as a whole, about 7 GB in one
     # process. Fewer compiler threads or a lower `-j` don't reduce that.
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    container: swift:6.4.0-noble
+    container: swift:6.4.4-noble
     # Backstop for a hung build: a cold release build is the slow case.
     timeout-minutes: 90
     strategy:
@@ -61,9 +61,9 @@ jobs:
             control-plane/.build
             agent/.build
             shared/.build
-          key: ${{ runner.os }}-${{ matrix.arch }}-swift-release-6.4.0-v3-${{ hashFiles('control-plane/Package.resolved', 'agent/Package.resolved', 'shared/Package.resolved') }}
+          key: ${{ runner.os }}-${{ matrix.arch }}-swift-release-6.4.4-v3-${{ hashFiles('control-plane/Package.resolved', 'agent/Package.resolved', 'shared/Package.resolved') }}
           restore-keys: |
-            ${{ runner.os }}-${{ matrix.arch }}-swift-release-6.4.0-v3-
+            ${{ runner.os }}-${{ matrix.arch }}-swift-release-6.4.4-v3-
 
       - name: Prepare Swift build environment
         uses: ./.github/actions/swift-build-env
