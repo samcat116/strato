@@ -95,8 +95,8 @@ assert_up_to_date() {
   plan="$(host_setup "$1" --dry-run)" || true
   if ! jq -e '.error == null and .host.mode == "managed" and .host.changes == []' <<<"$plan" >/dev/null; then
     echo "The installer has just run, but host setup of $release would still change this host." >&2
-    echo 'This is expected only if this checkout changes what both of them do: run this again with a' >&2
-    echo 'release that has the change.' >&2
+    echo 'This is expected only on a pull request that changes what both of them do. The run after the' >&2
+    echo 'main build tests the two together.' >&2
     printf '%s\n' "$plan" >&2
     return 1
   fi
