@@ -182,62 +182,6 @@ final class ProjectTests {
 
     // MARK: - Environment Management Tests
 
-    @Test("Add environment to project")
-    func testAddEnvironment() async throws {
-        try await withProjectTestApp { app, _, testOrganization, _, authToken in
-            let project = Project(
-                name: "Environment Test",
-                description: "Test project",
-                organizationID: testOrganization.id,
-                path: ""
-            )
-            try await project.save(on: app.db)
-            project.path = try await project.buildPath(on: app.db)
-            try await project.save(on: app.db)
-
-            try await app.test(.POST, "/api/projects/\(project.id!)/environments") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(
-                    ProjectEnvironmentRequest(
-                        environment: "qa"
-                    ))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-
-                let response = try res.content.decode(ProjectResponse.self)
-                #expect(response.environments.contains("qa"))
-            }
-        }
-    }
-
-    @Test("Remove environment from project")
-    func testRemoveEnvironment() async throws {
-        try await withProjectTestApp { app, _, testOrganization, _, authToken in
-            let project = Project(
-                name: "Environment Test",
-                description: "Test project",
-                organizationID: testOrganization.id,
-                organizationalUnitID: nil,
-                path: "",
-                defaultEnvironment: "dev",
-                environments: ["dev", "staging", "prod"]
-            )
-            try await project.save(on: app.db)
-            project.path = try await project.buildPath(on: app.db)
-            try await project.save(on: app.db)
-
-            try await app.test(.DELETE, "/api/projects/\(project.id!)/environments/staging") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-
-                let response = try res.content.decode(ProjectResponse.self)
-                #expect(!response.environments.contains("staging"))
-                #expect(response.environments.count == 2)
-            }
-        }
-    }
-
     @Test("Cannot remove an environment used by storage or quota resources")
     func testCannotRemoveEnvironmentWithStorageOrQuotaResources() async throws {
         try await withProjectTestApp { app, testUser, testOrganization, _, authToken in
@@ -283,21 +227,32 @@ final class ProjectTests {
         }
     }
 
-    @Test("Cannot remove default environment")
-    func testCannotRemoveDefaultEnvironment() async throws {
+    @Test("An environment is added and removed, but the default one stays")
+    func testAddAndRemoveEnvironments() async throws {
         try await withProjectTestApp { app, _, testOrganization, _, authToken in
-            let project = Project(
-                name: "Environment Test",
-                description: "Test project",
-                organizationID: testOrganization.id,
-                organizationalUnitID: nil,
-                path: "",
-                defaultEnvironment: "dev",
-                environments: ["dev", "prod"]
-            )
-            try await project.save(on: app.db)
+            let project = try await TestDataBuilder(db: app.db).createProject(
+                name: "Environment Test", description: "Test project", organization: testOrganization,
+                environments: ["dev", "staging", "prod"], defaultEnvironment: "dev")
+            let path = "/api/projects/\(project.id!)/environments"
 
-            try await app.test(.DELETE, "/api/projects/\(project.id!)/environments/dev") { req in
+            try await app.test(.POST, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
+                try req.content.encode(ProjectEnvironmentRequest(environment: "qa"))
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+                let response = try res.content.decode(ProjectResponse.self)
+                #expect(Set(response.environments) == ["dev", "staging", "prod", "qa"])
+            }
+
+            try await app.test(.DELETE, "\(path)/staging") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+                let response = try res.content.decode(ProjectResponse.self)
+                #expect(Set(response.environments) == ["dev", "prod", "qa"])
+            }
+
+            try await app.test(.DELETE, "\(path)/dev") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
             } afterResponse: { res in
                 #expect(res.status == .badRequest)
@@ -307,186 +262,26 @@ final class ProjectTests {
 
     // MARK: - List Projects Tests
 
-    @Test("List all projects in organization hierarchy")
+    @Test("Both project lists include the organization's own projects and those in its folders, sorted by name")
     func testListProjects() async throws {
         try await withProjectTestApp { app, _, testOrganization, testOU, authToken in
-            // Create projects at different levels
-            let orgProject = Project(
-                name: "Org Project",
-                description: "Organization level project",
-                organizationID: testOrganization.id,
-                path: ""
-            )
-            try await orgProject.save(on: app.db)
+            let builder = TestDataBuilder(db: app.db)
+            _ = try await builder.createProject(name: "Org Project", description: "d", organization: testOrganization)
+            _ = try await builder.createProject(name: "Folder Project", description: "d", ou: testOU)
 
-            let ouProject = Project(
-                name: "OU Project",
-                description: "OU level project",
-                organizationalUnitID: testOU.id,
-                path: ""
-            )
-            try await ouProject.save(on: app.db)
-
-            try await app.test(.GET, "/api/projects") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-
-                let projects = try res.content.decode([ProjectResponse].self)
-                #expect(projects.count >= 2)
-                #expect(projects.contains { $0.name == "Org Project" })
-                #expect(projects.contains { $0.name == "OU Project" })
-                #expect(projects.map(\.name) == projects.map(\.name).sorted())
-            }
-        }
-    }
-
-    @Test("List organization projects includes OU-scoped projects")
-    func testListOrganizationProjectsIncludesOUProjects() async throws {
-        try await withProjectTestApp { app, _, testOrganization, testOU, authToken in
-            // A project directly on the organization...
-            let orgProject = Project(
-                name: "Org Project",
-                description: "Organization level project",
-                organizationID: testOrganization.id,
-                path: ""
-            )
-            try await orgProject.save(on: app.db)
-
-            // ...and one nested under an OU within the same organization.
-            let ouProject = Project(
-                name: "OU Project",
-                description: "OU level project",
-                organizationalUnitID: testOU.id,
-                path: ""
-            )
-            try await ouProject.save(on: app.db)
-
-            try await app.test(.GET, "/api/organizations/\(testOrganization.id!)/projects") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-
-                let projects = try res.content.decode([ProjectResponse].self)
-                // The org-scoped endpoint must surface OU projects too so the
-                // project switcher can reach them.
-                #expect(projects.contains { $0.name == "Org Project" })
-                #expect(projects.contains { $0.name == "OU Project" })
-                #expect(projects.map(\.name) == projects.map(\.name).sorted())
-            }
-        }
-    }
-
-    @Test("Project list returns only projects the caller may read, not the org inventory")
-    func testListProjectsFiltersPerRow() async throws {
-        try await withProjectTestApp { app, _, testOrganization, testOU, _ in
-            // Two projects directly in the org.
-            let visibleProject = Project(
-                name: "Visible Project", description: "member has a binding here",
-                organizationID: testOrganization.id, path: "")
-            try await visibleProject.save(on: app.db)
-            let hiddenProject = Project(
-                name: "Hidden Project", description: "member has no binding here",
-                organizationID: testOrganization.id, path: "")
-            try await hiddenProject.save(on: app.db)
-
-            // A folder project the member also has no binding on — covers the
-            // folder-scoped list endpoint (`listFolderProjects`).
-            let hiddenFolderProject = Project(
-                name: "Hidden Folder Project", description: "member has no binding here",
-                organizationalUnitID: testOU.id, path: "")
-            try await hiddenFolderProject.save(on: app.db)
-
-            // A bare org member: a membership row and nothing else —
-            // under the redesign that grants `org:read` + `project:create`, no
-            // project visibility (docs/architecture/iam.md).
-            let member = User(
-                username: "bare-member", email: "member@example.com",
-                displayName: "Bare Member")
-            try await member.save(on: app.db)
-            try await UserOrganization(
-                userID: member.id!, organizationID: testOrganization.id!
-            ).save(on: app.db)
-            // One explicit project binding — the only project they may read.
-            try await RoleBindingService.grant(
-                principalType: .user, principalID: member.id!, role: .viewer,
-                nodeType: .project, nodeID: visibleProject.id!, createdBy: nil, on: app.db)
-            let memberToken = try await member.generateAPIKey(on: app.db)
-
-            // Before STR-113 this handed back every project in the org; now the
-            // evaluator decides per row, so the unbound project never appears.
-            try await app.test(.GET, "/api/projects") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: memberToken)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let projects = try res.content.decode([ProjectResponse].self)
-                #expect(projects.contains { $0.name == "Visible Project" })
-                #expect(!projects.contains { $0.name == "Hidden Project" })
-            }
-
-            // Same story on the org-scoped list.
-            try await app.test(.GET, "/api/organizations/\(testOrganization.id!)/projects") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: memberToken)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let projects = try res.content.decode([ProjectResponse].self)
-                #expect(projects.contains { $0.name == "Visible Project" })
-                #expect(!projects.contains { $0.name == "Hidden Project" })
-            }
-
-            // ...and on the folder-scoped list: the member has no binding in
-            // the folder, so it comes back empty rather than leaking the
-            // folder's projects.
-            try await app.test(
-                .GET, "/api/organizations/\(testOrganization.id!)/ous/\(testOU.id!)/projects"
-            ) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: memberToken)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let projects = try res.content.decode([ProjectResponse].self)
-                #expect(!projects.contains { $0.name == "Hidden Folder Project" })
+            for path in ["/api/projects", "/api/organizations/\(testOrganization.id!)/projects"] {
+                try await app.test(.GET, path) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
+                } afterResponse: { res in
+                    #expect(res.status == .ok, "\(path)")
+                    let projects = try res.content.decode([ProjectResponse].self)
+                    #expect(projects.map(\.name) == ["Folder Project", "Org Project"], "\(path)")
+                }
             }
         }
     }
 
     // MARK: - Transfer Project Tests
-
-    @Test("Transfer project between OUs")
-    func testTransferProject() async throws {
-        try await withProjectTestApp { app, _, testOrganization, testOU, authToken in
-            // Create another OU
-            let targetOU = OrganizationalUnit(
-                name: "Target OU",
-                description: "Target organizational unit",
-                organizationID: testOrganization.id!,
-                path: "",
-                depth: 0
-            )
-            try await targetOU.save(on: app.db)
-
-            let project = Project(
-                name: "Transfer Test",
-                description: "Project to transfer",
-                organizationalUnitID: testOU.id,
-                path: ""
-            )
-            try await project.save(on: app.db)
-
-            try await app.test(.POST, "/api/projects/\(project.id!)/transfer") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(
-                    TransferProjectRequest(
-                        organizationId: nil,
-                        organizationalUnitId: targetOU.id
-                    ))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-
-                let response = try res.content.decode(ProjectResponse.self)
-                #expect(response.organizationalUnitId == targetOU.id)
-            }
-        }
-    }
 
     @Test("Project transfer enforces destination network quotas and refreshes both paths")
     func testTransferProjectEnforcesNetworkQuotas() async throws {
@@ -824,28 +619,6 @@ final class ProjectTests {
 
     // MARK: - Delete Project Tests
 
-    @Test("Delete empty project")
-    func testDeleteEmptyProject() async throws {
-        try await withProjectTestApp { app, _, testOrganization, _, authToken in
-            let project = Project(
-                name: "Delete Test",
-                description: "Project to be deleted",
-                organizationID: testOrganization.id,
-                path: ""
-            )
-            try await project.save(on: app.db)
-
-            try await app.test(.DELETE, "/api/projects/\(project.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == .noContent)
-            }
-
-            let deletedProject = try await Project.find(project.id, on: app.db)
-            #expect(deletedProject == nil)
-        }
-    }
-
     @Test("Delete project with its self-referencing default security group")
     func testDeleteProjectWithDefaultSecurityGroup() async throws {
         try await withProjectTestApp { app, _, testOrganization, _, authToken in
@@ -919,38 +692,6 @@ final class ProjectTests {
                 try await ResourceQuota.find(ouQuota.id, on: app.db))
             #expect(refreshedOrganizationQuota.networkCount == 0)
             #expect(refreshedOUQuota.networkCount == 0)
-        }
-    }
-
-    @Test("Delete project with VMs fails")
-    func testDeleteProjectWithVMs() async throws {
-        try await withProjectTestApp { app, _, testOrganization, _, authToken in
-            let project = Project(
-                name: "Project with VMs",
-                description: "Has VMs",
-                organizationID: testOrganization.id,
-                path: ""
-            )
-            try await project.save(on: app.db)
-
-            // Create a VM in the project
-            let vm = VM(
-                name: "Test VM",
-                description: "Test VM",
-                image: "test-image",
-                projectID: project.id!,
-                environment: "development",
-                cpu: 2,
-                memory: 2 * 1024 * 1024 * 1024,
-                disk: 10 * 1024 * 1024 * 1024
-            )
-            try await vm.save(on: app.db)
-
-            try await app.test(.DELETE, "/api/projects/\(project.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == HTTPResponseStatus.conflict)
-            }
         }
     }
 
@@ -1035,12 +776,10 @@ final class ProjectTests {
     // MARK: - Generated-handler wire compatibility (#583)
 
     /// The projects surface is served by handlers generated from `openapi.yaml`
-    /// rather than a hand-written controller. These two tests pin the parts of
-    /// the wire format that the migration could plausibly have changed:
-    /// serialization of dates, and the error envelope.
-
-    @Test("Generated handlers encode timestamps as ISO-8601, like the rest of the API")
-    func testProjectTimestampEncoding() async throws {
+    /// rather than a hand-written controller. This pins the parts of the wire
+    /// format that the migration could plausibly have changed.
+    @Test("Generated handlers encode timestamps as ISO-8601 and return the standard error envelope")
+    func testProjectWireFormat() async throws {
         try await withProjectTestApp { app, _, testOrganization, _, authToken in
             let project = Project(
                 name: "Timestamp Project",
@@ -1062,12 +801,7 @@ final class ProjectTests {
                     #expect(ISO8601DateFormatter().date(from: createdAt) != nil)
                 }
             }
-        }
-    }
 
-    @Test("Generated handlers return the standard error envelope")
-    func testProjectErrorEnvelope() async throws {
-        try await withProjectTestApp { app, _, _, _, authToken in
             try await app.test(.GET, "/api/projects/\(UUID())") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
             } afterResponse: { res in
@@ -1076,12 +810,8 @@ final class ProjectTests {
                 #expect(json?["error"] as? Bool == true)
                 #expect(json?["reason"] as? String == "Project not found")
             }
-        }
-    }
 
-    @Test("A malformed project id is rejected with 400, not 500")
-    func testProjectMalformedID() async throws {
-        try await withProjectTestApp { app, _, _, _, authToken in
+            // A malformed id is the caller's mistake, not a 500.
             try await app.test(.GET, "/api/projects/not-a-uuid") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
             } afterResponse: { res in

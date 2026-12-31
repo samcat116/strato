@@ -87,7 +87,7 @@ final class IAMDecisionLogEndpointTests {
 
     // MARK: - The gate
 
-    @Test("A non-admin cannot read decision logs")
+    @Test("Neither a non-admin nor an anonymous caller can read decision logs")
     func nonAdminForbidden() async throws {
         try await withApp(systemAdmin: false) { app, fixture in
             for path in ["/api/iam/decision-logs", "/api/iam/decision-logs/summary"] {
@@ -99,50 +99,22 @@ final class IAMDecisionLogEndpointTests {
                     afterResponse: { res in
                         #expect(res.status == .forbidden, "\(path)")
                     })
+                try await app.test(
+                    .GET, path,
+                    afterResponse: { res in
+                        #expect(res.status == .unauthorized, "\(path)")
+                    })
             }
-        }
-    }
-
-    @Test("An anonymous caller cannot read decision logs")
-    func anonymousUnauthorized() async throws {
-        try await withApp { app, _ in
-            try await app.test(
-                .GET, "/api/iam/decision-logs",
-                afterResponse: { res in
-                    #expect(res.status == .unauthorized)
-                })
         }
     }
 
     // MARK: - Listing
 
-    @Test("A system admin lists decision rows newest first")
+    @Test("A system admin lists decision rows newest first, including node-less credential refusals")
     func listsNewestFirst() async throws {
         try await withApp { app, fixture in
             try await insert(app, action: "vm:read", age: 3600)
-            try await insert(app, action: "vm:update")
-
-            try await app.test(
-                .GET, "/api/iam/decision-logs",
-                beforeRequest: { req in
-                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
-                },
-                afterResponse: { res in
-                    #expect(res.status == .ok)
-                    let rows = try res.content.decode([IAMDecisionLogController.DecisionLogDTO].self)
-                    #expect(rows.count == 2)
-                    #expect(rows.first?.action == "vm:update")
-                    #expect(rows.last?.action == "vm:read")
-                    #expect(rows.first?.nodeType == IAMNodeType.virtualMachine.rawValue)
-                    #expect(rows.first?.decision == "allow")
-                })
-        }
-    }
-
-    @Test("The API returns canonical decisions, including node-less credential refusals")
-    func canonicalDecisionShapes() async throws {
-        try await withApp { app, fixture in
-            try await insert(app, action: "vm:delete", decision: "deny", tier: "default-deny")
+            try await insert(app, action: "vm:delete", decision: "deny", tier: "default-deny", age: 60)
             try await insert(
                 app, action: nil, nodeType: nil, decision: "credential_restricted",
                 tier: "credential")
@@ -155,13 +127,10 @@ final class IAMDecisionLogEndpointTests {
                 afterResponse: { res in
                     #expect(res.status == .ok)
                     let rows = try res.content.decode([IAMDecisionLogController.DecisionLogDTO].self)
-                    #expect(rows.count == 2)
-                    let denied = try #require(rows.first { $0.action == "vm:delete" })
-                    #expect(denied.decision == "deny")
-                    #expect(denied.nodeType == IAMNodeType.virtualMachine.rawValue)
-                    let restricted = try #require(rows.first { $0.decision == "credential_restricted" })
-                    #expect(restricted.action == nil)
-                    #expect(restricted.nodeType == nil)
+                    #expect(rows.map(\.action) == [nil, "vm:delete", "vm:read"])
+                    #expect(rows.map(\.decision) == ["credential_restricted", "deny", "allow"])
+                    let vm = IAMNodeType.virtualMachine.rawValue
+                    #expect(rows.map(\.nodeType) == [nil, vm, vm])
                 })
         }
     }

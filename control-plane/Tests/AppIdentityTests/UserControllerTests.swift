@@ -26,175 +26,60 @@ final class UserControllerTests: BaseTestCase {
         return (user, token)
     }
 
-    // MARK: - index
+    // MARK: - Who may see, change and delete whom
 
     /// The directory filters per row on `user:read`, like every other list
     /// endpoint, rather than gating the whole route on system admin: a
     /// non-admin is not forbidden, they simply match only themselves through
     /// the tier-1 `platform-user-self` policy.
-    @Test("index returns only your own record for non-admins")
-    func testIndexReturnsOnlySelfForNonAdmin() async throws {
+    @Test("a non-admin sees only their own record, and can't change or delete anyone else's")
+    func testNonAdminIsLimitedToSelf() async throws {
         try await withTestApp { app in
             try await setupCommonTestData(on: app.db)
-            _ = try await makeUser(on: app.db, username: "other", email: "other@example.com")
+            let (other, _) = try await makeUser(on: app.db, username: "other", email: "other@example.com")
+            let ownPath = try "/api/users/\(testUser.requireID())"
+            let otherPath = try "/api/users/\(other.requireID())"
 
-            try await app.test(.GET, "/api/users") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let users = try res.content.decode(PagedResponse<User.Public>.self).items
-                #expect(users.map(\.id) == [testUser.id])
-            }
+            let list = try await app.send(.GET, "/api/users", token: authToken)
+            #expect(list.status == .ok)
+            #expect(try list.content.decode(PagedResponse<User.Public>.self).items.map(\.id) == [testUser.id])
+
+            let own = try await app.send(.GET, ownPath, token: authToken)
+            #expect(own.status == .ok)
+            #expect(try own.content.decode(User.Public.self).id == testUser.id)
+
+            #expect(try await app.send(.GET, otherPath, token: authToken).status == .forbidden)
+            let update = try await app.send(.PUT, otherPath, json: ["displayName": "Hijacked"], token: authToken)
+            #expect(update.status == .forbidden)
+            #expect(try await app.send(.DELETE, otherPath, token: authToken).status == .forbidden)
+
+            // Confirm the target is still there and was not modified.
+            let reloaded = try #require(try await User.find(other.id, on: app.db))
+            #expect(reloaded.displayName == "other")
         }
     }
 
-    @Test("index succeeds for system admins")
-    func testIndexAllowedForAdmin() async throws {
+    @Test("a system admin lists, sees and deletes other users")
+    func testAdminManagesOthers() async throws {
         try await withTestApp { app in
             try await setupCommonTestData(on: app.db)
             let admin = try await makeUser(
                 on: app.db, username: "admin", email: "admin@example.com", isSystemAdmin: true
             )
+            let (other, _) = try await makeUser(on: app.db, username: "other", email: "other@example.com")
+            let path = try "/api/users/\(other.requireID())"
 
-            try await app.test(.GET, "/api/users") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: admin.token)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let users = try res.content.decode(PagedResponse<User.Public>.self).items
-                #expect(users.count >= 2)
-            }
-        }
-    }
+            let list = try await app.send(.GET, "/api/users", token: admin.token)
+            #expect(list.status == .ok)
+            let listed = try list.content.decode(PagedResponse<User.Public>.self).items.map(\.id)
+            #expect(listed.contains(other.id) && listed.contains(admin.user.id))
 
-    // MARK: - show
+            let shown = try await app.send(.GET, path, token: admin.token)
+            #expect(shown.status == .ok)
+            #expect(try shown.content.decode(User.Public.self).id == other.id)
 
-    @Test("show is allowed for self")
-    func testShowSelf() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-
-            try await app.test(.GET, "/api/users/\(testUser.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let user = try res.content.decode(User.Public.self)
-                #expect(user.id == testUser.id)
-            }
-        }
-    }
-
-    @Test("show another user is forbidden for non-admins")
-    func testShowOtherForbidden() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            let other = try await makeUser(
-                on: app.db, username: "other", email: "other@example.com"
-            )
-
-            try await app.test(.GET, "/api/users/\(other.user.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == .forbidden)
-            }
-        }
-    }
-
-    @Test("show another user is allowed for system admins")
-    func testShowOtherAllowedForAdmin() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            let admin = try await makeUser(
-                on: app.db, username: "admin", email: "admin@example.com", isSystemAdmin: true
-            )
-
-            try await app.test(.GET, "/api/users/\(testUser.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: admin.token)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-            }
-        }
-    }
-
-    // MARK: - update
-
-    @Test("update self is allowed")
-    func testUpdateSelf() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-
-            try await app.test(.PUT, "/api/users/\(testUser.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(UpdateUserRequest(displayName: "New Name", email: nil))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let user = try res.content.decode(User.Public.self)
-                #expect(user.displayName == "New Name")
-            }
-        }
-    }
-
-    @Test("update another user is forbidden for non-admins")
-    func testUpdateOtherForbidden() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            let other = try await makeUser(
-                on: app.db, username: "other", email: "other@example.com"
-            )
-
-            try await app.test(.PUT, "/api/users/\(other.user.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(UpdateUserRequest(displayName: "Hijacked", email: nil))
-            } afterResponse: { res in
-                #expect(res.status == .forbidden)
-            }
-
-            // Confirm the target was not modified
-            let reloaded = try await User.find(other.user.id, on: app.db)
-            #expect(reloaded?.displayName == "other")
-        }
-    }
-
-    // MARK: - delete
-
-    @Test("delete another user is forbidden for non-admins")
-    func testDeleteOtherForbidden() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            let other = try await makeUser(
-                on: app.db, username: "other", email: "other@example.com"
-            )
-
-            try await app.test(.DELETE, "/api/users/\(other.user.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == .forbidden)
-            }
-
-            // Confirm the target still exists
-            let reloaded = try await User.find(other.user.id, on: app.db)
-            #expect(reloaded != nil)
-        }
-    }
-
-    @Test("delete another user is allowed for system admins")
-    func testDeleteOtherAllowedForAdmin() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            let admin = try await makeUser(
-                on: app.db, username: "admin", email: "admin@example.com", isSystemAdmin: true
-            )
-            let other = try await makeUser(
-                on: app.db, username: "other", email: "other@example.com"
-            )
-
-            try await app.test(.DELETE, "/api/users/\(other.user.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: admin.token)
-            } afterResponse: { res in
-                #expect(res.status == .noContent)
-            }
-
-            let reloaded = try await User.find(other.user.id, on: app.db)
-            #expect(reloaded == nil)
+            #expect(try await app.send(.DELETE, path, token: admin.token).status == .noContent)
+            #expect(try await User.find(other.id, on: app.db) == nil)
         }
     }
 

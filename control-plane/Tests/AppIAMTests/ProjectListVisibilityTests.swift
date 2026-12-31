@@ -156,7 +156,7 @@ final class ProjectListVisibilityTests {
             let siblingFolder = try await builder.createOU(
                 name: "Sibling Folder", description: "d", organization: fixture.organization)
             let siblingProject = try await builder.createProject(
-                name: "Sibling Folder Project", description: "d", ou: siblingFolder)
+                name: "Beside Project", description: "d", ou: siblingFolder)
 
             try await RoleBindingService.grant(
                 principalType: .user, principalID: fixture.member.id!, role: .admin,
@@ -164,6 +164,11 @@ final class ProjectListVisibilityTests {
 
             try await expectItemReadForbidden(app, project: siblingProject, token: fixture.token)
             try await expectItemReadForbidden(app, project: fixture.rootProject, token: fixture.token)
+            try await app.test(.GET, "/api/projects/\(fixture.folderProject.id!)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+            } afterResponse: { res in
+                #expect(res.status == .ok, "\(res.status): \(res.body.string)")
+            }
 
             #expect(
                 try await projectNames(app, "/api/projects", token: fixture.token)
@@ -371,10 +376,21 @@ final class ProjectListVisibilityTests {
         }
     }
 
-    @Test("The quota list decides each row on the scope it hangs on")
+    /// Narrowing on membership rows rather than on grants would hide a row the
+    /// evaluator allows: a project binding is a complete grant on its own. A
+    /// system admin holds no bindings, so `ProjectVisibility` derives no bound
+    /// for them and every row reaches the evaluator.
+    @Test("The quota list decides each row on the scope it hangs on, member of the organization or not")
     func quotaListIsScopedToTheCaller() async throws {
         try await withApp { app in
+            let builder = TestDataBuilder(db: app.db)
             let fixture = try await makeFixture(app, prefix: "Quota")
+            let outsider = try await builder.createUser(
+                username: "unaffiliated", email: "unaffiliated@example.com")
+            let outsiderToken = try await outsider.generateAPIKey(on: app.db)
+            let admin = try await builder.createUser(
+                username: "quota-admin", email: "quota-admin@example.com", isSystemAdmin: true)
+            let adminToken = try await admin.generateAPIKey(on: app.db)
 
             let projectQuota = ResourceQuota(
                 name: "Quota Project Limit",
@@ -388,104 +404,26 @@ final class ProjectListVisibilityTests {
             )
             try await projectQuota.save(on: app.db)
 
-            func quotaNames(_ path: String) async throws -> [String] {
-                var names: [String] = []
-                try await app.test(.GET, path) { req in
-                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
-                } afterResponse: { res in
-                    #expect(res.status == .ok, "\(path) -> \(res.status): \(res.body.string)")
-                    names = try res.content.decode(PagedResponse<ResourceQuotaResponse>.self).items.map(\.name)
-                }
-                return names
-            }
-
-            #expect(try await quotaNames("/api/quotas?level=project").isEmpty)
-            #expect(try await quotaNames("/api/quotas").isEmpty)
-
-            try await RoleBindingService.grant(
-                principalType: .user, principalID: fixture.member.id!, role: .viewer,
-                nodeType: .project, nodeID: fixture.rootProject.id!, createdBy: nil, on: app.db)
-
-            #expect(try await quotaNames("/api/quotas?level=project") == ["Quota Project Limit"])
-            #expect(try await quotaNames("/api/quotas") == ["Quota Project Limit"])
-        }
-    }
-
-    /// The reverse of the leak this file exists for, in the endpoint most at
-    /// risk of it: narrowing on membership rows rather than on grants hides a
-    /// row the evaluator allows. A project binding is a complete grant on its
-    /// own — no `user_organizations` row is implied by it or required for it.
-    @Test("A project grant with no organization membership row still reaches its quota")
-    func quotaListDoesNotRequireAnOrganizationMembershipRow() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let organization = try await builder.createOrganization(name: "Unaffiliated Org")
-            let project = try await builder.createProject(
-                name: "Unaffiliated Project", description: "d", organization: organization)
-            let quota = ResourceQuota(
-                name: "Unaffiliated Limit",
-                projectID: project.id,
-                maxVCPUs: 4,
-                maxMemory: 4 * 1024 * 1024 * 1024,
-                maxStorage: 40 * 1024 * 1024 * 1024,
-                maxVMs: 2
-            )
-            try await quota.save(on: app.db)
-
-            // Deliberately no `addUserToOrganization`.
-            let outsider = try await builder.createUser(
-                username: "unaffiliated", email: "unaffiliated@example.com")
-            try await RoleBindingService.grant(
-                principalType: .user, principalID: outsider.id!, role: .viewer,
-                nodeType: .project, nodeID: project.id!, createdBy: nil, on: app.db)
-            let token = try await outsider.generateAPIKey(on: app.db)
-
-            // `GET /api/projects` still bounds its candidate set by membership
-            // rows (#879), so it does not yet answer this caller — tracked
-            // separately; the point here is that the quota list no longer
-            // decides anything with that bound.
-            for path in ["/api/quotas", "/api/quotas?level=project"] {
-                try await app.test(.GET, path) { req in
-                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                } afterResponse: { res in
-                    #expect(res.status == .ok, "\(path) -> \(res.status): \(res.body.string)")
-                    let names = try res.content.decode(PagedResponse<ResourceQuotaResponse>.self).items.map(\.name)
-                    #expect(names == ["Unaffiliated Limit"], "\(path) returned \(names)")
+            func expectQuotas(_ expected: [String], token: String, _ caller: String) async throws {
+                for path in ["/api/quotas", "/api/quotas?level=project"] {
+                    try await app.test(.GET, path) { req in
+                        req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    } afterResponse: { res in
+                        #expect(res.status == .ok, "\(caller), \(path) -> \(res.status): \(res.body.string)")
+                        let names = try res.content.decode(PagedResponse<ResourceQuotaResponse>.self).items.map(\.name)
+                        #expect(names == expected, "\(caller), \(path)")
+                    }
                 }
             }
-        }
-    }
 
-    /// The unnarrowed path — a system admin holds no bindings, so
-    /// `ProjectVisibility` derives no bound and every row reaches the evaluator.
-    /// The bare-member fixture above can never enter this branch.
-    @Test("A system admin sees quotas in organizations they hold no membership row in")
-    func quotaListIsUnnarrowedForSystemAdmins() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let organization = try await builder.createOrganization(name: "Admin Quota Org")
-            let project = try await builder.createProject(
-                name: "Admin Quota Project", description: "d", organization: organization)
-            let quota = ResourceQuota(
-                name: "Admin Quota Limit",
-                projectID: project.id,
-                maxVCPUs: 8,
-                maxMemory: 8 * 1024 * 1024 * 1024,
-                maxStorage: 80 * 1024 * 1024 * 1024,
-                maxVMs: 4
-            )
-            try await quota.save(on: app.db)
+            try await expectQuotas(["Quota Project Limit"], token: adminToken, "system admin")
 
-            let admin = try await builder.createUser(
-                username: "quota-admin", email: "quota-admin@example.com", isSystemAdmin: true)
-            let token = try await admin.generateAPIKey(on: app.db)
-
-            try await app.test(.GET, "/api/quotas") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .ok, "\(res.status): \(res.body.string)")
-                let names = try res.content.decode(PagedResponse<ResourceQuotaResponse>.self).items.map(\.name)
-                #expect(names == ["Admin Quota Limit"])
+            for (user, token) in [(fixture.member, fixture.token), (outsider, outsiderToken)] {
+                try await expectQuotas([], token: token, "\(user.username) without a grant")
+                try await RoleBindingService.grant(
+                    principalType: .user, principalID: user.id!, role: .viewer,
+                    nodeType: .project, nodeID: fixture.rootProject.id!, createdBy: nil, on: app.db)
+                try await expectQuotas(["Quota Project Limit"], token: token, "\(user.username) as a viewer")
             }
         }
     }

@@ -49,37 +49,6 @@ final class AuthorizationCheckTests {
         AuthorizationController.ActionCheckItem(key: key, action: action, node: node)
     }
 
-    @Test("Per-resource verdicts reflect the caller's bindings per key")
-    func perResourceDenial() async throws {
-        try await withApp { app, user, org, project, token in
-            // Viewer on the project, bare member of the org: project read is
-            // granted by the binding, org member management is not.
-            try await RoleBindingService.grant(
-                principalType: .user, principalID: user.id!, role: .viewer,
-                nodeType: .project, nodeID: project.id!, createdBy: nil, on: app.db)
-
-            try await app.test(.POST, "/api/authorization/check") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    AuthorizationController.CheckRequest(checks: [
-                        self.item(
-                            key: "manage_org", action: "org:update",
-                            node: IAMNode(type: .organization, id: org.id!)),
-                        self.item(
-                            key: "view_proj", action: "project:read",
-                            node: IAMNode(type: .project, id: project.id!)),
-                    ]))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let decoded = try res.content.decode(AuthorizationController.CheckResponse.self)
-                let orgResult = decoded.results["manage_org"]
-                let projResult = decoded.results["view_proj"]
-                #expect(orgResult == false)
-                #expect(projResult == true)
-            }
-        }
-    }
-
     @Test("Canonical actions and typed nodes are evaluated directly")
     func canonicalActionVocabulary() async throws {
         try await withApp { app, user, org, project, token in
@@ -100,12 +69,16 @@ final class AuthorizationCheckTests {
                         self.item(
                             key: "org_read", action: "org:read",
                             node: IAMNode(type: .organization, id: org.id!)),
+                        self.item(
+                            key: "org_update", action: "org:update",
+                            node: IAMNode(type: .organization, id: org.id!)),
                     ]))
             } afterResponse: { res in
                 #expect(res.status == .ok)
                 let decoded = try res.content.decode(AuthorizationController.CheckResponse.self)
                 #expect(decoded.results["read"] == true)
                 #expect(decoded.results["update"] == false)
+                #expect(decoded.results["org_update"] == false)
                 // Membership-derived, no binding behind it.
                 #expect(decoded.results["org_read"] == true)
             }

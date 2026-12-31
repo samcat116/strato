@@ -6,12 +6,12 @@ import VaporTesting
 import AppTestSupport
 @testable import App
 
-@Suite("The issuer of identity tokens", .serialized, .postgresFixture)
+@Suite("The issuer of identity tokens", .serialized)
 struct IdentityTokenIssuerTests {
     private static let issuer = "https://strato.example.com/api/public/identity"
     private static let discoveryPath = "/api/public/identity/.well-known/openid-configuration"
 
-    @Test("Anyone can follow the issuer to its keys")
+    @Test("Anyone can follow the issuer to its keys", .postgresFixture)
     func discovery() async throws {
         try await withTestApp { app in
             try await app.test(.GET, Self.discoveryPath) { #expect($0.status == .notFound) }

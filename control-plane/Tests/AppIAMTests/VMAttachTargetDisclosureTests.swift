@@ -224,60 +224,33 @@ struct VMAttachTargetDisclosureTests {
         let forbidden = try await attach(
             endpoint, vmId: fixture.foreignVMId, as: fixture.homeEditorToken, on: fixture.app)
 
-        #expect(unknown.status == .notFound, sourceLocation: sourceLocation)
-        #expect(forbidden.status == .notFound, sourceLocation: sourceLocation)
+        #expect(unknown.status == .notFound, "\(endpoint)", sourceLocation: sourceLocation)
+        #expect(forbidden.status == .notFound, "\(endpoint)", sourceLocation: sourceLocation)
         #expect(
             unknown.reason.replacingOccurrences(of: unknownId.uuidString, with: "")
                 == forbidden.reason.replacingOccurrences(
                     of: fixture.foreignVMId.uuidString, with: ""),
-            sourceLocation: sourceLocation)
+            "\(endpoint)", sourceLocation: sourceLocation)
     }
 
     // MARK: - One answer per site
 
-    @Test("Volume attach cannot tell a missing VM from a forbidden one")
-    func volumeAttachHidesExistence() async throws {
+    /// Volume attach answered `404 "VM not found"` for the missing one and `403`
+    /// for the forbidden one; the others `400 "VM {id} does not exist"` ahead of
+    /// any check at all.
+    @Test("No endpoint that takes a body vmId tells a missing VM from a forbidden one")
+    func attachHidesExistence() async throws {
         try await withApp { fixture in
-            // Was `404 "VM not found"` for the missing one and `403` for the
-            // forbidden one.
-            try await self.expectIndistinguishable(.volume(fixture.volumeId), fixture: fixture)
+            for endpoint in Self.allEndpoints(fixture) {
+                try await self.expectIndistinguishable(endpoint, fixture: fixture)
+            }
 
-            // Nothing was bound on the way to the refusal.
+            // Nothing was bound on the way to the refusals.
             let volume = try #require(try await Volume.find(fixture.volumeId, on: fixture.app.db))
             #expect(volume.$vm.id == nil)
             #expect(volume.status == .available)
-        }
-    }
-
-    @Test("Security-group attach cannot tell a missing VM from a forbidden one")
-    func securityGroupAttachHidesExistence() async throws {
-        try await withApp { fixture in
-            // Was `400 "VM {id} does not exist"` ahead of any check at all.
-            try await self.expectIndistinguishable(.securityGroup(fixture.groupId), fixture: fixture)
-
             let memberships = try await VMInterfaceSecurityGroup.query(on: fixture.app.db).count()
             #expect(memberships == 0)
-        }
-    }
-
-    @Test("Security-group detach cannot tell a missing VM from a forbidden one")
-    func securityGroupDetachHidesExistence() async throws {
-        try await withApp { fixture in
-            // Detach resolves its target through the same `resolveTargetNIC`,
-            // so it moved off `400 "VM {id} does not exist"` with attach. The
-            // group need not be attached to anything: the target resolution
-            // refuses before the membership read.
-            try await self.expectIndistinguishable(
-                .securityGroupDetach(fixture.groupId), fixture: fixture)
-        }
-    }
-
-    @Test("Floating-IP attach cannot tell a missing VM from a forbidden one")
-    func floatingIPAttachHidesExistence() async throws {
-        try await withApp { fixture in
-            // Was `400 "VM {id} does not exist"` ahead of any check at all.
-            try await self.expectIndistinguishable(.floatingIP(fixture.floatingIpId), fixture: fixture)
-
             let floatingIP = try #require(
                 try await FloatingIP.find(fixture.floatingIpId, on: fixture.app.db))
             #expect(floatingIP.$interface.id == nil)
@@ -332,30 +305,24 @@ struct VMAttachTargetDisclosureTests {
         ]
     }
 
-    @Test("Every endpoint taking a body vmId answers one status for an unknown id")
-    func allSitesAgreeOnUnknownVM() async throws {
-        try await withApp { fixture in
-            for endpoint in Self.allEndpoints(fixture) {
-                let refusal = try await self.attach(
-                    endpoint, vmId: UUID(), as: fixture.adminToken, on: fixture.app)
-                // Even for a system admin: the id names nothing, so there is
-                // nothing to authorize and nothing to disclose.
-                #expect(refusal.status == .notFound)
-            }
-        }
-    }
-
-    @Test("A caller who can reach the VM gets the refusal behind the check, not 404")
+    @Test("A caller who can reach every VM gets 404 for an unknown id, and the containment refusal for a real one")
     func reachableVMFallsThroughToContainment() async throws {
         try await withApp { fixture in
-            // The admin holds rights in both projects — the case the
-            // containment guard exists for. Reaching a `400` proves the `404`
-            // above is the VM check answering, not a blanket not-found.
             for endpoint in Self.allEndpoints(fixture) {
-                let refusal = try await self.attach(
+                // Even for a system admin: the id names nothing, so there is
+                // nothing to authorize and nothing to disclose.
+                let unknown = try await self.attach(
+                    endpoint, vmId: UUID(), as: fixture.adminToken, on: fixture.app)
+                #expect(unknown.status == .notFound, "\(endpoint)")
+
+                // The admin holds rights in both projects — the case the
+                // containment guard exists for. Reaching a `400` proves the
+                // `404` above is the VM check answering, not a blanket
+                // not-found.
+                let foreign = try await self.attach(
                     endpoint, vmId: fixture.foreignVMId, as: fixture.adminToken, on: fixture.app)
-                #expect(refusal.status == .badRequest)
-                #expect(refusal.reason.contains("belongs to a different project than"))
+                #expect(foreign.status == .badRequest, "\(endpoint)")
+                #expect(foreign.reason.contains("belongs to a different project than"), "\(endpoint)")
             }
         }
     }

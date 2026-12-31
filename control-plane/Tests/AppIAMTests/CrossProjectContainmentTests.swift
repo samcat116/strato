@@ -327,7 +327,7 @@ final class CrossProjectContainmentTests {
         }
     }
 
-    @Test("Attaching a DNS zone to a network in another project is refused with 400")
+    @Test("Attaching a DNS zone to a network in another project, or detaching it, is refused with 400")
     func dnsZoneAttachCrossProject() async throws {
         try await withApp { fixture in
             let zoneId = try await self.createZone(
@@ -336,11 +336,12 @@ final class CrossProjectContainmentTests {
             let network = try await self.createNetwork(
                 app: fixture.app, project: fixture.other, name: "dns-other-net",
                 subnet: "10.80.0.0/24", gateway: "10.80.0.1")
+            let networkID = try network.requireID()
 
             // Was 409.
             try await fixture.app.test(.POST, "/api/dns-zones/\(zoneId)/networks") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: fixture.adminToken)
-                try req.content.encode(AttachDNSZoneRequest(networkId: try network.requireID()))
+                try req.content.encode(AttachDNSZoneRequest(networkId: networkID))
             } afterResponse: { res in
                 #expect(res.status == .badRequest)
                 #expect(res.body.string.contains("Network \(Self.sharedReason) the DNS zone"))
@@ -348,22 +349,8 @@ final class CrossProjectContainmentTests {
 
             let attachments = try await DNSZoneNetwork.query(on: fixture.app.db).all()
             #expect(attachments.isEmpty)
-        }
-    }
 
-    @Test("Detaching a DNS zone from a network in another project is refused with 400")
-    func dnsZoneDetachCrossProject() async throws {
-        try await withApp { fixture in
-            // `authorizedNetwork` serves both halves of the attachment API, so
-            // detach moved off 409 with attach and is pinned here too.
-            let zoneId = try await self.createZone(
-                app: fixture.app, token: fixture.adminToken, project: fixture.home,
-                name: "detach.internal")
-            let network = try await self.createNetwork(
-                app: fixture.app, project: fixture.other, name: "dns-detach-net",
-                subnet: "10.82.0.0/24", gateway: "10.82.0.1")
-
-            let networkID = try network.requireID()
+            // `authorizedNetwork` serves both halves of the attachment API.
             try await fixture.app.test(.DELETE, "/api/dns-zones/\(zoneId)/networks/\(networkID)") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: fixture.adminToken)
             } afterResponse: { res in
@@ -419,58 +406,8 @@ final class CrossProjectContainmentTests {
     /// The refusal must never reach a caller who could not otherwise see the
     /// other resource: answering "that lives in another project" before the
     /// authorization check turns the endpoint into a project-membership oracle.
-    /// Security groups and floating IPs compared projects first until #777.
-
-    @Test("Security-group attach checks VM permission before it compares projects")
-    func securityGroupAttachAuthorizesFirst() async throws {
-        try await withApp { fixture in
-            let group = try await self.createGroup(
-                app: fixture.app, token: fixture.adminToken, project: fixture.home,
-                name: "ordering-home-group")
-            let network = try await self.createNetwork(
-                app: fixture.app, project: fixture.other, name: "sg-ordering-net",
-                subnet: "10.61.0.0/24", gateway: "10.61.0.1")
-            let vm = try await self.createVMWithNIC(
-                app: fixture.app, project: fixture.other, network: network)
-
-            try await fixture.app.test(.POST, "/api/security-groups/\(group.id)/attach") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.homeEditorToken)
-                try req.content.encode(AttachSecurityGroupRequest(vmId: try vm.requireID()))
-            } afterResponse: { res in
-                // The VM check, not an earlier one on the group: the editor
-                // holds `securitygroup:attach` on `home`. Its refusal is the
-                // not-found one an absent VM gets (#881), so what this pins is
-                // that the containment message never appears.
-                #expect(res.status == .notFound)
-                #expect(!res.body.string.contains(Self.sharedReason))
-            }
-        }
-    }
-
-    @Test("Floating-IP attach checks VM permission before it compares projects")
-    func floatingIPAttachAuthorizesFirst() async throws {
-        try await withApp { fixture in
-            let floatingIpId = try await self.createFloatingIP(
-                app: fixture.app, org: fixture.org, token: fixture.adminToken, project: fixture.home)
-            let network = try await self.createNetwork(
-                app: fixture.app, project: fixture.other, name: "fip-ordering-net",
-                subnet: "10.71.0.0/24", gateway: "10.71.0.1")
-            let vm = try await self.createVMWithNIC(
-                app: fixture.app, project: fixture.other, network: network, address: "10.71.0.5")
-
-            try await fixture.app.test(.POST, "/api/floating-ips/\(floatingIpId)/attach") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.homeEditorToken)
-                try req.content.encode(["vmId": try vm.requireID().uuidString])
-            } afterResponse: { res in
-                // The VM check, not an earlier one on the floating IP: the
-                // editor holds `floatingip:attach` on `home`. Not-found rather
-                // than forbidden since #881 — see the security-group twin.
-                #expect(res.status == .notFound)
-                #expect(!res.body.string.contains(Self.sharedReason))
-            }
-        }
-    }
-
+    /// Security-group and floating-IP attach compared projects first until #777;
+    /// `VMAttachTargetDisclosureTests` pins that they answer as for a missing VM.
     @Test("DNS zone attach checks network permission before it compares projects")
     func dnsZoneAttachAuthorizesFirst() async throws {
         try await withApp { fixture in

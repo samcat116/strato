@@ -235,7 +235,10 @@ final class AdminExceptionPathTests {
     /// `platform-agent-foreign-workloads`: while an agent hosts another
     /// organization's VM, a delegated org admin may not force it offline. This
     /// used to be `requireNoForeignWorkloads` in the controller.
-    @Test("A delegated org admin cannot force-offline an agent hosting another org's VM")
+    ///
+    /// The forbid names `!principal.systemAdmin`, so a system admin still gets
+    /// through — a `forbid` otherwise beats `platform-system-admin` too.
+    @Test("Only a system admin can force-offline an agent hosting another org's VM")
     func foreignWorkloadForbidBindsOrgAdmin() async throws {
         try await withApp { app, builder in
             let homeOrg = try await builder.createOrganization(name: "Home Org")
@@ -270,31 +273,12 @@ final class AdminExceptionPathTests {
             } afterResponse: { res in
                 #expect(res.status == .forbidden)
             }
-        }
-    }
 
-    /// The same forbid names `!principal.systemAdmin`, so a system admin still
-    /// gets through — a `forbid` otherwise beats `platform-system-admin` too.
-    @Test("A system admin can still force-offline an agent hosting a foreign VM")
-    func foreignWorkloadForbidExemptsSystemAdmin() async throws {
-        try await withApp { app, builder in
-            let homeOrg = try await builder.createOrganization(name: "Home Org")
-            let foreignOrg = try await builder.createOrganization(name: "Foreign Org")
-            let admin = try await builder.createUser(
+            let systemAdmin = try await builder.createUser(
                 username: "fw-sysadmin", email: "fw-sysadmin@example.com", isSystemAdmin: true)
-            let token = try await admin.generateAPIKey(on: app.db)
-
-            let agent = try await makeAgent(app, name: "fw-agent-2", org: homeOrg)
-
-            let foreignProject = try await builder.createProject(
-                name: "Foreign Project", description: "d", organization: foreignOrg)
-            let vm = try await builder.createVM(name: "foreign-vm-2", project: foreignProject)
-            vm.hypervisorId = try agent.requireID().uuidString
-            try await vm.save(on: app.db)
-            try await rebuildPolicySet(app)
-
-            try await app.test(.POST, "/api/agents/\(try agent.requireID().uuidString)/actions/force-offline") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            let systemToken = try await systemAdmin.generateAPIKey(on: app.db)
+            try await app.test(.POST, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: systemToken)
             } afterResponse: { res in
                 #expect(res.status != .forbidden)
             }

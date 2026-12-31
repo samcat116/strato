@@ -108,42 +108,32 @@ struct ExternalProjectEditorTests {
         }
     }
 
-    @Test("An external editor creates and lists VMs and sandboxes in their project", arguments: Selection.allCases)
-    func editorCreatesAndLists(selection: Selection) async throws {
+    @Test(
+        "An external editor creates and lists VMs and sandboxes in their project alone, and nobody else does",
+        arguments: Selection.allCases)
+    func roleDecidesWhatIsReached(selection: Selection) async throws {
         try await withFixture(selection) { (fixture: Fixture) async throws in
             let token = fixture.editorToken
             #expect(try await fixture.createVM(named: "ext-vm", in: fixture.project, token: token) == .accepted)
             #expect(try await fixture.createSandbox(named: "ext-sb", in: fixture.project, token: token) == .accepted)
 
+            // The role reaches no other project of that organization.
+            #expect(try await fixture.createVM(named: "no-vm", in: fixture.otherProject, token: token) == .forbidden)
+            #expect(
+                try await fixture.createSandbox(named: "no-sb", in: fixture.otherProject, token: token) == .forbidden)
+
+            // Someone without a role creates nothing there.
+            let outsider = fixture.outsiderToken
+            #expect(try await fixture.createVM(named: "no-vm", in: fixture.project, token: outsider) == .forbidden)
+            #expect(
+                try await fixture.createSandbox(named: "no-sb", in: fixture.project, token: outsider) == .forbidden)
+
             #expect(
                 try await fixture.names(at: "/api/vms", token: token)
                     == ["ext-vm", "home-vm-\(fixture.project.name)"].sorted())
             #expect(try await fixture.names(at: "/api/sandboxes", token: token) == ["ext-sb"])
-        }
-    }
-
-    @Test("The role reaches no other project of that organization", arguments: Selection.allCases)
-    func editorIsRefusedElsewhere(selection: Selection) async throws {
-        try await withFixture(selection) { (fixture: Fixture) async throws in
-            let token = fixture.editorToken
-            #expect(try await fixture.createVM(named: "no-vm", in: fixture.otherProject, token: token) == .forbidden)
-            #expect(
-                try await fixture.createSandbox(named: "no-sb", in: fixture.otherProject, token: token) == .forbidden)
-        }
-    }
-
-    @Test("Someone without a role creates and sees nothing there", arguments: Selection.allCases)
-    func outsiderReachesNothing(selection: Selection) async throws {
-        try await withFixture(selection) { (fixture: Fixture) async throws in
-            #expect(
-                try await fixture.createSandbox(named: "sb", in: fixture.project, token: fixture.editorToken)
-                    == .accepted)
-
-            let token = fixture.outsiderToken
-            #expect(try await fixture.createVM(named: "no-vm", in: fixture.project, token: token) == .forbidden)
-            #expect(try await fixture.createSandbox(named: "no-sb", in: fixture.project, token: token) == .forbidden)
-            #expect(try await fixture.names(at: "/api/vms", token: token).isEmpty)
-            #expect(try await fixture.names(at: "/api/sandboxes", token: token).isEmpty)
+            #expect(try await fixture.names(at: "/api/vms", token: outsider).isEmpty)
+            #expect(try await fixture.names(at: "/api/sandboxes", token: outsider).isEmpty)
         }
     }
 }

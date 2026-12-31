@@ -59,7 +59,7 @@ final class WhoCanCeilingTests {
         result.principals.first { $0.principal.type == .user && $0.principal.id == user.id }
     }
 
-    @Test("who-can marks a grant that a policy blocks, and can() agrees")
+    @Test("who-can marks a grant that a policy blocks, and can() and the authorizer agree")
     func blockedGrant() async throws {
         try await withApp { app in
             let tree = try await buildTree(app, prefix: "MatcherCeil")
@@ -69,37 +69,22 @@ final class WhoCanCeilingTests {
                 action: "vm:delete", node: tree.vmNode, app: app, on: app.db)
             #expect(entry(deleteResult, for: tree.user)?.ceilinged == true)
             #expect(deleteResult.ceilings.map(\.id) == [block.id])
-            let canDelete = try await WhoCanService.can(
-                principalType: .user, principalID: tree.user.id!, action: "vm:delete",
-                node: tree.vmNode, app: app, on: app.db)
-            #expect(!canDelete)
 
             // An action the ceiling does not cover is not ceilinged.
             let startResult = try await WhoCanService.whoCan(
                 action: "vm:start", node: tree.vmNode, app: app, on: app.db)
             #expect(entry(startResult, for: tree.user)?.ceilinged == false)
-            let canStart = try await WhoCanService.can(
-                principalType: .user, principalID: tree.user.id!, action: "vm:start",
-                node: tree.vmNode, app: app, on: app.db)
-            #expect(canStart)
-        }
-    }
 
-    @Test("who-can and can agree with the authorizer across a block")
-    func agreesWithAuthorizer() async throws {
-        try await withApp { app in
-            let tree = try await buildTree(app, prefix: "Agree")
-            try await saveBlock(["vm:delete"], at: tree.orgNode, on: app.db)
-
-            for action in ["vm:delete", "vm:start", "vm:read"] {
+            for (action, expected) in [("vm:delete", false), ("vm:start", true), ("vm:read", true)] {
                 let can = try await WhoCanService.can(
                     principalType: .user, principalID: tree.user.id!, action: action,
                     node: tree.vmNode, app: app, on: app.db)
+                #expect(can == expected, "can() on \(action)")
                 let decision = try await IAMAuthorizer.authorize(
                     userID: tree.user.id!, action: action, node: tree.vmNode,
                     context: IAMCheckContext(path: "/test", method: "GET", requestID: nil),
                     state: .detached, app: app, db: app.db)
-                #expect(can == decision.allowed, "disagreement on \(action)")
+                #expect(decision.allowed == expected, "the authorizer on \(action)")
             }
         }
     }

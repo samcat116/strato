@@ -39,7 +39,7 @@ final class ConsoleSessionManagerTests: BaseTestCase {
         }
     }
 
-    @Test("Agent disconnect tears down that agent's console sessions")
+    @Test("Agent disconnect ends that agent's console sessions and unattached graphics sessions, and no other's")
     func agentDisconnectClosesSessions() async throws {
         try await withTestApp { app in
             let manager = app.consoleSessionManager
@@ -76,17 +76,31 @@ final class ConsoleSessionManagerTests: BaseTestCase {
                 websocket: nil
             )
 
+            // A mint whose agent socket dropped can only ever fail on attach — and it
+            // would fail after the upgrade, where explaining why is hardest.
+            let userId = UUID()
+            let doomed = manager.createPendingVNCSession(
+                vmId: vmId, agentKey: agentKey("console-agent"), ownerID: userId)
+            let survivor = manager.createPendingVNCSession(
+                vmId: UUID().uuidString, agentKey: agentKey("other-agent"), ownerID: userId)
+
             manager.closeAllSessions(forAgent: agentKey("console-agent"), reason: "agent disconnected")
 
             #expect(manager.getSession(sessionId: firstSession) == nil)
             #expect(manager.getSession(sessionId: secondSession) == nil)
             let vmIndex = manager.getSessionsForVM(vmId: vmId)
             #expect(vmIndex.isEmpty)
+            #expect(throws: ConsoleSessionError.self) {
+                try manager.attachVNCSession(
+                    sessionId: doomed.sessionId, vmId: vmId, ownerID: userId, websocket: nil)
+            }
 
-            // The other agent's session is untouched.
+            // The other agent's sessions are untouched.
             #expect(manager.getSession(sessionId: otherSession) != nil)
             let otherIndex = manager.getSessionsForVM(vmId: otherVmId)
             #expect(otherIndex.count == 1)
+            try manager.attachVNCSession(
+                sessionId: survivor.sessionId, vmId: survivor.vmId, ownerID: userId, websocket: nil)
         }
     }
 
@@ -166,44 +180,16 @@ final class ConsoleSessionManagerTests: BaseTestCase {
     /// hand-escaped string that broke on a newline would put the failure right
     /// back where it started: a blank "Disconnected".
     @Test("An error control frame stays valid JSON for reasons with awkward characters")
-    func errorControlFrameSurvivesAwkwardReasons() async throws {
-        try await withTestApp { _ in
-            let reason = "VM \"x\" has no display:\n\tuse a \\qemu\\ image"
-            let frame = ConsoleSessionManager.errorControlFrame(reason)
+    func errorControlFrameSurvivesAwkwardReasons() throws {
+        let reason = "VM \"x\" has no display:\n\tuse a \\qemu\\ image"
+        let frame = ConsoleSessionManager.errorControlFrame(reason)
 
-            struct Decoded: Decodable {
-                let type: String
-                let message: String
-            }
-            let decoded = try JSONDecoder().decode(Decoded.self, from: Data(frame.utf8))
-            #expect(decoded.type == "error")
-            #expect(decoded.message == reason)
+        struct Decoded: Decodable {
+            let type: String
+            let message: String
         }
-    }
-
-    /// A mint whose agent socket dropped can only ever fail on attach — and it
-    /// would fail after the upgrade, where explaining why is hardest.
-    @Test("Agent disconnect drops that agent's unattached graphics sessions")
-    func agentDisconnectDropsPendingVNCSessions() async throws {
-        try await withTestApp { app in
-            let manager = app.consoleSessionManager
-            let vmId = UUID().uuidString
-            let userId = UUID()
-
-            let doomed = manager.createPendingVNCSession(
-                vmId: vmId, agentKey: agentKey("console-agent"), ownerID: userId)
-            let survivor = manager.createPendingVNCSession(
-                vmId: UUID().uuidString, agentKey: agentKey("other-agent"), ownerID: userId)
-
-            manager.closeAllSessions(forAgent: agentKey("console-agent"), reason: "agent disconnected")
-
-            #expect(throws: ConsoleSessionError.self) {
-                try manager.attachVNCSession(
-                    sessionId: doomed.sessionId, vmId: vmId, ownerID: userId, websocket: nil)
-            }
-            // The other agent's mint is untouched.
-            try manager.attachVNCSession(
-                sessionId: survivor.sessionId, vmId: survivor.vmId, ownerID: userId, websocket: nil)
-        }
+        let decoded = try JSONDecoder().decode(Decoded.self, from: Data(frame.utf8))
+        #expect(decoded.type == "error")
+        #expect(decoded.message == reason)
     }
 }

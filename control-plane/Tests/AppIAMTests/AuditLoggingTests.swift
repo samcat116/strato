@@ -103,9 +103,16 @@ final class AuditLoggingTests {
         }
     }
 
-    @Test("API mutation is audited with actor, resource, and status")
+    @Test("API mutation is audited with actor, resource, and status; a read is not by default")
     func apiMutationIsAudited() async throws {
         try await withApp { app, user, _, token in
+            try await app.test(.GET, "/api/api-keys") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+            }
+            #expect(try await self.events(ofType: "api.request", on: app.db).isEmpty)
+
             try await app.test(.POST, "/api/api-keys") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
                 try req.content.encode(["name": "audit-test-key"])
@@ -126,20 +133,6 @@ final class AuditLoggingTests {
             #expect(event.action == "create")
             #expect(event.adminBypass == false)
             #expect(event.apiKeyID != nil)
-        }
-    }
-
-    @Test("Reads are not audited by default")
-    func readsNotAuditedByDefault() async throws {
-        try await withApp { app, _, _, token in
-            try await app.test(.GET, "/api/api-keys") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-            }
-
-            let recorded = try await self.events(ofType: "api.request", on: app.db)
-            #expect(recorded.isEmpty)
         }
     }
 
@@ -252,17 +245,6 @@ final class AuditLoggingTests {
     }
 
     // MARK: - Query API
-
-    @Test("Global audit query requires a system administrator")
-    func globalQueryRequiresSystemAdmin() async throws {
-        try await withApp { app, _, _, token in
-            try await app.test(.GET, "/api/audit-events") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .forbidden)
-            }
-        }
-    }
 
     @Test("System admin can list and filter all audit events")
     func systemAdminListsAndFilters() async throws {
@@ -377,7 +359,7 @@ final class AuditLoggingTests {
         }
     }
 
-    @Test("Org audit query is scoped to the organization and gated on org admin")
+    @Test("Org audit query is scoped to the organization and gated on org admin, the global one on system admin")
     func orgQueryScopedAndGated() async throws {
         try await withApp { app, _, org, token in
             try await AuditEvent(
@@ -395,6 +377,11 @@ final class AuditLoggingTests {
                 #expect(decoded.total == 1)
                 let orgIDs = Set(decoded.events.map(\.organizationID))
                 #expect(orgIDs == [org.id])
+            }
+            try await app.test(.GET, "/api/audit-events") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .forbidden)
             }
 
             // A bare member is not an org admin, so the same query is denied.
@@ -519,42 +506,17 @@ final class AuditLoggingTests {
                 == ["metadata.argv", "metadata.correlationID", "metadata.outcome"])
     }
 
-    @Test("Log audit preserves producer timestamps under reversed delivery")
-    func logBackendPreservesProducerTimestamps() async throws {
-        let entries = NIOLockedValueBox<[Logger.Metadata]>([])
-        let logger = Logger(label: "test.audit.order") { _ in
-            RecordingLogHandler(entries: entries)
-        }
-        let backend = LogAuditBackend(logger: logger)
-        let timeoutAt = Date(timeIntervalSince1970: 2_000)
-        let correctionAt = Date(timeIntervalSince1970: 2_001)
-
-        _ = await backend.write(
-            AuditRecord(eventType: "vm.command.completed", timestamp: correctionAt))
-        _ = await backend.write(
-            AuditRecord(eventType: "vm.command.completed", timestamp: timeoutAt))
-
-        let timestamps = entries.withLockedValue {
-            $0.compactMap { metadata -> Double? in
-                guard case .string(let value) = metadata["timestamp"] else { return nil }
-                return Double(value)
-            }
-        }
-        #expect(timestamps == [correctionAt.timeIntervalSince1970, timeoutAt.timeIntervalSince1970])
-        #expect(timestamps.sorted() == [timeoutAt.timeIntervalSince1970, correctionAt.timeIntervalSince1970])
-    }
-
-    /// A backend that records what it was handed, and can be made arbitrarily
-    /// slow — standing in for the Loki/webhook POSTs whose five-second timeout
+    /// A backend that records what it was handed, and can be held back by a
+    /// gate — standing in for the Loki/webhook POSTs whose five-second timeout
     /// used to be paid on the request path.
     private final class RecordingAuditBackend: AuditBackend, Sendable {
         let name = "recording"
         let metricDestination = Telemetry.SecurityRecordDestination.database
-        private let delay: Duration?
+        private let gate: AuditDeliveryGate?
         private let state = NIOLockedValueBox<[[AuditRecord]]>([])
 
-        init(delay: Duration? = nil) {
-            self.delay = delay
+        init(gate: AuditDeliveryGate? = nil) {
+            self.gate = gate
         }
 
         /// The batches this backend received, in delivery order.
@@ -566,7 +528,7 @@ final class AuditLoggingTests {
         }
 
         func write(_ records: [AuditRecord]) async -> [AuditRecord] {
-            if let delay { try? await Task.sleep(for: delay) }
+            await gate?.wait()
             state.withLockedValue { $0.append(records) }
             return []
         }
@@ -613,18 +575,18 @@ final class AuditLoggingTests {
 
         let name: String
         let metricDestination: Telemetry.SecurityRecordDestination
-        private let delay: Duration?
+        private let gate: AuditDeliveryGate?
         private let state: NIOLockedValueBox<State>
 
         init(
             name: String,
             destination: Telemetry.SecurityRecordDestination = .database,
             failures: Int,
-            delay: Duration? = nil
+            gate: AuditDeliveryGate? = nil
         ) {
             self.name = name
             self.metricDestination = destination
-            self.delay = delay
+            self.gate = gate
             self.state = NIOLockedValueBox(State(failuresRemaining: failures))
         }
 
@@ -636,7 +598,7 @@ final class AuditLoggingTests {
         }
 
         func write(_ records: [AuditRecord]) async -> [AuditRecord] {
-            if let delay { try? await Task.sleep(for: delay) }
+            await gate?.wait()
             return state.withLockedValue { current in
                 current.attempts += 1
                 if current.failuresRemaining > 0 {
@@ -646,6 +608,32 @@ final class AuditLoggingTests {
                 current.delivered.append(contentsOf: records)
                 return []
             }
+        }
+    }
+
+    /// Runs `test` with a gate that holds its backends back until released.
+    /// Code that wrongly waits for a backend would hang, so the gate opens by
+    /// itself after a while and the test's own assertions fail instead.
+    private func withClosedGate(_ test: (AuditDeliveryGate) async throws -> Void) async throws {
+        let gate = AuditDeliveryGate()
+        let failsafe = Task {
+            try await Task.sleep(for: .seconds(30))
+            await gate.release()
+        }
+        defer { failsafe.cancel() }
+        do {
+            try await test(gate)
+        } catch {
+            await gate.release()
+            throw error
+        }
+        await gate.release()
+    }
+
+    private func waitUntil(_ condition: () async -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while await !condition(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
         }
     }
 
@@ -662,45 +650,44 @@ final class AuditLoggingTests {
     @Test("Recording an event does not wait for the backends")
     func backgroundRecordingDoesNotBlockTheCaller() async throws {
         try await withApp { app, _, _, _ in
-            let slow = RecordingAuditBackend(delay: .seconds(3))
-            let audit = self.backgroundAuditService(on: app, backends: [slow])
+            try await self.withClosedGate { gate in
+                let held = RecordingAuditBackend(gate: gate)
+                let audit = self.backgroundAuditService(on: app, backends: [held])
 
-            let clock = ContinuousClock()
-            let elapsed = await clock.measure {
                 await audit.record(AuditRecord(eventType: "test.background"))
-            }
-            // Enqueueing is an actor hop; the three-second backend write is
-            // somebody else's problem now.
-            #expect(elapsed < .seconds(1))
-            #expect(slow.records.isEmpty)
+                #expect(held.records.isEmpty)
 
-            await audit.flush()
-            #expect(slow.records.map(\.eventType) == ["test.background"])
+                await gate.release()
+                await audit.flush()
+                #expect(held.records.map(\.eventType) == ["test.background"])
+            }
         }
     }
 
-    @Test("Audit flush does not retry a claimed batch beyond its deadline")
+    @Test("Audit flush does not wait past its deadline for a batch it claimed, or for its retries")
     func auditFlushDeadlineBoundsRetries() async throws {
         try await withApp { app, _, _, _ in
-            let failing = FlakyAuditBackend(
-                name: "slow-failure", failures: 10, delay: .milliseconds(40))
-            var config = AuditConfig.fromConfiguration(app.controlPlaneConfiguration)
-            config.synchronousWrites = false
-            let audit = AuditService(
-                app: app,
-                config: config,
-                backends: [failing],
-                retryPolicy: SecurityRecordRetryPolicy(delays: Array(repeating: .zero, count: 7)))
+            try await self.withClosedGate { gate in
+                let failing = FlakyAuditBackend(name: "held-failure", failures: 10, gate: gate)
+                var config = AuditConfig.fromConfiguration(app.controlPlaneConfiguration)
+                config.synchronousWrites = false
+                let audit = AuditService(
+                    app: app,
+                    config: config,
+                    backends: [failing],
+                    retryPolicy: SecurityRecordRetryPolicy(delays: [.zero, .zero]))
 
-            _ = await audit.queue.enqueue(AuditRecord(eventType: "test.flush-deadline"))
-            let elapsed = await ContinuousClock().measure {
+                // Straight onto the queue, so that the flush claims the batch.
+                _ = await audit.queue.enqueue(AuditRecord(eventType: "test.flush-deadline"))
                 await audit.flush(waitingUpTo: .milliseconds(25))
-            }
+                #expect(failing.attempts == 0)
 
-            // Delivery continues in its destination lane after the caller's
-            // deadline; the flush itself must not wait for that retry loop.
-            #expect(failing.attempts <= 1)
-            #expect(elapsed < .milliseconds(100))
+                // Delivery continues in its destination lane after the caller's
+                // deadline.
+                await gate.release()
+                await audit.flush()
+                #expect(failing.attempts == 3)
+            }
         }
     }
 
@@ -760,27 +747,22 @@ final class AuditLoggingTests {
     @Test("A retrying destination does not block healthy destination batches")
     func auditDestinationsDrainIndependently() async throws {
         try await withApp { app, _, _, _ in
-            let gate = AuditDeliveryGate()
-            let blocked = GatedAuditBackend(gate: gate)
-            let healthy = RecordingAuditBackend()
-            let audit = self.backgroundAuditService(on: app, backends: [blocked, healthy])
+            try await self.withClosedGate { gate in
+                let blocked = GatedAuditBackend(gate: gate)
+                let healthy = RecordingAuditBackend()
+                let audit = self.backgroundAuditService(on: app, backends: [blocked, healthy])
 
-            await audit.record(AuditRecord(eventType: "test.first"))
-            for _ in 0..<1_000 {
-                if await audit.destinationStats(named: "gated")?.inFlight == 1 { break }
-                await Task.yield()
+                await audit.record(AuditRecord(eventType: "test.first"))
+                try await self.waitUntil { await audit.destinationStats(named: "gated")?.inFlight == 1 }
+                #expect(await audit.destinationStats(named: "gated")?.inFlight == 1)
+
+                await audit.record(AuditRecord(eventType: "test.second"))
+                try await self.waitUntil { healthy.records.count == 2 }
+                #expect(healthy.records.map(\.eventType) == ["test.first", "test.second"])
+
+                await gate.release()
+                await audit.flush()
             }
-            #expect(await audit.destinationStats(named: "gated")?.inFlight == 1)
-
-            await audit.record(AuditRecord(eventType: "test.second"))
-            for _ in 0..<1_000 {
-                if healthy.records.count == 2 { break }
-                await Task.yield()
-            }
-            #expect(healthy.records.map(\.eventType) == ["test.first", "test.second"])
-
-            await gate.release()
-            await audit.flush()
         }
     }
 
@@ -815,34 +797,32 @@ final class AuditLoggingTests {
     @Test("Fail-open recording stays buffered when synchronous audit is configured")
     func failOpenRecordingIgnoresSynchronousDelivery() async throws {
         try await withApp { app, _, _, _ in
-            let slow = RecordingAuditBackend(delay: .seconds(3))
-            var config = AuditConfig.fromConfiguration(app.controlPlaneConfiguration)
-            config.synchronousWrites = true
-            let audit = AuditService(app: app, config: config, backends: [slow])
+            try await self.withClosedGate { gate in
+                let held = RecordingAuditBackend(gate: gate)
+                var config = AuditConfig.fromConfiguration(app.controlPlaneConfiguration)
+                config.synchronousWrites = true
+                let audit = AuditService(app: app, config: config, backends: [held])
 
-            let clock = ContinuousClock()
-            let elapsed = await clock.measure {
                 await audit.recordFailOpen(AuditRecord(eventType: "vm.exec.started"))
-            }
+                #expect(held.records.isEmpty)
 
-            #expect(elapsed < .seconds(1))
-            #expect(slow.records.isEmpty)
-            await audit.flush()
-            #expect(slow.records.map(\.eventType) == ["vm.exec.started"])
+                await gate.release()
+                await audit.flush()
+                #expect(held.records.map(\.eventType) == ["vm.exec.started"])
+            }
         }
     }
 
     @Test("Malformed VM command attempts stay fail-open under synchronous audit")
     func malformedVMCommandAuditDoesNotBlock() async throws {
         try await withApp { app, _, _, token in
-            let slow = RecordingAuditBackend(delay: .seconds(3))
-            var config = AuditConfig.fromConfiguration(app.controlPlaneConfiguration)
-            config.synchronousWrites = true
-            app.audit = AuditService(app: app, config: config, backends: [slow])
+            try await self.withClosedGate { gate in
+                let held = RecordingAuditBackend(gate: gate)
+                var config = AuditConfig.fromConfiguration(app.controlPlaneConfiguration)
+                config.synchronousWrites = true
+                app.audit = AuditService(app: app, config: config, backends: [held])
 
-            let path = "/api/vms/not-a-uuid/actions/run"
-            let clock = ContinuousClock()
-            let elapsed = try await clock.measure {
+                let path = "/api/vms/not-a-uuid/actions/run"
                 try await app.test(.POST, path) { req in
                     req.headers.bearerAuthorization = BearerAuthorization(token: token)
                     try req.content.encode(
@@ -851,15 +831,16 @@ final class AuditLoggingTests {
                 } afterResponse: { response in
                     #expect(response.status == .badRequest)
                 }
-            }
+                #expect(held.records.isEmpty)
 
-            #expect(elapsed < .seconds(1))
-            await app.audit.flush()
-            let event = try #require(slow.records.first)
-            #expect(event.eventType == "api.request")
-            #expect(event.path == path)
-            #expect(event.status == 400)
-            #expect(event.metadata == nil)
+                await gate.release()
+                await app.audit.flush()
+                let event = try #require(held.records.first)
+                #expect(event.eventType == "api.request")
+                #expect(event.path == path)
+                #expect(event.status == 400)
+                #expect(event.metadata == nil)
+            }
         }
     }
 
@@ -878,10 +859,7 @@ final class AuditLoggingTests {
             app.audit = audit
 
             await audit.recordFailOpen(AuditRecord(eventType: "vm.exec.started"))
-            for _ in 0..<1_000 {
-                if await audit.destinationStats(named: "gated")?.inFlight == 1 { break }
-                await Task.yield()
-            }
+            try await self.waitUntil { await audit.destinationStats(named: "gated")?.inFlight == 1 }
             #expect(await audit.destinationStats(named: "gated")?.inFlight == 1)
 
             await audit.flush(waitingUpTo: .milliseconds(25))

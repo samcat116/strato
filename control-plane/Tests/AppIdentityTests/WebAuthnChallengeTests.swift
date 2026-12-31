@@ -72,61 +72,26 @@ struct WebAuthnChallengeTests {
         }
     }
 
-    @Test("Consuming a challenge that was never stored fails")
-    func unknownChallengeIsRejected() async throws {
+    @Test("A challenge that was never stored, is for registration or has expired can't be consumed")
+    func unusableChallengesAreRejected() async throws {
         try await withTestApp { app in
             let service = makeService()
+            try await service.storeChallenge("for-registration", operation: "registration", on: app.db)
+            let expired = AuthenticationChallenge(challenge: "expired", operation: "authentication")
+            expired.expiresAt = Date().addingTimeInterval(-60)
+            try await expired.save(on: app.db)
 
-            await #expect(throws: App.WebAuthnError.self) {
-                try await service.consumeAuthenticationChallenge(
-                    "never-stored-\(UUID().uuidString)",
-                    on: app.db
-                )
-            }
-        }
-    }
-
-    @Test("A registration challenge cannot be consumed as authentication")
-    func wrongOperationIsRejected() async throws {
-        try await withTestApp { app in
-            let service = makeService()
-            let challenge = "reg-challenge-\(UUID().uuidString)"
-
-            try await service.storeChallenge(
-                challenge,
-                operation: "registration",
-                on: app.db
-            )
-
-            await #expect(throws: App.WebAuthnError.self) {
-                try await service.consumeAuthenticationChallenge(challenge, on: app.db)
+            for challenge in ["never-stored", "for-registration", "expired"] {
+                await #expect(throws: App.WebAuthnError.self, "\(challenge)") {
+                    try await service.consumeAuthenticationChallenge(challenge, on: app.db)
+                }
             }
 
             // The registration challenge must still exist (it was not consumed).
             let remaining = try await AuthenticationChallenge.query(on: app.db)
-                .filter(\.$challenge == challenge)
+                .filter(\.$challenge == "for-registration")
                 .count()
             #expect(remaining == 1)
-        }
-    }
-
-    @Test("An expired challenge is rejected and cannot be consumed")
-    func expiredChallengeIsRejected() async throws {
-        try await withTestApp { app in
-            let service = makeService()
-            let challenge = "expired-challenge-\(UUID().uuidString)"
-
-            // Insert a challenge whose expiry is already in the past.
-            let stored = AuthenticationChallenge(
-                challenge: challenge,
-                operation: "authentication"
-            )
-            stored.expiresAt = Date().addingTimeInterval(-60)
-            try await stored.save(on: app.db)
-
-            await #expect(throws: App.WebAuthnError.self) {
-                try await service.consumeAuthenticationChallenge(challenge, on: app.db)
-            }
         }
     }
 
@@ -134,51 +99,32 @@ struct WebAuthnChallengeTests {
     /// `userNotFound` (a 404 would make login a username-enumeration oracle).
     /// It returns a single decoy credential that is deterministic per
     /// (username, deployment key) and unguessable without the key.
-    @Test("Unknown username yields a deterministic, keyed decoy (no enumeration oracle)")
-    func unknownUsernameYieldsDeterministicDecoy() async throws {
-        try await withTestApp { app in
-            let service = makeService()
-            let username = "definitely-not-registered-\(UUID().uuidString)"
-
-            let a = try await service.beginAuthentication(for: username, decoyKey: "deploy-key-A", on: app.db)
-            let b = try await service.beginAuthentication(for: username, decoyKey: "deploy-key-A", on: app.db)
-            let c = try await service.beginAuthentication(for: username, decoyKey: "deploy-key-B", on: app.db)
-
-            // Shaped like a real single-passkey user, not an error.
-            #expect(a.allowCredentials?.count == 1)
-            // Stable per (username, key): a value that changed between requests
-            // would itself reveal the account is fake.
-            #expect(a.allowCredentials?.first?.id == b.allowCredentials?.first?.id)
-            // Keyed: a different deployment key produces a different decoy, so
-            // the id cannot be recomputed without the server secret.
-            #expect(a.allowCredentials?.first?.id != c.allowCredentials?.first?.id)
-        }
-    }
-
+    ///
     /// A registered user with zero passkeys (e.g. OIDC/SCIM JIT-provisioned)
-    /// must get the same single-decoy response as an unknown username — an
-    /// empty list here, while unknown usernames get a decoy, would identify
-    /// real passkey-less accounts just as effectively as the original 404.
-    @Test("Passkey-less user yields the same decoy shape as an unknown username")
-    func passkeylessUserYieldsDecoy() async throws {
+    /// must get the same: an empty list, while unknown usernames get a decoy,
+    /// would identify real passkey-less accounts just as effectively.
+    @Test("Unknown and passkey-less usernames yield a deterministic, keyed decoy (no enumeration oracle)")
+    func usernamesWithoutPasskeysYieldDeterministicDecoy() async throws {
         try await withTestApp { app in
             let service = makeService()
-            let username = "oidc-user-\(UUID().uuidString)"
-            let user = User(
-                username: username,
-                email: "\(username)@example.com",
-                displayName: "No Passkeys",
-                source: .oidc
-            )
-            try await user.save(on: app.db)
+            try await User(
+                username: "oidc-user", email: "oidc-user@example.com", displayName: "No Passkeys", source: .oidc
+            ).save(on: app.db)
 
-            let a = try await service.beginAuthentication(for: username, decoyKey: "deploy-key-A", on: app.db)
-            let b = try await service.beginAuthentication(for: username, decoyKey: "deploy-key-A", on: app.db)
+            for username in ["not-registered", "oidc-user"] {
+                let a = try await service.beginAuthentication(for: username, decoyKey: "deploy-key-A", on: app.db)
+                let b = try await service.beginAuthentication(for: username, decoyKey: "deploy-key-A", on: app.db)
+                let c = try await service.beginAuthentication(for: username, decoyKey: "deploy-key-B", on: app.db)
 
-            // Exactly one deterministic decoy — indistinguishable in shape from
-            // both a real single-passkey user and an unknown username.
-            #expect(a.allowCredentials?.count == 1)
-            #expect(a.allowCredentials?.first?.id == b.allowCredentials?.first?.id)
+                // Shaped like a real single-passkey user, not an error.
+                #expect(a.allowCredentials?.count == 1, "\(username)")
+                // Stable per (username, key): a value that changed between requests
+                // would itself reveal the account is fake.
+                #expect(a.allowCredentials?.first?.id == b.allowCredentials?.first?.id, "\(username)")
+                // Keyed: a different deployment key produces a different decoy, so
+                // the id cannot be recomputed without the server secret.
+                #expect(a.allowCredentials?.first?.id != c.allowCredentials?.first?.id, "\(username)")
+            }
         }
     }
 

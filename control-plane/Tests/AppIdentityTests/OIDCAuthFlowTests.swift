@@ -424,11 +424,13 @@ final class OIDCAuthFlowTests {
             let resolvedUser = try #require(user)
             #expect(resolvedUser.$oidcProvider.id == provider.id)
             #expect(resolvedUser.email == "sso-user@example.com")
-            let membership = try await UserOrganization.query(on: app.db)
-                .filter(\.$user.$id == resolvedUser.id!)
-                .filter(\.$organization.$id == org.id!)
-                .first()
-            #expect(try await membership?.shownRole(on: app.db) == nil)
+            #expect(resolvedUser.currentOrganizationId == org.id)
+            let membership = try #require(
+                try await UserOrganization.query(on: app.db)
+                    .filter(\.$user.$id == resolvedUser.id!)
+                    .filter(\.$organization.$id == org.id!)
+                    .first())
+            #expect(try await membership.shownRole(on: app.db) == nil)
 
             // The token exchange posted the authorization-code grant to the
             // configured endpoint as a URL-encoded form with our credentials.
@@ -452,7 +454,7 @@ final class OIDCAuthFlowTests {
     /// client secret, and returns the token requests.
     private func tokenRequests(
         supported: [String]?, clientID: String = "client-abc", refusals: [HTTPStatus: String] = [:],
-        accepts: OIDCClientAuthentication?
+        accepts: OIDCClientAuthentication
     ) async throws -> (requests: [ClientRequest], signedIn: Bool) {
         var requests: [ClientRequest] = []
         var signedIn = false
@@ -466,10 +468,8 @@ final class OIDCAuthFlowTests {
             let (status, error) = refusals.first ?? (.unauthorized, "invalid_client")
             idp.stub(
                 urlContaining: tokenEndpointPath, status: status, json: "{\"error\":\"\(error)\"}")
-            if let accepts {
-                idp.stub(urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: idToken)) {
-                    ($0.headers.first(name: .authorization) != nil) == (accepts == .basic)
-                }
+            idp.stub(urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: idToken)) {
+                ($0.headers.first(name: .authorization) != nil) == (accepts == .basic)
             }
             idp.stub(urlContaining: jwksPath, json: jwksJSON())
             try await callback(
@@ -512,14 +512,6 @@ final class OIDCAuthFlowTests {
         let (requests, signedIn) = try await tokenRequests(supported: nil, refusals: refusal, accepts: .basic)
         #expect(signedIn)
         #expect(requests.map { $0.headers.first(name: .authorization) != nil } == [false, true])
-    }
-
-    @Test("A code that was refused isn't sent again")
-    func refusedCode() async throws {
-        let (requests, signedIn) = try await tokenRequests(
-            supported: nil, refusals: [.badRequest: "invalid_grant"], accepts: nil)
-        #expect(!signedIn)
-        #expect(requests.count == 1)
     }
 
     @Test("Signing in moves the browser to a new session and ends the one it came with")
@@ -667,18 +659,42 @@ final class OIDCAuthFlowTests {
         }
     }
 
-    @Test("Callback with a state that does not match the session is rejected")
-    func testStateMismatchRejected() async throws {
-        try await withFlowApp { app, org, provider, _ in
-            let login = try await startLogin(app: app, org: org, provider: provider)
+    @Test("A callback that doesn't belong to the sign-in this browser started is rejected")
+    func testForeignCallbackRejected() async throws {
+        try await withFlowApp { app, org, provider, idp in
+            let other = OIDCProvider(
+                organizationID: org.id!,
+                name: "Other IdP",
+                clientID: "client-other",
+                clientSecret: "s3cret",
+                authorizationEndpoint: "https://other.example.com/authorize",
+                tokenEndpoint: "https://other.example.com/token",
+                jwksURI: "https://other.example.com/jwks"
+            )
+            try await other.save(on: app.db)
 
+            let login = try await startLogin(app: app, org: org, provider: provider)
             try await callback(
                 app: app, org: org, provider: provider, state: "forged-state", sessionCookie: login.sessionCookie
             ) { res in
                 expectExpiredRedirect(res)
             }
-            let count = try await userCount(on: app.db)
-            #expect(count == 0)
+            // Correct state but no session cookie: nothing ties the request
+            // to the browser that started the flow.
+            try await callback(
+                app: app, org: org, provider: provider, state: login.state, sessionCookie: nil
+            ) { res in
+                expectExpiredRedirect(res)
+            }
+            // The session started with another provider.
+            try await callback(
+                app: app, org: org, provider: other, state: login.state, sessionCookie: login.sessionCookie
+            ) { res in
+                expectExpiredRedirect(res)
+            }
+
+            #expect(idp.requests(urlContaining: "example.com").isEmpty)
+            #expect(try await userCount(on: app.db) == 0)
         }
     }
 
@@ -936,45 +952,6 @@ final class OIDCAuthFlowTests {
         }
     }
 
-    @Test("Callback without the initiating session is rejected")
-    func testCallbackWithoutSessionRejected() async throws {
-        try await withFlowApp { app, org, provider, _ in
-            let login = try await startLogin(app: app, org: org, provider: provider)
-
-            // Correct state but no session cookie: nothing ties the request
-            // to the browser that started the flow.
-            try await callback(
-                app: app, org: org, provider: provider, state: login.state, sessionCookie: nil
-            ) { res in
-                expectExpiredRedirect(res)
-            }
-        }
-    }
-
-    @Test("Callback for a different provider than the session initiated is rejected")
-    func testProviderMismatchRejected() async throws {
-        try await withFlowApp { app, org, provider, _ in
-            let other = OIDCProvider(
-                organizationID: org.id!,
-                name: "Other IdP",
-                clientID: "client-other",
-                clientSecret: "s3cret",
-                authorizationEndpoint: "https://other.example.com/authorize",
-                tokenEndpoint: "https://other.example.com/token",
-                jwksURI: "https://other.example.com/jwks"
-            )
-            try await other.save(on: app.db)
-
-            let login = try await startLogin(app: app, org: org, provider: provider)
-
-            try await callback(
-                app: app, org: org, provider: other, state: login.state, sessionCookie: login.sessionCookie
-            ) { res in
-                expectExpiredRedirect(res)
-            }
-        }
-    }
-
     @Test("Replaying a consumed callback is rejected")
     func testCallbackReplayRejected() async throws {
         try await withFlowApp { app, org, provider, idp in
@@ -1003,7 +980,7 @@ final class OIDCAuthFlowTests {
 
     // MARK: Token exchange error handling
 
-    @Test("A failing token endpoint aborts the login")
+    @Test("A code that the token endpoint refuses aborts the login and isn't sent again")
     func testTokenEndpointErrorFailsLogin() async throws {
         try await withFlowApp { app, org, provider, idp in
             let login = try await startLogin(app: app, org: org, provider: provider)
@@ -1019,6 +996,7 @@ final class OIDCAuthFlowTests {
             }
             let count = try await userCount(on: app.db)
             #expect(count == 0)
+            #expect(idp.requests(urlContaining: tokenEndpointPath).count == 1)
         }
     }
 
@@ -1040,228 +1018,69 @@ final class OIDCAuthFlowTests {
 
     // MARK: ID-token validation
 
-    @Test("An ID token signed by a different key is rejected")
-    func testBadSignatureRejected() async throws {
+    /// Signs in once per case, each time in a new browser.
+    @Test("An ID token that fails any one check is rejected, and one that passes them all signs in")
+    func testIDTokenChecks() async throws {
         try await withFlowApp { app, org, provider, idp in
-            let login = try await startLogin(app: app, org: org, provider: provider)
-
-            // Signed with the wrong private key but claiming the trusted kid,
-            // so validation must fail on the signature itself.
-            let idToken = try await signIDToken(nonce: login.nonce, privateKeyPEM: TestRSAKeys.otherPrivateKeyPEM)
-            idp.stub(urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: idToken))
-            idp.stub(urlContaining: jwksPath, json: jwksJSON())
-
-            try await callback(
-                app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
-            ) { res in
-                self.expectLoginFailedRedirect(res)
+            func signIn(
+                jwks: String = jwksJSON(), token: (_ nonce: String) async throws -> String
+            ) async throws -> String? {
+                let login = try await startLogin(app: app, org: org, provider: provider)
+                idp.stub(
+                    urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: try await token(login.nonce)))
+                idp.stub(urlContaining: jwksPath, json: jwks)
+                var location: String?
+                try await callback(
+                    app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
+                ) { res in
+                    #expect(res.status == .seeOther)
+                    location = res.headers.first(name: .location)
+                }
+                return location
             }
-            let count = try await userCount(on: app.db)
-            #expect(count == 0)
-        }
-    }
 
-    @Test("An ID token whose kid is absent from the JWKS is rejected")
-    func testUnknownKeyIDRejected() async throws {
-        try await withFlowApp { app, org, provider, idp in
-            let login = try await startLogin(app: app, org: org, provider: provider)
-
-            let idToken = try await signIDToken(nonce: login.nonce)
-            idp.stub(urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: idToken))
-            idp.stub(urlContaining: jwksPath, json: jwksJSON(kid: "some-other-key"))
-
-            try await callback(
-                app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
-            ) { res in
-                self.expectLoginFailedRedirect(res)
+            let refused: [(name: String, token: (_ nonce: String) async throws -> String)] = [
+                // Claims the trusted kid, so validation must fail on the signature itself.
+                (
+                    "signed by another key",
+                    { try await signIDToken(nonce: $0, privateKeyPEM: TestRSAKeys.otherPrivateKeyPEM) }
+                ),
+                ("expired", { try await signIDToken(expiresIn: -60, nonce: $0) }),
+                ("another issuer", { try await signIDToken(iss: "https://evil.example.com", nonce: $0) }),
+                ("another audience", { try await signIDToken(aud: "someone-elses-client", nonce: $0) }),
+                (
+                    "other audiences",
+                    { try await signIDTokenArrayAud(aud: ["someone-else", "another-one"], nonce: $0) }
+                ),
+                // OIDC Core §3.1.3.7 requires rejecting untrusted extra audiences,
+                // and we keep no allow-list.
+                (
+                    "an untrusted co-audience",
+                    { try await signIDTokenArrayAud(aud: ["client-abc", "another-client"], nonce: $0) }
+                ),
+                // Must not trap during claim decode, as JWTKit's AudienceClaim would.
+                ("no audience", { try await signIDTokenArrayAud(aud: [], nonce: $0) }),
+                // §3.1.3.7 step 5: azp, when present, has to be us.
+                ("another azp", { try await signIDToken(azp: "another-client", nonce: $0) }),
+                // The provider defaults to useNonce == true.
+                ("no nonce", { _ in try await signIDToken(nonce: nil) }),
+                ("another nonce", { _ in try await signIDToken(nonce: "replayed-nonce") }),
+            ]
+            for (name, token) in refused {
+                #expect(try await signIn(token: token) == "/login?error=oidc_failed", "\(name)")
+                #expect(try await userCount(on: app.db) == 0, "\(name)")
             }
-        }
-    }
-
-    @Test("An expired ID token is rejected")
-    func testExpiredTokenRejected() async throws {
-        try await withFlowApp { app, org, provider, idp in
-            let login = try await startLogin(app: app, org: org, provider: provider)
-
-            let idToken = try await signIDToken(expiresIn: -60, nonce: login.nonce)
-            idp.stub(urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: idToken))
-            idp.stub(urlContaining: jwksPath, json: jwksJSON())
-
-            try await callback(
-                app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
-            ) { res in
-                self.expectLoginFailedRedirect(res)
+            let unknownKey = try await signIn(jwks: jwksJSON(kid: "some-other-key")) {
+                try await signIDToken(nonce: $0)
             }
-        }
-    }
+            #expect(unknownKey == "/login?error=oidc_failed")
+            #expect(try await userCount(on: app.db) == 0)
 
-    @Test("An ID token for a different audience is rejected")
-    func testAudienceMismatchRejected() async throws {
-        try await withFlowApp { app, org, provider, idp in
-            let login = try await startLogin(app: app, org: org, provider: provider)
-
-            let idToken = try await signIDToken(aud: "someone-elses-client", nonce: login.nonce)
-            idp.stub(urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: idToken))
-            idp.stub(urlContaining: jwksPath, json: jwksJSON())
-
-            try await callback(
-                app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
-            ) { res in
-                self.expectLoginFailedRedirect(res)
-            }
-        }
-    }
-
-    @Test("An ID token whose aud is a single-element JSON array is accepted")
-    func testAudienceArrayAccepted() async throws {
-        try await withFlowApp { app, org, provider, idp in
-            let login = try await startLogin(app: app, org: org, provider: provider)
-
+            #expect(try await signIn { try await signIDToken(azp: "client-abc", nonce: $0) } == "/")
             // Discord (and others) encode `aud` as an array even for a single
-            // audience. RFC 7519 §4.1.3 permits this, and our client ID is the
-            // sole value, so the login must succeed rather than fail to decode.
-            let idToken = try await signIDTokenArrayAud(aud: ["client-abc"], nonce: login.nonce)
-            idp.stub(urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: idToken))
-            idp.stub(urlContaining: jwksPath, json: jwksJSON())
-
-            try await callback(
-                app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
-            ) { res in
-                #expect(res.status == .seeOther)
-                #expect(res.headers.first(name: .location) == "/")
-            }
-
-            let count = try await userCount(on: app.db)
-            #expect(count == 1)
-        }
-    }
-
-    @Test("An ID token that also lists an untrusted co-audience is rejected")
-    func testExtraAudienceRejected() async throws {
-        try await withFlowApp { app, org, provider, idp in
-            let login = try await startLogin(app: app, org: org, provider: provider)
-
-            // Our client ID is present, but so is another audience we don't
-            // trust. OIDC Core §3.1.3.7 requires rejecting untrusted extra
-            // audiences, and we keep no allow-list, so this must fail.
-            let idToken = try await signIDTokenArrayAud(
-                aud: ["client-abc", "another-client"], nonce: login.nonce)
-            idp.stub(urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: idToken))
-            idp.stub(urlContaining: jwksPath, json: jwksJSON())
-
-            try await callback(
-                app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
-            ) { res in
-                self.expectLoginFailedRedirect(res)
-            }
-            let count = try await userCount(on: app.db)
-            #expect(count == 0)
-        }
-    }
-
-    @Test("An ID token whose azp is not our client ID is rejected")
-    func testAuthorizedPartyMismatchRejected() async throws {
-        try await withFlowApp { app, org, provider, idp in
-            let login = try await startLogin(app: app, org: org, provider: provider)
-
-            // aud is valid (our client ID) but azp names a different party.
-            // OIDC Core §3.1.3.7 step 5 requires azp, when present, to be us.
-            let idToken = try await signIDToken(
-                aud: "client-abc", azp: "another-client", nonce: login.nonce)
-            idp.stub(urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: idToken))
-            idp.stub(urlContaining: jwksPath, json: jwksJSON())
-
-            try await callback(
-                app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
-            ) { res in
-                self.expectLoginFailedRedirect(res)
-            }
-            let count = try await userCount(on: app.db)
-            #expect(count == 0)
-        }
-    }
-
-    @Test("An ID token whose azp is our client ID is accepted")
-    func testAuthorizedPartyMatchAccepted() async throws {
-        try await withFlowApp { app, org, provider, idp in
-            let login = try await startLogin(app: app, org: org, provider: provider)
-
-            let idToken = try await signIDToken(
-                aud: "client-abc", azp: "client-abc", nonce: login.nonce)
-            idp.stub(urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: idToken))
-            idp.stub(urlContaining: jwksPath, json: jwksJSON())
-
-            try await callback(
-                app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
-            ) { res in
-                #expect(res.status == .seeOther)
-                #expect(res.headers.first(name: .location) == "/")
-            }
-
-            let count = try await userCount(on: app.db)
-            #expect(count == 1)
-        }
-    }
-
-    @Test("An ID token whose array aud omits our client ID is rejected")
-    func testAudienceArrayMismatchRejected() async throws {
-        try await withFlowApp { app, org, provider, idp in
-            let login = try await startLogin(app: app, org: org, provider: provider)
-
-            let idToken = try await signIDTokenArrayAud(
-                aud: ["someone-else", "another-one"], nonce: login.nonce)
-            idp.stub(urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: idToken))
-            idp.stub(urlContaining: jwksPath, json: jwksJSON())
-
-            try await callback(
-                app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
-            ) { res in
-                self.expectLoginFailedRedirect(res)
-            }
-            let count = try await userCount(on: app.db)
-            #expect(count == 0)
-        }
-    }
-
-    @Test("An ID token with an empty aud array is rejected, not crashed on")
-    func testEmptyAudienceRejected() async throws {
-        try await withFlowApp { app, org, provider, idp in
-            let login = try await startLogin(app: app, org: org, provider: provider)
-
-            // `aud: []` must fail the login cleanly. It must NOT trap the
-            // process during claim decode (JWTKit's AudienceClaim would).
-            let idToken = try await signIDTokenArrayAud(aud: [], nonce: login.nonce)
-            idp.stub(urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: idToken))
-            idp.stub(urlContaining: jwksPath, json: jwksJSON())
-
-            try await callback(
-                app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
-            ) { res in
-                self.expectLoginFailedRedirect(res)
-            }
-            let count = try await userCount(on: app.db)
-            #expect(count == 0)
-        }
-    }
-
-    @Test("A nonce-requiring provider rejects an ID token that omits the nonce")
-    func testMissingNonceRejectedWhenRequired() async throws {
-        try await withFlowApp { app, org, provider, idp in
-            let login = try await startLogin(app: app, org: org, provider: provider)
-
-            // Provider defaults to useNonce == true, so a token with no nonce
-            // (Discord's behavior) must be rejected — the compliant path.
-            let idToken = try await signIDToken(nonce: nil)
-            idp.stub(urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: idToken))
-            idp.stub(urlContaining: jwksPath, json: jwksJSON())
-
-            try await callback(
-                app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
-            ) { res in
-                self.expectLoginFailedRedirect(res)
-            }
-            let count = try await userCount(on: app.db)
-            #expect(count == 0)
+            // audience. RFC 7519 §4.1.3 permits this.
+            #expect(try await signIn { try await signIDTokenArrayAud(aud: ["client-abc"], nonce: $0) } == "/")
+            #expect(try await userCount(on: app.db) == 1)
         }
     }
 
@@ -1333,42 +1152,6 @@ final class OIDCAuthFlowTests {
             }
             let count = try await userCount(on: app.db)
             #expect(count == 1)
-        }
-    }
-
-    @Test("An ID token with the wrong nonce is rejected")
-    func testNonceMismatchRejected() async throws {
-        try await withFlowApp { app, org, provider, idp in
-            let login = try await startLogin(app: app, org: org, provider: provider)
-
-            let idToken = try await signIDToken(nonce: "replayed-nonce")
-            idp.stub(urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: idToken))
-            idp.stub(urlContaining: jwksPath, json: jwksJSON())
-
-            try await callback(
-                app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
-            ) { res in
-                self.expectLoginFailedRedirect(res)
-            }
-            let count = try await userCount(on: app.db)
-            #expect(count == 0)
-        }
-    }
-
-    @Test("An ID token from a different issuer is rejected")
-    func testIssuerMismatchRejected() async throws {
-        try await withFlowApp { app, org, provider, idp in
-            let login = try await startLogin(app: app, org: org, provider: provider)
-
-            let idToken = try await signIDToken(iss: "https://evil.example.com", nonce: login.nonce)
-            idp.stub(urlContaining: tokenEndpointPath, json: tokenResponseJSON(idToken: idToken))
-            idp.stub(urlContaining: jwksPath, json: jwksJSON())
-
-            try await callback(
-                app: app, org: org, provider: provider, state: login.state, sessionCookie: login.sessionCookie
-            ) { res in
-                self.expectLoginFailedRedirect(res)
-            }
         }
     }
 

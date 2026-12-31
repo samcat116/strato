@@ -227,7 +227,8 @@ struct GuestJWTSVIDMintTests {
 
             #expect(response.status == .ok)
             #expect(response.headers.first(name: "X-RateLimit-Limit") == nil)
-            #expect(started.duration(to: clock.now) < .seconds(1))
+            // The backend stalls for a minute. A tighter bound measures the machine.
+            #expect(started.duration(to: clock.now) < .seconds(30))
         }
     }
 

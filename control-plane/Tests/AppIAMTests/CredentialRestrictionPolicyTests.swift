@@ -93,18 +93,6 @@ struct CredentialRestrictionPolicyTests {
         #expect(denied.tier == CedarCheckDecision.credentialTier)
     }
 
-    /// A forbid beats every permit, `platform-system-admin` included. A
-    /// restricted token held by a system admin is still restricted — otherwise
-    /// the narrowest credential in the system would be the most powerful one.
-    @Test("A restricted credential binds a system admin too")
-    func restrictionBindsSystemAdmin() throws {
-        #expect(try evaluate(action: "vm:delete", systemAdmin: true, credentialRestricted: false).allowed)
-
-        let denied = try evaluate(action: "vm:delete", systemAdmin: true, credentialRestricted: true)
-        #expect(!denied.allowed)
-        #expect(denied.determiningPolicyIDs.contains(CedarCheckDecision.credentialRestrictionPolicyID))
-    }
-
     @Test("An unset flag changes nothing, for every action in the registry")
     func unsetFlagIsInert() throws {
         for action in IAMRoleRegistry.allActions.sorted() {
@@ -117,11 +105,16 @@ struct CredentialRestrictionPolicyTests {
         }
     }
 
-    @Test("The flag denies every action, so no restriction can be escaped by picking a verb")
+    /// A forbid beats every permit, `platform-system-admin` included. A
+    /// restricted token held by a system admin is still restricted — otherwise
+    /// the narrowest credential in the system would be the most powerful one.
+    @Test("The flag denies every action, also for a system admin")
     func flagDeniesEveryAction() throws {
         for action in IAMRoleRegistry.allActions.sorted() {
             let decision = try evaluate(action: action, role: .admin, systemAdmin: true, credentialRestricted: true)
             #expect(!decision.allowed, "\(action) survived the credential forbid")
+            #expect(
+                decision.determiningPolicyIDs.contains(CedarCheckDecision.credentialRestrictionPolicyID), "\(action)")
         }
     }
 

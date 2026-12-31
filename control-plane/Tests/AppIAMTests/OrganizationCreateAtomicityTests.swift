@@ -104,20 +104,27 @@ final class OrganizationCreateAtomicityTests {
             let orgBindings = try await RoleBinding.query(on: app.db)
                 .filter(\.$nodeType == IAMNodeType.organization.rawValue).filter(\.$nodeID == organizationID).active()
                 .all()
-            #expect(
-                orgBindings.contains { $0.principalID == userID && $0.roleID == IAMRole.admin.seededID })
+            #expect(orgBindings.count == 1)
+            #expect(orgBindings.first?.principalID == userID)
+            #expect(orgBindings.first?.roleID == IAMRole.admin.seededID)
+            #expect(orgBindings.first?.createdBy == userID)
             let project = try #require(
                 try await Project.query(on: app.db).filter(\.$organization.$id == organizationID).first())
             #expect(project.path == "/\(organizationID)/\(try project.requireID())")
             let projectBindings = try await RoleBinding.query(on: app.db)
                 .filter(\.$nodeType == IAMNodeType.project.rawValue).filter(\.$nodeID == project.requireID()).active()
                 .all()
-            #expect(projectBindings.contains { $0.principalID == userID })
+            #expect(projectBindings.count == 1)
+            #expect(projectBindings.first?.principalID == userID)
+            #expect(projectBindings.first?.roleID == IAMRole.admin.seededID)
             #expect(
                 try await SecurityGroup.query(on: app.db)
                     .filter(\.$project.$id == (try project.requireID())).filter(\.$isDefault == true)
                     .count() == 1)
-            #expect(try await Site.query(on: app.db).filter(\.$organization.$id == organizationID).count() == 1)
+            // Agents enroll at a site, so a new organization has one.
+            let sites = try await Site.query(on: app.db).filter(\.$organization.$id == organizationID).all()
+            #expect(sites.map(\.name) == [Site.defaultName(forOrganizationNamed: "Bootstrapped")])
+            #expect(sites.first?.$organizationalUnit.id == nil)
             #expect(try await User.find(userID, on: app.db)?.currentOrganizationId == organizationID)
             #expect(
                 try await OrganizationOwnershipAudit.organizationsWithoutAdmin(on: app.db)
@@ -125,27 +132,26 @@ final class OrganizationCreateAtomicityTests {
         }
     }
 
-    @Test(
-        "A failure at any bootstrap step leaves nothing behind, and the name can be retried",
-        arguments: [
-            "user_organizations", "role_bindings", "projects", "security_groups", "sites",
-        ])
-    func failedBootstrapLeavesNothing(table: String) async throws {
+    @Test("A failure at any bootstrap step leaves nothing behind, and the name can be retried")
+    func failedBootstrapLeavesNothing() async throws {
         try await withApp { app in
-            let (user, token) = try await makeCreator(app, "org-boot-fail")
-            let before = try await counts(app)
+            for table in ["user_organizations", "role_bindings", "projects", "security_groups", "sites"] {
+                let name = "Retried \(table)"
+                let (user, token) = try await makeCreator(app, "org-boot-\(table)")
+                let before = try await counts(app)
 
-            try await injectFailure(app, on: table)
-            let failed = try await createOrganization(app, name: "Retried", token: token)
-            #expect(failed.status == .internalServerError)
-            #expect(try await counts(app) == before)
-            #expect(try await Organization.query(on: app.db).filter(\.$name == "Retried").count() == 0)
-            #expect(try await User.find(user.id, on: app.db)?.currentOrganizationId == nil)
+                try await injectFailure(app, on: table)
+                let failed = try await createOrganization(app, name: name, token: token)
+                #expect(failed.status == .internalServerError, "\(table)")
+                #expect(try await counts(app) == before, "\(table)")
+                #expect(try await Organization.query(on: app.db).filter(\.$name == name).count() == 0, "\(table)")
+                #expect(try await User.find(user.id, on: app.db)?.currentOrganizationId == nil, "\(table)")
 
-            try await dropFailure(app, on: table)
-            let retried = try await createOrganization(app, name: "Retried", token: token)
-            #expect(retried.status == .ok)
-            #expect(try await Organization.query(on: app.db).filter(\.$name == "Retried").count() == 1)
+                try await dropFailure(app, on: table)
+                let retried = try await createOrganization(app, name: name, token: token)
+                #expect(retried.status == .ok, "\(table)")
+                #expect(try await Organization.query(on: app.db).filter(\.$name == name).count() == 1, "\(table)")
+            }
         }
     }
 
