@@ -203,8 +203,7 @@ struct HostSetupTestHost {
         let program = "\(build)/\(member)"
         try files.createDirectory(
             atPath: (program as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        try "#!/bin/sh\necho \(version)\n".write(toFile: program, atomically: true, encoding: .utf8)
-        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program)
+        try installScript("#!/bin/sh\necho \(version)\n", at: program)
         try? files.createDirectory(atPath: releases, withIntermediateDirectories: true)
         try? files.removeItem(atPath: "\(releases)/\(name)")
         if name.hasSuffix(".zip") || name.hasPrefix("tayga-") {

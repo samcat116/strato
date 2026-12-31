@@ -27,8 +27,12 @@ struct GatewayProbeTests {
         #expect(
             probes == [
                 nil: [
-                    UplinkProbeTarget(address: "203.0.113.2", mac: "02:00:00:00:00:01"): ["lrp-ext-a", "lrp-ext-b"],
-                    UplinkProbeTarget(address: "203.0.113.17", mac: "02:00:00:00:00:03"): ["lrp-ext-c"],
+                    UplinkProbeTarget(address: "203.0.113.2", mac: "02:00:00:00:00:01", isRouterPort: true): [
+                        "lrp-ext-a", "lrp-ext-b",
+                    ],
+                    UplinkProbeTarget(address: "203.0.113.17", mac: "02:00:00:00:00:03", isRouterPort: true): [
+                        "lrp-ext-c"
+                    ],
                 ]
             ])
     }

@@ -249,7 +249,7 @@ struct SnapshotReconciliationTests {
             await Task.yield()
         }
         for _ in 0..<6_000 where await actuator.performed.isEmpty {
-            try await Task.sleep(for: .milliseconds(10))
+            try? await Task.sleep(for: .milliseconds(10))
         }
 
         let performedSteps = await actuator.performed.map(\.0)

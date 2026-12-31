@@ -71,7 +71,7 @@ struct UplinkSwitchMoveTests {
         let mac = OVNNaming.routerPortMAC(gateway: "203.0.113.17")!
         #expect(
             UplinkSwitchMove.probeTargets(for: router, uplinkAddress: "203.0.113.17") == [
-                UplinkProbeTarget(address: "203.0.113.17", mac: mac),
+                UplinkProbeTarget(address: "203.0.113.17", mac: mac, isRouterPort: true),
                 UplinkProbeTarget(address: "203.0.113.101", mac: "0a:00:00:00:00:05", logicalPort: "vm-port"),
                 UplinkProbeTarget(address: "203.0.113.102", mac: mac),
             ])

@@ -5,6 +5,8 @@ import Foundation
 /// Another process writes that file. If this one did, a test that forks while
 /// the file is open for writing would make executing it fail with ETXTBSY.
 package func installScript(_ script: String, at path: String) throws {
+    try FileManager.default.createDirectory(
+        atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
     let source = path + ".source"
     try script.write(toFile: source, atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(atPath: source) }

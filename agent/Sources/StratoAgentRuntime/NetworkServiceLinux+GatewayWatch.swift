@@ -280,7 +280,7 @@ extension NetworkServiceLinux {
                 .flatMap { switchPorts[OVNNaming.localnetPortName(routerKey: $0)] }
             let localnet = own ?? switchPorts[OVNNaming.uplinkLocalnetPortName]
             let vlan = localnet?.tag.flatMap(UInt16.init(exactly:))
-            let target = UplinkProbeTarget(address: "\(address.base)", mac: port.mac)
+            let target = UplinkProbeTarget(address: "\(address.base)", mac: port.mac, isRouterPort: true)
             probes[vlan, default: [:]][target, default: []].insert(port.name)
         }
         return probes
