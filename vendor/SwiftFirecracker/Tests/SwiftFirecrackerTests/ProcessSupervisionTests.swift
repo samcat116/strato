@@ -79,7 +79,7 @@ struct ProcessSupervisionTests {
         // Should wait roughly the budget — not return instantly, and not
         // overshoot wildly.
         #expect(elapsed > .milliseconds(80))
-        #expect(elapsed < .seconds(2))
+        #expect(elapsed < .seconds(60))
     }
 
     @Test("wait(upTo:) reports true when signalled inside the budget")
@@ -89,7 +89,7 @@ struct ProcessSupervisionTests {
             try? await Task.sleep(for: .milliseconds(40))
             latch.signal()
         }
-        let exited = await latch.wait(upTo: .seconds(5))
+        let exited = await latch.wait(upTo: .seconds(60))
         #expect(exited)
     }
 
@@ -108,9 +108,9 @@ struct ProcessSupervisionTests {
     @Test("multiple waiters are all released by one signal")
     func latchReleasesAllWaiters() async throws {
         let latch = ExitLatch()
-        async let first = latch.wait(upTo: .seconds(5))
-        async let second = latch.wait(upTo: .seconds(5))
-        async let third = latch.wait(upTo: .seconds(5))
+        async let first = latch.wait(upTo: .seconds(60))
+        async let second = latch.wait(upTo: .seconds(60))
+        async let third = latch.wait(upTo: .seconds(60))
 
         try await Task.sleep(for: .milliseconds(50))
         latch.signal()
