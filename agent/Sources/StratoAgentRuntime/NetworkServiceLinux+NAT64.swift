@@ -12,13 +12,20 @@ extension NetworkServiceLinux {
     func translatorHealth() async -> HostUplinkStatus? { translatorStatus }
 
     /// Run even when the desired state hasn't changed, before the read-only dependency inspection.
+    /// Nil while nothing asks for a translator here, which is no failure.
     func translatorReady() async -> Bool? {
         if let translatorTask {
             await translatorTask.value
         } else if translatorStatus == .ready {
             await runTranslatorTask { await self.checkTranslator() }
+        } else if isTranslatorWaitingForRoute {
+            await runTranslatorTask { await self.applyTranslator() }
         }
-        return translatorStatus.map { $0 == .ready }
+        return switch translatorStatus {
+        case nil, .notNeeded: nil
+        case .ready: true
+        case .failed: false
+        }
     }
 
     private func checkTranslator() async {
@@ -76,6 +83,8 @@ extension NetworkServiceLinux {
         let site = siteUplink
         let lan = site?.uplinkType == .lan && site?.translation.managed == true
         let active = site?.translation.runTranslator == true
+        let wasWaiting = isTranslatorWaitingForRoute
+        isTranslatorWaitingForRoute = false
         do {
             if !active { try await removeTranslator() }
             if !lan { try await configureTranslationBridge(false) }
@@ -88,7 +97,8 @@ extension NetworkServiceLinux {
                 throw NetworkError.invalidConfiguration("NAT64 needs the site's routed bridge")
             }
             let routing = try await observeRouting(guestDevices: [])
-            let (links, hasDefault) = NAT64.egress(routing, ingress: ingress)
+            let (found, hasDefault) = NAT64.egress(routing, ingress: ingress)
+            let links = NAT64.links(found, hasDefault: hasDefault, running: active ? translatorLinks : [])
             // Protect both host interfaces before adding an address or starting a service.
             try await nat64Firewall.install(
                 NAT64.firewall(ingress: ingress, addresses: site.translation.addresses.values, links: links))
@@ -103,8 +113,14 @@ extension NetworkServiceLinux {
             if let conflict = NAT64.conflict(routing, pools: site.addressPools.values) {
                 throw NetworkError.invalidConfiguration("Tayga's pool \(NAT64.pool) overlaps \(conflict)")
             }
-            guard hasDefault
-            else { throw NetworkError.invalidConfiguration("Tayga needs IPv4 internet access and a default route") }
+            guard hasDefault else {
+                isTranslatorWaitingForRoute = true
+                let error = NetworkError.invalidConfiguration("Tayga needs IPv4 internet access and a default route")
+                guard !translatorLinks.isEmpty, Self.ownsTranslatorUnit else { throw error }
+                translatorStatus = .failed(error.localizedDescription)
+                if !wasWaiting { logger.warning("NAT64 has no IPv4 default route; keeping Tayga until it is back") }
+                return
+            }
             let binary = NAT64.binary
             guard FileManager.default.isExecutableFile(atPath: binary),
                 binary.allSatisfy({ $0.isLetter || $0.isNumber || "/._-".contains($0) })
@@ -134,6 +150,7 @@ extension NetworkServiceLinux {
             } else if await !probeTranslator() {
                 try await restartTranslator()
             }
+            translatorLinks = links
             translatorStatus = .ready
         } catch {
             // A stale rule set must not leave the translator reachable.
@@ -141,7 +158,7 @@ extension NetworkServiceLinux {
                 logger.error("Could not withdraw NAT64: \(error)")
             }
             translatorStatus = .failed(error.localizedDescription)
-            logger.error("Cannot configure NAT64: \(error)")
+            if !(wasWaiting && isTranslatorWaitingForRoute) { logger.error("Cannot configure NAT64: \(error)") }
         }
     }
 
@@ -152,6 +169,7 @@ extension NetworkServiceLinux {
     }
 
     private func removeTranslator() async throws {
+        translatorLinks = []
         guard Self.ownsTranslatorUnit else { return }
         try await run("systemctl", ["disable", "--now", NAT64.unit])
         try FileManager.default.removeItem(atPath: Self.unitPath)

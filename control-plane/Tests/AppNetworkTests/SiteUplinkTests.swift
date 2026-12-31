@@ -176,6 +176,56 @@ struct SiteUplinkTests {
         }
     }
 
+    @Test("Turning NAT64 on leaves a gateway where it is until its host has answered (#2298)")
+    func nat64KeepsGateways() async throws {
+        try await withFixture { f in
+            let caps = [AgentProtocolCompatibility.siteUplink, AgentProtocolCompatibility.nat64]
+            let a = try await f.addAgent("a", capabilities: caps)
+            let b = try await f.addAgent("b", capabilities: caps)
+            let idle = try await f.addAgent("idle", capabilities: caps)
+            for (id, name) in [(a, "a"), (b, "b"), (idle, "idle")] {
+                // What a host said while NAT64 was on earlier doesn't count.
+                try await f.beat(
+                    id, chassisName: name, uplinkReady: true, nat64Ready: name == "idle", addresses: ["192.0.2.4/24"])
+            }
+            for name in ["a", "b"] {
+                let project = try await f.builder.createProject(
+                    name: "On \(name)", description: "",
+                    organization: #require(try await Organization.query(on: f.app.db).first()))
+                let network = try await f.builder.createNetwork(name: "on-\(name)", project: project, site: f.site)
+                network.externalAccess = true
+                network.gatewayChassis = name
+                try await network.save(on: f.app.db)
+            }
+            var request = UpdateSiteUplinkRequest(type: .lan, gateway: "192.0.2.1/24", nat64: .off)
+            #expect(try await f.send(.PUT, "uplink", body: request).status == .ok)
+            #expect(try await f.gatewayHosts() == ["a", "b", "idle"])
+
+            request.nat64 = .gateway
+            #expect(try await f.send(.PUT, "uplink", body: request).status == .ok)
+            #expect(try await f.gatewayHosts() == ["a", "b"])
+            #expect(try await f.desired(a)?.translation.synthesize == false)
+            // A heartbeat from before the agent has tried says nothing.
+            try await f.beat(b)
+            try await f.beat(a, nat64Ready: true)
+            #expect(try await f.gatewayHosts() == ["a", "b"])
+            #expect(try await f.desired(a)?.translation.synthesize == false)
+            // An unrelated change of the settings doesn't ask again.
+            request.gateway = "192.0.2.2/24"
+            #expect(try await f.send(.PUT, "uplink", body: request).status == .ok)
+            let agent = try #require(try await Agent.find(UUID(uuidString: b), on: f.app.db))
+            agent.status = .offline
+            try await agent.save(on: f.app.db)
+            #expect(try await f.gatewayHosts() == ["a"])
+            #expect(try await f.desired(a)?.translation.synthesize == true)
+            try await f.beat(b, nat64Ready: false)
+            #expect(try await f.gatewayHosts() == ["a"])
+            try await f.beat(b, nat64Ready: true)
+            try await f.beat(idle, nat64Ready: true)
+            #expect(try await f.gatewayHosts() == ["a", "b", "idle"])
+        }
+    }
+
     @Test("DNS64 follows external IPv6-only networks in the same snapshot as their uplink")
     func dns64Scope() async throws {
         try await withFixture { f in

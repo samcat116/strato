@@ -107,6 +107,12 @@ public enum NAT64 {
         return (links.sorted(), hasDefault)
     }
 
+    /// The links to use now. A route can be gone for a moment, such as while BGP
+    /// sessions restart, and a running translator then keeps the ones it has (#2299).
+    public static func links(_ found: [String], hasDefault: Bool, running: [String]) -> [String] {
+        hasDefault ? found : Set(found + running).sorted()
+    }
+
     /// Four workers carried almost four times the traffic of one and held up
     /// under small packets. More would take cores away from VMs (#2156).
     public static func configuration(cores: Int) -> String {
