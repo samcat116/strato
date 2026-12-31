@@ -16,9 +16,10 @@ import Vapor
 ///   holds it in memory; the version is what tells a replica its copy is
 ///   stale (#480 hangs the compiled set off `PolicySetVersionCache`).
 /// - **Decision-log provenance.** Every decision records the version that
-///   produced it (#481), so a verdict can be replayed against the exact policy
-///   set in force at the time rather than whatever is current when someone
-///   comes to investigate.
+///   produced it (#481), so a verdict can be replayed against the conditions
+///   in force at the time rather than whatever is current when someone comes
+///   to investigate. A release that changes the built-in policies doesn't get
+///   a version of its own.
 ///
 /// This is an append-only log, not a mutable counter: `reason` and
 /// `changed_by` make "why did the policy set change at 03:14?" answerable, and
@@ -42,8 +43,7 @@ final class PolicySetVersion: Model, @unchecked Sendable {
     @Field(key: "reason")
     var reason: String
 
-    /// The user behind the change; nil for system-driven bumps (the boot-time
-    /// role-registry sync).
+    /// The user behind the change; nil when the server made it.
     @OptionalField(key: "changed_by")
     var changedBy: UUID?
 

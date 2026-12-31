@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("add and remove a GitHub Actions trust from a service account", async ({ page }, testInfo) => {
+test("add and remove a GitHub Actions trust from a service account", async ({ page }) => {
   const origin = `http://127.0.0.1:${process.env.E2E_APP_PORT ?? 3100}`;
   await page.context().addCookies([
     { name: "strato-e2e", value: "terminal", url: origin },
@@ -17,11 +17,11 @@ test("add and remove a GitHub Actions trust from a service account", async ({ pa
       return;
     }
     if (url.pathname === "/api/organizations/e2e-org") {
-      await route.fulfill({ json: { id: "e2e-org", name: "Terminal tests", userRole: "admin" } });
+      await route.fulfill({ json: { id: "e2e-org", name: "Terminal tests" } });
       return;
     }
     if (url.pathname === "/api/projects/e2e-project/service-accounts") {
-      await route.fulfill({ json: [{ id: accountID, name: "deploy-bot", projectId: "e2e-project", projectRoles: [] }] });
+      await route.fulfill({ json: [{ id: accountID, name: "deploy-bot", projectId: "e2e-project" }] });
       return;
     }
     if (url.pathname === `/api/service-accounts/${accountID}/registrations`) {
@@ -58,20 +58,10 @@ test("add and remove a GitHub Actions trust from a service account", async ({ pa
   await dialog.getByRole("textbox", { name: "Numeric owner ID" }).fill("123");
   await dialog.getByRole("textbox", { name: "Numeric repository ID" }).fill("456");
   await expect(dialog.getByText("repo:owner@123/repo@456:ref:refs/heads/main")).toBeVisible();
-  await dialog.getByText("Exact subject").scrollIntoViewIfNeeded();
-  await page.waitForTimeout(300);
-  await dialog.screenshot({ path: testInfo.outputPath("oidc-trust-form.png") });
   await dialog.getByRole("button", { name: "Add trust" }).click();
   await expect(dialog.getByText("Workflow for release-main")).toBeVisible();
   await expect(dialog.getByText(`--service-account ${accountID}`, { exact: false })).toBeVisible();
   await expect(page.getByText("OIDC trust added")).toBeVisible();
-  await expect(page.getByText("OIDC trust added")).toBeHidden();
-  await dialog.getByText("Workflow for release-main").scrollIntoViewIfNeeded();
-  await page.waitForTimeout(300);
-  await dialog.screenshot({ path: testInfo.outputPath("oidc-trust-workflow.png") });
-  await dialog.evaluate((element) => { element.scrollTop = 0; });
-  await page.waitForTimeout(300);
-  await dialog.screenshot({ path: testInfo.outputPath("oidc-trust-management.png") });
 
   await dialog.getByRole("button", { name: "Remove OIDC trust release-main" }).click();
   const confirmation = page.getByRole("dialog", { name: "Remove OIDC trust" });

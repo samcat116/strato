@@ -290,9 +290,7 @@ public actor ResolverSupervisor {
             try await host.handOver(pid: pid, root: root, latest: afterRejection ? claimedDeadline : nil)
             logger.info(
                 "Leaving the host resolver to the next agent",
-                metadata: [
-                    "pid": .stringConvertible(pid), "limitSeconds": .stringConvertible(Int(ResolverHandover.limit)),
-                ])
+                metadata: ["pid": .stringConvertible(pid)])
         } catch {
             logger.warning(
                 "Can't leave the host resolver to the next agent; stopping it",

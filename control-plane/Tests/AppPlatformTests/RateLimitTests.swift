@@ -28,6 +28,7 @@ struct RateLimitTests {
             // General API route (scope: api).
             app.get("api", "things") { _ in "ok" }
             app.post("auth", "login", "begin") { _ in Response(status: .ok) }
+            app.post("oauth", "revoke") { _ in Response(status: .ok) }
             app.post("auth", "login", "finish") { req -> Response in
                 switch req.headers.first(name: "X-Test-Outcome") {
                 case "throw": throw Abort(.unauthorized)
@@ -127,6 +128,17 @@ struct RateLimitTests {
             }
             try await app.test(.POST, "/auth/login/begin") { res async throws in
                 #expect(res.status == .tooManyRequests)
+            }
+        }
+    }
+
+    @Test("CI jobs that share an address can all sign out")
+    func testRevokeUsesAPILimit() async throws {
+        try await withRateLimitedApp(config: baseConfig(authLimit: 2, apiLimit: 1000)) { app in
+            for _ in 0..<5 {
+                try await app.test(.POST, "/oauth/revoke") { res async throws in
+                    #expect(res.status == .ok)
+                }
             }
         }
     }

@@ -87,6 +87,7 @@ struct RequestMistakeTests {
                 ("\(organization)/search?q=a&type=nonsense", "type"),
                 ("/api/storage-devices?site_id=nonsense", "site_id"),
                 ("/api/policies?where=organization/\(client.organizationID)&inherited=maybe", "inherited"),
+                ("/api/policies?where=organization/\(client.organizationID)&inherited=", "inherited"),
             ] {
                 let answer = try await client.send(.GET, path)
                 #expect(answer.status == .badRequest, "\(path)")

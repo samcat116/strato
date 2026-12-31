@@ -46,11 +46,11 @@ struct BootstrapCommandTests {
             #expect(project.path == expectedPath)
 
             // Explicit authoritative admin bindings on both the org and project.
-            let orgBindings = try await RoleBindingService.activeBindings(
-                nodeType: .organization, nodeID: org.id!, on: app.db)
+            let orgBindings = try await RoleBinding.query(on: app.db)
+                .filter(\.$nodeType == IAMNodeType.organization.rawValue).filter(\.$nodeID == org.id!).active().all()
             #expect(orgBindings.map(\.roleID) == [IAMRole.admin.seededID])
-            let projectBindings = try await RoleBindingService.activeBindings(
-                nodeType: .project, nodeID: project.id!, on: app.db)
+            let projectBindings = try await RoleBinding.query(on: app.db)
+                .filter(\.$nodeType == IAMNodeType.project.rawValue).filter(\.$nodeID == project.id!).active().all()
             #expect(projectBindings.map(\.roleID) == [IAMRole.admin.seededID])
 
             // --quiet prints exactly the claim link. It carries the one raw

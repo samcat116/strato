@@ -503,7 +503,7 @@ extension NetworkServiceLinux: NetworkActuator {
         // Idempotent: reuse a matching rule; re-point one whose external IP drifted.
         for rule in rules
         where rule.natType == "snat" && rule.logical_ip == logicalIP
-            && rule.external_ids?[Self.externalRoleKey] != "nat64"
+            && rule.external_ids?[Self.externalRoleKey] != Self.translationRoleValue
         {
             if rule.external_ip == externalIP && rule.gateway_port == gateway { return }
             if let uuid = rule.uuid { try await ovnManager.deleteNATRule(uuid: uuid) }
@@ -539,7 +539,7 @@ extension NetworkServiceLinux: NetworkActuator {
         }
         for rule in try await snatRules(onRouter: routerName)
         where rule.natType == "snat" && rule.logical_ip == logicalIP && Self.isManaged(rule.external_ids)
-            && rule.external_ids?[Self.externalRoleKey] != "nat64"
+            && rule.external_ids?[Self.externalRoleKey] != Self.translationRoleValue
         {
             if let uuid = rule.uuid { try await ovnManager.deleteNATRule(uuid: uuid) }
         }
@@ -648,7 +648,7 @@ extension NetworkServiceLinux: NetworkActuator {
         if name.hasPrefix(NAT64.Port.namePrefix) {
             for route in try await ovnManager.getStaticRoutes()
             where route.output_port == name && Self.isManaged(route.external_ids)
-                && route.external_ids?[Self.externalRoleKey] == "nat64"
+                && route.external_ids?[Self.externalRoleKey] == Self.translationRoleValue
             {
                 if let id = route.uuid { try await ovnManager.deleteStaticRoute(uuid: id) }
             }
@@ -668,7 +668,7 @@ extension NetworkServiceLinux: NetworkActuator {
         // Deleting a switch deletes its ports. The uplink switch may still carry
         // routers whose removal failed or was put off, or an operator's port.
         if name == NAT64.switchName, let translation = try await ovnManager.getLogicalSwitch(named: name) {
-            let local = try await ovnManager.getLogicalSwitchPort(named: "ln-nat64")
+            let local = try await ovnManager.getLogicalSwitchPort(named: NAT64.localnetPortName)
             guard Set(translation.ports ?? []).subtracting([local?.uuid].compactMap { $0 }).isEmpty else { return }
         }
         if name == OVNNaming.uplinkSwitchName, let uplinkSwitch = try await ovnManager.getLogicalSwitch(named: name) {

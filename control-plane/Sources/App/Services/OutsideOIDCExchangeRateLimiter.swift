@@ -34,7 +34,8 @@ struct OutsideOIDCExchangeRateLimiter: Sendable {
             return accountResult.exceeded ? accountResult : addressResult
         } catch {
             // Rate limiting is coordination data. An outage cannot block sign-in.
-            request.logger.error("outside_oidc_exchange_rate_limit_backend_error")
+            request.logger.error(
+                "outside_oidc_exchange_rate_limit_backend_error", metadata: ["error": "\(String(reflecting: error))"])
             return nil
         }
     }

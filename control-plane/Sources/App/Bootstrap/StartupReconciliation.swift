@@ -2,7 +2,7 @@ import Fluent
 import Vapor
 
 extension Application {
-    /// Reconciles code-owned registries and durable derived state after schema
+    /// Reconciles durable derived state after schema
     /// migration and before the process becomes ready.
     func reconcileStartupState() async throws {
         // The migration makes new collisions structurally impossible. Keep the

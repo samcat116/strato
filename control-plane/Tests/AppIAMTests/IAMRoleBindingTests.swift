@@ -80,9 +80,9 @@ final class IAMRoleBindingTests {
             #expect(rows.count == 1)
             #expect(rows.first?.expiresAt != nil)
 
-            // The expired binding is invisible to every read path.
-            let active = try await RoleBindingService.activeBindings(
-                nodeType: .project, nodeID: node, on: app.db)
+            // The expired binding no longer counts.
+            let active = try await RoleBinding.query(on: app.db)
+                .filter(\.$nodeType == IAMNodeType.project.rawValue).filter(\.$nodeID == node).active().all()
             #expect(active.isEmpty)
 
             // An unexpired binding for a second role is visible.
@@ -90,8 +90,9 @@ final class IAMRoleBindingTests {
                 principalType: .user, principalID: principal, role: .viewer,
                 nodeType: .project, nodeID: node, createdBy: nil,
                 expiresAt: Date().addingTimeInterval(3600), on: app.db)
-            let activeNow = try await RoleBindingService.activeBindings(
-                principalType: .user, principalID: principal, on: app.db)
+            let activeNow = try await RoleBinding.query(on: app.db)
+                .filter(\.$principalType == IAMPrincipalType.user.rawValue).filter(\.$principalID == principal).active()
+                .all()
             #expect(activeNow.count == 1)
             #expect(activeNow.first?.roleID == IAMRole.viewer.seededID)
 

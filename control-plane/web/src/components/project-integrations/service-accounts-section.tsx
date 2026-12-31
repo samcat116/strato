@@ -155,7 +155,7 @@ export function ServiceAccountsSection({
                           }
                         />
                       )}
-                      {canManageIdentities && isOpen(account) && (
+                      {isOpen(account) && (
                         <RowAction
                           icon={Fingerprint}
                           label={`Identities of ${account.name}`}

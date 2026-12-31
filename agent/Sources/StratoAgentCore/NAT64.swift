@@ -8,6 +8,7 @@ public enum NAT64 {
     public static let prefix = "64:ff9b::/96"
     public static let bridge = "br-nat64"
     public static let switchName = "ls-nat64"
+    public static let localnetPortName = "ln-nat64"
 
     /// Stable per project, even when two routers have identical tenant subnets
     /// and no individual uplink addresses. Keep the low addresses for the host.
@@ -173,10 +174,11 @@ public enum NAT64 {
             "ExecStartPre=/bin/sh -ec 'p=/proc/sys/net/ipv4/conf/\(link)/forwarding; "
                 + "if grep -qx 0 $$p; then touch \(forwardingDirectory)/\(link); echo 1 > $$p; fi'"
         }.joined(separator: "\n")
-        let restore = links.map { link in
-            "ExecStopPost=-/bin/sh -ec 'if test -f \(forwardingDirectory)/\(link); then "
-                + "echo 0 > /proc/sys/net/ipv4/conf/\(link)/forwarding; fi'"
-        }.joined(separator: "\n")
+        // Goes by what was remembered. After a change of the uplinks, systemd runs
+        // this from the new unit, which doesn't name the old ones.
+        let restore =
+            "ExecStopPost=-/bin/sh -c 'for f in \(forwardingDirectory)/*; do if test -f \"$$f\"; then "
+            + "echo 0 > \"/proc/sys/net/ipv4/conf/$${f##*/}/forwarding\"; fi; done'"
         let forwarding =
             lan
             ? """

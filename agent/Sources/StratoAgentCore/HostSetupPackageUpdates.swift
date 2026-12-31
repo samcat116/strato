@@ -6,7 +6,6 @@ import StratoShared
 /// steps of setting the host up, and an operator picks the moment.
 struct HostNetworkService: Sendable {
     let entry: HostSoftwareCatalog.Entry
-    let group: HostSetupStep.Group
     /// What restarts to use a new version.
     let unit: String
     /// Each daemon writes its process id here, in a file with its own name.
@@ -16,15 +15,15 @@ struct HostNetworkService: Sendable {
     static let all = [ovs, ovn, frr]
 
     static let ovs = HostNetworkService(
-        entry: HostSoftwareCatalog.ovs, group: .ovs, unit: HostSetupService.ovs,
+        entry: HostSoftwareCatalog.ovs, unit: HostSetupService.ovs,
         pidFiles: ["/run/openvswitch/ovs-vswitchd.pid", "/run/openvswitch/ovsdb-server.pid"])
 
     static let ovn = HostNetworkService(
-        entry: HostSoftwareCatalog.ovnHost, group: .ovn, unit: HostSetupService.ovn,
+        entry: HostSoftwareCatalog.ovnHost, unit: HostSetupService.ovn,
         pidFiles: ["/run/ovn/ovn-controller.pid"])
 
     static let frr = HostNetworkService(
-        entry: HostSoftwareCatalog.frr, group: .frr, unit: HostSetupService.frr,
+        entry: HostSoftwareCatalog.frr, unit: HostSetupService.frr,
         pidFiles: ["watchfrr", "mgmtd", "zebra", "staticd", "bgpd", "bfdd", "vrrpd"].map { "/run/frr/\($0).pid" })
 }
 
@@ -38,11 +37,13 @@ struct HostPackageUpdate: Equatable, Sendable {
 }
 
 extension HostSetupPlanner {
+    /// Without systemd, Strato can't make a service use a new version.
+    var updatesNetworkPackages: Bool { options.installsPackages && options.usesSystemd && usesOVN }
+
     /// Newer packages of the services that VMs' networks depend on, and services
-    /// that still run what an earlier update replaced. Without systemd, Strato
-    /// can't make them use a new version.
+    /// that still run what an earlier update replaced.
     func packageUpdateSteps() async -> [HostSetupStep] {
-        guard options.installsPackages, options.usesSystemd, usesOVN else { return [] }
+        guard updatesNetworkPackages else { return [] }
         let updates = await host.packageUpdates(
             for: HostNetworkService.all.flatMap(\.entry.packages).map(\.name))
         // Somebody wants to keep these as they are.
@@ -67,7 +68,8 @@ extension HostSetupPlanner {
         _ service: HostNetworkService, main: HostPackageUpdate, updates: [HostPackageUpdate]
     ) async -> HostSetupStep? {
         let names = updates.map(\.name)
-        let simulation = await host.simulateInstalling(names, recommended: true, onlyUpgrade: true)
+        let options = ["--only-upgrade"]
+        let simulation = await host.simulateInstalling(names, recommended: true, options: options)
         var interrupts = HostSetupService.interrupts(service.unit) ?? ""
         // Also what apt updates with these. If this fails, all of it goes back.
         var all = names
@@ -94,10 +96,10 @@ extension HostSetupPlanner {
                 summary: "\(fixesSecurity ? "Install a security update of" : "Update") \(name): "
                     + "\(main.installed) to \(main.available).",
                 interrupts: interrupts, needsOperator: true,
-                conflict: Self.conflict(simulation, names: names, options: ["--only-upgrade"]),
+                conflict: Self.conflict(simulation, names: names, options: options),
                 clears: fits ? [HostRequirementCheck.versionID(of: service.entry)] : [],
                 updatesPackages: true, fixesSecurity: fixesSecurity),
-            group: service.group, actions: [.updatePackages(names, all: all)],
+            group: HostSetupService.group(of: service.unit), actions: [.updatePackages(names, all: all)],
             // One that is stopped stays stopped.
             restarts: host.isRunning(service) ? [service.unit] : [])
     }
@@ -109,7 +111,7 @@ extension HostSetupPlanner {
                 summary: "Restart \(service.entry.versionPolicy.software), which still runs the version from before "
                     + "its last update.",
                 interrupts: HostSetupService.interrupts(service.unit), needsOperator: true, updatesPackages: true),
-            group: service.group, actions: [], restarts: [service.unit])
+            group: HostSetupService.group(of: service.unit), actions: [], restarts: [service.unit])
     }
 
     /// What keeps apt from doing this, if anything.

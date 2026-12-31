@@ -67,18 +67,6 @@ enum CrossOrgBindingGate {
         }
     }
 
-    /// Whether a binding for this principal on this node crosses an org
-    /// boundary — the question both the write-time gate and the loud-revoke
-    /// paths start from.
-    static func isCrossOrg(
-        principalType: IAMPrincipalType, principalID: UUID, node: IAMNode, on db: any Database
-    ) async throws -> Bool {
-        guard let organizationID = try await rootOrganizationID(of: node, on: db) else { return false }
-        return try await isExternal(
-            principalType: principalType, principalID: principalID,
-            organizationID: organizationID, on: db)
-    }
-
     /// Record the distinct audit event that makes a cross-org grant (or the
     /// revoke that ends one) visible in the trail. Call after the binding
     /// write commits; audit backends never fail the request.

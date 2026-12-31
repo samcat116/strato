@@ -126,9 +126,8 @@ export function NetworkServicesFields({
           id="networkExternalAccess"
           label="External access"
           hint={
-            externalAccess && !hasIpv4 && !uplinkWarning && nat64 ? (
-              nat64 === "off" ? "Guests can't reach IPv4-only destinations. NAT64 is off."
-                : "NAT64 needs the built-in resolver to supply IPv4-only names to guests."
+            externalAccess && !hasIpv4 && !uplinkWarning && nat64 === "off" ? (
+              "Guests can't reach IPv4-only destinations. NAT64 is off."
             ) : externalAccess && uplinkWarning ? (
               <span className="text-warning text-pretty">{uplinkWarning}</span>
             ) : undefined

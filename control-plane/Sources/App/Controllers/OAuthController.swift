@@ -252,7 +252,7 @@ struct OAuthController: RouteCollection {
             throw OAuthError.rateLimited(limit.resetAfter)
         }
 
-        let verification = try await req.application.externalOIDCVerifier.verifyWithReason(
+        let verification = try await req.application.externalOIDCVerifier.verify(
             token: outsideToken, accountID: accountID, on: req.db, logger: req.logger)
         let trustID: UUID
         switch verification {

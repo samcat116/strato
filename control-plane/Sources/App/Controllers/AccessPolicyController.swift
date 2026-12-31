@@ -516,8 +516,12 @@ struct AccessPolicyController: RouteCollection {
     /// DELETE /api/policies/:policyID[?revision=]
     func delete(req: Request) async throws -> HTTPStatus {
         let current = try await find(req)
-        if let revision = try req.intQuery("revision"), revision != current.revision {
-            throw AccessPolicyWriter.outdated
+        if req.query[String.self, at: "revision"] != nil {
+            // An empty one must not delete without the check.
+            guard let revision = try req.intQuery("revision") else {
+                throw Abort(.badRequest, reason: "Query parameter 'revision' must be an integer")
+            }
+            guard revision == current.revision else { throw AccessPolicyWriter.outdated }
         }
         try await AccessPolicyWriter(req: req).delete(current)
         return .noContent

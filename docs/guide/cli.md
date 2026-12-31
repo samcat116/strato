@@ -32,12 +32,12 @@ Manage a service account's outside identities with `strato service-account oidc-
 
 Use the numeric IDs from your repository. Removing a trust immediately revokes Strato tokens issued through it.
 
-| Programmatic credential | Use in the CLI | Acts as |
+| Programmatic credential | How to use it | Acts as |
 |---|---|---|
 | Browser-approved login (`st_`, `rt_`) | `strato login` | The approving user |
 | Outside OIDC exchange (`sat_`) | `strato login --service-account` | One service account; ends when its trust is removed |
-| API key (`sk_`) | `STRATO_API_KEY` | The key's creating user |
-| JWT-SVID | SPIRE-backed client | A registered workload or service account |
+| API key (`sk_`) | Direct API calls, as the bearer token. The CLI doesn't take one | The key's creating user |
+| JWT-SVID | Direct API calls, as the bearer token | A registered workload or service account |
 
 ## Find resources and follow changes
 

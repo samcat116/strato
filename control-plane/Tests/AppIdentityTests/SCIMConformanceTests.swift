@@ -507,6 +507,13 @@ struct SCIMConformanceTests {
             for body in ["{", #"{"schemas":[]}"#, #"{"schemas":[],"userName":7}"#] {
                 #expect(try await directory.send(.POST, "Users", body).status == .badRequest)
             }
+            // PostgreSQL can't store a NUL character.
+            let schema = #""schemas":["urn:ietf:params:scim:schemas:core:2.0:User"]"#
+            let named = try await directory.send(
+                .POST, "Users", "{\(schema),\"userName\":\"nul\",\"displayName\":\"a\\u0000b\"}")
+            #expect(named.status == .badRequest)
+            #expect(named["detail"]?.stringValue?.contains("NUL") == true)
+            #expect(try await directory.send(.GET, "Users?filter=userName%20eq%20%22a%00b%22").status == .badRequest)
         }
     }
 }

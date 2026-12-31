@@ -43,7 +43,7 @@ public struct HostSetupPlanner {
             // Another tool's host is left alone.
             changes: options.mode == .managed ? await changes() : [],
             recentChanges: HostSetupRecord.read(from: host).changes.suffix(10).map(HostSetupPastChange.init),
-            packagesCheckedAt: options.mode == .managed && options.installsPackages && usesOVN
+            packagesCheckedAt: options.mode == .managed && updatesNetworkPackages
                 ? host.packagesCheckedAt() : nil)
     }
 

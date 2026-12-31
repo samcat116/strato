@@ -16,10 +16,7 @@ extension NetworkServiceLinux {
         if let translatorTask {
             await translatorTask.value
         } else if translatorStatus == .ready {
-            let task = Task { await checkTranslator() }
-            translatorTask = task
-            await task.value
-            translatorTask = nil
+            await runTranslatorTask { await self.checkTranslator() }
         }
         return translatorStatus.map { $0 == .ready }
     }
@@ -33,8 +30,11 @@ extension NetworkServiceLinux {
         do { try await restartTranslator() } catch { translatorStatus = .failed(error.localizedDescription) }
     }
 
+    /// Any answer will do: a busy translator can lose one, and a restart cuts
+    /// every translated connection.
     private func probeTranslator() async -> Bool {
-        (try? await run("ping", ["-6", "-n", "-c", "1", "-W", "1", "-I", NAT64.device, NAT64.probe])) != nil
+        (try? await run("ping", ["-6", "-n", "-c", "3", "-i", "0.2", "-W", "1", "-I", NAT64.device, NAT64.probe]))
+            != nil
     }
 
     private func restartTranslator() async throws {
@@ -48,10 +48,15 @@ extension NetworkServiceLinux {
 
     func reconcileTranslator() async {
         if let running = translatorTask { await running.value }
-        let task = Task { await applyTranslator() }
+        await runTranslatorTask { await self.applyTranslator() }
+    }
+
+    private func runTranslatorTask(_ work: @escaping @Sendable () async -> Void) async {
+        let task = Task { await work() }
         translatorTask = task
         await task.value
-        translatorTask = nil
+        // Whoever waited for this one may have started the next already.
+        if translatorTask == task { translatorTask = nil }
     }
 
     private func applyTranslator() async {

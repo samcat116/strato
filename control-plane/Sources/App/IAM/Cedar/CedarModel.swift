@@ -137,11 +137,6 @@ struct CedarEntityUID: Hashable, Sendable, Encodable {
     /// Holds the labels a request asks for, as `context.newLabels`. Not a
     /// `CedarEntityType`: it stands for no row, and nothing is granted to it.
     static let newLabels = CedarEntityUID(type: CedarSchemaBuilder.newLabelsType, id: "requested")
-
-    /// The UID as it appears in policy text.
-    var cedarLiteral: String {
-        "\(type)::\(CedarText.stringLiteral(id))"
-    }
 }
 
 extension IAMNode {

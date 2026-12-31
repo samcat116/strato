@@ -6,8 +6,10 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { RowAction } from "@/components/ui/row-action";
+import { Textarea } from "@/components/ui/textarea";
 import type {
   CreateServiceAccountOIDCTrustRequest,
   ServiceAccountOIDCTrust,
@@ -198,9 +200,9 @@ export function ServiceAccountOIDCTrusts({ accountId, canManage }: { accountId: 
     {canManage && <form onSubmit={handleAdd} className="space-y-3 rounded-md border p-4">
       <h4 className="font-medium">Add a trust</h4>
       <Field id="oidc-provider" label="Issuer type" info="Choose a CI provider to build its exact subject, or enter the issuer and subject yourself.">
-        <select id="oidc-provider" className="h-9 w-full rounded-md border bg-background px-3 text-sm" value={form.provider} onChange={(event) => change("provider", event.target.value as Provider)}>
+        <NativeSelect id="oidc-provider" value={form.provider} onChange={(event) => change("provider", event.target.value as Provider)}>
           <option value="github">GitHub Actions</option><option value="gitlab">GitLab CI</option><option value="other">Other issuer</option>
-        </select>
+        </NativeSelect>
       </Field>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field id="oidc-name" label="Trust name"><Input id="oidc-name" value={form.name} onChange={(event) => change("name", event.target.value)} required /></Field>
@@ -213,12 +215,12 @@ export function ServiceAccountOIDCTrusts({ accountId, canManage }: { accountId: 
           <Field id="oidc-repo-id" label="Numeric repository ID" info="Read id from the GitHub repository API response for /repos/OWNER/REPO. This ID survives a repository rename."><Input id="oidc-repo-id" inputMode="numeric" value={form.repositoryID} onChange={(event) => change("repositoryID", event.target.value)} required /></Field>
         </div>
         <Field id="oidc-subject-format" label="Subject format" info="New GitHub repositories use immutable IDs in the subject. Older repositories can opt in. Choose legacy if your token's sub has no @IDs.">
-          <select id="oidc-subject-format" className="h-9 w-full rounded-md border bg-background px-3 text-sm" value={form.githubSubject} onChange={(event) => change("githubSubject", event.target.value as Form["githubSubject"])}>
+          <NativeSelect id="oidc-subject-format" value={form.githubSubject} onChange={(event) => change("githubSubject", event.target.value as Form["githubSubject"])}>
             <option value="immutable">Immutable IDs</option><option value="legacy">Legacy path</option>
-          </select>
+          </NativeSelect>
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field id="oidc-scope" label="Limit to"><select id="oidc-scope" className="h-9 w-full rounded-md border bg-background px-3 text-sm" value={form.scope} onChange={(event) => setForm((old) => ({ ...old, scope: event.target.value as Scope, scopeValue: event.target.value === "branch" ? "main" : "" }))}><option value="branch">Branch</option><option value="environment">Environment</option></select></Field>
+          <Field id="oidc-scope" label="Limit to"><NativeSelect id="oidc-scope" value={form.scope} onChange={(event) => setForm((old) => ({ ...old, scope: event.target.value as Scope, scopeValue: event.target.value === "branch" ? "main" : "" }))}><option value="branch">Branch</option><option value="environment">Environment</option></NativeSelect></Field>
           <Field id="oidc-scope-value" label={form.scope === "branch" ? "Branch" : "Environment"}><Input id="oidc-scope-value" value={form.scopeValue} onChange={(event) => change("scopeValue", event.target.value)} required /></Field>
         </div>
       </>}
@@ -236,7 +238,7 @@ export function ServiceAccountOIDCTrusts({ accountId, canManage }: { accountId: 
       {form.provider === "other" && <>
         <Field id="oidc-issuer" label="Issuer"><Input id="oidc-issuer" value={form.issuer} onChange={(event) => change("issuer", event.target.value)} placeholder="https://issuer.example.com" required /></Field>
         <Field id="oidc-subject" label="Subject"><Input id="oidc-subject" value={form.subject} onChange={(event) => change("subject", event.target.value)} required /></Field>
-        <Field id="oidc-claims" label="Extra claims (JSON)" info="Only exact string values are supported, up to 16 claims."><textarea id="oidc-claims" className="min-h-20 w-full rounded-md border bg-background p-2 font-mono text-sm" value={form.claims} onChange={(event) => change("claims", event.target.value)} /></Field>
+        <Field id="oidc-claims" label="Extra claims (JSON)" info="Only exact string values are supported, up to 16 claims."><Textarea id="oidc-claims" className="font-mono" value={form.claims} onChange={(event) => change("claims", event.target.value)} /></Field>
       </>}
       <div className="space-y-1"><p className="text-xs font-medium">Exact subject</p><code className="block break-all rounded bg-muted p-2 text-xs">{preview}</code></div>
       <Button type="submit" disabled={create.isPending}>{create.isPending ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />} Add trust</Button>

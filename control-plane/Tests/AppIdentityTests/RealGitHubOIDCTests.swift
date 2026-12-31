@@ -75,12 +75,9 @@ struct RealGitHubOIDCTests {
                 accountID = try response.content.decode(Account.self).id
             }
             let account = try #require(accountID)
-            try await app.test(.PUT, "/api/service-accounts/\(account)/project-role") { req in
-                req.headers.bearerAuthorization = .init(token: admin)
-                try req.content.encode(["role": "viewer"])
-            } afterResponse: { response in
-                #expect(response.status == .ok)
-            }
+            try await RoleBindingService.grant(
+                principalType: .serviceAccount, principalID: account, role: .viewer,
+                nodeType: .project, nodeID: project, createdBy: nil, on: app.db)
             let path = "/api/service-accounts/\(account)/oidc-trusts"
             var trustID: UUID?
             try await app.test(.POST, path) { req in

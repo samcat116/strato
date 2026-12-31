@@ -347,7 +347,7 @@ so that a problem stays on that host.
 
 | Option | What it does |
 |---|---|
-| `--dry-run` | Shows the changes and stops there. |
+| `--dry-run` | Shows the changes and stops there. It doesn't look for newer packages first, as a run does. |
 | `--yes` | Doesn't ask. |
 | `--automatic` | Does only the steps that nobody notices, and leaves the rest. Doesn't ask either. |
 | `--json` | Prints the result for programs. |

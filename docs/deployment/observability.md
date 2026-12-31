@@ -520,6 +520,7 @@ histogram_quantile(0.5, sum by (le) (
 | Metric | Type | Labels | Meaning |
 |--------|------|--------|---------|
 | `strato_coordination_store_unavailable` | gauge | — | `1` after a failed call to Valkey, `0` after the next one that works. Replica-local. **Alert on `> 0`** for some minutes |
+| `strato_outside_oidc_exchange_refusals_total` | counter | `reason` = `malformed` \| `algorithm` \| `untrustedIssuer` \| `discovery` \| `unavailable` \| `unknownKey` \| `signatureOrClaims` \| `expired` \| `premature` \| `subject` \| `audience` \| `extraClaim` \| `trust_removed` \| `rate_limit` | An outside OIDC token wasn't exchanged. The client only sees `invalid_grant` |
 | `strato_coordination_fail_open_total` | counter | `operation` | A coordination call failed or was skipped, and the control plane went on without it |
 
 ### Image storage

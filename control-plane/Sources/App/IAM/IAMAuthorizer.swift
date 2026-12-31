@@ -650,8 +650,7 @@ extension Request {
     }
 
     /// Declare that this read has nothing for the evaluator to decide: it
-    /// returns reference data that describes the software (the action catalog,
-    /// the seeded platform roles).
+    /// returns reference data that describes the software (the action catalog).
     /// Satisfies the default-deny middleware's handler assertion.
     ///
     /// Unlike `markRowScopedAuthorization()` it serves any credential, however

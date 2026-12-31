@@ -500,6 +500,11 @@ final class SSFPushDeliveryTests {
     @Test("A transmitter that can't be reached or answers nonsense is a 502, not a 500")
     func transmitterFailures() async throws {
         try await withTestApp { app in
+            // Another suite allows only its own issuer, for the whole process.
+            app.controlPlaneConfiguration = try await ControlPlaneConfiguration.load(
+                environmentVariables: ProcessInfo.processInfo.environment.merging([
+                    "SSF_TRANSMITTER_ALLOWED_HOSTS": "accounts.google.com"
+                ]) { $1 }, for: .testing)
             let fixture = try await makePushFixture(app)
             app.guardedHTTPClient = GuardedHTTPClient(
                 app: app,

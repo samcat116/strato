@@ -245,6 +245,7 @@ struct AccessPolicyEndpointTests {
             let outdated = try await fixture.send(.PATCH, "/\(policy.id)", ["revision": 1, "name": "other"])
             #expect(outdated.status == .conflict)
             #expect(try await fixture.send(.DELETE, "/\(policy.id)?revision=1").status == .conflict)
+            #expect(try await fixture.send(.DELETE, "/\(policy.id)?revision=").status == .badRequest)
             let flipped = try await fixture.send(.PATCH, "/\(policy.id)", ["revision": 2, "effect": "block"])
             #expect(flipped.status == .badRequest)
 

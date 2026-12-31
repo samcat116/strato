@@ -28,7 +28,7 @@ extension NetworkServiceLinux {
 
     static func isExternal(_ logicalSwitch: OVNLogicalSwitch) -> Bool {
         let role = logicalSwitch.external_ids?[externalRoleKey]
-        return role == externalRoleValue || role == uplinkRoleValue || role == "nat64"
+        return role == externalRoleValue || role == uplinkRoleValue || role == translationRoleValue
     }
 
     /// The key of the router an external switch was made for. Nil for the uplink

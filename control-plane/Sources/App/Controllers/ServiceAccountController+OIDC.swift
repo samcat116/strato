@@ -156,9 +156,13 @@ extension ServiceAccountController {
         return .noContent
     }
 
+    /// Records the whole condition, because a removed trust leaves nothing else to look at.
     private func auditTrust(_ event: AuditEventType, _ trust: ServiceAccountOIDCTrust, project: IAMNode, req: Request)
         async
     {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let claims = (try? encoder.encode(trust.claims)).map { String(decoding: $0, as: UTF8.self) } ?? ""
         await req.audit.record(
             AuditRecord(
                 eventType: event.rawValue, userID: req.actingUserID, username: req.auditUsername,
@@ -169,6 +173,7 @@ extension ServiceAccountController {
                 metadata: [
                     "projectId": project.id.uuidString, "serviceAccountId": trust.$serviceAccount.id.uuidString,
                     "name": trust.name, "issuer": trust.issuer, "subject": trust.subject, "audience": trust.audience,
+                    "claims": claims,
                 ].merging(await req.auditActorMetadata()) { $1 }))
     }
 }

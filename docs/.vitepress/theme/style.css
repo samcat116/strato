@@ -20,7 +20,6 @@
   --vp-sidebar-bg-color: var(--page); --vp-local-nav-bg-color: var(--page);
   --vp-code-block-bg: #f5f8fd; --vp-code-color: var(--ink); --vp-code-bg: #eaf1fb; --vp-code-font-size: .86em;
   --vp-code-line-height: 1.65; --vp-code-block-color: #2b3850;
-  --vp-custom-block-code-bg: var(--vp-code-bg);
   --vp-layout-max-width: 1480px;
 }
 .dark {

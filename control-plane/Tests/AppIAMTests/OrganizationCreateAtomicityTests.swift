@@ -101,15 +101,17 @@ final class OrganizationCreateAtomicityTests {
             #expect(
                 try await UserOrganization.query(on: app.db)
                     .filter(\.$organization.$id == organizationID).filter(\.$user.$id == userID).count() == 1)
-            let orgBindings = try await RoleBindingService.activeBindings(
-                nodeType: .organization, nodeID: organizationID, on: app.db)
+            let orgBindings = try await RoleBinding.query(on: app.db)
+                .filter(\.$nodeType == IAMNodeType.organization.rawValue).filter(\.$nodeID == organizationID).active()
+                .all()
             #expect(
                 orgBindings.contains { $0.principalID == userID && $0.roleID == IAMRole.admin.seededID })
             let project = try #require(
                 try await Project.query(on: app.db).filter(\.$organization.$id == organizationID).first())
             #expect(project.path == "/\(organizationID)/\(try project.requireID())")
-            let projectBindings = try await RoleBindingService.activeBindings(
-                nodeType: .project, nodeID: try project.requireID(), on: app.db)
+            let projectBindings = try await RoleBinding.query(on: app.db)
+                .filter(\.$nodeType == IAMNodeType.project.rawValue).filter(\.$nodeID == project.requireID()).active()
+                .all()
             #expect(projectBindings.contains { $0.principalID == userID })
             #expect(
                 try await SecurityGroup.query(on: app.db)

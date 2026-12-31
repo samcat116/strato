@@ -84,7 +84,7 @@ describe("ServiceAccountsSection", () => {
   });
 
   it("leaves an account that is system admin to system admins", () => {
-    const actions = ["Edit deploy-bot", "Delete deploy-bot", "SPIFFE IDs of deploy-bot"];
+    const actions = ["Edit deploy-bot", "Delete deploy-bot", "Identities of deploy-bot"];
     account.isSystemAdmin = true;
     const section = <ServiceAccountsSection projectId="p-1" canCreate canManageIdentities />;
     const { unmount } = render(section);

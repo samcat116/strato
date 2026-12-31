@@ -102,10 +102,9 @@ struct HostSetupHost: Sendable {
 
     /// What installing `packages` would do to the ones that are there.
     func simulateInstalling(
-        _ packages: [String], recommended: Bool, onlyUpgrade: Bool = false
+        _ packages: [String], recommended: Bool, options: [String] = []
     ) async -> PackageSimulation {
-        let arguments =
-            Self.installArguments(packages, recommended: recommended) + (onlyUpgrade ? ["--only-upgrade"] : [])
+        let arguments = Self.installArguments(packages, recommended: recommended, options: options)
         guard let plan = await output("/usr/bin/apt-get", ["--simulate"] + arguments) else { return .refused }
         var (updated, removed): ([String], [String]) = ([], [])
         for line in plan.split(whereSeparator: \.isNewline) {
@@ -122,8 +121,10 @@ struct HostSetupHost: Sendable {
         return .possible(updated: updated, removed: removed)
     }
 
-    static func installArguments(_ packages: [String], recommended: Bool) -> [String] {
-        ["-q", "install", "-y"] + (recommended ? [] : ["--no-install-recommends"]) + packages
+    static func installArguments(
+        _ packages: [String], recommended: Bool, options: [String] = []
+    ) -> [String] {
+        ["-q", "install", "-y"] + (recommended ? [] : ["--no-install-recommends"]) + options + packages
     }
 
     /// The version that a program prints about itself, or nil when it isn't

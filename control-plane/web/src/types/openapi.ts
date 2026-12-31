@@ -6778,7 +6778,7 @@ export interface paths {
         };
         /**
          * List SCIM schemas
-         * @description RFC 7643 §7. Strato registers no schema definitions, so this always returns an empty ListResponse.
+         * @description RFC 7643 §7. The attributes of `User` and `Group` that Strato stores.
          */
         get: operations["listSCIMSchemas"];
         put?: never;
@@ -6801,7 +6801,7 @@ export interface paths {
         };
         /**
          * Search or list SCIM users
-         * @description RFC 7644 §3.4. Returns the organization's members as SCIM User resources. `filter` supports `userName`, `displayName`, `emails.value`, `externalId` and `active`.
+         * @description RFC 7644 §3.4. Returns the organization's members as SCIM User resources. `filter` supports `id`, `userName`, `displayName`, `emails`, `externalId` and `active`.
          */
         get: operations["listSCIMUsers"];
         put?: never;
@@ -11347,7 +11347,7 @@ export interface components {
             makesChanges?: boolean;
             /**
              * Format: date-time
-             * @description About when the host last looked for newer packages. `changes` lists the updates known since then. Absent where Strato does not look after the host's packages.
+             * @description About when the host last looked for newer packages. `changes` lists the updates known at that time. Absent where Strato does not look after the host's packages.
              */
             packagesCheckedAt?: string;
         };
@@ -13707,7 +13707,7 @@ export interface components {
             /** Format: date-time */
             lastModified?: string;
             location?: string;
-            /** @description Weak ETag derived from the last-modified timestamp. */
+            /** @description Weak ETag of the resource's content, for `If-Match` and `If-None-Match`. */
             version?: string;
         };
         /** @description RFC 7643 §2.4 multi-valued attribute. */
@@ -14479,6 +14479,10 @@ export interface components {
         WebhookID: string;
         /** @description The webhook delivery's id. */
         WebhookDeliveryID: string;
+        /** @description The `meta.version` the caller saw. The change is refused with `412` when it isn't current. */
+        SCIMIfMatch: string;
+        /** @description The `meta.version` the caller has. The answer is `304` while it is current. */
+        SCIMIfNoneMatch: string;
         /** @description An RFC 7644 §3.4.2.2 filter expression. */
         SCIMFilterQuery: string;
         /** @description 1-based index of the first result (RFC 7644 §3.4.2.4). */
@@ -26681,7 +26685,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The (empty) schema list. */
+            /** @description The supported schemas. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26841,7 +26845,10 @@ export interface operations {
     getSCIMUser: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `meta.version` the caller has. The answer is `304` while it is current. */
+                "If-None-Match"?: components["parameters"]["SCIMIfNoneMatch"];
+            };
             path: {
                 /** @description The organization's id. */
                 organizationID: string;
@@ -26860,6 +26867,13 @@ export interface operations {
                 content: {
                     "application/scim+json": components["schemas"]["SCIMUserResource"];
                 };
+            };
+            /** @description The caller's version is current. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The SCIM bearer token is missing or invalid. */
             401: {
@@ -26884,7 +26898,10 @@ export interface operations {
     replaceSCIMUser: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `meta.version` the caller saw. The change is refused with `412` when it isn't current. */
+                "If-Match"?: components["parameters"]["SCIMIfMatch"];
+            };
             path: {
                 /** @description The organization's id. */
                 organizationID: string;
@@ -26944,12 +26961,24 @@ export interface operations {
                     "application/scim+json": components["schemas"]["SCIMErrorResponse"];
                 };
             };
+            /** @description The user changed since the version in `If-Match`. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["SCIMErrorResponse"];
+                };
+            };
         };
     };
     deleteSCIMUser: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `meta.version` the caller saw. The change is refused with `412` when it isn't current. */
+                "If-Match"?: components["parameters"]["SCIMIfMatch"];
+            };
             path: {
                 /** @description The organization's id. */
                 organizationID: string;
@@ -26979,12 +27008,24 @@ export interface operations {
                     "application/scim+json": components["schemas"]["SCIMErrorResponse"];
                 };
             };
+            /** @description The user changed since the version in `If-Match`. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["SCIMErrorResponse"];
+                };
+            };
         };
     };
     patchSCIMUser: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `meta.version` the caller saw. The change is refused with `412` when it isn't current. */
+                "If-Match"?: components["parameters"]["SCIMIfMatch"];
+            };
             path: {
                 /** @description The organization's id. */
                 organizationID: string;
@@ -27028,6 +27069,24 @@ export interface operations {
             };
             /** @description No such user in this organization. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["SCIMErrorResponse"];
+                };
+            };
+            /** @description The requested `userName` is taken by another user. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["SCIMErrorResponse"];
+                };
+            };
+            /** @description The user changed since the version in `If-Match`. */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -27159,7 +27218,10 @@ export interface operations {
     getSCIMGroup: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `meta.version` the caller has. The answer is `304` while it is current. */
+                "If-None-Match"?: components["parameters"]["SCIMIfNoneMatch"];
+            };
             path: {
                 /** @description The organization's id. */
                 organizationID: string;
@@ -27178,6 +27240,13 @@ export interface operations {
                 content: {
                     "application/scim+json": components["schemas"]["SCIMGroupResource"];
                 };
+            };
+            /** @description The caller's version is current. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The SCIM bearer token is missing or invalid. */
             401: {
@@ -27202,7 +27271,10 @@ export interface operations {
     replaceSCIMGroup: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `meta.version` the caller saw. The change is refused with `412` when it isn't current. */
+                "If-Match"?: components["parameters"]["SCIMIfMatch"];
+            };
             path: {
                 /** @description The organization's id. */
                 organizationID: string;
@@ -27262,12 +27334,24 @@ export interface operations {
                     "application/scim+json": components["schemas"]["SCIMErrorResponse"];
                 };
             };
+            /** @description The group changed since the version in `If-Match`. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["SCIMErrorResponse"];
+                };
+            };
         };
     };
     deleteSCIMGroup: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `meta.version` the caller saw. The change is refused with `412` when it isn't current. */
+                "If-Match"?: components["parameters"]["SCIMIfMatch"];
+            };
             path: {
                 /** @description The organization's id. */
                 organizationID: string;
@@ -27297,12 +27381,24 @@ export interface operations {
                     "application/scim+json": components["schemas"]["SCIMErrorResponse"];
                 };
             };
+            /** @description The group changed since the version in `If-Match`. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["SCIMErrorResponse"];
+                };
+            };
         };
     };
     patchSCIMGroup: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `meta.version` the caller saw. The change is refused with `412` when it isn't current. */
+                "If-Match"?: components["parameters"]["SCIMIfMatch"];
+            };
             path: {
                 /** @description The organization's id. */
                 organizationID: string;
@@ -27346,6 +27442,15 @@ export interface operations {
             };
             /** @description No such group in this organization. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/scim+json": components["schemas"]["SCIMErrorResponse"];
+                };
+            };
+            /** @description The group changed since the version in `If-Match`. */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
