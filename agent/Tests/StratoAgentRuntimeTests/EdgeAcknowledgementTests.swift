@@ -90,6 +90,22 @@ struct EdgeAcknowledgementTests {
         #expect(host.store.save([id: entry]))
     }
 
+    @Test("an acknowledgement planned before a restore advances only the newer edge on disk")
+    func staleAcknowledgementPreservesRestore() async throws {
+        try await Self.withHost { host in
+            let vmId = UUID()
+            let id = vmId.uuidString
+            Self.seed(host, id, applied: AppliedEdgeNonces(reboot: 1, restore: 2))
+            try await Self.withAgent(host) { agent in
+                await agent.manageForEdgeTest(id)
+                let planned = AppliedEdgeNonces(reboot: 2, restore: 1)
+                let work = Self.item(Self.desired(vmId, reboot: 2), steps: [], final: planned)
+                await agent.recordAppliedEdges(work, planned)
+                #expect(host.entry(id)?.appliedEdges == AppliedEdgeNonces(reboot: 2, restore: 2))
+            }
+        }
+    }
+
     @Test("the intent reaches disk before the edge, and its acknowledgement settles it")
     func intentThenAcknowledgement() async throws {
         try await Self.withHost { host in
