@@ -157,8 +157,15 @@ export default defineConfig({
 
   head: [['link', { rel: 'icon', type: 'image/svg+xml', href: '/strato/logo.svg' }]],
 
+  // The default GitHub themes are too faint on this site's code backgrounds.
+  markdown: {
+    theme: { light: 'github-light-default', dark: 'github-dark-default' }
+  },
+
   themeConfig: {
     // https://vitepress.dev/reference/default-theme-config
+    logo: '/logo.svg',
+
     nav: [
       { text: 'Guide', link: '/guide/getting-started', activeMatch: '^/guide/' },
       { text: 'Operate', link: '/deployment/overview', activeMatch: '^/deployment/' },

@@ -1,111 +1,77 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
 import { withBase } from 'vitepress'
-
-type Workload = { name: string; cores: number; memory: number; port: number }
-const workloads: Workload[] = [
-  { name: 'cache-1', cores: 1, memory: 12, port: 1 },
-  { name: 'db-1', cores: 4, memory: 32, port: 1 },
-  { name: 'runner-1', cores: 3, memory: 10, port: 1 },
-  { name: 'runner-2', cores: 3, memory: 10, port: 1 },
-  { name: 'sandbox-8c1f', cores: 1, memory: 2, port: 1 },
-  { name: 'web-1', cores: 2, memory: 8, port: 1 },
-  { name: 'web-2', cores: 2, memory: 8, port: 1 }
-]
-const sandboxes = workloads.filter((w) => w.name.startsWith('sandbox-')).length
-const picked = ref('db-1')
-// Hands out squares in order, so each workload owns one run of them.
-function squares(total: number, size: (w: Workload) => number) {
-  const owners = workloads.flatMap((w) => Array<string>(size(w)).fill(w.name))
-  return Array.from({ length: total }, (_, i) => owners[i] ?? '')
-}
-const cores = squares(32, (w) => w.cores)
-const memory = squares(64, (w) => w.memory / 2)
-const freeCores = cores.filter((o) => !o).length
-const freeMemory = memory.filter((o) => !o).length * 2
-const current = computed(() => workloads.find((w) => w.name === picked.value)!)
+// Spread by fixed steps rather than at random, so the server and the browser draw the same sky.
+const stars = Array.from({ length: 70 }, (_, i) => {
+  const y = ((i * 181) % 300) + 6
+  return { x: (i * 397) % 1600, y, r: i % 9 ? 1 : 1.9, opacity: 0.75 - y / 420 }
+})
 </script>
 
 <template>
-  <div class="hero">
-    <div class="intro">
-      <h1>Your own cloud, on your own hardware</h1>
+  <div class="sky">
+    <svg class="scene" viewBox="0 0 1600 760" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="far" x1="0" y1="0" x2="0" y2="1"><stop class="far-top" offset="0" /><stop class="far-end" offset="1" /></linearGradient>
+        <linearGradient id="near" x1="0" y1="0" x2="0" y2="1"><stop class="near-top" offset="0" /><stop class="near-end" offset="1" /></linearGradient>
+      </defs>
+      <g fill="#fff"><circle v-for="(s, i) in stars" :key="i" :cx="s.x" :cy="s.y" :r="s.r" :opacity="s.opacity" /></g>
+      <path d="M0 610Q800 500 1600 610V760H0Z" fill="url(#far)" opacity=".75" />
+      <path d="M0 640c60-34 130-30 170 0 50-60 150-64 200-10 60-34 130-20 160 14 70-50 160-44 210 6 60-60 180-60 230 2 60-40 130-30 170 6 60-56 170-52 220 4 50-34 150-40 240-6V760H0Z" fill="url(#far)" />
+      <path d="M0 704c70-50 160-46 210 2 60-44 140-36 180 10 80-66 210-60 260 8 70-40 150-26 190 14 70-60 190-56 240 0 60-46 150-40 200 4 70-50 200-60 320-20V760H0Z" fill="url(#near)" />
+    </svg>
+    <div class="content">
       <div>
+        <h1>Your own cloud, on your own hardware</h1>
         <p>Strato turns Linux hosts into a private cloud: virtual machines, sandboxes, networks and access control, from one control plane.</p>
         <p class="actions">
           <a class="primary" :href="withBase('/guide/getting-started')">Get started</a>
           <a :href="withBase('/architecture/overview')">See how it works</a>
         </p>
       </div>
+      <svg class="balloon" viewBox="-160 -2 320 556" role="img" aria-label="A balloon carrying a server rack above the clouds">
+        <defs>
+          <radialGradient id="skin" cx=".34" cy=".3" r=".8"><stop offset="0" stop-color="#fff" /><stop offset=".55" stop-color="#ffe3bd" /><stop offset="1" stop-color="#f3a04a" /></radialGradient>
+          <linearGradient id="rack" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2b3f68" /><stop offset="1" stop-color="#121f3d" /></linearGradient>
+        </defs>
+        <path d="M0 0c96 0 158 68 158 150 0 92-86 150-128 214h-60C-72 300-158 242-158 150-158 68-96 0 0 0Z" fill="url(#skin)" />
+        <path d="M0 0c40 0 66 68 66 150 0 92-36 150-52 214h-28C-30 300-66 242-66 150-66 68-40 0 0 0Z" fill="none" stroke="#d97f2b" stroke-opacity=".35" stroke-width="2.5" />
+        <path d="M-26 364-40 430M26 364 40 430M0 364V430" stroke="#fff" stroke-width="2.5" />
+        <rect x="-62" y="430" width="124" height="122" rx="9" fill="url(#rack)" />
+        <g v-for="n in 4" :key="n">
+          <rect x="-51" :y="414 + n * 27" width="102" height="20" rx="3" fill="#3d5589" />
+          <circle cx="-40" :cy="424 + n * 27" r="3.2" fill="#7dffb2" />
+          <path :d="`M-22 ${424 + n * 27}h58`" stroke="#8ea9dd" stroke-width="3" stroke-dasharray="7 4" />
+        </g>
+      </svg>
     </div>
-
-    <figure>
-      <div class="host">
-        <div>
-          <p class="label"><b>CPU</b><span>{{ freeCores }} of 32 cores free</span></p>
-          <div class="squares cpu"><i v-for="(o, i) in cores" :key="i" :class="{ used: o, on: o === picked }" /></div>
-        </div>
-        <div>
-          <p class="label"><b>Memory</b><span>{{ freeMemory }} of 128 GiB free</span></p>
-          <div class="squares mem"><i v-for="(o, i) in memory" :key="i" :class="{ used: o, on: o === picked }" /></div>
-        </div>
-        <div class="list">
-          <p class="label"><b>{{ workloads.length - sandboxes }} VMs, {{ sandboxes }} sandbox</b></p>
-          <button v-for="w in workloads" :key="w.name" type="button" :aria-pressed="picked === w.name"
-            @click="picked = w.name" @mouseenter="picked = w.name" @focus="picked = w.name">
-            <span>{{ w.name }}</span><span>{{ w.cores }} {{ w.cores === 1 ? 'core' : 'cores' }}</span><span>{{ w.memory }} GiB</span>
-          </button>
-        </div>
-      </div>
-      <div class="ports" aria-hidden="true">
-        <div><svg viewBox="0 0 80 76"><rect x=".75" y=".75" width="78.5" height="34" rx="5" /><rect class="cage" x="8" y="8" width="64" height="19" rx="2" /><circle cx="29" cy="17.5" r="4.5" /><circle cx="51" cy="17.5" r="4.5" /><path d="M40 35v41" /></svg><code>host and tunnels</code></div>
-        <div class="on"><svg viewBox="0 0 80 76"><rect x=".75" y=".75" width="78.5" height="34" rx="5" /><rect class="cage" x="8" y="8" width="64" height="19" rx="2" /><circle cx="29" cy="17.5" r="4.5" /><circle cx="51" cy="17.5" r="4.5" /><path d="M40 35v41" /></svg><code>VM uplink</code></div>
-      </div>
-      <figcaption>An example host. <b>{{ current.name }}</b> has {{ current.cores }} of its 32 cores and {{ current.memory }} of its 128 GiB.</figcaption>
-    </figure>
   </div>
 </template>
 
 <style scoped>
-.hero { max-width: 1200px; margin: 0 auto; padding: 56px 24px 8px; box-sizing: border-box; }
-
-.intro { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: end; }
-h1 { font-size: clamp(34px, 4.4vw, 56px); line-height: 1.02; letter-spacing: -.04em; font-weight: 600; text-wrap: balance; }
-.intro p { font-size: 18px; line-height: 1.5; color: var(--quiet); max-width: 34em; }
-.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
-.actions a { font-size: 15px; font-weight: 500; color: var(--ink); padding: 9px 16px; border: 1px solid var(--vp-c-border); border-radius: 8px; }
-.actions a:hover { background: var(--hover); }
-.actions .primary { background: var(--ink); border-color: var(--ink); color: var(--page); }
-.actions .primary:hover { background: var(--ink); opacity: .85; }
-figure { margin: 48px 0 0; }
-.host { display: grid; grid-template-columns: 252px 288px minmax(0, 1fr); gap: 48px; border: 2px solid var(--ink); border-radius: 10px; padding: 24px 28px 48px; }
-.label { display: flex; justify-content: space-between; font-size: 14px; color: var(--quiet); margin-bottom: 12px; line-height: 20px; }
-.label b { color: var(--ink); font-weight: 600; }
-.squares { display: grid; gap: 4px; }
-.cpu { grid-template-columns: repeat(8, 1fr); }
-.mem { grid-template-columns: repeat(16, 1fr); gap: 3px; }
-.squares i { aspect-ratio: 1; border: 1px solid var(--vp-c-text-3); transition: background-color .12s; }
-.squares .used { background: var(--used); border-color: var(--used); }
-.squares .on { background: var(--blue); border-color: var(--blue); }
-button { display: grid; grid-template-columns: 1fr 72px 72px; width: 100%; text-align: right; font-size: 14px; line-height: 20px; padding: 6px 0; border-top: 1px solid var(--line); color: var(--quiet); }
-button span:first-child { text-align: left; color: var(--ink); }
-button[aria-pressed=true] span:first-child { color: var(--blue); font-weight: 600; }
-.ports { display: flex; justify-content: space-evenly; margin-top: -18px; }
-.ports div { display: grid; justify-items: center; gap: 4px; }
-svg { width: 80px; fill: none; stroke: var(--ink); stroke-width: 1.5; color: var(--ink); }
-svg rect:first-child { fill: var(--page); }
-.cage { fill: var(--ink); } circle { fill: var(--page); stroke: none; }
-.on svg path { stroke: var(--blue); stroke-width: 4; }
-.ports code { font: 13px var(--vp-font-family-mono); color: var(--quiet); }
-.on code { color: var(--blue); }
-figcaption { margin-top: 16px; text-align: center; font-size: 14px; color: var(--quiet); }
-figcaption b { color: var(--ink); font-weight: 600; }
-@media (max-width: 960px) {
-  .hero { padding-top: 36px; }
-  .intro { grid-template-columns: minmax(0, 1fr); gap: 18px; }
-  .host { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; padding: 18px 18px 40px; }
-  .list { grid-column: 1 / -1; }
+.sky { position: relative; overflow: hidden; color: #fff; background: linear-gradient(var(--deep), #1c64cf 45%, #7cc0f7 80%, #ffe0b0); }
+.far-top { stop-color: #e9f5ff; } .far-end { stop-color: #a9d3f8; }
+.near-top { stop-color: #fff; } .near-end { stop-color: #c3e0fb; }
+/* The same sky at night. */
+.dark .sky { background: linear-gradient(var(--deep), #0d2c6b 45%, #24508f 80%, #6d6f8f); }
+.dark .far-top { stop-color: #3d629b; } .dark .far-end { stop-color: #1b3868; }
+.dark .near-top { stop-color: #274a80; } .dark .near-end { stop-color: #0c1a35; }
+.scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+.content { position: relative; display: flex; justify-content: space-between; gap: 40px; max-width: 1200px; margin: 0 auto; padding: 56px 24px 100px; }
+.content > div { padding-top: 34px; min-width: 0; }
+h1 { font-size: clamp(38px, 5.4vw, 72px); line-height: 1; letter-spacing: -.035em; font-weight: 750; max-width: 10.5em; text-wrap: balance; }
+p { max-width: 29em; text-wrap: pretty; font-size: 20px; line-height: 1.45; margin-top: 22px; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.actions a { font-size: 17px; font-weight: 650; padding: 11px 22px; border-radius: 99px; border: 2px solid #ffffffb0; }
+.actions a:hover { background: #ffffff26; }
+.actions .primary { background: var(--amber); border-color: var(--amber); color: #2b1600; }
+.actions .primary:hover { background: #ffc67d; border-color: #ffc67d; }
+.actions a:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.balloon { flex: none; width: 290px; height: auto; margin-right: 40px; }
+@media (max-width: 960px) { .balloon { width: 220px; margin-right: 0; } }
+@media (max-width: 720px) {
+  .content { flex-direction: column; align-items: center; gap: 28px; padding: 20px 24px 56px; }
+  .content > div { padding-top: 24px; }
+  p { font-size: 18px; }
+  .balloon { width: 190px; }
 }
-@media (max-width: 560px) { .host { grid-template-columns: minmax(0, 1fr); } .cpu { grid-template-columns: repeat(16, 1fr); gap: 3px; } }
-.actions a:focus-visible, button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 </style>

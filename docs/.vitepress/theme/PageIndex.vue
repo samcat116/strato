@@ -26,7 +26,7 @@ const rows = computed(() => sections.map((s) => ({ ...s, groups: theme.value.sid
 </template>
 <style>
 .vp-doc .page-index section { display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px; padding: 28px 0; border-top: 1px solid var(--line); }
-.vp-doc .page-index h3 { margin: 0; font-size: 20px; font-weight: 600; }
+.vp-doc .page-index h3 { margin: 0; font-size: 24px; font-weight: 700; }
 .vp-doc .page-index header p { margin: 6px 0 0; color: var(--quiet); font-size: 15px; }
 .vp-doc .page-index .groups { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 24px; }
 .vp-doc .page-index h4 { margin: 3px 0 8px; font-size: 13.5px; font-weight: 500; color: var(--quiet); }
