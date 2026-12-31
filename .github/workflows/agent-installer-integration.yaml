@@ -45,7 +45,9 @@ jobs:
     # The privileged test host must be on an ephemeral hosted VM, never ARC,
     # a developer machine, or a real hypervisor.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Usually 7. Ubuntu's package servers are slow at times: 26 on 2026-12-31.
+    # Less than the hour that the fixture's login lasts (lib.sh).
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
