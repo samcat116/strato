@@ -7,7 +7,7 @@ import AppTestSupport
 @Suite("Security Headers Tests", .serialized, .postgresFixture)
 struct SecurityHeadersTests {
 
-    @Test("Standard security headers are set on responses")
+    @Test("Standard security headers are set on responses, and no HSTS without TLS")
     func testStandardSecurityHeaders() async throws {
         let app = try await Application.makeForTesting()
         try await configure(app)
@@ -19,6 +19,9 @@ struct SecurityHeadersTests {
             #expect(
                 res.headers.first(name: "Content-Security-Policy")
                     == SecurityHeadersMiddleware.defaultContentSecurityPolicy)
+            // The testing environment isn't served over TLS, so HSTS must be absent
+            // to avoid pinning browsers to a non-existent https:// origin.
+            #expect(res.headers.first(name: "Strict-Transport-Security") == nil)
         }
 
         try await app.shutdownForTesting()
@@ -44,20 +47,6 @@ struct SecurityHeadersTests {
             #expect(res.status == .forbidden)
             #expect(res.headers.first(name: "X-Content-Type-Options") == "nosniff")
             #expect(res.headers.first(name: "X-Frame-Options") == "DENY")
-        }
-
-        try await app.shutdownForTesting()
-    }
-
-    @Test("HSTS is not sent from a plaintext (non-TLS) server")
-    func testNoHSTSWithoutTLS() async throws {
-        let app = try await Application.makeForTesting()
-        try await configure(app)
-
-        // The testing environment isn't served over TLS, so HSTS must be absent
-        // to avoid pinning browsers to a non-existent https:// origin.
-        try await app.test(.GET, "/health") { res async throws in
-            #expect(res.headers.first(name: "Strict-Transport-Security") == nil)
         }
 
         try await app.shutdownForTesting()

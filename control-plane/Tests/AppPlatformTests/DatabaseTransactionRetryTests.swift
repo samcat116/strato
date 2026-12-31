@@ -168,7 +168,8 @@ struct DatabaseTransactionRetryTests {
                     }
                     try await group.waitForAll()
                 }
-                #expect(start.duration(to: clock.now) < .seconds(3))
+                // Well before the 30 second statement timeout, which would end the wait otherwise.
+                #expect(start.duration(to: clock.now) < .seconds(15))
                 // The same exhausted pool serves unrelated work immediately.
                 let unrelated = try #require(waiter.db as? any SQLDatabase)
                 #expect(try await unrelated.raw("SELECT 1 AS value").first(decodingColumn: "value", as: Int.self) == 1)

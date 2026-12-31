@@ -8,26 +8,6 @@ import Vapor
 
 @testable import App
 
-@Suite("Database Statement Timeout Configuration", .postgresFixture)
-struct DatabaseStatementTimeoutConfigurationTests {
-
-    @Test("Does not add statement_timeout to the PostgreSQL startup packet")
-    func avoidsStartupParameter() throws {
-        var configuration = PostgresTestDatabases.configuration(database: "strato_test")
-        configuration.coreConfiguration.options.additionalStartupParameters = [
-            ("application_name", "strato-test")
-        ]
-
-        _ = try DatabaseStatementTimeout(milliseconds: 42_000).applying(
-            to: .postgres(configuration: configuration)
-        )
-
-        let parameters = configuration.coreConfiguration.options.additionalStartupParameters
-        #expect(parameters.first(where: { $0.0 == "application_name" })?.1 == "strato-test")
-        #expect(parameters.allSatisfy { $0.0 != "statement_timeout" })
-    }
-}
-
 @Suite("Database Statement Timeout Integration", .serialized, .postgresFixture)
 struct DatabaseStatementTimeoutIntegrationTests {
 

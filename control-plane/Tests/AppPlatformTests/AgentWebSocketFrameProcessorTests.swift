@@ -34,12 +34,13 @@ struct AgentWebSocketFrameProcessorTests {
     @Test("The FIFO rejects bytes beyond its fixed limit")
     func bufferIsByteBounded() {
         var buffer = BoundedAgentFrameBuffer(byteLimit: 5)
+        let binary = Data([0xff, 0x00])  // not UTF-8
 
         let acceptedABC = buffer.append(Data("abc".utf8))
-        let acceptedDE = buffer.append(Data("de".utf8))
+        let acceptedBinary = buffer.append(binary)
         let acceptedF = buffer.append(Data("f".utf8))
         #expect(acceptedABC)
-        #expect(acceptedDE)
+        #expect(acceptedBinary)
         #expect(!acceptedF)
         #expect(buffer.bufferedBytes == 5)
         #expect(buffer.count == 2)
@@ -50,21 +51,8 @@ struct AgentWebSocketFrameProcessorTests {
         let second = buffer.popFirst()
         let third = buffer.popFirst()
         #expect(acceptedFGH)
-        #expect(second == Data("de".utf8))
+        #expect(second == binary)
         #expect(third == Data("fgh".utf8))
-    }
-
-    @Test("Binary bytes survive the bounded FIFO without UTF-8 conversion")
-    func binaryBytesArePreserved() {
-        let bytes = Data([0, 0xff, 0xc0, 0x80, 0x0a])
-        var buffer = BoundedAgentFrameBuffer(byteLimit: bytes.count)
-        let accepted = buffer.append(bytes)
-        let overflowAccepted = buffer.append(Data([1]))
-        let received = buffer.popFirst()
-        #expect(accepted)
-        #expect(!overflowAccepted)
-        #expect(received == bytes)
-        #expect(buffer.bufferedBytes == 0)
     }
 
     @Test("Revocation discards queued frames and waits only for the active handler")

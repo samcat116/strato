@@ -15,14 +15,9 @@ struct ValkeyStoreConfigurationTests {
         return ValkeyStoreConfiguration.fromConfiguration(configuration)
     }
 
-    @Test("Nothing configured resolves to nil")
-    func nothingConfigured() async throws {
-        #expect(try await resolve([:]) == nil)
-    }
-
-    @Test("An empty host counts as unset")
-    func emptyHostIsUnset() async throws {
-        #expect(try await resolve(["VALKEY_HOST": ""]) == nil)
+    @Test("No host, or an empty one, resolves to nil", arguments: [[:], ["VALKEY_HOST": ""]] as [[String: String]])
+    func nothingConfigured(env: [String: String]) async throws {
+        #expect(try await resolve(env) == nil)
     }
 
     /// The upgrade case: a deployment that only ever set VALKEY_HOST must keep
@@ -66,50 +61,26 @@ struct ValkeyStoreConfigurationTests {
         #expect(config.session.password == nil)
         #expect(config.session.database == 0)
         #expect(!config.sharesOneInstance)
+        #expect(config.configuration(for: .coordination) == config.coordination)
+        #expect(config.configuration(for: .session) == config.session)
     }
 
-    @Test("A session endpoint spelled out identically still shares one instance")
-    func identicalSessionConfigSharesTheInstance() async throws {
-        let config = try #require(
-            try await resolve([
-                "VALKEY_HOST": "valkey",
-                "VALKEY_PORT": "7000",
-                "VALKEY_PASSWORD": "pw",
-                "SESSION_VALKEY_HOST": "valkey",
-                "SESSION_VALKEY_PORT": "7000",
-                "SESSION_VALKEY_PASSWORD": "pw",
-            ]))
-        #expect(config.sharesOneInstance)
-    }
-
-    /// The cheap middle ground: same server, separate keyspace. It must produce
-    /// two clients, because `databaseNumber` is baked into the client config.
-    @Test("A differing database alone splits the client")
-    func differingDatabaseSplitsTheClient() async throws {
-        let config = try #require(
-            try await resolve([
-                "VALKEY_HOST": "valkey",
-                "SESSION_VALKEY_HOST": "valkey",
-                "SESSION_VALKEY_DATABASE": "1",
-            ]))
-        #expect(config.session.hostname == "valkey")
-        #expect(config.session.database == 1)
-        #expect(!config.sharesOneInstance)
-    }
-
-    /// Guards the synthesized `Equatable` against a future hand-written `==`
-    /// that drops a field — sharing a client on a password mismatch would
-    /// authenticate sessions with the wrong credential.
-    @Test("A differing password alone splits the client")
-    func differingPasswordSplitsTheClient() async throws {
-        let config = try #require(
-            try await resolve([
-                "VALKEY_HOST": "valkey",
-                "VALKEY_PASSWORD": "coordination",
-                "SESSION_VALKEY_HOST": "valkey",
-                "SESSION_VALKEY_PASSWORD": "sessions",
-            ]))
-        #expect(!config.sharesOneInstance)
+    /// A separate database on the same server is the cheap middle ground, and
+    /// needs its own client because `databaseNumber` is baked into the client
+    /// config. Sharing a client on a password mismatch would authenticate
+    /// sessions with the wrong credential.
+    @Test(
+        "Only a session endpoint spelled out identically shares the instance",
+        arguments: [
+            ([:], true), (["SESSION_VALKEY_DATABASE": "1"], false), (["SESSION_VALKEY_PASSWORD": "other"], false),
+        ] as [([String: String], Bool)])
+    func sharesInstanceOnlyWhenIdentical(change: [String: String], shares: Bool) async throws {
+        let env = [
+            "VALKEY_HOST": "valkey", "VALKEY_PORT": "7000", "VALKEY_PASSWORD": "pw",
+            "SESSION_VALKEY_HOST": "valkey", "SESSION_VALKEY_PORT": "7000", "SESSION_VALKEY_PASSWORD": "pw",
+        ].merging(change) { $1 }
+        let config = try #require(try await resolve(env))
+        #expect(config.sharesOneInstance == shares)
     }
 
     /// The mirror hazard of the all-or-nothing rule: without a host, the rest of
@@ -138,17 +109,6 @@ struct ValkeyStoreConfigurationTests {
                 "SESSION_VALKEY_PORT": "not-a-number",
             ])
         }
-    }
-
-    @Test("configuration(for:) returns each role's endpoint")
-    func configurationForRole() async throws {
-        let config = try #require(
-            try await resolve([
-                "VALKEY_HOST": "coord",
-                "SESSION_VALKEY_HOST": "sessions",
-            ]))
-        #expect(config.configuration(for: .coordination).hostname == "coord")
-        #expect(config.configuration(for: .session).hostname == "sessions")
     }
 }
 

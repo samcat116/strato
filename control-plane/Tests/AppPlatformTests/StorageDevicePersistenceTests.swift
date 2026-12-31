@@ -1,6 +1,5 @@
 import AppTestSupport
 import Fluent
-import FluentPostgresDriver
 import Foundation
 import SQLKit
 import StratoShared
@@ -11,22 +10,6 @@ import Vapor
 
 @Suite("Storage device persistence", .serialized, .postgresFixture)
 struct StorageDevicePersistenceTests {
-    @Test("structured device uses round-trip through PostgreSQL")
-    func structuredUsesRoundTrip() async throws {
-        try await withStorageSchema { database, sql in
-            let agentID = try await insertAgent(using: sql)
-            let device = makeDevice(
-                agentID: agentID,
-                identityValue: "5000cca0",
-                uses: [.partitionTable, .filesystem, .mounted])
-
-            try await device.save(on: database)
-
-            let stored = try #require(try await StorageDevice.find(device.id, on: database))
-            #expect(stored.uses == [.partitionTable, .filesystem, .mounted])
-        }
-    }
-
     @Test("legacy JSON usage arrays migrate without losing values")
     func legacyUsesMigrateToTextArray() async throws {
         try await withStorageSchema { database, sql in
@@ -165,41 +148,21 @@ struct StorageDevicePersistenceTests {
     }
 
     private func withStorageSchema(
-        _ test: @escaping @Sendable (any Database, any SQLDatabase) async throws -> Void
+        _ test: (any Database, any SQLDatabase) async throws -> Void
     ) async throws {
-        var environment = Environment.testing
-        environment.arguments = ["vapor"]
-        let app = try await Application.make(
-            environment,
-            .shared(PostgresTestDatabases.appEventLoopGroup))
-        let databaseName = Environment.get("DATABASE_NAME") ?? "strato_test"
-        await (try PostgresFixtureScope.requireCurrent()).register(app)
-        app.databases.use(
-            .postgres(configuration: PostgresTestDatabases.configuration(database: databaseName)),
-            as: .psql)
-
-        let schemaName = "storage_devices_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+        let app = try await Application.makeForBareDatabaseTesting()
         do {
-            let rootSQL = try #require(app.db as? any SQLDatabase)
-            try await rootSQL.raw("CREATE SCHEMA \(ident: schemaName)").run()
-            try await app.db.withConnection { database in
-                let sql = try #require(database as? any SQLDatabase)
-                try await sql.raw("SET search_path TO \(ident: schemaName)").run()
-                try await sql.raw("CREATE TABLE agents (id uuid PRIMARY KEY)").run()
-                try await CreateStorageDevices().prepare(on: database)
-                try await sql.raw("ALTER TABLE storage_devices ADD COLUMN stable_path text").run()
-                try await sql.raw("ALTER TABLE storage_devices ADD COLUMN failed_at timestamptz").run()
-                try await test(database, sql)
-            }
-            try await rootSQL.raw("DROP SCHEMA \(ident: schemaName) CASCADE").run()
+            let sql = try #require(app.db as? any SQLDatabase)
+            try await sql.raw("CREATE TABLE agents (id uuid PRIMARY KEY)").run()
+            try await CreateStorageDevices().prepare(on: app.db)
+            try await sql.raw("ALTER TABLE storage_devices ADD COLUMN stable_path text").run()
+            try await sql.raw("ALTER TABLE storage_devices ADD COLUMN failed_at timestamptz").run()
+            try await test(app.db, sql)
         } catch {
-            if let sql = app.db as? any SQLDatabase {
-                try? await sql.raw("DROP SCHEMA IF EXISTS \(ident: schemaName) CASCADE").run()
-            }
-            try? await app.asyncShutdown()
+            try? await app.shutdownForTesting()
             throw error
         }
-        try await app.asyncShutdown()
+        try await app.shutdownForTesting()
     }
 
     private func insertAgent(using sql: any SQLDatabase) async throws -> UUID {

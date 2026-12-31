@@ -9,30 +9,15 @@ import Testing
 @Suite("Agent Controller Tests", .serialized, .postgresFixture)
 struct AgentControllerTests {
 
-    @Test("sanitizedHost passes through a bare host")
-    func bareHost() {
-        #expect(AgentController.sanitizedHost("cp.example.com") == "cp.example.com")
-    }
-
-    @Test("sanitizedHost keeps a port")
-    func hostWithPort() {
-        #expect(AgentController.sanitizedHost("localhost:8080") == "localhost:8080")
-    }
-
-    @Test("sanitizedHost strips a scheme")
-    func stripsScheme() {
-        #expect(AgentController.sanitizedHost("https://cp.example.com") == "cp.example.com")
-    }
-
-    @Test("sanitizedHost strips a trailing path and slash")
-    func stripsPath() {
-        #expect(AgentController.sanitizedHost("https://cp.example.com/") == "cp.example.com")
-        #expect(AgentController.sanitizedHost("cp.example.com/strato") == "cp.example.com")
-    }
-
-    @Test("sanitizedHost trims whitespace")
-    func trimsWhitespace() {
-        #expect(AgentController.sanitizedHost(" cp.example.com \n") == "cp.example.com")
+    @Test(
+        "sanitizedHost keeps only the host and its port",
+        arguments: [
+            ("cp.example.com", "cp.example.com"), ("localhost:8080", "localhost:8080"),
+            ("https://cp.example.com", "cp.example.com"), ("https://cp.example.com/", "cp.example.com"),
+            ("cp.example.com/strato", "cp.example.com"), (" cp.example.com \n", "cp.example.com"),
+        ])
+    func sanitizedHost(raw: String, host: String) {
+        #expect(AgentController.sanitizedHost(raw) == host)
     }
 
     @Test("Agent GET endpoints derive heartbeat status without persisting it")
@@ -85,40 +70,22 @@ struct AgentControllerTests {
         }
     }
 
-    @Test("heartbeat-derived status uses the cluster clock")
-    func heartbeatStatusUsesClusterClock() async throws {
-        try await withTestApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let organization = try await builder.createOrganization(name: "Clock Agent Org")
-            let instant = ClusterInstant.testing(Date(timeIntervalSince1970: 1_000))
-            let agent = try await makeAgent(
-                name: "clock-agent",
-                status: .offline,
-                lastHeartbeat: instant.date.addingTimeInterval(-1),
-                organization: organization,
-                on: app.db)
+    @Test(
+        "Heartbeat status is measured on the cluster clock, and a legacy future heartbeat is not online",
+        arguments: [
+            (-1, .offline, .online), (120, .online, .offline),
+        ] as [(TimeInterval, AgentStatus, AgentStatus)])
+    func heartbeatStatusUsesClusterClock(sinceNow offset: TimeInterval, stored: AgentStatus, derived: AgentStatus) {
+        let instant = ClusterInstant.testing(Date(timeIntervalSince1970: 1_000))
+        let agent = Agent(
+            name: "clock-agent", hostname: "clock-agent.example", version: "1.0.0", siteID: UUID(), status: stored,
+            resources: AgentResources(
+                totalCPU: 8, availableCPU: 8, totalMemory: 1024, availableMemory: 1024, totalDisk: 1024,
+                availableDisk: 1024),
+            lastHeartbeat: instant.date.addingTimeInterval(offset))
 
-            #expect(agent.isOnline(at: instant))
-            #expect(agent.statusBasedOnHeartbeat(at: instant) == .online)
-        }
-    }
-
-    @Test("a legacy future heartbeat is not treated as online")
-    func futureHeartbeatIsNotOnline() async throws {
-        try await withTestApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let organization = try await builder.createOrganization(name: "Future Clock Agent Org")
-            let instant = ClusterInstant.testing(Date(timeIntervalSince1970: 1_000))
-            let agent = try await makeAgent(
-                name: "future-clock-agent",
-                status: .online,
-                lastHeartbeat: instant.date.addingTimeInterval(120),
-                organization: organization,
-                on: app.db)
-
-            #expect(!agent.isOnline(at: instant))
-            #expect(agent.statusBasedOnHeartbeat(at: instant) == .offline)
-        }
+        #expect(agent.isOnline(at: instant) == (derived == .online))
+        #expect(agent.statusBasedOnHeartbeat(at: instant) == derived)
     }
 
     private func makeAgent(

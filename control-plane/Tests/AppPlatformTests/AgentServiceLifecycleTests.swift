@@ -333,10 +333,7 @@ final class AgentServiceLifecycleTests {
 
             service = app.agentService
 
-            for _ in 0..<50 where await !service.maintenance.isHeartbeatActive {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            #expect(await service.maintenance.isHeartbeatActive)
+            _ = try await pollUntil { await service.maintenance.isHeartbeatActive ? true : nil }
 
         } catch {
             try await app.shutdownForTesting()
@@ -366,10 +363,7 @@ final class AgentServiceLifecycleTests {
 
             // Let the startup task arm the loop and run a few ticks so shutdown
             // lands mid-tick, not before the first one.
-            for _ in 0..<50 where await !service.maintenance.isHeartbeatActive {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            #expect(await service.maintenance.isHeartbeatActive)
+            _ = try await pollUntil { await service.maintenance.isHeartbeatActive ? true : nil }
             try await Task.sleep(for: .milliseconds(50))
 
             // Must not return until the loop has fully exited.
