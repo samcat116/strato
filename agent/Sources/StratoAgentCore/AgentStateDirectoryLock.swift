@@ -52,7 +52,9 @@ public final class AgentStateDirectoryLock: Sendable {
 
     deinit {
         // close releases ownership on normal teardown; the kernel also releases
-        // it on process death. CLOEXEC prevents guests/helpers inheriting it.
+        // it on process death. CLOEXEC prevents guests/helpers inheriting it, but
+        // only once they execute: one that is starting now would keep the lock.
+        _ = flock(descriptor, LOCK_UN)
         _ = close(descriptor)
     }
 }
