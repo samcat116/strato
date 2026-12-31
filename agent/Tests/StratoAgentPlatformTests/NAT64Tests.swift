@@ -157,6 +157,14 @@ struct NAT64Tests {
         #expect(rule.lowerBound < route.lowerBound)
     }
 
+    @Test("A running translator keeps its uplinks while the default route is gone (#2299)")
+    func shortRouteLoss() {
+        #expect(NAT64.links([], hasDefault: false, running: ["eth1", "eth0"]) == ["eth0", "eth1"])
+        #expect(NAT64.links(["eth1"], hasDefault: false, running: ["eth0", "eth1"]) == ["eth0", "eth1"])
+        #expect(NAT64.links(["eth1"], hasDefault: true, running: ["eth0"]) == ["eth1"])
+        #expect(NAT64.links(["eth1"], hasDefault: false, running: []) == ["eth1"])
+    }
+
     @Test("Stopping doesn't need Tayga's program")
     func stopWithoutProgram() {
         let unit = NAT64.service(binary: "/usr/local/bin/tayga", ingress: NAT64.bridge)

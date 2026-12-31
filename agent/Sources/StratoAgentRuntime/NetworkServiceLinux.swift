@@ -58,6 +58,9 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     let nat64Firewall: HostFirewall
     var translatorStatus: HostUplinkStatus?
     var translatorTask: Task<Void, Never>?
+    /// What the running translator was set up with. Empty when it was removed.
+    var translatorLinks: [String] = []
+    var isTranslatorWaitingForRoute = false
     /// Keeps VMs away from this host's own services at a routed site (STR-444).
     let uplinkFirewall: HostFirewall
     /// Keeps VMs away from them on the interfaces of the networks' resolvers.
