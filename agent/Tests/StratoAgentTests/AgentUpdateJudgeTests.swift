@@ -103,6 +103,18 @@ struct AgentUpdateJudgeTests {
         #expect(trial.outcome(until: 3600) == nil)
     }
 
+    @Test("Restarts after identity recovery still count toward rollback")
+    func crashLoopAfterRecovery() {
+        let trial = Trial(progress: Self.progress(starts: 6), controlPlane: .noIdentity)
+        #expect(trial.verdict(at: 0) == .wait)
+        #expect(trial.verdict(at: 10) == .wait)
+        trial.controlPlane = .answers
+        trial.progress?.starts = 10
+        #expect(trial.verdict(at: 20) == .wait)
+        trial.progress?.starts = 11
+        #expect(trial.verdict(at: 30) == .goBack(reason: "had to be started 5 times"))
+    }
+
     @Test("The control plane's word counts at once", arguments: [true, false])
     func answered(accepted: Bool) {
         let trial = Trial(progress: Self.progress(contacts: 1))

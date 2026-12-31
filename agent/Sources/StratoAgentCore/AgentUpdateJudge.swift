@@ -47,15 +47,20 @@ struct AgentUpdateJudge {
     private var lastContact: Duration?
     private var contacts = 0
     private var starts = 0
+    private var startsWithoutIdentity = 0
 
     init(limits: Limits = Limits(), at now: Duration) {
         self.limits = limits
         begin = now
     }
 
-    /// Whether the new agent was heard by the control plane lately. If so, there
-    /// is no need to ask the control plane.
-    func isConnected(at now: Duration) -> Bool {
+    /// Recent contact by a previous process says nothing about whether the
+    /// host had an identity when the new process started.
+    func needsProbe(for progress: AgentUpdateProgress, at now: Duration) -> Bool {
+        progress.accepted == nil && (progress.starts != starts || !isConnected(at: now))
+    }
+
+    private func isConnected(at now: Duration) -> Bool {
         lastContact.map { now - $0 <= limits.contact } ?? false
     }
 
@@ -85,8 +90,18 @@ struct AgentUpdateJudge {
             guard now - since > limits.start else { return .wait }
             return .goBack(reason: reason("didn't start within \(minutes(limits.start))", service))
         }
-        if progress.starts >= limits.starts, controlPlane != .noIdentity {
-            return .goBack(reason: reason("had to be started \(progress.starts) times", service))
+        // The agent records a start before asking for its identity. Exclude
+        // those attempts even on later polls, once the host has recovered.
+        if progress.starts < starts {
+            starts = 0
+            startsWithoutIdentity = 0
+        }
+        if controlPlane == .noIdentity {
+            startsWithoutIdentity += progress.starts - starts
+        }
+        let countedStarts = progress.starts - startsWithoutIdentity
+        if countedStarts >= limits.starts {
+            return .goBack(reason: reason("had to be started \(countedStarts) times", service))
         }
 
         if progress.contacts > contacts { lastContact = now }
