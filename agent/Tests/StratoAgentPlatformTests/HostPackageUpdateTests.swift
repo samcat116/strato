@@ -48,6 +48,7 @@ struct HostPackageUpdateTests {
         func change(_ change: (inout State) -> Void) { state.withLockedValue { change(&$0) } }
         var commands: [String] { state.withLockedValue { $0.commands } }
         var policies: [Bool] { state.withLockedValue { $0.policies } }
+        func forgetPolicies() { change { $0.policies = [] } }
 
         /// Makes newer packages available.
         func offer(_ packages: [String: String]) {
@@ -109,6 +110,7 @@ struct HostPackageUpdateTests {
                     guard arguments.contains(where: { $0.contains("${Version}") }) else { return nil }
                     return arguments.compactMap { name in state.packages[name].map { "\(name)\t\($0[0])\n" } }.joined()
                 case FRRHost.vtysh:
+                    guard !state.session.isEmpty else { return nil }
                     return "% A warning\n"
                         + #"{"default":{"ipv4Unicast":{"peers":{"10.9.0.1":{"state":"\#(state.session)"}}}}}"# + "\n"
                 case "/usr/bin/apt-get":
@@ -419,8 +421,14 @@ struct HostPackageUpdateTests {
         await #expect(throws: HostSetupInstaller.Failure.self) { try await packages.installer.run(.everything) }
         #expect(packages.commands.contains(Self.apt + "--allow-downgrades frr=10.5.1-1ubuntu4"))
 
-        // It is still down now.
         packages.offer(["frr": "10.5.1-1ubuntu4.2"])
+        // Without an answer from FRR nobody could tell, so nothing starts.
+        packages.change { ($0.session, $0.commands) = ("", []) }
+        await #expect(throws: HostSetupInstaller.Failure.self) { try await packages.installer.run(.everything) }
+        #expect(!packages.commands.contains { $0.contains("restart") })
+
+        // It is still down now.
+        packages.change { $0.session = "Active" }
         #expect(try await packages.installer.run(.everything).map(\.id) == ["frr-update"])
     }
 
@@ -463,6 +471,15 @@ struct HostPackageUpdateTests {
         _ = try await packages.installer.run(.everything)
         #expect(try packages.setup.text(HostSetupPaths.servicePolicy) == "own")
         #expect(!packages.setup.host.exists(HostSetupPaths.ownServicePolicy))
+
+        // Somebody wrote a new one since the interrupted run, and both stay.
+        packages.offer(["openvswitch-switch": "3.7.1-4"])
+        try packages.setup.write("older", to: HostSetupPaths.ownServicePolicy)
+        packages.forgetPolicies()
+        await #expect(throws: HostSetupInstaller.Failure.self) { try await packages.installer.run(.everything) }
+        #expect(packages.policies.isEmpty)
+        #expect(try packages.setup.text(HostSetupPaths.servicePolicy) == "own")
+        #expect(try packages.setup.text(HostSetupPaths.ownServicePolicy) == "older")
     }
 
     @Test("The report says how old apt's lists are")

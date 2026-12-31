@@ -235,6 +235,19 @@ public struct HostSetupInstaller: Sendable {
                 throw Failure.notStarted("\(outcome). \(error)")
             }
         }
+        if steps.contains(where: { $0.group == .ovs }), host.exists(HostSetupPaths.ownServicePolicy),
+            host.exists(HostSetupPaths.servicePolicy),
+            host.text(HostSetupPaths.servicePolicy) != HostSetupFiles.servicePolicy
+        {
+            throw Failure.notStarted(
+                "\(outcome), because an interrupted run left \(HostSetupPaths.ownServicePolicy), and there is a new "
+                    + "\(HostSetupPaths.servicePolicy) too. Delete the one that this host doesn't need")
+        }
+        if steps.contains(where: { $0.restarts.contains(HostSetupService.frr) }), await bgpPeers() == nil {
+            throw Failure.notStarted(
+                "\(outcome), because FRR doesn't say which BGP sessions it has, so nobody could tell whether they come "
+                    + "back. Fix that first: journalctl -u frr")
+        }
         // Without its database a new one can't be told from one that doesn't work.
         if steps.contains(where: { $0.restarts.contains(HostSetupService.ovn) }), host.isRunning(.ovn),
             await !isOVNConnected()
@@ -472,14 +485,15 @@ public struct HostSetupInstaller: Sendable {
             try await wait(for: unit, polls: 60) { await isOVNConnected() }
         case HostSetupService.frr:
             let daemons = host.runningDaemons(.frr).map(\.pidFile)
-            let peers = await bgpPeers()
+            // Checked before the first change. On the way back FRR may not work.
+            let peers = await bgpPeers() ?? []
             try await restartAndWatch(unit)
             // The unit counts as running while one of its daemons doesn't.
             try await wait(for: unit, polls: 30) {
                 Set(daemons).isSubset(of: host.runningDaemons(.frr).map(\.pidFile))
                     && !host.runsReplacedProgram(.frr)
             }
-            try await wait(for: unit, polls: 120) { await peers.isSubset(of: bgpPeers()) }
+            try await wait(for: unit, polls: 120) { await peers.isSubset(of: bgpPeers() ?? []) }
         default: try await restartAndWatch(unit)
         }
     }
@@ -495,14 +509,15 @@ public struct HostSetupInstaller: Sendable {
         }
     }
 
-    /// The BGP neighbors that this host has a session with.
-    private func bgpPeers() async -> Set<String> {
-        let summary = await host.output(FRRHost.vtysh, ["-c", "show bgp vrf all summary json"])
-        // vtysh can print warnings around it.
-        let json = summary.flatMap { text in
-            text.firstIndex(of: "{").flatMap { start in text.lastIndex(of: "}").map { text[start...$0] } }
-        }
-        let sessions = json.flatMap { try? FRRSession.parse(Data($0.utf8)) } ?? []
+    /// The BGP neighbors that this host has a session with, or nil when FRR
+    /// doesn't say. Without a running `bgpd` there are none.
+    private func bgpPeers() async -> Set<String>? {
+        guard host.runningDaemons(.frr).contains(where: { $0.pidFile.hasSuffix("/bgpd.pid") }) else { return [] }
+        // vtysh can print warnings around the JSON.
+        guard let text = await host.output(FRRHost.vtysh, ["-c", "show bgp vrf all summary json"]),
+            let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end,
+            let sessions = try? FRRSession.parse(Data(text[start...end].utf8))
+        else { return nil }
         return Set(sessions.filter(\.isEstablished).map(\.peer))
     }
 

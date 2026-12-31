@@ -69,7 +69,7 @@ extension HostSetupPlanner {
         let names = updates.map(\.name)
         let simulation = await host.simulateInstalling(names, recommended: true, onlyUpgrade: true)
         var interrupts = HostSetupService.interrupts(service.unit) ?? ""
-        /// Also what apt updates with these. If this fails, all of it goes back.
+        // Also what apt updates with these. If this fails, all of it goes back.
         var all = names
         if case .possible(let updated, _) = simulation {
             guard updated.contains(main.name) else { return nil }
@@ -177,9 +177,10 @@ extension HostSetupHost {
         return Set(list.split(whereSeparator: \.isNewline).map { String($0.prefix { $0 != ":" }) })
     }
 
-    /// The versions of the ones of `packages` that are installed.
+    /// The versions of the ones of `packages` that are installed. The name says the
+    /// architecture where a package can be there for several.
     func installedVersions(of packages: [String]) async -> [(name: String, version: String)]? {
-        await output("/usr/bin/dpkg-query", ["-W", "-f", #"${Package}\t${Version}\n"#] + packages)?
+        await output("/usr/bin/dpkg-query", ["-W", "-f", #"${binary:Package}\t${Version}\n"#] + packages)?
             .split(whereSeparator: \.isNewline).compactMap { line in
                 let fields = line.split(separator: "\t")
                 return fields.count == 2 ? (String(fields[0]), String(fields[1])) : nil
