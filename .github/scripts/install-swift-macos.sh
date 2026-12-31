@@ -2,7 +2,7 @@
 # Used by macOS resolution and release jobs to select the pinned compiler.
 set -euo pipefail
 
-version=6.4.0
+version=6.4.4
 pkg="${RUNNER_TEMP:?}/swift-$version-osx.pkg"
 curl -fsSL "https://download.swift.org/swift-$version-release/xcode/swift-$version-RELEASE/swift-$version-RELEASE-osx.pkg" -o "$pkg"
 sudo installer -pkg "$pkg" -target /

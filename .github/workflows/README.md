@@ -233,7 +233,7 @@ Requirements for the runner image and pods:
 | `macos-26` | Release macOS binaries; its default Xcode has the macOS 26 SDK that swift-certificates needs |
 
 Hosted Linux release and agent-artifact builds run inside the pinned
-`swift:6.4.0-noble` container, so the compiler never depends on the runner image
+`swift:6.4.4-noble` container, so the compiler never depends on the runner image
 and the binaries link against the runtime the Dockerfiles ship. The Swift build
 cache instead installs the toolchain that cloud sessions use, through
 `.claude/hooks/startup.sh`.
@@ -246,11 +246,12 @@ Change these together:
 2. The `swift:x.y.z-noble` container tags in `main-build.yaml`, `main-tests.yaml`
    and `release.yaml`.
 3. The version and install scripts in `.github/scripts/`.
-4. The image in `.dagger/modules/strato-ci/main.dang`.
+4. The image and the `swift-x.y.z-` cache volume names in
+   `.dagger/modules/strato-ci/main.dang`, and the image digest in `dagger.lock`.
 5. `SWIFT_VERSION` in `.claude/hooks/startup.sh`, which cloud sessions and the
    Swift build cache use.
 6. The ARC runner image, in the homelab repository. Give the scratch mount a new
-   toolchain-specific root (for example `/cache/build-scratch/6.4.0-noble-r1`)
+   toolchain-specific root (for example `/cache/build-scratch/6.4.4-noble-r1`)
    so the old compiler's cache is not reused.
 
 ## Troubleshooting

@@ -118,11 +118,11 @@ jobs:
 
   # Compile the release binaries that the container images copy in, mirroring
   # main-build.yaml's prebuilt split: both architectures run on GitHub-hosted
-  # runners INSIDE the swift:6.4.0-noble container, which is independent of a
-  # runner's preinstalled Swift. It must be 6.4.0:
+  # runners INSIDE the swift:6.4.4-noble container, which is independent of a
+  # runner's preinstalled Swift. It must be 6.4.4:
   # the Dockerfiles copy the Swift runtime .so files into the final images from
-  # swift:6.4.0-noble, so a binary linked against a different Swift would run
-  # against 6.4.0 runtime libs. Swift on Linux has no stable-ABI guarantee
+  # swift:6.4.4-noble, so a binary linked against a different Swift would run
+  # against 6.4.4 runtime libs. Swift on Linux has no stable-ABI guarantee
   # across versions. Pinning the container
   # keeps build and runtime lockstep. build-image-digests below just copies
   # these binaries, so the Docker steps stay light on GitHub-hosted runners.
@@ -139,7 +139,7 @@ jobs:
     # Hosted runners, inside the container that the Dockerfiles source runtime
     # libs from: see build-swift-release in main-build.yaml.
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    container: swift:6.4.0-noble
+    container: swift:6.4.4-noble
     # Backstop for a hung build. Release builds run cold by design, so allow
     # well over the ~30-minute worst case.
     timeout-minutes: 90
@@ -497,7 +497,7 @@ jobs:
   build-swift-binaries:
     runs-on: ${{ matrix.os }}
     needs: create-release
-    # Both Linux legs pin the Swift toolchain via the swift:6.4.0-noble
+    # Both Linux legs pin the Swift toolchain via the swift:6.4.4-noble
     # container (independent of the host compiler); macOS runs
     # container-less (empty string = no job container).
     container: ${{ matrix.container || '' }}
@@ -511,7 +511,7 @@ jobs:
       matrix:
         include:
           # Both Linux legs build on GitHub-hosted runners inside the pinned
-          # swift:6.4.0-noble container: the same compiler everywhere, with no
+          # swift:6.4.4-noble container: the same compiler everywhere, with no
           # dependence on any host's swiftly state (a stale in-use 6.2.1
           # toolchain on the old static self-hosted runner is what failed the
           # v0.1.0 release — its release-mode compiler crashes on FluentKit).
@@ -520,12 +520,12 @@ jobs:
           # not ABI lockstep.
           - os: ubuntu-24.04
             asset_name: strato-linux-x86_64
-            container: swift:6.4.0-noble
+            container: swift:6.4.4-noble
           # linux-arm64 (issue #431): install.sh derives strato-linux-arm64
           # from uname on aarch64 hosts, so this asset must exist.
           - os: ubuntu-24.04-arm
             asset_name: strato-linux-arm64
-            container: swift:6.4.0-noble
+            container: swift:6.4.4-noble
           # The macOS asset is arm64 and uses the same pinned compiler.
           # It links the OS runtime rather than the Linux container runtime.
           # The runner's default Xcode must ship the macOS 26 SDK or later:
@@ -536,7 +536,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Install Swift 6.4.0 toolchain on macOS
+      - name: Install Swift 6.4.4 toolchain on macOS
         if: runner.os == 'macOS'
         run: bash .github/scripts/install-swift-macos.sh
 
@@ -589,7 +589,7 @@ jobs:
           case "${{ matrix.asset_name }}" in
             strato-linux-*)
               bash deploy/agent/build-static-xml.sh "$PWD/static-xml"
-              # Swift 6.4.0 static Foundation requires the native backend.
+              # Native backend: see deploy/agent/build-release.sh.
               # Embed Noble XML so these binaries also run on Ubuntu 26.04.
               STATIC=(--static-swift-stdlib --build-system native
                       -Xlinker "-L$PWD/static-xml")

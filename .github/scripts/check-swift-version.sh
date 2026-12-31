@@ -2,7 +2,7 @@
 # Release binaries must match the runtime copied from the Docker build image.
 set -euo pipefail
 
-expected=6.4.0
+expected=6.4.4
 output=$(swift --version)
 printf '%s\n' "$output"
 actual=$(printf '%s\n' "$output" | sed -nE 's/.*Swift version ([0-9]+\.[0-9]+(\.[0-9]+)?)([[:space:]]|$).*/\1/p' | head -n 1)

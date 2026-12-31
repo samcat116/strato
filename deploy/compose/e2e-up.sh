@@ -386,7 +386,7 @@ should_stop stack && { bold "Stopped after: stack"; exit 0; }
 # --- 2. Login ------------------------------------------------------------------
 bold "Login"
 command -v "$STRATO_CLI" >/dev/null 2>&1 \
-  || die "strato CLI not found. Build it: swiftly run +6.4.0 swift build --package-path cli"
+  || die "strato CLI not found. Build it: swiftly run +6.4.4 swift build --package-path cli"
 check_context
 
 signed_in() {
@@ -512,7 +512,7 @@ if [[ -n "$AGENT_ID" ]]; then
 else
   [[ -x "$REPO_ROOT/agent/.build/debug/StratoAgent" ]] \
     || say "WARNING: no agent binary at agent/.build/debug/StratoAgent —
-       build it first: swiftly run +6.4.0 swift build --package-path agent"
+       build it first: swiftly run +6.4.4 swift build --package-path agent"
   echo
   say "The agent must run as root (the SPIRE workload entry's default selector"
   say "is unix:uid:0). sudo does not forward the environment, so RUN_DIR is"

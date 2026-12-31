@@ -31,7 +31,7 @@ gets an SVID and the control plane refuses it. The default comes from
   `swift` is older:
 
   ```bash
-  swiftly run +6.4.0 swift build --package-path agent
+  swiftly run +6.4.4 swift build --package-path agent
   ```
 
 - `spire-agent` on the host, and an agent config at `/etc/strato/config.toml`.
@@ -81,7 +81,7 @@ it in the background.
 ```bash
 cd deploy/compose
 export GUEST_IMAGE=/absolute/path/to/ubuntu-cloud-image.qcow2
-swiftly run +6.4.0 swift build --package-path ../../cli
+swiftly run +6.4.4 swift build --package-path ../../cli
 ./e2e-up.sh --admin-email you@example.com   # build and set up, preserving volumes
 ```
 
