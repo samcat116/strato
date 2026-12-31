@@ -1,4 +1,5 @@
 import Foundation
+import StratoAgentTestSupport
 import StratoShared
 import Testing
 
@@ -31,8 +32,7 @@ struct CloudInitUserDataDocumentTests {
                 printf '\(name) %s\\n' "$*" >> "$STRATO_QGA_TEST_LOG"
                 exit \(exitCode)
                 """
-            try script.write(to: executable, atomically: true, encoding: .utf8)
-            try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+            try installScript(script, at: executable.path)
         }
 
         var environment = ProcessInfo.processInfo.environment

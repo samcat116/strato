@@ -1,4 +1,5 @@
 import Foundation
+import StratoAgentTestSupport
 import NIOConcurrencyHelpers
 import StratoShared
 import Testing
@@ -309,9 +310,7 @@ struct HostSetupInstallerTests {
         var setup = try upToDateHost()
         defer { setup.remove() }
         setup.versions["/usr/local/bin/spire-agent"] = nil
-        try setup.write("#!/bin/sh\necho 1.15.2\n", to: "/usr/local/bin/spire-agent")
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o755], ofItemAtPath: setup.root + "/usr/local/bin/spire-agent")
+        try installScript("#!/bin/sh\necho 1.15.2\n", at: setup.root + "/usr/local/bin/spire-agent")
 
         setup.breakServices("spire-agent.service")
         await #expect {
