@@ -7,7 +7,8 @@ public typealias HostSetupReport = Strato_Agent_V1_HostSetupReport
 extension Strato_Agent_V1_HostSetupReport: Codable {
     public init(
         mode: String, appliedVersion: String? = nil, changes: [HostSetupChange] = [], problem: String? = nil,
-        recentChanges: [HostSetupPastChange] = [], makesChanges: Bool? = nil
+        recentChanges: [HostSetupPastChange] = [], makesChanges: Bool? = nil,
+        packagesCheckedAt: Date? = nil
     ) {
         self.init()
         self.mode = mode
@@ -16,6 +17,7 @@ extension Strato_Agent_V1_HostSetupReport: Codable {
         optionalProblem = problem
         self.recentChanges = recentChanges
         optionalMakesChanges = makesChanges
+        if let packagesCheckedAt { self.packagesCheckedAt = Google_Protobuf_Timestamp(date: packagesCheckedAt) }
     }
 
     /// What the agent does by itself once it may: the steps that nobody notices
@@ -26,7 +28,7 @@ extension Strato_Agent_V1_HostSetupReport: Codable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case mode, appliedVersion, changes, problem, recentChanges, makesChanges
+        case mode, appliedVersion, changes, problem, recentChanges, makesChanges, packagesCheckedAt
     }
 
     public init(from decoder: any Swift.Decoder) throws {
@@ -37,7 +39,8 @@ extension Strato_Agent_V1_HostSetupReport: Codable {
             changes: try container.decode([HostSetupChange].self, forKey: .changes),
             problem: try container.decodeIfPresent(String.self, forKey: .problem),
             recentChanges: try container.decodeIfPresent([HostSetupPastChange].self, forKey: .recentChanges) ?? [],
-            makesChanges: try container.decodeIfPresent(Bool.self, forKey: .makesChanges))
+            makesChanges: try container.decodeIfPresent(Bool.self, forKey: .makesChanges),
+            packagesCheckedAt: try container.decodeIfPresent(Date.self, forKey: .packagesCheckedAt))
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -49,6 +52,7 @@ extension Strato_Agent_V1_HostSetupReport: Codable {
         try container.encodeIfPresent(optionalProblem, forKey: .problem)
         try container.encode(recentChanges, forKey: .recentChanges)
         try container.encodeIfPresent(optionalMakesChanges, forKey: .makesChanges)
+        if hasPackagesCheckedAt { try container.encode(packagesCheckedAt.date, forKey: .packagesCheckedAt) }
     }
 }
 
@@ -57,7 +61,7 @@ public typealias HostSetupChange = Strato_Agent_V1_HostSetupChange
 extension Strato_Agent_V1_HostSetupChange: Codable {
     public init(
         id: String, summary: String, interrupts: String? = nil, needsOperator: Bool = false, conflict: String? = nil,
-        clears: [String] = []
+        clears: [String] = [], updatesPackages: Bool = false, fixesSecurity: Bool = false
     ) {
         self.init()
         self.id = id
@@ -66,10 +70,12 @@ extension Strato_Agent_V1_HostSetupChange: Codable {
         self.needsOperator = needsOperator
         optionalConflict = conflict
         self.clears = clears
+        if updatesPackages { self.updatesPackages = true }
+        if fixesSecurity { self.fixesSecurity = true }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, summary, interrupts, needsOperator, conflict, clears
+        case id, summary, interrupts, needsOperator, conflict, clears, updatesPackages, fixesSecurity
     }
 
     public init(from decoder: any Swift.Decoder) throws {
@@ -80,7 +86,9 @@ extension Strato_Agent_V1_HostSetupChange: Codable {
             interrupts: try container.decodeIfPresent(String.self, forKey: .interrupts),
             needsOperator: try container.decode(Bool.self, forKey: .needsOperator),
             conflict: try container.decodeIfPresent(String.self, forKey: .conflict),
-            clears: try container.decodeIfPresent([String].self, forKey: .clears) ?? [])
+            clears: try container.decodeIfPresent([String].self, forKey: .clears) ?? [],
+            updatesPackages: try container.decodeIfPresent(Bool.self, forKey: .updatesPackages) ?? false,
+            fixesSecurity: try container.decodeIfPresent(Bool.self, forKey: .fixesSecurity) ?? false)
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -92,6 +100,8 @@ extension Strato_Agent_V1_HostSetupChange: Codable {
         try container.encode(needsOperator, forKey: .needsOperator)
         try container.encodeIfPresent(optionalConflict, forKey: .conflict)
         if !clears.isEmpty { try container.encode(clears, forKey: .clears) }
+        if updatesPackages { try container.encode(true, forKey: .updatesPackages) }
+        if fixesSecurity { try container.encode(true, forKey: .fixesSecurity) }
     }
 }
 

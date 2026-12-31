@@ -137,21 +137,54 @@ the ones that running VMs depend on:
 A restart of Open vSwitch interrupts the network of every VM on the host. A restart
 of the agent leaves VMs running, but their DNS stops until it is back.
 
-::: warning
-This also holds back the security updates of Open vSwitch, OVN and FRR. Install
-them yourself, one host at a time and at a moment when a short network
-interruption is fine:
+#### Open vSwitch, OVN and FRR
+
+Because Ubuntu leaves these three alone, their updates wait for you, and that
+includes security updates. The agents list says **Security update waiting**, and
+**Host setup** on the agent's page says which version is there and what
+installing it interrupts. To install all that waits, run this on the host:
 
 ```bash
-sudo apt-get update
-sudo apt-get install --only-upgrade \
-  openvswitch-switch openvswitch-common ovn-host ovn-common frr frr-pythontools
-sudo systemctl restart frr   # its package leaves the old version running
+sudo strato-agent host setup
 ```
 
-Restarting FRR closes this host's BGP sessions for a moment. After other updates,
-`sudo needrestart -r l` lists what still runs with old libraries.
-:::
+It looks for newer packages, says what it would do, and asks. It then updates one
+of the three after the other, and checks that the new version works before it goes
+on. For FRR that includes the BGP sessions that it had. If something doesn't work,
+the earlier version comes back, as long as Ubuntu still has it to download. In a
+test with a broken Open vSwitch, the VMs had no network for about a minute until
+then. Strato never starts these updates by itself.
+
+| Update | What VMs notice | Measured |
+|---|---|---|
+| Open vSwitch | Their network stops for a moment. Open connections survive. | less than 1 s |
+| OVN | Nothing. DHCP and changes to networks and VMs on this host wait until the new version is connected. | no packet lost |
+| FRR | At a BGP site, connections from and to outside stop until the sessions are back. Elsewhere nothing. | 13 s |
+
+These times are from emulated test hosts running Ubuntu 26.04, with one VM's
+traffic to the same host, to another host, and through BGP. A real host has more
+rules to load and faster hardware, so take them as a rough guide.
+
+- **Order:** update one host at a time. Update OVN on all hosts of a site before
+  the site's central OVN service (`ovn-central`), as
+  [OVN asks for](https://docs.ovn.org/en/stable/intro/install/ovn-upgrades.html).
+  On a host where the package `ovn-central` is installed, both are updated
+  together, so do that host last.
+- **Use this command and not `apt-get`** for Open vSwitch. The package's own
+  restart loses the rules that carry the VMs' traffic, and the network stopped
+  for 4 to 15 seconds in the same test. The command keeps them.
+- **FRR's package doesn't restart FRR**, so after an update with `apt-get` the old
+  version keeps running. Host setup notices that and offers the restart.
+- To keep a package as it is, run `sudo apt-mark hold frr`, for example. Strato
+  then doesn't mention its updates.
+- The agent doesn't look for new packages itself. It reads what Ubuntu's daily
+  check found, and its page says when that was.
+- On hosts that were set up with `--no-deps`, Strato doesn't look after packages.
+  Ubuntu or your own tool updates them. With `--no-systemd` it can't restart these
+  services, so it doesn't mention their updates: look for them with `apt-get`.
+
+After other updates, `sudo needrestart -r l` lists what still runs with old
+libraries.
 
 To add both files to a host set up before this, run the installer again.
 
@@ -316,9 +349,10 @@ so that a problem stays on that host.
 - The command doesn't change or restart `strato-agent`. When a changed setting
   counts only from the agent's next start, it says so. VMs keep running during
   that restart.
-- It keeps the libvirt, Open vSwitch, OVN and FRR that the host has. If one is too
-  old, or a file is managed by something else, it changes nothing and says what
-  is in the way.
+- It installs newer packages of [Open vSwitch, OVN and FRR](#open-vswitch-ovn-and-frr),
+  and keeps the libvirt that the host has. If one of the four is too old and
+  Ubuntu has no version that fits, or a file is managed by something else, it
+  changes nothing and says what is in the way.
 - The steps are those of the program you run. To see what a new version would
   change before you update, run `sudo ./strato-agent host setup --dry-run` with a
   downloaded one.

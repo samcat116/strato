@@ -4035,6 +4035,19 @@ public nonisolated struct Strato_Agent_V1_HostSetupReport: Sendable {
   /// Clears the value of `makesChanges`. Subsequent reads from it will return its default value.
   public mutating func clearMakesChanges() {self._makesChanges = nil}
 
+  /// When the host last asked its package archive which versions there are. An
+  /// update from after that isn't among `changes`. Absent when Strato doesn't look
+  /// after the host's packages, or the host doesn't say.
+  /// Optional:
+  public var packagesCheckedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_packagesCheckedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_packagesCheckedAt = newValue}
+  }
+  /// Returns true if `packagesCheckedAt` has been explicitly set.
+  public var hasPackagesCheckedAt: Bool {self._packagesCheckedAt != nil}
+  /// Clears the value of `packagesCheckedAt`. Subsequent reads from it will return its default value.
+  public mutating func clearPackagesCheckedAt() {self._packagesCheckedAt = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -4043,6 +4056,7 @@ public nonisolated struct Strato_Agent_V1_HostSetupReport: Sendable {
   fileprivate var _appliedVersion: String? = nil
   fileprivate var _problem: String? = nil
   fileprivate var _makesChanges: Bool? = nil
+  fileprivate var _packagesCheckedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 }
 
 /// One step that was done.
@@ -4211,6 +4225,30 @@ public nonisolated struct Strato_Agent_V1_HostSetupChange: Sendable {
   /// this step, such as `coredns/coredns` for a missing program.
   public var clears: [String] = []
 
+  /// Set when the step is about a newer version of packages that the host has:
+  /// it installs them, or restarts a service that still runs the one before. That
+  /// doesn't depend on the agent's version.
+  /// Optional:
+  public var updatesPackages: Bool {
+    get {_updatesPackages ?? false}
+    set {_updatesPackages = newValue}
+  }
+  /// Returns true if `updatesPackages` has been explicitly set.
+  public var hasUpdatesPackages: Bool {self._updatesPackages != nil}
+  /// Clears the value of `updatesPackages`. Subsequent reads from it will return its default value.
+  public mutating func clearUpdatesPackages() {self._updatesPackages = nil}
+
+  /// Set when such an update fixes a security problem.
+  /// Optional:
+  public var fixesSecurity: Bool {
+    get {_fixesSecurity ?? false}
+    set {_fixesSecurity = newValue}
+  }
+  /// Returns true if `fixesSecurity` has been explicitly set.
+  public var hasFixesSecurity: Bool {self._fixesSecurity != nil}
+  /// Clears the value of `fixesSecurity`. Subsequent reads from it will return its default value.
+  public mutating func clearFixesSecurity() {self._fixesSecurity = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -4220,6 +4258,8 @@ public nonisolated struct Strato_Agent_V1_HostSetupChange: Sendable {
   fileprivate var _interrupts: String? = nil
   fileprivate var _needsOperator: Bool? = nil
   fileprivate var _conflict: String? = nil
+  fileprivate var _updatesPackages: Bool? = nil
+  fileprivate var _fixesSecurity: Bool? = nil
 }
 
 /// Certificates of the guests on one host (STR-175). Numbers only: which guest
@@ -24705,7 +24745,7 @@ nonisolated extension Strato_Agent_V1_AgentUpdateObstacle: SwiftProtobuf.Message
 
 nonisolated extension Strato_Agent_V1_HostSetupReport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HostSetupReport"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}mode\0\u{3}applied_version\0\u{1}changes\0\u{1}problem\0\u{3}recent_changes\0\u{3}makes_changes\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}mode\0\u{3}applied_version\0\u{1}changes\0\u{1}problem\0\u{3}recent_changes\0\u{3}makes_changes\0\u{3}packages_checked_at\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -24719,6 +24759,7 @@ nonisolated extension Strato_Agent_V1_HostSetupReport: SwiftProtobuf.Message, Sw
       case 4: try { try decoder.decodeSingularStringField(value: &self._problem) }()
       case 5: try { try decoder.decodeRepeatedMessageField(value: &self.recentChanges) }()
       case 6: try { try decoder.decodeSingularBoolField(value: &self._makesChanges) }()
+      case 7: try { try decoder.decodeSingularMessageField(value: &self._packagesCheckedAt) }()
       default: break
       }
     }
@@ -24747,6 +24788,9 @@ nonisolated extension Strato_Agent_V1_HostSetupReport: SwiftProtobuf.Message, Sw
     try { if let v = self._makesChanges {
       try visitor.visitSingularBoolField(value: v, fieldNumber: 6)
     } }()
+    try { if let v = self._packagesCheckedAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -24757,6 +24801,7 @@ nonisolated extension Strato_Agent_V1_HostSetupReport: SwiftProtobuf.Message, Sw
     if lhs._problem != rhs._problem {return false}
     if lhs.recentChanges != rhs.recentChanges {return false}
     if lhs._makesChanges != rhs._makesChanges {return false}
+    if lhs._packagesCheckedAt != rhs._packagesCheckedAt {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -24852,7 +24897,7 @@ nonisolated extension Strato_Agent_V1_HostSetupPermission: SwiftProtobuf.Message
 
 nonisolated extension Strato_Agent_V1_HostSetupChange: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HostSetupChange"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}summary\0\u{1}interrupts\0\u{3}needs_operator\0\u{1}conflict\0\u{1}clears\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}summary\0\u{1}interrupts\0\u{3}needs_operator\0\u{1}conflict\0\u{1}clears\0\u{3}updates_packages\0\u{3}fixes_security\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -24866,6 +24911,8 @@ nonisolated extension Strato_Agent_V1_HostSetupChange: SwiftProtobuf.Message, Sw
       case 4: try { try decoder.decodeSingularBoolField(value: &self._needsOperator) }()
       case 5: try { try decoder.decodeSingularStringField(value: &self._conflict) }()
       case 6: try { try decoder.decodeRepeatedStringField(value: &self.clears) }()
+      case 7: try { try decoder.decodeSingularBoolField(value: &self._updatesPackages) }()
+      case 8: try { try decoder.decodeSingularBoolField(value: &self._fixesSecurity) }()
       default: break
       }
     }
@@ -24894,6 +24941,12 @@ nonisolated extension Strato_Agent_V1_HostSetupChange: SwiftProtobuf.Message, Sw
     if !self.clears.isEmpty {
       try visitor.visitRepeatedStringField(value: self.clears, fieldNumber: 6)
     }
+    try { if let v = self._updatesPackages {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 7)
+    } }()
+    try { if let v = self._fixesSecurity {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 8)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -24904,6 +24957,8 @@ nonisolated extension Strato_Agent_V1_HostSetupChange: SwiftProtobuf.Message, Sw
     if lhs._needsOperator != rhs._needsOperator {return false}
     if lhs._conflict != rhs._conflict {return false}
     if lhs.clears != rhs.clears {return false}
+    if lhs._updatesPackages != rhs._updatesPackages {return false}
+    if lhs._fixesSecurity != rhs._fixesSecurity {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

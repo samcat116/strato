@@ -142,6 +142,19 @@ it("asks for what the update needs before it, not after it", async () => {
   expect(screen.getByText(/download the new version's agent/)).toBeVisible();
 });
 
+it("leaves out newer packages that wait with or without the update", () => {
+  const update = {
+    id: "ovn-host-update",
+    summary: "Update OVN.",
+    needsOperator: true,
+    updatesPackages: true,
+  };
+  const hostSetup = { mode: "managed", changes: [update], recentChanges: [] };
+  expect(hostEffects(host({ hostSetup })).after).toEqual([]);
+  const obstacles = [{ summary: "OVN is too old", changeId: update.id }];
+  expect(hostEffects(host({ hostSetup, obstacles })).before).toEqual([update]);
+});
+
 it("doesn't send anyone to a setup that a conflict stops", async () => {
   const conflict = "Update it with the host's packages.";
   show({

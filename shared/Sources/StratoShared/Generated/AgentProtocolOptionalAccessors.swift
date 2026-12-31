@@ -215,6 +215,13 @@ extension Strato_Agent_V1_HostSetupReport {
             if let newValue { makesChanges = newValue } else { clearMakesChanges() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalPackagesCheckedAt: SwiftProtobuf.Google_Protobuf_Timestamp? {
+        get { hasPackagesCheckedAt ? packagesCheckedAt : nil }
+        set {
+            if let newValue { packagesCheckedAt = newValue } else { clearPackagesCheckedAt() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_HostSetupPastChange {
@@ -299,6 +306,20 @@ extension Strato_Agent_V1_HostSetupChange {
         get { hasConflict ? conflict : nil }
         set {
             if let newValue { conflict = newValue } else { clearConflict() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalUpdatesPackages: Bool? {
+        get { hasUpdatesPackages ? updatesPackages : nil }
+        set {
+            if let newValue { updatesPackages = newValue } else { clearUpdatesPackages() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalFixesSecurity: Bool? {
+        get { hasFixesSecurity ? fixesSecurity : nil }
+        set {
+            if let newValue { fixesSecurity = newValue } else { clearFixesSecurity() }
         }
     }
 }

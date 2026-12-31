@@ -11344,6 +11344,11 @@ export interface components {
             recentChanges: components["schemas"]["HostSetupPastChange"][];
             /** @description Whether the agent makes the changes that do not need an operator by itself, when automatic updates are on and it is the host's turn. */
             makesChanges?: boolean;
+            /**
+             * Format: date-time
+             * @description About when the host last looked for newer packages. `changes` lists the updates known since then. Absent where Strato does not look after the host's packages.
+             */
+            packagesCheckedAt?: string;
         };
         /** @description One step that was done on a host. */
         HostSetupPastChange: {
@@ -11372,6 +11377,10 @@ export interface components {
             conflict?: string;
             /** @description What `strato-agent check-host` no longer misses after this step, such as `coredns/coredns`. */
             clears?: string[];
+            /** @description Whether the step brings Open vSwitch, OVN or FRR to the newest version from the host's packages. Such a step belongs to no agent version, and always waits for an operator. */
+            updatesPackages?: boolean;
+            /** @description Whether a security update is among what the step installs. */
+            fixesSecurity?: boolean;
         };
         /** @description One network port of a card in a hypervisor host. For operators to look at; placement does not use it. */
         HostNetworkPort: {

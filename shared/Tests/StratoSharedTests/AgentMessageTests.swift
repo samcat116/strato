@@ -351,12 +351,14 @@ struct AgentMessageTests {
             mode: "managed", appliedVersion: "v0.1.6",
             changes: [
                 HostSetupChange(id: "coredns", summary: "Update CoreDNS."),
-                HostSetupChange(id: "frr", summary: "Restart FRR.", interrupts: "Sessions drop.", needsOperator: true),
+                HostSetupChange(
+                    id: "frr-update", summary: "Update FRR.", interrupts: "Sessions drop.", needsOperator: true,
+                    updatesPackages: true, fixesSecurity: true),
             ],
             recentChanges: [
                 HostSetupPastChange(
                     id: "alloy", summary: "Install Alloy.", at: Fixtures.timestamp, version: "v0.1.6", automatic: true)
-            ], makesChanges: true)
+            ], makesChanges: true, packagesCheckedAt: Fixtures.timestamp)
         func decode(_ report: HostSetupReport?) throws -> AgentHeartbeatMessage {
             try throughEnvelope(
                 AgentHeartbeatMessage(

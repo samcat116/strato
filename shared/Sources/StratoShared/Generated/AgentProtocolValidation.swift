@@ -823,6 +823,7 @@ extension Strato_Agent_V1_HostSetupReport {
         try requireProtocolField(hasMode)
         for item in changes { try item.validateProtocol() }
         for item in recentChanges { try item.validateProtocol() }
+        if hasPackagesCheckedAt { try packagesCheckedAt.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {

@@ -242,6 +242,26 @@ enum HostSetupFiles {
 
         """
 
+    /// Set for apt while it updates packages, and so for the scripts in them.
+    static let servicePolicyVariable = "STRATO_HOST_SETUP"
+
+    /// Asked by the scripts of a package before they stop or start a service. In
+    /// place only while Open vSwitch is updated. One that an interrupted run left
+    /// behind still asks the policy that the host had before.
+    static let servicePolicy = """
+        #!/bin/sh
+        # Written by strato-agent, which removes this file again. While it updates Open
+        # vSwitch, the package must not restart it: the VMs' network would stop for
+        # longer than with the reload that comes afterwards.
+        if [ -n "$\(servicePolicyVariable)" ]; then
+          case "$1" in openvswitch-switch* | ovs*) exit 101 ;; esac
+        fi
+        own="${0%/*}/\((HostSetupPaths.ownServicePolicy as NSString).lastPathComponent)"
+        [ -x "$own" ] && exec "$own" "$@"
+        exit 0
+
+        """
+
     /// Lets QEMU read the ceph.conf of a volume, which is in the agent's tree.
     static let appArmorRule = "\(HostSetupPaths.state)/ceph/*/*/ceph.conf r,"
 }

@@ -186,7 +186,10 @@ public struct HostSetupInstaller: Sendable {
             done += try await apply(steps.filter { $0.group == group }, programs: programs, scope)
         }
         // With steps left for an operator, this isn't the setup of this release yet.
-        if await (try await planner()).steps().isEmpty { try recordVersion(try await planner().options) }
+        // A newer package from Ubuntu isn't part of a release.
+        if await (try await planner()).steps().allSatisfy(\.change.updatesPackages) {
+            try recordVersion(try await planner().options)
+        }
     }
 
     /// An operator hears at once that somebody else is at it. Strato waits, because
@@ -224,6 +227,33 @@ public struct HostSetupInstaller: Sendable {
                 throw Failure.notStarted("\(outcome), because \(error)")
             }
         }
+        for case .updatePackages(let updates, _) in steps.flatMap(\.actions) {
+            log("Downloading \(updates.joined(separator: ", "))")
+            do {
+                try await updatePackages(updates, ["--only-upgrade", "--download-only"])
+            } catch {
+                throw Failure.notStarted("\(outcome). \(error)")
+            }
+        }
+        if steps.contains(where: { $0.group == .ovs }), host.exists(HostSetupPaths.ownServicePolicy),
+            host.exists(HostSetupPaths.servicePolicy),
+            host.text(HostSetupPaths.servicePolicy) != HostSetupFiles.servicePolicy
+        {
+            throw Failure.notStarted(
+                "\(outcome), because an interrupted run left \(HostSetupPaths.ownServicePolicy), and there is a new "
+                    + "\(HostSetupPaths.servicePolicy) too. Delete the one that this host doesn't need")
+        }
+        if steps.contains(where: { $0.restarts.contains(HostSetupService.frr) }) {
+            _ = try await frrState(orElse: outcome)
+        }
+        // Without its database a new one can't be told from one that doesn't work.
+        if steps.contains(where: { $0.restarts.contains(HostSetupService.ovn) }), host.isRunning(.ovn),
+            await !isOVNConnected()
+        {
+            throw Failure.notStarted(
+                "\(outcome), because ovn-controller isn't connected to the site's OVN database. Fix that first: "
+                    + "journalctl -u ovn-controller")
+        }
         guard steps.contains(where: { $0.restarts.contains(HostSetupService.spire) }) else { return programs }
         if let (path, new) = programs.first(where: { $0.key.hasSuffix("/spire-agent") }) {
             // A node whose certificate has expired can't attest again after a
@@ -253,6 +283,9 @@ public struct HostSetupInstaller: Sendable {
         let restarts = steps.flatMap(\.restarts).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
             // Alloy needs the files that spiffe-helper writes.
             .sorted { $0 == AlloyDependencyModule.helperService && $1 != $0 }
+        // From before the change, because a version that doesn't work can't say
+        // what has to come back, also after undoing it.
+        var frr = restarts.contains(HostSetupService.frr) ? try await frrState(orElse: "FRR stays as it is") : nil
         var record = HostSetupRecord.read(from: host)
         let owed = record.unfinishedRestarts
         // Written first: nothing else shows that a service still has to restart,
@@ -268,19 +301,25 @@ public struct HostSetupInstaller: Sendable {
             for step in steps {
                 current = step
                 log(step.change.summary)
-                for action in step.actions { undo += try await perform(action, programs: programs) }
+                for action in step.actions {
+                    // apt can stop halfway.
+                    if case .updatePackages(_, let all) = action { undo.append(try await downgrade(all)) }
+                    undo += try await perform(action, programs: programs)
+                }
             }
             if steps.contains(where: \.changesUnits) { try await systemctl("daemon-reload") }
             for unit in restarts {
                 current = steps.last { $0.restarts.contains(unit) } ?? current
                 log("Restarting \(unit)")
                 restarted.append(unit)
-                try await restart(unit)
+                // apt can wait for minutes, and a session can come up meanwhile.
+                if unit == HostSetupService.frr, let peers = await bgpPeers() { frr?.peers.formUnion(peers) }
+                try await restart(unit, frr: frr)
             }
         } catch {
             log("Undoing this, because it failed")
             for unit in newUnits where restarted.contains(unit) { try? await systemctl("disable", "--now", unit) }
-            let wasUndone = await rollBack(undo, restarts: restarted.filter { !newUnits.contains($0) })
+            let wasUndone = await rollBack(undo, restarts: restarted.filter { !newUnits.contains($0) }, frr: frr)
             if wasUndone {
                 record.unfinishedRestarts = owed
                 try? record.save(to: host)
@@ -333,6 +372,9 @@ public struct HostSetupInstaller: Sendable {
                 // Ubuntu's own updates may hold the lock for a moment.
                 ["-o", "DPkg::Lock::Timeout=300"] + HostSetupHost.installArguments(names, recommended: recommended))
             return []
+        case .updatePackages(let updates, let all):
+            try await holdingBackRestarts(of: all) { try await updatePackages(updates) }
+            return []
         case .run(let executable, let arguments, let undo):
             try await host.run(executable, arguments)
             guard let undo else { return [] }
@@ -346,11 +388,55 @@ public struct HostSetupInstaller: Sendable {
         }
     }
 
+    private func updatePackages(_ names: [String], _ options: [String] = ["--only-upgrade"]) async throws {
+        try await host.run(
+            "/usr/bin/env",
+            // needrestart would restart services by itself.
+            ["NEEDRESTART_SUSPEND=1", "\(HostSetupFiles.servicePolicyVariable)=1", "/usr/bin/apt-get"]
+                + ["-o", "DPkg::Lock::Timeout=300"]
+                + HostSetupHost.installArguments(options + names, recommended: true))
+    }
+
+    /// Goes back to the versions that are there now. An earlier group may have
+    /// updated some of these packages, and that stays.
+    private func downgrade(_ names: [String]) async throws -> Undo {
+        guard let installed = await host.installedVersions(of: names), !installed.isEmpty else {
+            throw HostCommandFailure(command: "dpkg-query -W", output: "It doesn't say which versions are installed.")
+        }
+        return {
+            try await holdingBackRestarts(of: names) {
+                try await updatePackages(installed.map { "\($0.name)=\($0.version)" }, ["--allow-downgrades"])
+            }
+        }
+    }
+
+    /// Keeps the scripts of Open vSwitch's packages from restarting it, because
+    /// it loads another version in a gentler way afterwards.
+    private func holdingBackRestarts(of packages: [String], _ work: () async throws -> Void) async throws {
+        let (path, own) = (HostSetupPaths.servicePolicy, HostSetupPaths.ownServicePolicy)
+        // Also what an interrupted run left.
+        func restore() throws {
+            if host.text(path) == HostSetupFiles.servicePolicy { host.deleteFile(path) }
+            _ = try host.move(own, to: path)
+        }
+        try restore()
+        guard packages.contains(HostSoftwareCatalog.ovs.packages[0].name) else { return try await work() }
+        _ = try host.move(path, to: own)
+        do {
+            _ = try host.replaceFile(path, with: Data(HostSetupFiles.servicePolicy.utf8), permissions: 0o755)
+            try await work()
+        } catch {
+            try? restore()
+            throw error
+        }
+        try restore()
+    }
+
     /// Puts everything back in the opposite order, and carries on when a part
     /// of it fails.
     ///
     /// - Returns: Whether all of it worked.
-    private func rollBack(_ undo: [Undo], restarts: [String]) async -> Bool {
+    private func rollBack(_ undo: [Undo], restarts: [String], frr: FRRState?) async -> Bool {
         var worked = true
         func attempt(_ work: () async throws -> Void) async {
             do {
@@ -363,7 +449,7 @@ public struct HostSetupInstaller: Sendable {
         for step in undo.reversed() { await attempt(step) }
         guard !undo.isEmpty || !restarts.isEmpty else { return worked }
         await attempt { try await systemctl("daemon-reload") }
-        for unit in restarts { await attempt { try await restart(unit) } }
+        for unit in restarts { await attempt { try await restart(unit, frr: frr) } }
         return worked
     }
 
@@ -374,7 +460,9 @@ public struct HostSetupInstaller: Sendable {
     }
 
     /// Restarts a service and waits until it works.
-    private func restart(_ unit: String) async throws {
+    ///
+    /// - Parameter frr: What FRR has to have again afterwards.
+    private func restart(_ unit: String, frr: FRRState?) async throws {
         switch unit {
         case HostSetupService.spire:
             try await systemctl("enable", unit)
@@ -391,16 +479,99 @@ public struct HostSetupInstaller: Sendable {
             try await wait(for: unit, polls: 15) {
                 await host.output("/usr/bin/virsh", ["-c", "qemu:///system", "version", "--daemon"]) != nil
             }
-        default:
-            try await systemctl("enable", unit)
+        case HostSetupService.ovs: try await reloadOpenVSwitch()
+        case HostSetupService.ovn:
+            // Its package did it already, unless something went wrong.
+            if host.isRunning(.ovn), !host.runsReplacedProgram(.ovn), await isOVNConnected() { return }
+            // A plain stop would take the VMs' network away.
+            _ = await host.output("/usr/bin/ovn-appctl", ["-t", "ovn-controller", "exit", "--restart"])
             try? await systemctl("reset-failed", unit)
             try await systemctl("restart", unit)
-            // A service that refuses its config starts first, and then stops.
-            for _ in 0..<5 {
-                try await Task.sleep(for: pollInterval)
-                guard await isActive(unit) else { throw notRunning(unit) }
+            try await wait(for: unit, polls: 60) { await isOVNConnected() }
+        case HostSetupService.frr:
+            try await restartAndWatch(unit)
+            // The unit counts as running while one of its daemons doesn't.
+            try await wait(for: unit, polls: 30) {
+                (frr?.daemons ?? []).isSubset(of: host.runningDaemons(.frr).map(\.pidFile))
+                    && !host.runsReplacedProgram(.frr)
+            }
+            try await wait(for: unit, polls: 120) { await (frr?.peers ?? []).isSubset(of: bgpPeers() ?? []) }
+        default: try await restartAndWatch(unit)
+        }
+    }
+
+    private func restartAndWatch(_ unit: String) async throws {
+        try await systemctl("enable", unit)
+        try? await systemctl("reset-failed", unit)
+        try await systemctl("restart", unit)
+        // A service that refuses its config starts first, and then stops.
+        for _ in 0..<5 {
+            try await Task.sleep(for: pollInterval)
+            guard await isActive(unit) else { throw notRunning(unit) }
+        }
+    }
+
+    /// What FRR has running.
+    private struct FRRState {
+        /// The files with their process ids.
+        let daemons: Set<String>
+        /// The BGP neighbors with a session.
+        var peers: Set<String>
+    }
+
+    /// - Parameter outcome: What it means for the host when FRR doesn't answer.
+    private func frrState(orElse outcome: String) async throws -> FRRState {
+        guard let peers = await bgpPeers() else {
+            throw Failure.notStarted(
+                "\(outcome), because FRR doesn't say which BGP sessions it has. Nobody could tell whether they come "
+                    + "back. Fix that first: journalctl -u frr")
+        }
+        return FRRState(daemons: Set(host.runningDaemons(.frr).map(\.pidFile)), peers: peers)
+    }
+
+    /// The BGP neighbors that this host has a session with, or nil when FRR
+    /// doesn't say. Without a running `bgpd` there are none.
+    private func bgpPeers() async -> Set<String>? {
+        guard host.runningDaemons(.frr).contains(where: { $0.pidFile.hasSuffix("/bgpd.pid") }) else { return [] }
+        // vtysh can print warnings around the JSON.
+        guard let text = await host.output(FRRHost.vtysh, ["-c", "show bgp vrf all summary json"]),
+            let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end,
+            let sessions = try? FRRSession.parse(Data(text[start...end].utf8))
+        else { return nil }
+        return Set(sessions.filter(\.isEstablished).map(\.peer))
+    }
+
+    /// Loads the version on the disk. A reload keeps the rules that carry the
+    /// VMs' traffic, and a restart loses them until OVN has sent them again.
+    private func reloadOpenVSwitch() async throws {
+        let unit = HostSetupService.ovs
+        if await !isOVSCurrent() {
+            do {
+                try await systemctl("reload", unit)
+                try await wait(for: unit, polls: 15) { await isOVSCurrent() }
+            } catch {
+                log("Open vSwitch can't reload, so it restarts. \(error)")
+                try? await systemctl("reset-failed", unit)
+                try await systemctl("restart", unit)
+                try await wait(for: unit, polls: 30) { await isOVSCurrent() }
             }
         }
+        // The reload sets this while it puts the rules back. Left behind by one
+        // that failed, it would keep new rules out.
+        try await host.run(
+            "/usr/bin/ovs-vsctl",
+            ["--timeout=10", "--if-exists", "remove", "Open_vSwitch", ".", "other_config", "flow-restore-wait"])
+    }
+
+    private func isOVSCurrent() async -> Bool {
+        guard host.isRunning(.ovs), !host.runsReplacedProgram(.ovs) else { return false }
+        // Only the switch itself answers this one.
+        return await host.output("/usr/bin/ovs-appctl", ["-T", "5", "-t", "ovs-vswitchd", "version"]) != nil
+    }
+
+    private func isOVNConnected() async -> Bool {
+        let status = await host.output("/usr/bin/ovn-appctl", ["-t", "ovn-controller", "connection-status"])
+        return status?.trimmingCharacters(in: .whitespacesAndNewlines) == "connected"
     }
 
     private func wait(for unit: String, polls: Int, until condition: () async -> Bool) async throws {
