@@ -159,6 +159,16 @@ retries: the device is found by the *new* MAC first (an already-applied retry),
 then the previously applied one, then — with exactly one non-loopback interface
 present — that one.
 
+### Random numbers after a restore
+
+Guests restored from one snapshot share the kernel's random generator state.
+`launch`, `reidentify` and `sync_clock` carry host entropy, and the init forces a
+reseed with it ([`init/src/linux/rng.rs`](init/src/linux/rng.rs)); a plain write
+to `/dev/urandom` would leave the old state in use for up to a minute. The x86_64
+kernel also reseeds by itself on Firecracker's VM generation id
+(`CONFIG_VMGENID`). `pong` lists `rng_reseed` so the host can tell. See the
+[clone-safety policy](../docs/architecture/sandboxes.md#clone-safety-policy).
+
 ### vsock control protocol (v6)
 
 Newline-delimited JSON, host connects to the guest port; one guest thread per

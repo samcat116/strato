@@ -51,7 +51,7 @@ public struct GuestConfigClient: Sendable {
             try await connection.write(GuestControlProtocol.Request.ping.encodedLine())
             guard let ping = try await connection.nextLine(timeout: 10),
                 ping.utf8.count <= GuestControlProtocol.Limits.maxLineBytes,
-                case .pong(_, let nonce, _) = try? GuestControlProtocol.Response.decode(line: ping),
+                case .pong(_, let nonce, _, _) = try? GuestControlProtocol.Response.decode(line: ping),
                 let handshake = try? JSONDecoder().decode(Handshake.self, from: Data(ping.utf8))
             else { throw GuestConfigurationFailure.invalidResponse }
             guard handshake.capabilities?.contains(GuestAgentBootstrap.guestConfigCapability) == true else {

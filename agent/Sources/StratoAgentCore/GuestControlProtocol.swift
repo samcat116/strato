@@ -203,10 +203,10 @@ public enum GuestControlProtocol {
         public let identityNonce: String
         public let imageConfig: SandboxConfigDrive.ImageConfig
         public let overrides: SandboxConfigDrive.ProcessOverrides
-        /// Random bytes the guest mixes into `/dev/urandom` (base64 on the
-        /// wire). Warm launch treats this as best-effort; checkpoint fork
-        /// re-identification uses a separate strict request.
-        public let entropy: Data?
+        /// At least 32 random bytes (base64 on the wire). The guest restarts its
+        /// kernel's random generator from them before the workload runs, and
+        /// refuses the launch if it can't.
+        public let entropy: Data
         /// Hostname the restored-into sandbox should take (STR-101).
         ///
         /// A template guest booted under the template's own (absent) hostname,
@@ -231,7 +231,7 @@ public enum GuestControlProtocol {
             identityNonce: String,
             imageConfig: SandboxConfigDrive.ImageConfig,
             overrides: SandboxConfigDrive.ProcessOverrides,
-            entropy: Data?,
+            entropy: Data,
             hostname: String? = nil,
             network: SandboxConfigDrive.NetworkConfig? = nil
         ) {
@@ -315,8 +315,10 @@ public enum GuestControlProtocol {
         /// a snapshot resumes with its wall clock frozen at checkpoint time,
         /// so the host pushes the current time right after a restore. Guests
         /// that predate this request answer `error`, which the host treats as
-        /// best-effort.
-        case syncClock(unixNanos: Int64)
+        /// best-effort. `entropy` restarts the guest's random generator, which
+        /// would otherwise repeat what it gave out after the checkpoint was
+        /// taken; a guest without ``Response/restartsRandomGenerator`` ignores it.
+        case syncClock(unixNanos: Int64, entropy: Data)
         /// Open or close the guest's Workload API socket (v6, STR-170). A close
         /// is answered only once no identity connection is left.
         case setIdentityChannel(enabled: Bool)
@@ -324,8 +326,8 @@ public enum GuestControlProtocol {
         /// #426 warm start). Sent after restoring a warm-template snapshot
         /// for a new sandbox: delivers the sandbox's identity, the image
         /// config + spec overrides (the guest resolves them with the same
-        /// rules as a cold boot), and random bytes to diverge the snapshot's
-        /// frozen RNG pool. The guest answers `launched`, after which every
+        /// rules as a cold boot), and random bytes to replace the snapshot's
+        /// frozen RNG state. The guest answers `launched`, after which every
         /// control response echoes the new identity.
         case launch(LaunchRequest)
         /// Rotate identity, machine-id, hostname, RNG state, and wall clock for
@@ -344,6 +346,7 @@ public enum GuestControlProtocol {
             var data: String?
             var sinceSeq: UInt64?
             var unixNanos: Int64?
+            var entropy: String?
             var enabled: Bool?
             var port: UInt16?
             var sessionId: String?
@@ -358,6 +361,7 @@ public enum GuestControlProtocol {
                 case data
                 case sinceSeq = "since_seq"
                 case unixNanos = "unix_nanos"
+                case entropy
                 case enabled
                 case port
                 case sessionId = "session_id"
@@ -376,7 +380,7 @@ public enum GuestControlProtocol {
             let identityNonce: String
             let imageConfig: SandboxConfigDrive.ImageConfig
             let overrides: SandboxConfigDrive.ProcessOverrides
-            let entropy: String?
+            let entropy: String
             let hostname: String?
             let network: SandboxConfigDrive.NetworkConfig?
 
@@ -441,7 +445,7 @@ public enum GuestControlProtocol {
                     identityNonce: request.identityNonce,
                     imageConfig: request.imageConfig,
                     overrides: request.overrides,
-                    entropy: request.entropy?.base64EncodedString(),
+                    entropy: request.entropy.base64EncodedString(),
                     hostname: request.hostname,
                     network: request.network)
                 return Self.terminatedLine(encoding: rawLaunch)
@@ -481,9 +485,10 @@ public enum GuestControlProtocol {
                 raw = RawRequest(type: "read_files")
                 raw.path = path
                 raw.sessionId = sessionId?.uuidString
-            case .syncClock(let unixNanos):
+            case .syncClock(let unixNanos, let entropy):
                 raw = RawRequest(type: "sync_clock")
                 raw.unixNanos = unixNanos
+                raw.entropy = entropy.base64EncodedString()
             case .setIdentityChannel(let enabled):
                 raw = RawRequest(type: "set_identity_channel")
                 raw.enabled = enabled
@@ -525,7 +530,8 @@ public enum GuestControlProtocol {
     /// A control response sent guest → host.
     public enum Response: Equatable, Sendable {
         /// Every supported guest advertises the exact current protocol version.
-        case pong(sandboxId: String, nonce: String, controlProtocolVersion: Int)
+        case pong(
+            sandboxId: String, nonce: String, controlProtocolVersion: Int, restartsRandomGenerator: Bool)
         case status(sandboxId: String, nonce: String, state: WorkloadState, exitCode: Int?)
         case error(nonce: String, message: String)
         /// The exec process spawned; output may follow on this connection.
@@ -564,7 +570,7 @@ public enum GuestControlProtocol {
         /// later record from a re-adopted or restarted guest.
         public var nonce: String {
             switch self {
-            case .pong(_, let nonce, _), .status(_, let nonce, _, _),
+            case .pong(_, let nonce, _, _), .status(_, let nonce, _, _),
                 .error(let nonce, _), .execStarted(let nonce),
                 .output(let nonce, _, _), .execExit(let nonce, _),
                 .log(let nonce, _, _, _), .logEof(let nonce),
@@ -577,8 +583,18 @@ public enum GuestControlProtocol {
 
         /// Explicitly advertised by every supported `pong` reply.
         public var controlProtocolVersion: Int? {
-            guard case .pong(_, _, let version) = self else { return nil }
+            guard case .pong(_, _, let version, _) = self else { return nil }
             return version
+        }
+
+        /// Whether this is a `pong` from a guest that really replaces its
+        /// kernel's random generator state when the host sends entropy. Older
+        /// guests only mix the bytes into a pool and can go on giving out the
+        /// same numbers as every other restore of the snapshot for up to a
+        /// minute, so they are neither forked nor warm-started.
+        public var restartsRandomGenerator: Bool {
+            guard case .pong(_, _, _, let restarts) = self else { return false }
+            return restarts
         }
 
         /// Decode one response line (the trailing newline is optional).
@@ -604,7 +620,8 @@ public enum GuestControlProtocol {
                 return .pong(
                     sandboxId: try raw.requiredIdentity(\.sandboxId, field: "sandbox_id"),
                     nonce: try raw.requiredIdentity(\.nonce, field: "nonce"),
-                    controlProtocolVersion: try raw.protocolVersion())
+                    controlProtocolVersion: try raw.protocolVersion(),
+                    restartsRandomGenerator: raw.capabilities?.contains("rng_reseed") == true)
             case "status":
                 guard let stateString = raw.state, let state = WorkloadState(rawValue: stateString) else {
                     throw GuestControlError.malformed(line)
@@ -708,6 +725,7 @@ public enum GuestControlProtocol {
         let data: String?
         let seq: UInt64?
         let controlProtocolVersion: Int?
+        let capabilities: [String]?
         let enabled: Bool?
         let reason: String?
 
@@ -722,6 +740,7 @@ public enum GuestControlProtocol {
             case data
             case seq
             case controlProtocolVersion = "control_protocol_version"
+            case capabilities
             case enabled
             case reason
         }

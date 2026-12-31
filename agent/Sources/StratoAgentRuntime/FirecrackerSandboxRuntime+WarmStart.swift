@@ -144,6 +144,10 @@ extension FirecrackerSandboxRuntime {
                 throw GuestControlError.identityMismatch(
                     expected: "\(templateId)/\(nonce)", got: "\(capability)")
             }
+            guard capability.restartsRandomGenerator else {
+                throw SandboxRuntimeError.warmStartFailed(
+                    "the guest image is too old to give each sandbox its own random numbers; update it")
+            }
 
             try await provisioned.manager.pause()
 

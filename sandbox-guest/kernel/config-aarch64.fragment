@@ -18,6 +18,10 @@ CONFIG_VIRTIO_NET=y
 CONFIG_HW_RANDOM=y
 CONFIG_HW_RANDOM_VIRTIO=y
 
+# No CONFIG_VMGENID here: Firecracker describes the device in the devicetree on
+# aarch64, which Linux reads only from 6.10. Until then a restored guest reseeds
+# when the host's launch, reidentify or sync_clock arrives.
+
 # vsock guest transport for the control agent
 CONFIG_VSOCKETS=y
 CONFIG_VIRTIO_VSOCKETS=y

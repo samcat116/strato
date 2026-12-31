@@ -12,6 +12,7 @@ mod logs;
 mod mounts;
 mod net;
 mod reaper;
+mod rng;
 mod vsock;
 
 use std::os::unix::process::CommandExt;

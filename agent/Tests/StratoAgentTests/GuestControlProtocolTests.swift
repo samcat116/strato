@@ -106,12 +106,14 @@ struct GuestControlProtocolTests {
         #expect(object.count == 2)
     }
 
-    @Test("sync_clock encodes unix_nanos in snake_case")
+    @Test("sync_clock carries the time and fresh randomness")
     func syncClockEncodes() throws {
-        let object = try decodedObject(.syncClock(unixNanos: 1_752_700_000_000_000_000))
+        let entropy = Data(repeating: 0x5A, count: 32)
+        let object = try decodedObject(.syncClock(unixNanos: 1_752_700_000_000_000_000, entropy: entropy))
         #expect(object["type"] as? String == "sync_clock")
         #expect((object["unix_nanos"] as? NSNumber)?.int64Value == 1_752_700_000_000_000_000)
-        #expect(object.count == 2)
+        #expect(object["entropy"] as? String == entropy.base64EncodedString())
+        #expect(object.count == 3)
     }
 
     @Test("The identity channel is switched by name, and the guest says which way it went")
@@ -175,17 +177,16 @@ struct GuestControlProtocolTests {
         #expect(overrides["user"] == nil)
     }
 
-    @Test("launch omits entropy when absent")
-    func launchOmitsAbsentEntropy() throws {
+    @Test("launch omits the network of a network-free sandbox")
+    func launchOmitsAbsentNetwork() throws {
         let request = GuestControlProtocol.LaunchRequest(
             sandboxId: "sb-3", identityNonce: "n-3",
             imageConfig: SandboxConfigDrive.ImageConfig(
                 env: [], entrypoint: [], cmd: ["/bin/true"], workingDir: "", user: ""),
             overrides: SandboxConfigDrive.ProcessOverrides(
                 entrypoint: nil, cmd: nil, env: [:], workdir: nil, user: nil),
-            entropy: nil)
+            entropy: Data(repeating: 1, count: 32))
         let object = try decodedObject(.launch(request))
-        #expect(object["entropy"] == nil)
         // A network-free sandbox's launch is byte-identical to a pre-STR-104
         // one: `network` is omitted, never null.
         #expect(object["network"] == nil)
@@ -202,7 +203,7 @@ struct GuestControlProtocolTests {
                 env: [], entrypoint: [], cmd: ["/bin/true"], workingDir: "", user: ""),
             overrides: SandboxConfigDrive.ProcessOverrides(
                 entrypoint: nil, cmd: nil, env: [:], workdir: nil, user: nil),
-            entropy: nil,
+            entropy: Data(repeating: 1, count: 32),
             network: SandboxConfigDrive.NetworkConfig(
                 macAddress: "06:00:ac:10:00:07",
                 ipv4: SandboxConfigDrive.AddressConfig(
@@ -322,7 +323,8 @@ struct GuestControlProtocolTests {
             pong
                 == .pong(
                     sandboxId: "sb-1", nonce: "n-1",
-                    controlProtocolVersion: SandboxGuestControlProtocol.currentVersion))
+                    controlProtocolVersion: SandboxGuestControlProtocol.currentVersion,
+                    restartsRandomGenerator: false))
 
         let running = try GuestControlProtocol.Response.decode(
             line: #"{"type":"status","sandbox_id":"sb-1","nonce":"n-1","state":"running"}"#)
@@ -338,6 +340,22 @@ struct GuestControlProtocolTests {
 
         let error = try GuestControlProtocol.Response.decode(line: #"{"type":"error","nonce":"n","message":"boom"}"#)
         #expect(error == .error(nonce: "n", message: "boom"))
+    }
+
+    /// A guest that doesn't list the capability keeps its snapshot's random
+    /// state after a reseed request, so it must never pass for one that does.
+    @Test(
+        "Only a guest that lists the capability counts as restarting its random generator",
+        arguments: [
+            (#","capabilities":["connect_port","rng_reseed"]"#, true),
+            (#","capabilities":["connect_port","file_transfer"]"#, false),
+            (#","capabilities":[]"#, false),
+            ("", false),
+        ])
+    func randomGeneratorCapability(capabilities: String, expected: Bool) throws {
+        let pong = try GuestControlProtocol.Response.decode(
+            line: #"{"type":"pong","sandbox_id":"s","nonce":"n","control_protocol_version":6\#(capabilities)}"#)
+        #expect(pong.restartsRandomGenerator == expected)
     }
 
     @Test("missing and legacy control versions are rejected explicitly")

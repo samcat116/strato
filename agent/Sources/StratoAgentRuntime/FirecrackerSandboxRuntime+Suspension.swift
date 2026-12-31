@@ -159,7 +159,7 @@ extension FirecrackerSandboxRuntime {
             identityMatches(
                 response, sandboxId: record.sandboxId.uuidString,
                 expectedNonce: fence.identityNonce),
-            case .pong(_, _, let version) = response,
+            case .pong(_, _, let version, _) = response,
             version == SandboxGuestControlProtocol.idlePolicyVersion,
             version == fence.request.guestProtocolVersion,
             sandboxes[record.sandboxId.uuidString]?.identityNonce == managed.identityNonce
