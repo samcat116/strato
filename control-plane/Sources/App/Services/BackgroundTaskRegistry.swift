@@ -19,6 +19,8 @@ final class BackgroundTaskRegistry: Sendable {
         /// Those of `tasks` that end only when they are cancelled.
         var watches: Set<UUID> = []
         var isDraining = false
+        /// Set once shutdown cancels what is left. Later tasks start cancelled.
+        var isCancelling = false
     }
 
     private let state = NIOLockedValueBox(State())
@@ -27,8 +29,9 @@ final class BackgroundTaskRegistry: Sendable {
     /// itself on completion; insertion holds the lock while the task is
     /// created, so the removal (which needs the same lock) cannot lose the
     /// race against it.
-    func spawn(_ operation: @escaping @Sendable () async -> Void) {
-        state.withLockedValue { _ = track(operation, in: &$0) }
+    @discardableResult
+    func spawn(_ operation: @escaping @Sendable () async -> Void) -> Task<Void, Never> {
+        state.withLockedValue { track(operation, in: &$0).task }
     }
 
     private func track(
@@ -36,6 +39,9 @@ final class BackgroundTaskRegistry: Sendable {
     ) -> (id: UUID, task: Task<Void, Never>) {
         let id = UUID()
         let task = Task {
+            // Waits for the caller to let go of the lock, and with that for the
+            // cancellation below: the operation must see it from the start.
+            self.state.withLockedValue { _ in }
             await operation()
             self.state.withLockedValue {
                 $0.tasks[id] = nil
@@ -43,6 +49,7 @@ final class BackgroundTaskRegistry: Sendable {
             }
         }
         state.tasks[id] = task
+        if state.isCancelling { task.cancel() }
         return (id, task)
     }
 
@@ -73,20 +80,26 @@ final class BackgroundTaskRegistry: Sendable {
     /// ``Application/liveDB`` and re-checking `Task.isCancelled` before each
     /// access, so a drained task returns cleanly instead of crashing.
     ///
+    /// The defaults give a replica with hundreds of agents time to mark each of
+    /// them offline, and stay well inside the 60 seconds that the Compose and
+    /// Helm deployments allow for a stop.
+    ///
     /// Polls rather than awaiting task handles so a hung task cannot pin the
     /// drain past its deadline.
     func drain(
-        timeout: Duration = .seconds(2),
-        cancellationGrace: Duration = .seconds(1)
+        timeout: Duration = .seconds(10),
+        cancellationGrace: Duration = .seconds(5)
     ) async {
         state.withLockedValue { state in
             state.isDraining = true
             for id in state.watches { state.tasks[id]?.cancel() }
         }
         if await pollUntilEmpty(for: timeout) { return }
-        for task in state.withLockedValue({ Array($0.tasks.values) }) {
-            task.cancel()
+        let left = state.withLockedValue { state in
+            state.isCancelling = true
+            return Array(state.tasks.values)
         }
+        for task in left { task.cancel() }
         _ = await pollUntilEmpty(for: cancellationGrace)
     }
 
@@ -109,13 +122,19 @@ extension Application {
     /// The registry is created in `configure()` before any route can spawn
     /// work; the assertion guards against storage-ordering regressions.
     var backgroundTasks: BackgroundTaskRegistry {
-        guard let registry = storage[BackgroundTaskRegistryKey.self] else {
+        guard let registry = backgroundTasksIfConfigured else {
             fatalError("BackgroundTaskRegistry not configured. Configure it in configure().")
         }
         return registry
     }
 
+    var backgroundTasksIfConfigured: BackgroundTaskRegistry? { storage[BackgroundTaskRegistryKey.self] }
+
     func setUpBackgroundTaskRegistry() {
+        // Fluent closes the databases in a lifecycle handler of its own, which it
+        // adds when it is first used. Handlers stop in reverse order, so that one
+        // has to be there already, or the drain would run without a database.
+        _ = databases
         setStorageValue(BackgroundTaskRegistryKey.self, to: BackgroundTaskRegistry())
         lifecycle.use(BackgroundTaskLifecycle())
     }
@@ -141,22 +160,11 @@ extension Application {
     }
 }
 
-/// Drains tracked background work during shutdown. Vapor runs lifecycle
-/// handlers before it clears application storage (where Fluent closes its
-/// connection pools), so in-flight tasks get to finish their database writes
-/// while the pools are still alive.
+/// Drains tracked background work during shutdown. Runs just before Fluent
+/// closes its connection pools (see `setUpBackgroundTaskRegistry`), so in-flight
+/// tasks get to finish their database writes while the pools are still alive.
 struct BackgroundTaskLifecycle: LifecycleHandler {
     func shutdownAsync(_ application: Application) async {
-        // Tests should prefer waiting over racing: a generous budget lets
-        // in-flight completion tasks finish their writes before the pool
-        // closes, so the full-suite run doesn't provoke the teardown race at
-        // all. Production keeps the bounded default so a task stuck on a
-        // multi-minute agent-response wait cannot stall shutdown.
-        if application.environment == .testing {
-            await application.backgroundTasks.drain(
-                timeout: .seconds(10), cancellationGrace: .seconds(2))
-        } else {
-            await application.backgroundTasks.drain()
-        }
+        await application.backgroundTasks.drain()
     }
 }

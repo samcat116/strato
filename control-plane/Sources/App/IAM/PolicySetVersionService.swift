@@ -197,7 +197,9 @@ extension Application {
                 metadata: ["error": .string("\(error)")])
         }
 
-        backgroundTasks.spawn { [self] in
+        // A watch, because it never ends by itself: shutdown would wait its whole
+        // drain timeout for it.
+        _ = backgroundTasks.watch { [self] in
             while !Task.isCancelled {
                 do {
                     try await Task.sleep(for: .seconds(PolicySetVersionCache.refreshIntervalSeconds))

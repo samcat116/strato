@@ -174,16 +174,9 @@ extension AgentService {
     func beginObservedInventorySession(
         for agentKey: String, sessionID: UUID = UUID(), expectation: InventorySessionExpectation? = nil
     ) async throws {
-        try await withCheckedThrowingContinuation { continuation in
-            enqueueInventoryOperation(for: agentKey) {
-                do {
-                    try await self.rotateObservedInventorySession(
-                        for: agentKey, sessionID: sessionID, expectation: expectation)
-                    continuation.resume()
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await inInventoryOrder(for: agentKey) {
+            try await self.rotateObservedInventorySession(
+                for: agentKey, sessionID: sessionID, expectation: expectation)
         }
     }
 

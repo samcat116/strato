@@ -110,9 +110,18 @@ struct AgentDesiredStateController: RouteCollection {
         let mode = Telemetry.DesiredStatePollMode.from(ifNoneMatch: ifNoneMatch)
         let clock = ContinuousClock()
         let deadline = clock.now + req.application.nextDesiredStatePollHoldWindow()
+        let registry = req.application.desiredStatePollRegistry
         var assemblies = 0
 
         while true {
+            // An assembly is a lot of work for a replica that wants to stop, and
+            // many of these may be waiting for a database connection.
+            guard await !registry.isStopping else { throw Abort(.serviceUnavailable) }
+
+            // A doorbell that is delivered from here on, before this poll parks,
+            // may announce a change that the assembly didn't read.
+            let deliveries = await registry.deliveryCount
+
             // Assembly is not side-effect free, and that is deliberate here:
             // it records image-download grants (issue #562) and mints registry
             // credentials, and ADR 0001 requires both to happen on the serving
@@ -172,14 +181,18 @@ struct AgentDesiredStateController: RouteCollection {
                 req.logger.notice(
                     "Desired-state poll exhausted its assembly budget; idling out the hold window",
                     metadata: [LogMetadata.Key.agentID: .string(agentId)])
-                try? await Task.sleep(until: deadline, clock: clock)
+                await registry.idle(until: deadline)
+                if await registry.isStopping { return Self.notModifiedResponse(etag: etag) }
                 _ = try await AgentProtocolSession.load(
                     agentID: agentRow.requireID(), sessionID: sessionID, on: req.db)
                 return Self.notModifiedResponse(etag: etag)
             }
 
-            let parked = await req.application.desiredStatePollRegistry.wait(
-                agentKey: agentKey, until: deadline)
+            let parked = await registry.wait(
+                agentKey: agentKey, until: deadline, after: deliveries)
+
+            // The replica stops, and its database with it.
+            if parked == .stopping { return Self.notModifiedResponse(etag: etag) }
 
             // Too many polls already parked for this agent. Same treatment as
             // budget exhaustion, and for the same reason: refusing to park has
@@ -187,7 +200,8 @@ struct AgentDesiredStateController: RouteCollection {
             // hot loop instead of an idle one.
             if parked == .refused {
                 Telemetry.recordDesiredStatePoll(mode: mode, outcome: .parkRefused)
-                try? await Task.sleep(until: deadline, clock: clock)
+                await registry.idle(until: deadline)
+                if await registry.isStopping { return Self.notModifiedResponse(etag: etag) }
                 _ = try await AgentProtocolSession.load(
                     agentID: agentRow.requireID(), sessionID: sessionID, on: req.db)
                 return Self.notModifiedResponse(etag: etag)
