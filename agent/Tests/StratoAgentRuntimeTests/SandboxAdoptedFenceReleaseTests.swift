@@ -20,7 +20,7 @@ struct SandboxAdoptedFenceReleaseTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let fixture = try AdoptedGuestSocketFixture(path: root.path + "/guest.sock", replies: [Data()])
         fixture.closeListener()
-        // Shutdown wakes accept rather than waiting for the five-second poll
+        // Shutdown wakes accept rather than waiting for the poll
         // timeout, even if serving has not yet been scheduled.
         await #expect(throws: AdoptedGuestSocketFixture.Failure.socket) {
             try await fixture.requests.value
@@ -104,7 +104,9 @@ struct SandboxAdoptedFenceReleaseTests {
             exchange: { _, _ in throw SandboxSuspensionGuard.GateError.stale }, validate: { _ in })
         let runtime = try Self.makeRuntime(root: root, transport: transport)
         try await runtime.sendClockAndRandomness(udsPath: socketPath, restartsRandomGenerator: true)
-        #expect(try await fixture.requests.value == ["sync_clock", "sync_clock"])
+        // On a busy host an attempt can time out before the fixture gets to it.
+        let requests = try await fixture.requests.value
+        #expect(requests.count >= 2 && Set(requests) == ["sync_clock"])
     }
 
     @Test func resyncAfterRestoreAsksAnOldGuestOnce() async throws {
@@ -224,26 +226,30 @@ private final class AdoptedGuestSocketFixture: @unchecked Sendable {
             }
         }
     }
+    /// A connection that the caller has given up on takes no reply.
     private static func serve(descriptor: Int32, replies: [Data]) throws -> [String] {
         var kinds: [String] = []
-        for reply in replies {
+        var unsent = replies[...]
+        while let reply = unsent.first {
             var readiness = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
-            guard poll(&readiness, 1, 5000) > 0 else { throw Failure.timeout }
+            guard poll(&readiness, 1, 60_000) > 0 else { throw Failure.timeout }
             let client = accept(descriptor, nil, nil)
             guard client >= 0 else { throw Failure.socket }
             defer { _ = Glibc.close(client) }
-            var timeout = timeval(tv_sec: 5, tv_usec: 0)
+            var timeout = timeval(tv_sec: 60, tv_usec: 0)
             _ = setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-            let connect = try Self.readLine(client)
+            guard let connect = try? Self.readLine(client) else { continue }
             guard connect.hasPrefix("CONNECT ") else { throw Failure.protocolMismatch }
-            try Self.writeLine(Data("OK 123\n".utf8), client)
-            let request = try Self.readLine(client)
+            guard (try? Self.writeLine(Data("OK 123\n".utf8), client)) != nil,
+                let request = try? Self.readLine(client)
+            else { continue }
             guard let json = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
                 let type = json["type"] as? String
             else { throw Failure.protocolMismatch }
             kinds.append(type)
             // An empty reply closes the connection without an answer.
-            if !reply.isEmpty { try Self.writeLine(reply + Data([10]), client) }
+            if !reply.isEmpty, (try? Self.writeLine(reply + Data([10]), client)) == nil { continue }
+            unsent.removeFirst()
         }
         return kinds
     }

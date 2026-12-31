@@ -1,6 +1,7 @@
 import Foundation
 import Dispatch
 import Logging
+import StratoAgentTestSupport
 import StratoShared
 import Synchronization
 import Testing
@@ -266,7 +267,7 @@ struct MetadataServerProcessLifecycleTests {
 
         handle.terminate()
         #expect(processTerminationCount.withLock { $0 } == 1)
-        for _ in 0..<100 where forceTerminationCount.withLock({ $0 }) == 0 {
+        for _ in 0..<3_000 where forceTerminationCount.withLock({ $0 }) == 0 {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(forceTerminationCount.withLock { $0 } == 1)
@@ -275,7 +276,7 @@ struct MetadataServerProcessLifecycleTests {
         #expect(throws: (any Error).self) { try handle.push(Self.snapshot()) }
 
         allowWriteToFinish.signal()
-        for _ in 0..<100 where inputCloseCount.withLock({ $0 }) == 0 {
+        for _ in 0..<3_000 where inputCloseCount.withLock({ $0 }) == 0 {
             try await Task.sleep(for: .milliseconds(10))
         }
 
@@ -422,7 +423,7 @@ struct MetadataControlProtocolTests {
                 ttlSeconds: 300)
         }
 
-        let bytes = pipe.fileHandleForReading.availableData
+        let bytes = try await offPool { [reading = pipe.fileHandleForReading] in reading.availableData }
         var reader = MetadataFrameReader()
         let frames = try reader.append(bytes)
         let request = try JSONDecoder().decode(MetadataIdentityRequest.self, from: #require(frames.first))
@@ -455,7 +456,7 @@ struct MetadataControlProtocolTests {
                 ttlSeconds: 300)
         }
 
-        let bytes = pipe.fileHandleForReading.availableData
+        let bytes = try await offPool { [reading = pipe.fileHandleForReading] in reading.availableData }
         var reader = MetadataFrameReader()
         let frames = try reader.append(bytes)
         let request = try JSONDecoder().decode(MetadataIdentityRequest.self, from: #require(frames.first))

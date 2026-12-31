@@ -466,11 +466,28 @@ public struct AgentUpdater: Sendable {
         _ binary: String, _ arguments: [String], budget: SubprocessBudget = .updateProbe
     ) async throws -> ProcessResult {
         do {
-            return try await runSubprocess(URL(fileURLWithPath: binary), arguments, budget)
+            var busyRetries = 50
+            while true {
+                do {
+                    return try await runSubprocess(URL(fileURLWithPath: binary), arguments, budget)
+                } catch {
+                    guard Self.isTextFileBusy(error), busyRetries > 0 else { throw error }
+                    // A child that this agent forked while it wrote the file
+                    // holds a copy of that descriptor until it executes.
+                    busyRetries -= 1
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+            }
         } catch {
             if SubprocessBudget.preserveStaging(after: error) { throw error }
             throw AgentUpdateError.probeFailed("could not execute staged binary: \(error)")
         }
+    }
+
+    private static func isTextFileBusy(_ error: any Error) -> Bool {
+        let error = error as NSError
+        if error.domain == NSPOSIXErrorDomain { return error.code == Int(ETXTBSY) }
+        return (error.userInfo[NSUnderlyingErrorKey] as? NSError).map(isTextFileBusy) ?? false
     }
 
     /// What the staged agent can do for this one.

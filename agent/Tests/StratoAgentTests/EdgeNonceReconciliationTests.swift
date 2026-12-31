@@ -50,7 +50,7 @@ struct EdgeNonceReconciliationTests {
     }
 
     private static func waitForError(
-        _ reconciler: Reconciler, _ id: String, timeoutMillis: Int = 5000
+        _ reconciler: Reconciler, _ id: String, timeoutMillis: Int = 60_000
     ) async -> String? {
         var waited = 0
         while waited < timeoutMillis {
@@ -665,7 +665,7 @@ private actor MockEdgeActuator: ReconcileActuator {
 
     func convergenceDidChange() {}
 
-    func waitForPerformed(_ count: Int, timeoutMillis: Int = 5000) async -> Int {
+    func waitForPerformed(_ count: Int, timeoutMillis: Int = 60_000) async -> Int {
         var waited = 0
         while performed.count < count && waited < timeoutMillis {
             try? await Task.sleep(nanoseconds: 5_000_000)
@@ -677,7 +677,7 @@ private actor MockEdgeActuator: ReconcileActuator {
     /// Convergence that plans no work records synchronously inside `apply`, but
     /// the work-item path records on a lane; wait for either.
     func waitForRecord(
-        _ id: String, expecting: AppliedEdgeNonces? = nil, timeoutMillis: Int = 5000
+        _ id: String, expecting: AppliedEdgeNonces? = nil, timeoutMillis: Int = 60_000
     ) async -> AppliedEdgeNonces? {
         var waited = 0
         while waited < timeoutMillis {

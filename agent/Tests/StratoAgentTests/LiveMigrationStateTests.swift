@@ -185,7 +185,7 @@ struct LiveMigrationStateTests {
         await reconciler.apply(
             DesiredStateMessage(
                 vms: [vm(moving), vm(other)], tombstones: [], volumes: [gone(movingVolume), gone(otherVolume)]))
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(60)
         while await Set(actuator.performed).count < 2, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }

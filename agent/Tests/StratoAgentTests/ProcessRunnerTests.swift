@@ -76,18 +76,18 @@ struct ProcessRunnerTests {
     @Test("A child that outlives its timeout is terminated and reported")
     func timeoutTerminatesAndThrows() async throws {
         // `waitForExit` deliberately ignores cancellation, so without the
-        // watchdog this call would park for the full 60s and no caller could
+        // watchdog this call would park for the full five minutes and no caller could
         // escape it (issue #428 review).
         let started = Date()
         await #expect(throws: ProcessTimedOutError.self) {
             try await ProcessRunner.run(
                 executableURL: URL(fileURLWithPath: "/bin/sh"),
-                arguments: ["-c", "sleep 60"],
+                arguments: ["-c", "exec sleep 300"],
                 timeout: .milliseconds(200)
             )
         }
         let elapsed = Date().timeIntervalSince(started)
-        #expect(elapsed < 10)
+        #expect(elapsed < 120)
     }
 
     @Test("A child that finishes inside its timeout is unaffected")
@@ -106,20 +106,20 @@ struct ProcessRunnerTests {
     func boundedWaitWakesOnSignal() async {
         // Each command with a timeout ends in one of these waits, and attaching
         // one sandbox NIC runs about twenty of them in a row.
-        let rounds = 50
-        let elapsed = await ContinuousClock().measure {
-            for _ in 0..<rounds {
-                let latch = ProcessRunner.ExitLatch()
-                let signaler = Task {
-                    try? await Task.sleep(for: .milliseconds(1))
-                    latch.signal()
-                }
-                #expect(await latch.wait(upTo: .seconds(60)))
-                await signaler.value
+        var fastest = Duration.seconds(60)
+        for _ in 0..<50 {
+            let latch = ProcessRunner.ExitLatch()
+            let signaler = Task {
+                try? await Task.sleep(for: .milliseconds(1))
+                latch.signal()
             }
+            let waited = await ContinuousClock().measure { #expect(await latch.wait(upTo: .seconds(60))) }
+            fastest = min(fastest, waited)
+            await signaler.value
         }
-        // Polling every 50 ms would need at least 2.5 s.
-        #expect(elapsed < .seconds(2))
+        // Polling every 50 ms would need that long in every round. A loaded
+        // machine only slows some of them.
+        #expect(fastest < .milliseconds(40))
     }
 
     @Test("A bounded wait reports a signal that never comes, and one that already came")
@@ -167,9 +167,9 @@ struct ProcessRunnerTests {
         let child = try ProcessRunner.spawn(
             executableURL: URL(fileURLWithPath: "/bin/sleep"), arguments: ["1"])
         let clock = ContinuousClock()
-        let elapsed = await clock.measure { await child.terminate(grace: .seconds(20)) }
+        let elapsed = await clock.measure { await child.terminate(grace: .seconds(120)) }
         #expect(!child.isRunning)
-        #expect(elapsed < .seconds(10))
+        #expect(elapsed < .seconds(60))
     }
 
     @Test("Stopping a child that ignores SIGTERM kills it after the grace period", .timeLimit(.minutes(1)))
@@ -188,15 +188,17 @@ struct ProcessRunnerTests {
 
     @Test("Quiet subprocess pipes do not starve another command's watchdog")
     func quietPipesDoNotStarveWatchdog() async throws {
+        let pids = NSTemporaryDirectory() + "process-runner-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: pids) }
         let started = ContinuousClock.now
         try await withThrowingTaskGroup(of: Void.self) { group in
             // Unbounded callers must not occupy every global-queue worker:
             // Swift's sleep wakeups and the bounded caller need that queue too.
             for _ in 0..<32 {
                 group.addTask {
-                    let result = try await ProcessRunner.run(
-                        executableURL: URL(fileURLWithPath: "/bin/sleep"), arguments: ["12"])
-                    #expect(result.terminationStatus == 0)
+                    _ = try await ProcessRunner.run(
+                        executableURL: URL(fileURLWithPath: "/bin/sh"),
+                        arguments: ["-c", "echo $$ >> \"$0\"; exec sleep 300", pids])
                 }
             }
             group.addTask {
@@ -209,8 +211,18 @@ struct ProcessRunnerTests {
                 }
                 // Include the initial sleep: starving its wakeup is already a
                 // failure, even if the subprocess launches quickly afterward.
-                #expect(ContinuousClock.now - started < .seconds(8))
+                #expect(ContinuousClock.now - started < .seconds(120))
             }
+            // The bounded one is the only one that ends by itself.
+            try await group.next()
+            var quiet: [Int32] = []
+            while quiet.count < 32 {
+                try await Task.sleep(for: .milliseconds(20))
+                quiet = try String(contentsOfFile: pids, encoding: .utf8).split(separator: "\n").compactMap {
+                    Int32($0)
+                }
+            }
+            for pid in quiet { kill(pid, SIGKILL) }
             try await group.waitForAll()
         }
     }

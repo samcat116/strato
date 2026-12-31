@@ -98,11 +98,11 @@ struct FirecrackerAdoptionTests {
         let vmId = UUID().uuidString
         let binary = dir + "/fake-firecracker"
         let marker = dir + "/spawned"
-        try "#!/bin/sh\necho $$ > '\(marker)'\nexec /bin/sleep 60\n".write(
+        try "#!/bin/sh\necho $$ > '\(marker)'\nexec /bin/sleep 600\n".write(
             toFile: binary, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary)
         let serverTask = Task {
-            let deadline = ContinuousClock.now + .seconds(3)
+            let deadline = ContinuousClock.now + .seconds(60)
             while !FileManager.default.fileExists(atPath: marker) {
                 guard ContinuousClock.now < deadline else {
                     throw FakeFirecrackerAPIServer.FakeServerError.setupFailed("child did not spawn")
@@ -188,7 +188,7 @@ struct FirecrackerAdoptionTests {
     }
 
     private func waitForFile(_ path: String) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(60)
         while !FileManager.default.fileExists(atPath: path) {
             guard ContinuousClock.now < deadline else {
                 throw FakeFirecrackerAPIServer.FakeServerError.setupFailed("\(path) never appeared")

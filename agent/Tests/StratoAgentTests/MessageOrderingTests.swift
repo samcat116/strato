@@ -15,7 +15,7 @@ struct MessageOrderingTests {
         func append(_ value: Int) { values.append(value) }
 
         /// Wait until at least `count` values have been recorded, or the timeout elapses.
-        func waitForCount(_ count: Int, timeoutMillis: Int = 5000) async -> [Int] {
+        func waitForCount(_ count: Int, timeoutMillis: Int = 60_000) async -> [Int] {
             var waited = 0
             while values.count < count && waited < timeoutMillis {
                 try? await Task.sleep(nanoseconds: 5_000_000)

@@ -52,7 +52,7 @@ struct MockSandboxRuntimeTests {
     /// Poll until `condition` holds, failing after a generous deadline —
     /// timing-based assertions must not flake on slow CI.
     private func eventually(
-        within deadline: Duration = .seconds(10),
+        within deadline: Duration = .seconds(60),
         _ condition: @Sendable () async -> Bool
     ) async -> Bool {
         let start = ContinuousClock.now

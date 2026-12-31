@@ -97,5 +97,9 @@ final class HostSetupLock: Sendable {
         descriptor = file
     }
 
-    deinit { _ = close(descriptor) }
+    deinit {
+        // A child that is starting now has a copy of the descriptor.
+        _ = flock(descriptor, LOCK_UN)
+        _ = close(descriptor)
+    }
 }

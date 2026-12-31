@@ -278,12 +278,6 @@ final class FakeIdPClient: Client, Sendable {
 @Suite("OIDC Auth Flow Tests", .serialized, .postgresFixture)
 final class OIDCAuthFlowTests {
 
-    init() {
-        // The token-exchange, UserInfo, and JWKS fetches enforce the same SSRF
-        // host allow-list as discovery, so the fake IdP's host must be listed.
-        setenv("OIDC_DISCOVERY_ALLOWED_HOSTS", "idp.example.com", 1)
-    }
-
     private let issuer = "https://idp.example.com"
     private let tokenEndpointPath = "https://idp.example.com/token"
     private let jwksPath = "https://idp.example.com/jwks"
@@ -297,7 +291,17 @@ final class OIDCAuthFlowTests {
         discoveryURL: String? = nil,
         _ test: (Application, Organization, OIDCProvider, FakeIdPClient) async throws -> Void
     ) async throws {
-        try await withTestApp { app in
+        try await withTestApp(
+            configureApp: { app in
+                // The token-exchange, UserInfo, and JWKS fetches enforce the same SSRF
+                // host allow-list as discovery, so the fake IdP's host must be listed.
+                try await configure(
+                    app,
+                    environmentVariables: ProcessInfo.processInfo.environment.merging([
+                        "OIDC_DISCOVERY_ALLOWED_HOSTS": "idp.example.com"
+                    ]) { $1 })
+            }
+        ) { app in
             let builder = TestDataBuilder(db: app.db)
             let org = try await builder.createOrganization(name: "SSO Flow Org")
 

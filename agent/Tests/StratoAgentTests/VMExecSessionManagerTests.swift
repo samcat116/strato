@@ -97,7 +97,7 @@ struct VMExecSessionManagerTests {
     }
 
     private func eventually(
-        within deadline: Duration = .seconds(2),
+        within deadline: Duration = .seconds(60),
         _ condition: @Sendable () async -> Bool
     ) async -> Bool {
         let start = ContinuousClock.now
@@ -414,7 +414,7 @@ struct VMExecSessionManagerTests {
         }
 
         #expect(
-            await eventually(within: .seconds(10)) {
+            await eventually(within: .seconds(60)) {
                 await manager.recordedSessionSnapshots().reduce(0) {
                     $0 + $1.stdout.count + $1.stderr.count
                 } == VMExecSessionManager.recordedAggregateOutputLimitBytes

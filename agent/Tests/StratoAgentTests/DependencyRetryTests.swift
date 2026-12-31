@@ -129,7 +129,7 @@ struct DependencyRetryTests {
     }
 
     private static func eventually(
-        timeout: Duration = .seconds(30), _ condition: @Sendable () async -> Bool
+        timeout: Duration = .seconds(60), _ condition: @Sendable () async -> Bool
     ) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
@@ -252,7 +252,13 @@ struct DependencyRetryTests {
 
         await reconciler.apply(DesiredStateMessage(vms: (stuck + [healthy]).map { Self.desiredVM($0) }))
         #expect(await Self.eventually { await host.isRunning(healthy) })
-        try? await Task.sleep(for: .milliseconds(200))
+        // A loop would never go quiet.
+        #expect(
+            await Self.eventually {
+                let attempts = await host.attempts.count
+                try? await Task.sleep(for: .milliseconds(200))
+                return await host.attempts.count == attempts
+            })
 
         // One pass each from the sync, plus at most one for each of the three
         // changes on this host: two stuck VMs created and one VM converging.
@@ -260,9 +266,6 @@ struct DependencyRetryTests {
             #expect(await host.attemptCount(.boot, id) <= 4)
             #expect(await reconciler.lastError(for: id.uuidString) == nil)
         }
-        let settled = await host.attempts.count
-        try? await Task.sleep(for: .milliseconds(200))
-        #expect(await host.attempts.count == settled)
     }
 
     @Test("Retrying a wait leaves blocked work to the next sync")

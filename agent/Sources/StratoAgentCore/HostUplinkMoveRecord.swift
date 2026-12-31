@@ -154,5 +154,10 @@ public final class HostUplinkLock: Sendable {
         descriptor = file
     }
 
-    deinit { if descriptor >= 0 { _ = close(descriptor) } }
+    deinit {
+        guard descriptor >= 0 else { return }
+        // A child that is starting now has a copy of the descriptor.
+        _ = flock(descriptor, LOCK_UN)
+        _ = close(descriptor)
+    }
 }

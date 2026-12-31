@@ -542,7 +542,7 @@ struct LiveMigrationCoordinatorTests {
         /// A closed port, for a source that starts before its target.
         private let fallbackEndpoint = "127.0.0.1:1"
 
-        func targetEndpoint(patience: Duration = .seconds(5)) async throws -> String {
+        func targetEndpoint(patience: Duration = .seconds(30)) async throws -> String {
             let deadline = ContinuousClock.now + patience
             while ContinuousClock.now < deadline {
                 if let port = await target.boundPort { return "127.0.0.1:\(port)" }
@@ -578,7 +578,7 @@ struct LiveMigrationCoordinatorTests {
         struct Timeout: Error { let what: String }
 
         func wait(_ what: String, until condition: () async -> Bool) async throws {
-            let deadline = ContinuousClock.now + .seconds(15)
+            let deadline = ContinuousClock.now + .seconds(45)
             while ContinuousClock.now < deadline {
                 if await condition() { return }
                 try await Task.sleep(for: .milliseconds(5))

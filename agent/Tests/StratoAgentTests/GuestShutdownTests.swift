@@ -47,7 +47,7 @@ struct GuestShutdownTests {
     }
 
     private func stopAll(
-        _ guests: [Guest], gracePeriod: Duration = .milliseconds(300)
+        _ guests: [Guest], gracePeriod: Duration = .seconds(3)
     ) async -> [String: any Error] {
         await GuestShutdown.stopAll(
             Dictionary(uniqueKeysWithValues: guests.map { ($0.name, $0 as any StoppableGuest) }),

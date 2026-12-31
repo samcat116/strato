@@ -1,5 +1,6 @@
 import Foundation
 import Logging
+import StratoAgentTestSupport
 import StratoShared
 import Synchronization
 import Testing
@@ -236,10 +237,7 @@ struct HostRuntimeDependencyModuleTests {
                 return true
             }
         }
-        // Darwin refuses a semaphore wait written straight into an async
-        // function. The probe signals within moments, so the wait is short.
-        let waitUntilStarted = { started.wait() }
-        waitUntilStarted()
+        try await offPool { started.wait() }
 
         let module = QemuImgDependencyModule(
             path: "/usr/bin/qemu-img", fileSystem: ScriptedHostFileSystem(), gate: gate)

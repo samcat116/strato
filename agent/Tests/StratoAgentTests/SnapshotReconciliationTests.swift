@@ -248,7 +248,9 @@ struct SnapshotReconciliationTests {
             }
             await Task.yield()
         }
-        try? await Task.sleep(for: .milliseconds(50))
+        for _ in 0..<6_000 where await actuator.performed.isEmpty {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
 
         let performedSteps = await actuator.performed.map(\.0)
         #expect(sawInFlight || performedSteps == [.delete])
@@ -430,7 +432,7 @@ struct SnapshotReconciliationTests {
             DesiredStateMessage(
                 syncId: "s", vms: [], sandboxes: [sandbox],
                 snapshots: [Self.entry(snapshotId, kind: .sandboxSnapshot, parent: sandboxId)]))
-        for _ in 0..<50 {
+        for _ in 0..<6_000 {
             if await actuator.performed.count >= 2 { break }
             try await Task.sleep(for: .milliseconds(10))
         }

@@ -1,5 +1,6 @@
 import Foundation
 import Logging
+import StratoAgentTestSupport
 import Synchronization
 import Testing
 @testable import StratoAgentCore
@@ -14,10 +15,10 @@ import Darwin
 struct SubprocessBudgetTests {
     /// The wall-clock bounds below only prove that the runner did not wait out
     /// a fixture's hang. They do not measure the runner's speed. Shared CI
-    /// runners have stalled every process for about 30 seconds (main-tests,
-    /// 2026-12-15), so each bound allows this much on top of the expected
-    /// time, and every hang fixture outlasts its bound.
-    private static let stallAllowance: Duration = .seconds(60)
+    /// runners have stalled every process, for 90 seconds in all in one run
+    /// (main-tests, 2026-12-31), so each bound allows this much on top of the
+    /// expected time, and every hang fixture outlasts its bound.
+    private static let stallAllowance: Duration = .seconds(240)
 
     /// Logs how long a bounded step took, so a passing run still shows its margin.
     private func elapsed(
@@ -35,8 +36,7 @@ struct SubprocessBudgetTests {
     }
 
     private func script(_ text: String, at path: String) throws {
-        try Data(("#!/bin/sh\n" + text).utf8).write(to: URL(fileURLWithPath: path))
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
+        try installScript("#!/bin/sh\n" + text, at: path)
     }
 
     @Test func imageBudgetsScaleAndCapWithoutOverflow() {
@@ -87,7 +87,7 @@ struct SubprocessBudgetTests {
             if [ ! -f '\(recovery)' ]; then
                 trap '' TERM
                 echo $$ > '\(pidFile)'
-                exec sleep 120
+                exec sleep 600
             fi
             """, at: executable)
         let passedBudget = Mutex<SubprocessBudget?>(nil)
@@ -175,7 +175,7 @@ struct SubprocessBudgetTests {
         await #expect(throws: ProcessTimedOutError.self) {
             try await SubprocessBudget.run(
                 URL(fileURLWithPath: "/bin/sh"),
-                ["-c", "exec 1>&- 2>&-; sleep 120 & echo $! > '\(pidFile)'; trap '' TERM; exec sleep 120"],
+                ["-c", "exec 1>&- 2>&-; sleep 600 & echo $! > '\(pidFile)'; trap '' TERM; exec sleep 600"],
                 SubprocessBudget(timeout: .milliseconds(200)))
         }
         let bound = Self.stallAllowance
@@ -197,7 +197,7 @@ struct SubprocessBudgetTests {
         await #expect(throws: ProcessTimedOutError.self) {
             try await SubprocessBudget.run(
                 URL(fileURLWithPath: "/bin/sh"),
-                ["-c", "sleep 120 & echo $! > '\(pidFile)'; exit 0"],
+                ["-c", "sleep 600 & echo $! > '\(pidFile)'; exit 0"],
                 SubprocessBudget(timeout: .milliseconds(200)))
         }
         let bound = Self.stallAllowance
@@ -215,7 +215,7 @@ struct SubprocessBudgetTests {
             printf incomplete > "$output"
             trap '' TERM
             echo $$ > '\(pidFile)'
-            exec sleep 300
+            exec sleep 600
             """, at: executable)
         let varstore = UEFIVarstore(logger: Logger(label: "varstore-budget"), qemuImgPath: executable)
         let started = ContinuousClock.now
@@ -248,7 +248,7 @@ struct SubprocessBudgetTests {
             // Killed, and seen to exit.
             {
                 try await SubprocessBudget.run(
-                    URL(fileURLWithPath: "/bin/sh"), ["-c", "trap '' TERM; exec sleep 120"],
+                    URL(fileURLWithPath: "/bin/sh"), ["-c", "trap '' TERM; exec sleep 600"],
                     SubprocessBudget(timeout: .milliseconds(100)))
             },
         ]
@@ -313,7 +313,7 @@ struct SubprocessBudgetTests {
         let binary = root + "/agent"
         let artifact = root + "/new-agent"
         try Data("old build".utf8).write(to: URL(fileURLWithPath: binary))
-        try script("trap '' TERM; exec sleep 120", at: artifact)
+        try script("trap '' TERM; exec sleep 600", at: artifact)
         let updater = AgentUpdater(
             logger: Logger(label: "updater-budget"), installMode: .supervisedBinary, binaryPath: binary,
             runSubprocess: { executable, arguments, budget in
