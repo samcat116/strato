@@ -23,6 +23,8 @@ public struct ResolverDirectoryLayout: Equatable, Sendable {
     public var corefilePath: String { "\(root)/Corefile" }
     /// See `ResolverHandover`.
     public var handoverFilePath: String { "\(root)/handover.json" }
+    /// See `ResolverProgram`.
+    public var programFilePath: String { "\(root)/program.json" }
     /// Where the supervisor records the pid it started, so a restarted agent
     /// adopts a running CoreDNS instead of starting a second one beside it.
     public var pidFilePath: String { "\(root)/coredns.pid" }

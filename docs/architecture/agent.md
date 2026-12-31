@@ -1513,14 +1513,18 @@ names if no agent came back, so it stays for 30 minutes at most
   first sync, also a previous version after a failed update. One that is up but
   can't reach the control plane, or Open vSwitch, touches the Corefile instead,
   so an outage there takes no names away.
-- A deadline that no agent has answered isn't moved. An agent that fails at
-  every start, or that the control plane rejects, can't keep old names alive.
+- A deadline that no agent has answered isn't moved, and an agent that the
+  control plane rejects before its first sync gives back the time it found. So
+  agents that fail at every start can't keep old names alive.
+- Taking over and stopping CoreDNS at the deadline exclude each other through
+  `handover.lock`. An agent finds CoreDNS running and its own, or stopped.
 - A host with no networks left stops CoreDNS at the sync that says so, also
   while OVN or Open vSwitch is away. Emptied hosts have nothing to hand over.
 
-If the program behind the running CoreDNS was replaced, or another one is
-configured, the next agent restarts it at its first sync. Names are away for as
-long as CoreDNS takes to start, usually less than a second.
+`program.json` says which CoreDNS was started, so that an agent knows it again
+after an update. If that program was replaced, or another one is configured, the
+next agent restarts CoreDNS at its first sync. Names are away for as long as
+CoreDNS takes to start, usually less than a second.
 
 An agent that is killed can't hand anything over. CoreDNS then goes on until the
 next agent's first sync, without a deadline. PID identity checks reduce, but

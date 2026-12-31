@@ -59,10 +59,11 @@ public protocol ResolverHosting: Sendable {
     /// Signal a process this agent did not fork, and so holds no handle for.
     func terminate(pid: Int32, root: String) async
     /// Leave the resolver to the next agent, and have it stopped if none takes
-    /// over in time (`ResolverHandover`). Throws if that can't be promised.
-    func handOver(pid: Int32, root: String) throws
-    /// Take over what an earlier agent handed over, before the first sync.
-    func claim(root: String) throws
+    /// over until `latest`, or in time (`ResolverHandover`). Throws if that can't
+    /// be promised.
+    func handOver(pid: Int32, root: String, latest: TimeInterval?) async throws
+    /// Take over what an earlier agent handed over, and return its deadline.
+    func claim(root: String) async throws -> TimeInterval?
 }
 
 /// Schedules one resolver restart and returns a cancellation action.
@@ -135,6 +136,9 @@ public actor ResolverSupervisor {
     private var adopted = false
     private var shutDown = false
     private var claimed = false
+    /// The previous agent's deadline, while this one has claimed the resolver
+    /// but not synced yet.
+    private var claimedDeadline: TimeInterval?
     private var scheduledRestart: (deadline: Date, cancel: ResolverRestartScheduler.Cancellation)?
     /// An exit callback for this child is expected because the supervisor is
     /// deliberately terminating it, not because CoreDNS failed.
@@ -223,6 +227,11 @@ public actor ResolverSupervisor {
     public func reconcile(_ request: ResolverRenderRequest?, addressesAppeared: Bool = false) async {
         guard !shutDown else { return }
         guard let request else { return }
+        // First, or the process that waits for the deadline could stop what this
+        // has just adopted.
+        await claim()
+        guard !shutDown else { return }
+        claimedDeadline = nil
         if adoptFromDisk() {
             // The gap is as long as CoreDNS takes to start. Nothing else would
             // ever put a new version of it to use.
@@ -267,14 +276,18 @@ public actor ResolverSupervisor {
     /// Whether another agent will come is unknown here, even after an update. So
     /// the resolver only stays if it is certain to be stopped when none does. A
     /// host that is emptied has stopped it already, at the sync that said so.
-    public func handOver() async {
+    ///
+    /// An agent that the control plane rejected after it had claimed the resolver
+    /// gives back the time it found, or it could keep old names forever by
+    /// failing again and again.
+    public func handOver(afterRejection: Bool = false) async {
         guard !shutDown else { return }
         shutDown = true
         cancelScheduledRestart()
         _ = adoptFromDisk()
         guard let pid = dependencyProcessID() else { return await stop() }
         do {
-            try host.handOver(pid: pid, root: root)
+            try await host.handOver(pid: pid, root: root, latest: afterRejection ? claimedDeadline : nil)
             logger.info(
                 "Leaving the host resolver to the next agent",
                 metadata: [
@@ -288,17 +301,20 @@ public actor ResolverSupervisor {
         }
     }
 
-    /// Keeps the resolver of the previous agent although there was no sync yet.
+    /// Keeps the resolver of the previous agent, also when there was no sync yet.
     /// An agent that is up but can't reach the control plane, or Open vSwitch,
     /// doesn't take DNS away from its VMs either.
-    public func claim() {
+    public func claim() async {
         guard !shutDown, !claimed else { return }
         do {
-            try host.claim(root: root)
+            let deadline = try await host.claim(root: root)
+            // Another call may have been first while this one waited.
+            guard !claimed else { return }
             claimed = true
+            claimedDeadline = deadline
         } catch {
             logger.warning(
-                "Could not take over the host resolver before the first sync",
+                "Could not take over the host resolver yet",
                 metadata: ["error": .string(error.localizedDescription)])
         }
     }

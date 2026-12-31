@@ -123,7 +123,9 @@ struct AgentService: Service, CustomStringConvertible {
                     try await agent.start()
                 } catch {
                     // systemd starts the agent again, but it may fail each time.
-                    await agent.handOverResolver()
+                    var rejected = false
+                    if case AgentError.registrationRejected = error { rejected = true }
+                    await agent.handOverResolver(afterRejection: rejected)
                     throw error
                 }
             }

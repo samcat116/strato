@@ -21,12 +21,12 @@ extension StratoAgent {
             // The agent ignores this signal, and a child inherits that.
             signal(SIGTERM, SIG_DFL)
             guard let token = UUID(uuidString: token) else { throw ValidationError("--token must be a UUID") }
-            guard let handover = ResolverHandover.load(root: directory) else { return }
+            guard let program = ResolverProgram.load(root: directory) else { return }
             let factory = AgentLogHandlerFactory(logLevel: .info, metadataProvider: nil)
             let logger = Logger(label: "strato-agent.resolver-expiry") { factory.makeHandler(label: $0) }
             await StratoAgentCore.ResolverExpiry(
                 root: directory, token: token,
-                host: ResolverProcessHost(binaryPath: handover.program.path, logger: logger), logger: logger
+                host: ResolverProcessHost(binaryPath: program.path, logger: logger), logger: logger
             ).run()
         }
     }

@@ -69,9 +69,8 @@ struct ResolverUpdateLifecycleTests {
             await supervisor.reconcile(Self.request(id: UUID()))
             try await waitForAnswer()
             // An agent before this one left it half an hour ago, but for two seconds.
-            let program = ResolverHandover.Program(path: host.binaryPath, executable: host.binaryPath)
             _ = try ResolverHandover.begin(
-                root: path, program: program,
+                root: path,
                 uptime: ProcessInfo.processInfo.systemUptime + 2 - ResolverHandover.limit)
             await supervisor.handOver()
             #expect(try await answers())
@@ -110,6 +109,34 @@ struct ResolverUpdateLifecycleTests {
             let replacement = try #require(new.adoptable(root: path))
             #expect(replacement.pid != pid && !replacement.isOutdated)
             #expect(!ProcessRunner.isAlive(pid: pid))
+        }
+    }
+
+    @Test("A CoreDNS behind a link that now leads to another one is still handed over")
+    func movedLink() async throws {
+        try await withHost { host, root in
+            let files = FileManager.default
+            for version in ["1", "2"] {
+                try files.copyItem(atPath: host.binaryPath, toPath: root + "/coredns-" + version)
+            }
+            let link = root + "/coredns"
+            try files.createSymbolicLink(atPath: link, withDestinationPath: root + "/coredns-1")
+            let path = root + "/dns"
+            let request = Self.request(id: UUID())
+            let linked = ResolverProcessHost(
+                binaryPath: link, logger: host.logger, agentBinaryPath: host.agentBinaryPath)
+            let supervisor = ResolverSupervisor(root: path, host: linked, logger: host.logger)
+            await supervisor.reconcile(request)
+            try await waitForAnswer()
+            try files.removeItem(atPath: link)
+            try files.createSymbolicLink(atPath: link, withDestinationPath: root + "/coredns-2")
+
+            await supervisor.handOver()
+            #expect(try await answers())
+            #expect(linked.adoptable(root: path)?.isOutdated == true)
+            await ResolverSupervisor(root: path, host: linked, logger: host.logger).reconcile(request)
+            try await waitForAnswer()
+            #expect(linked.adoptable(root: path)?.isOutdated == false)
         }
     }
 

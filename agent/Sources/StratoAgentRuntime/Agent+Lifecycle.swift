@@ -653,8 +653,8 @@ extension Agent {
     }
 
     /// VMs go on looking up names while this host has no agent, but not forever.
-    func handOverResolver() async {
-        await resolverSupervisor?.handOver()
+    func handOverResolver(afterRejection: Bool = false) async {
+        await resolverSupervisor?.handOver(afterRejection: afterRejection)
         resolverSupervisor = nil
     }
 

@@ -345,7 +345,7 @@ struct ResolverSupervisorTests {
         await original.handOver()
         #expect(host.spawned() == 1)
         #expect(host.written() == 1)
-        #expect(host.claims() == 0)
+        #expect(host.claims() == 1)
         #expect(host.handedOver() == [1001])
         #expect(await original.isServing())
     }
@@ -410,6 +410,31 @@ struct ResolverSupervisorTests {
         await successor.claim()
         #expect(host.claims() == 1)
         #expect(host.written() == 0)
+    }
+
+    @Test("An agent takes over before it looks for the resolver that it adopts")
+    func claimsBeforeAdopting() async {
+        let host = FakeResolverHost()
+        host.setAdoptable(AdoptableResolver(pid: 4242))
+        host.stopAdoptableOnClaim()
+        let successor = supervisor(host: host)
+        await successor.reconcile(request([a]))
+        #expect(host.spawned() == 1)
+    }
+
+    @Test(
+        "Only an agent that is rejected before its first sync gives back the time it found",
+        arguments: [(true, false, 700.0), (false, false, nil), (true, true, nil)])
+    func deadlineAfterRejection(rejected: Bool, synced: Bool, latest: TimeInterval?) async {
+        let host = FakeResolverHost()
+        host.setAdoptable(AdoptableResolver(pid: 4242))
+        host.setDeadline(700)
+        let successor = supervisor(host: host)
+        await successor.claim()
+        if synced { await successor.reconcile(request([a])) }
+        await successor.handOver(afterRejection: rejected)
+        #expect(host.handedOver() == [4242])
+        #expect(host.latestDeadline() == latest)
     }
 
     // MARK: - Adoption
@@ -653,7 +678,10 @@ final class FakeResolverHost: ResolverHosting, Sendable {
         var clock: TestClock?
         var handovers: [Int32] = []
         var refuseHandovers = false
+        var latest: TimeInterval?
         var claims = 0
+        var deadline: TimeInterval?
+        var stopsOnClaim = false
     }
 
     private let state = Mutex(State())
@@ -669,6 +697,7 @@ final class FakeResolverHost: ResolverHosting, Sendable {
     func terminatedPIDs() -> [Int32] { state.withLock { $0.terminatedByPID } }
     func overlappingSpawns() -> Int { state.withLock { $0.overlappingSpawns } }
     func handedOver() -> [Int32] { state.withLock { $0.handovers } }
+    func latestDeadline() -> TimeInterval? { state.withLock { $0.latest } }
     func claims() -> Int { state.withLock { $0.claims } }
     func setClock(_ clock: TestClock) { state.withLock { $0.clock = clock } }
 
@@ -676,6 +705,9 @@ final class FakeResolverHost: ResolverHosting, Sendable {
 
     func failWrites(_ refuse: Bool) { state.withLock { $0.refuseWrites = refuse } }
     func refuseHandovers() { state.withLock { $0.refuseHandovers = true } }
+    func setDeadline(_ deadline: TimeInterval) { state.withLock { $0.deadline = deadline } }
+    /// As when the deadline passes just before the agent takes over.
+    func stopAdoptableOnClaim() { state.withLock { $0.stopsOnClaim = true } }
     func setAdoptable(_ resolver: AdoptableResolver?) { state.withLock { $0.adoptableResolver = resolver } }
     func setDead(pids: Set<Int32>) { state.withLock { $0.deadPIDs = pids } }
 
@@ -740,12 +772,19 @@ final class FakeResolverHost: ResolverHosting, Sendable {
 
     func terminate(pid: Int32, root: String) async { state.withLock { $0.terminatedByPID.append(pid) } }
 
-    func handOver(pid: Int32, root: String) throws {
+    func handOver(pid: Int32, root: String, latest: TimeInterval?) throws {
         try state.withLock { state in
             if state.refuseHandovers { throw ResolverHandoverError.notRecorded }
             state.handovers.append(pid)
+            state.latest = latest
         }
     }
 
-    func claim(root: String) { state.withLock { $0.claims += 1 } }
+    func claim(root: String) -> TimeInterval? {
+        state.withLock { state in
+            state.claims += 1
+            if state.stopsOnClaim { state.adoptableResolver = nil }
+            return state.deadline
+        }
+    }
 }
