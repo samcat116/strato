@@ -32,6 +32,8 @@ struct HostPackageUpdateTests {
             /// FRR's state of its only BGP session.
             var session = "Established"
             var sessionAfterRestart = "Established"
+            /// What a restart leads to once the old version is back.
+            var sessionAfterGoingBack = "Established"
             /// Whether Open vSwitch was kept from restarting while apt ran.
             var policies: [Bool] = []
         }
@@ -147,6 +149,7 @@ struct HostPackageUpdateTests {
             let isDowngrade = arguments.contains("--allow-downgrades")
             change { state in
                 state.policies.append(policy)
+                if isDowngrade { state.sessionAfterRestart = state.sessionAfterGoingBack }
                 guard !fails, !isDowngrade else { return }
                 for name in arguments {
                     if let newest = state.packages[name]?.last { state.packages[name] = [newest] }
@@ -412,23 +415,39 @@ struct HostPackageUpdateTests {
                 Self.apt + "--allow-downgrades ovn-host=26.03.0-2 openvswitch-common=3.7.1-3"))
     }
 
-    @Test("FRR goes back when a BGP session doesn't return, and isn't blamed for one that was down before")
-    func lostSession() async throws {
+    @Test(
+        "FRR goes back when a BGP session doesn't return, and that only worked when the session is there again",
+        arguments: [true, false])
+    func lostSession(returns: Bool) async throws {
         let packages = try PackageHost()
         defer { packages.setup.remove() }
         packages.offer(["frr": "10.5.1-1ubuntu4.1"])
-        packages.change { $0.sessionAfterRestart = "Active" }
-        await #expect(throws: HostSetupInstaller.Failure.self) { try await packages.installer.run(.everything) }
+        packages.change {
+            $0.sessionAfterRestart = "Active"
+            $0.sessionAfterGoingBack = returns ? "Established" : "Active"
+        }
+        let failure = await #expect(throws: HostSetupInstaller.Failure.self) {
+            try await packages.installer.run(.everything)
+        }
+        guard case .failed(_, _, let wasUndone) = failure else { return #expect(Bool(false), "\(failure as Any)") }
+        #expect(wasUndone == returns)
         #expect(packages.commands.contains(Self.apt + "--allow-downgrades frr=10.5.1-1ubuntu4"))
+        // Without the session, the host still needs somebody's attention.
+        let owed = HostSetupRecord.read(from: packages.host).unfinishedRestarts
+        #expect(owed == (returns ? [] : ["frr.service"]))
+    }
 
-        packages.offer(["frr": "10.5.1-1ubuntu4.2"])
+    @Test("FRR isn't updated while it doesn't answer, and isn't blamed for a session that was down before")
+    func sessionDownBefore() async throws {
+        let packages = try PackageHost()
+        defer { packages.setup.remove() }
+        packages.offer(["frr": "10.5.1-1ubuntu4.1"])
         // Without an answer from FRR nobody could tell, so nothing starts.
         packages.change { ($0.session, $0.commands) = ("", []) }
         await #expect(throws: HostSetupInstaller.Failure.self) { try await packages.installer.run(.everything) }
         #expect(!packages.commands.contains { $0.contains("restart") })
 
-        // It is still down now.
-        packages.change { $0.session = "Active" }
+        packages.change { ($0.session, $0.sessionAfterRestart) = ("Active", "Active") }
         #expect(try await packages.installer.run(.everything).map(\.id) == ["frr-update"])
     }
 

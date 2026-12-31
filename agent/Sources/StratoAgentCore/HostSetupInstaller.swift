@@ -243,10 +243,8 @@ public struct HostSetupInstaller: Sendable {
                 "\(outcome), because an interrupted run left \(HostSetupPaths.ownServicePolicy), and there is a new "
                     + "\(HostSetupPaths.servicePolicy) too. Delete the one that this host doesn't need")
         }
-        if steps.contains(where: { $0.restarts.contains(HostSetupService.frr) }), await bgpPeers() == nil {
-            throw Failure.notStarted(
-                "\(outcome), because FRR doesn't say which BGP sessions it has, so nobody could tell whether they come "
-                    + "back. Fix that first: journalctl -u frr")
+        if steps.contains(where: { $0.restarts.contains(HostSetupService.frr) }) {
+            _ = try await frrState(orElse: outcome)
         }
         // Without its database a new one can't be told from one that doesn't work.
         if steps.contains(where: { $0.restarts.contains(HostSetupService.ovn) }), host.isRunning(.ovn),
@@ -285,6 +283,9 @@ public struct HostSetupInstaller: Sendable {
         let restarts = steps.flatMap(\.restarts).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
             // Alloy needs the files that spiffe-helper writes.
             .sorted { $0 == AlloyDependencyModule.helperService && $1 != $0 }
+        // From before the change, because a version that doesn't work can't say
+        // what has to come back, also after undoing it.
+        let frr = restarts.contains(HostSetupService.frr) ? try await frrState(orElse: "FRR stays as it is") : nil
         var record = HostSetupRecord.read(from: host)
         let owed = record.unfinishedRestarts
         // Written first: nothing else shows that a service still has to restart,
@@ -311,12 +312,12 @@ public struct HostSetupInstaller: Sendable {
                 current = steps.last { $0.restarts.contains(unit) } ?? current
                 log("Restarting \(unit)")
                 restarted.append(unit)
-                try await restart(unit)
+                try await restart(unit, frr: frr)
             }
         } catch {
             log("Undoing this, because it failed")
             for unit in newUnits where restarted.contains(unit) { try? await systemctl("disable", "--now", unit) }
-            let wasUndone = await rollBack(undo, restarts: restarted.filter { !newUnits.contains($0) })
+            let wasUndone = await rollBack(undo, restarts: restarted.filter { !newUnits.contains($0) }, frr: frr)
             if wasUndone {
                 record.unfinishedRestarts = owed
                 try? record.save(to: host)
@@ -433,7 +434,7 @@ public struct HostSetupInstaller: Sendable {
     /// of it fails.
     ///
     /// - Returns: Whether all of it worked.
-    private func rollBack(_ undo: [Undo], restarts: [String]) async -> Bool {
+    private func rollBack(_ undo: [Undo], restarts: [String], frr: FRRState?) async -> Bool {
         var worked = true
         func attempt(_ work: () async throws -> Void) async {
             do {
@@ -446,7 +447,7 @@ public struct HostSetupInstaller: Sendable {
         for step in undo.reversed() { await attempt(step) }
         guard !undo.isEmpty || !restarts.isEmpty else { return worked }
         await attempt { try await systemctl("daemon-reload") }
-        for unit in restarts { await attempt { try await restart(unit) } }
+        for unit in restarts { await attempt { try await restart(unit, frr: frr) } }
         return worked
     }
 
@@ -457,7 +458,9 @@ public struct HostSetupInstaller: Sendable {
     }
 
     /// Restarts a service and waits until it works.
-    private func restart(_ unit: String) async throws {
+    ///
+    /// - Parameter frr: What FRR has to have again afterwards.
+    private func restart(_ unit: String, frr: FRRState?) async throws {
         switch unit {
         case HostSetupService.spire:
             try await systemctl("enable", unit)
@@ -484,16 +487,13 @@ public struct HostSetupInstaller: Sendable {
             try await systemctl("restart", unit)
             try await wait(for: unit, polls: 60) { await isOVNConnected() }
         case HostSetupService.frr:
-            let daemons = host.runningDaemons(.frr).map(\.pidFile)
-            // Checked before the first change. On the way back FRR may not work.
-            let peers = await bgpPeers() ?? []
             try await restartAndWatch(unit)
             // The unit counts as running while one of its daemons doesn't.
             try await wait(for: unit, polls: 30) {
-                Set(daemons).isSubset(of: host.runningDaemons(.frr).map(\.pidFile))
+                (frr?.daemons ?? []).isSubset(of: host.runningDaemons(.frr).map(\.pidFile))
                     && !host.runsReplacedProgram(.frr)
             }
-            try await wait(for: unit, polls: 120) { await peers.isSubset(of: bgpPeers() ?? []) }
+            try await wait(for: unit, polls: 120) { await (frr?.peers ?? []).isSubset(of: bgpPeers() ?? []) }
         default: try await restartAndWatch(unit)
         }
     }
@@ -507,6 +507,24 @@ public struct HostSetupInstaller: Sendable {
             try await Task.sleep(for: pollInterval)
             guard await isActive(unit) else { throw notRunning(unit) }
         }
+    }
+
+    /// What FRR has running.
+    private struct FRRState {
+        /// The files with their process ids.
+        let daemons: Set<String>
+        /// The BGP neighbors with a session.
+        let peers: Set<String>
+    }
+
+    /// - Parameter outcome: What it means for the host when FRR doesn't answer.
+    private func frrState(orElse outcome: String) async throws -> FRRState {
+        guard let peers = await bgpPeers() else {
+            throw Failure.notStarted(
+                "\(outcome), because FRR doesn't say which BGP sessions it has. Nobody could tell whether they come "
+                    + "back. Fix that first: journalctl -u frr")
+        }
+        return FRRState(daemons: Set(host.runningDaemons(.frr).map(\.pidFile)), peers: peers)
     }
 
     /// The BGP neighbors that this host has a session with, or nil when FRR
