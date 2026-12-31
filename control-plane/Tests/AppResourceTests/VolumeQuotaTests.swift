@@ -176,34 +176,18 @@ final class VolumeQuotaTests {
             // parent's size: 100 GiB of volume plus 100 GiB of estimate.
             #expect(try await measure(quota, on: app.db).storageBytes == gb(200))
 
-            try await snapshot.delete(on: app.db)
-            try await volume.delete(on: app.db)
-            let empty = try await measure(quota, on: app.db)
-            #expect(empty.storageBytes == 0)
-            #expect(empty.volumeCount == 0)
-        }
-    }
-
-    @Test("A reported overlay footprint does not release the parent-size reservation")
-    func snapshotFootprintDoesNotReleaseReservation() async throws {
-        try await withVolumeQuotaApp { app, builder, user, project, _ in
-            let quota = try await builder.createResourceQuota(name: "q", project: project)
-            let volume = try await seedVolume(
-                app: app, user: user, project: project, name: "parent", sizeGB: 100)
-
-            let snapshot = VolumeSnapshot(
-                name: "snap", description: "", volumeID: try volume.requireID(),
-                projectID: try project.requireID(), environment: "development",
-                size: volume.size, createdByID: try user.requireID())
-            try await snapshot.save(on: app.db)
-            #expect(try await measure(quota, on: app.db).storageBytes == gb(200))
-
-            // What a v39 agent reports for an overlay that has barely diverged
+            // What an agent reports for an overlay that has barely diverged
             // remains visible on the row, but the no-later-admission bound must
             // stay reserved.
             snapshot.observedSizeBytes = 4 * 1024 * 1024
             try await snapshot.save(on: app.db)
             #expect(try await measure(quota, on: app.db).storageBytes == gb(200))
+
+            try await snapshot.delete(on: app.db)
+            try await volume.delete(on: app.db)
+            let empty = try await measure(quota, on: app.db)
+            #expect(empty.storageBytes == 0)
+            #expect(empty.volumeCount == 0)
         }
     }
 
@@ -676,7 +660,7 @@ final class VolumeQuotaTests {
 
     // MARK: - Release
 
-    @Test("Reaping a volume frees exactly its own bytes")
+    @Test("Reaping a volume frees exactly its own bytes and those of its snapshots")
     func reapReleasesOnlyTheReapedVolume() async throws {
         try await withVolumeQuotaApp { app, builder, user, project, _ in
             let quota = try await builder.createResourceQuota(
@@ -685,9 +669,14 @@ final class VolumeQuotaTests {
                 app: app, user: user, project: project, name: "keeper", sizeGB: 30)
             let doomed = try await seedVolume(
                 app: app, user: user, project: project, name: "doomed", sizeGB: 20)
+            try await VolumeSnapshot(
+                name: "snap", description: "", volumeID: try doomed.requireID(),
+                projectID: try project.requireID(), environment: "development",
+                size: doomed.size, createdByID: try user.requireID()
+            ).save(on: app.db)
             try await QuotaEnforcementService.resyncReservations(quota, on: app.db)
             try await quota.save(on: app.db)
-            #expect(quota.reservedStorage == gb(50))
+            #expect(quota.reservedStorage == gb(70))
 
             doomed.setDesiredStatus(.absent)
             try await doomed.save(on: app.db)
@@ -697,31 +686,6 @@ final class VolumeQuotaTests {
             #expect(refreshed.reservedStorage == gb(30), "recount, not decrement")
             #expect(refreshed.volumeCount == 1)
             #expect(try await Volume.find(keeper.id, on: app.db) != nil)
-        }
-    }
-
-    @Test("A volume's snapshots stop being charged with it")
-    func reapReleasesTheVolumesSnapshots() async throws {
-        try await withVolumeQuotaApp { app, builder, user, project, _ in
-            let quota = try await builder.createResourceQuota(
-                name: "cascade", maxStorageGB: 500, project: project)
-            let volume = try await seedVolume(
-                app: app, user: user, project: project, name: "parent", sizeGB: 100)
-            let snapshot = VolumeSnapshot(
-                name: "snap", description: "", volumeID: try volume.requireID(),
-                projectID: try project.requireID(), environment: "development",
-                size: volume.size, createdByID: try user.requireID())
-            try await snapshot.save(on: app.db)
-            try await QuotaEnforcementService.resyncReservations(quota, on: app.db)
-            try await quota.save(on: app.db)
-            #expect(quota.reservedStorage == gb(200))
-
-            volume.setDesiredStatus(.absent)
-            try await volume.save(on: app.db)
-            #expect(try await Volume.reap(volume, on: app.db, app: app))
-
-            let refreshed = try #require(try await ResourceQuota.find(quota.id, on: app.db))
-            #expect(refreshed.reservedStorage == 0)
         }
     }
 

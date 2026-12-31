@@ -163,7 +163,7 @@ struct VMCommandExecutionTests {
         }
     }
 
-    @Test("a late exit corrects a command failed by the stuck sweep")
+    @Test("a late exit corrects a command failed by the stuck sweep, and both outcomes are audited")
     func lateExitCorrectsSweptCommand() async throws {
         try await withTestApp { app in
             let service = VMCommandExecutionService(app: app, sendEnvelope: { _, _ in })
@@ -197,6 +197,14 @@ struct VMCommandExecutionTests {
             #expect(payload.command == ["/usr/bin/sleep", "600"])
             #expect(String(decoding: payload.stdout ?? Data(), as: UTF8.self) == "before after")
             #expect(payload.exitCode == 0)
+
+            let events = try await auditEvents(ofType: "vm.command.completed", on: app)
+            try #require(events.count == 2)
+            #expect(events[0].metadata?["outcome"] == "timed_out")
+            #expect(events[1].metadata?["outcome"] == "exited")
+            #expect(events[1].metadata?["correctsOutcome"] == "timed_out")
+            let auditValues = events.compactMap(\.metadata).flatMap(\.values)
+            #expect(!auditValues.contains { $0.contains("before") })
         }
     }
 
@@ -269,6 +277,10 @@ struct VMCommandExecutionTests {
             frames = await sent.all()
             #expect(frames.count == 2)
             #expect(frames.allSatisfy { $0.0.type == .guestExecRecordedAck })
+
+            // The replays append no completion of their own.
+            let events = try await auditEvents(ofType: "vm.command.completed", on: app)
+            #expect(events.map { $0.metadata?["outcome"] } == ["exited"])
         }
     }
 
@@ -557,35 +569,6 @@ struct VMCommandExecutionTests {
         }
     }
 
-    @Test("timeout and correction append ordered completion audit facts")
-    func timeoutCorrectionAuditFacts() async throws {
-        try await withTestApp { app in
-            let service = VMCommandExecutionService(app: app, sendEnvelope: { _, _ in })
-            app.vmCommandExecutionService = service
-            let execution = execution(deadline: Date().addingTimeInterval(-1))
-            try await execution.create(command: ["/usr/bin/sleep", "600"], on: app.db)
-            let id = try execution.requireID()
-
-            #expect(
-                await service.handleRecordedState(
-                    snapshot(id, revision: 1, status: .running, stdout: Data("partial".utf8)),
-                    fromAgentKey: execution.agentKey))
-            await service.sweepStuck()
-            #expect(
-                await service.handleRecordedState(
-                    snapshot(id, revision: 2, status: .exited, stdout: Data("partial".utf8), exitCode: 0),
-                    fromAgentKey: execution.agentKey))
-
-            let events = try await auditEvents(ofType: "vm.command.completed", on: app)
-            #expect(events.count == 2)
-            #expect(events[0].metadata?["outcome"] == "timed_out")
-            #expect(events[1].metadata?["outcome"] == "exited")
-            #expect(events[1].metadata?["correctsOutcome"] == "timed_out")
-            let auditValues = events.compactMap(\.metadata).flatMap(\.values)
-            #expect(!auditValues.contains("partial"))
-        }
-    }
-
     @Test("an agent-supplied timeout reason does not authorize late correction")
     func timeoutLookingAgentFailureIsNotCorrectable() async throws {
         try await withTestApp { app in
@@ -652,30 +635,6 @@ struct VMCommandExecutionTests {
             #expect(stats.capturedBytes == VMCommandExecutionService.aggregateOutputLimitBytes)
             #expect(stats.outputShedTotal == 1)
             #expect(stats.states == VMCommandExecutionService.maxBufferedExecutions - 1)
-        }
-    }
-
-    @Test("duplicate terminal frames append one completion audit fact")
-    func duplicateTerminalFramesDoNotDuplicateAudit() async throws {
-        try await withTestApp { app in
-            let service = VMCommandExecutionService(app: app, sendEnvelope: { _, _ in })
-            app.vmCommandExecutionService = service
-            let execution = execution()
-            try await execution.create(command: ["/usr/bin/true"], on: app.db)
-            let id = try execution.requireID()
-
-            #expect(
-                await service.handleRecordedState(
-                    snapshot(id, revision: 1, status: .exited, exitCode: 0),
-                    fromAgentKey: execution.agentKey))
-            #expect(
-                await service.handleRecordedState(
-                    snapshot(id, revision: 1, status: .exited, exitCode: 0),
-                    fromAgentKey: execution.agentKey))
-
-            let events = try await auditEvents(ofType: "vm.command.completed", on: app)
-            #expect(events.count == 1)
-            #expect(events[0].metadata?["outcome"] == "exited")
         }
     }
 

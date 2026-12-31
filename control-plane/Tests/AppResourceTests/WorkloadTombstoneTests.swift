@@ -248,31 +248,6 @@ final class WorkloadTombstoneTests {
 
     // MARK: - Claim lifecycle
 
-    @Test("A claim retires once the host stops reporting the workload")
-    func claimRetiresWhenTheWorkloadIsGone() async throws {
-        try await withTombstoneApp { app, _, org, _, _ in
-            let agent = try await self.makeAgent(app: app, org: org, name: "ts-agent")
-            let agentId = try agent.requireID().uuidString
-            let strayId = UUID()
-
-            _ = try await app.observedStateApplier.apply(
-                self.report(
-                    agentId: agentId,
-                    unrecognized: [
-                        UnrecognizedWorkload(kind: .vm, workloadId: strayId, observedGeneration: 0)
-                    ]))
-            #expect(try await self.claims(for: agentId, on: app).count == 1)
-
-            // The tombstone converged: the agent no longer reports the id at
-            // all, in either list.
-            _ = try await app.observedStateApplier.apply(self.report(agentId: agentId))
-            #expect(try await self.claims(for: agentId, on: app).isEmpty)
-
-            let sync = try await app.desiredStateAssembler.assemble(agentId: agentId)
-            #expect(sync.tombstones.values.isEmpty)
-        }
-    }
-
     @Test("A tombstone is withdrawn if the record comes back before the teardown converges")
     func tombstoneWithdrawnWhenTheRecordReturns() async throws {
         try await withTombstoneApp { app, builder, org, project, _ in
@@ -323,64 +298,58 @@ final class WorkloadTombstoneTests {
         }
     }
 
-    @Test("Re-reporting the same held workload doesn't re-authorize or churn the claim")
-    func repeatedReportsAreIdempotent() async throws {
-        try await withTombstoneApp { app, _, org, _, _ in
-            let agent = try await self.makeAgent(app: app, org: org, name: "ts-agent")
-            let agentId = try agent.requireID().uuidString
-            let entry = UnrecognizedWorkload(
-                kind: .vm, workloadId: UUID(), observedGeneration: 1, status: "Running")
-
-            let first = try await app.observedStateApplier.apply(
-                self.report(agentId: agentId, unrecognized: [entry]))
-            let second = try await app.observedStateApplier.apply(
-                self.report(agentId: agentId, unrecognized: [entry]))
-            #expect(first.authorizedTeardown)
-            #expect(!second.authorizedTeardown)  // no new authorization, so no sync nudge
-
-            let recorded = try await self.claims(for: agentId, on: app)
-            #expect(recorded.count == 1)
-            #expect(recorded[0].tombstoneGeneration == 2)
-        }
-    }
-
-    @Test("A tombstone generation only ever moves forward")
-    func tombstoneGenerationIsMonotonic() async throws {
+    @Test("A claim is authorized once, never moves backwards and retires with its workload")
+    func claimLifecycle() async throws {
         try await withTombstoneApp { app, _, org, _, _ in
             let agent = try await self.makeAgent(app: app, org: org, name: "ts-agent")
             let agentId = try agent.requireID().uuidString
             let strayId = UUID()
+            func reportHeld(at generation: Int64) async throws -> Bool {
+                try await app.observedStateApplier.apply(
+                    self.report(
+                        agentId: agentId,
+                        unrecognized: [
+                            UnrecognizedWorkload(
+                                kind: .vm, workloadId: strayId, observedGeneration: generation, status: "Running")
+                        ])
+                ).authorizedTeardown
+            }
 
-            _ = try await app.observedStateApplier.apply(
-                self.report(
-                    agentId: agentId,
-                    unrecognized: [
-                        UnrecognizedWorkload(kind: .vm, workloadId: strayId, observedGeneration: 9)
-                    ]))
+            #expect(try await reportHeld(at: 9))
+            #expect(try await !reportHeld(at: 9))  // no new authorization, so no sync nudge
+            var recorded = try await self.claims(for: agentId, on: app)
+            #expect(recorded.map(\.tombstoneGeneration) == [10])
+
             // A later report claims an older applied generation (a restarted
             // agent has no memory of what it applied). The tombstone must not
             // regress below what an earlier one already authorized, or the
             // agent's staleness guard would start dropping it.
-            _ = try await app.observedStateApplier.apply(
-                self.report(
-                    agentId: agentId,
-                    unrecognized: [
-                        UnrecognizedWorkload(kind: .vm, workloadId: strayId, observedGeneration: 0)
-                    ]))
+            _ = try await reportHeld(at: 0)
+            recorded = try await self.claims(for: agentId, on: app)
+            #expect(recorded.map(\.tombstoneGeneration) == [10])
 
-            let recorded = try await self.claims(for: agentId, on: app)
-            #expect(recorded.count == 1)
-            #expect(recorded[0].tombstoneGeneration == 10)
+            // The tombstone converged: the agent no longer reports the id at
+            // all, in either list.
+            _ = try await app.observedStateApplier.apply(self.report(agentId: agentId))
+            #expect(try await self.claims(for: agentId, on: app).isEmpty)
+            let sync = try await app.desiredStateAssembler.assemble(agentId: agentId)
+            #expect(sync.tombstones.values.isEmpty)
         }
     }
 
     // MARK: - Teardown refusal (phase 2)
 
-    @Test("A reported teardown refusal lands on the agent row and clears on the next clean report")
+    @Test("A reported teardown refusal is recorded once per sync and clears on the next clean report")
     func teardownRefusalRoundTrip() async throws {
         try await withTombstoneApp { app, _, org, _, _ in
             let agent = try await self.makeAgent(app: app, org: org, name: "ts-agent")
             let agentId = try agent.requireID().uuidString
+            func apply(_ refusal: ObservedTeardownRefusal?) async throws -> Agent {
+                await app.agentService.applyObservedStateReport(
+                    try MessageEnvelope(message: self.report(agentId: agentId, teardownRefusal: refusal)),
+                    fromAgentKey: agent.identity.key)
+                return try #require(await Agent.find(agent.id, on: app.db))
+            }
 
             let refusal = ObservedTeardownRefusal(
                 syncId: UUID().uuidString,
@@ -388,22 +357,30 @@ final class WorkloadTombstoneTests {
                 presentWorkloads: 12,
                 reason: "refusing to tear down 12 of 12 workloads on this host in one sync"
             )
-            await app.agentService.applyObservedStateReport(
-                try MessageEnvelope(
-                    message: self.report(agentId: agentId, teardownRefusal: refusal)),
-                fromAgentKey: agent.identity.key)
+            let first = try await apply(refusal)
+            #expect(first.teardownRefusalReason == refusal.reason)
+            let refusedAt = try #require(first.teardownRefusedAt)
 
-            var row = try #require(await Agent.find(agent.id, on: app.db))
-            #expect(row.teardownRefusalReason == refusal.reason)
-            #expect(row.teardownRefusedAt != nil)
+            // The same refusal rides on every report while the agent's guard
+            // stands. It is recorded already, so a repeat changes nothing.
+            for _ in 0..<2 {
+                let repeated = try await apply(refusal)
+                #expect(repeated.teardownRefusalReason == refusal.reason)
+                #expect(repeated.teardownRefusedAt == refusedAt)
+            }
 
-            await app.agentService.applyObservedStateReport(
-                try MessageEnvelope(message: self.report(agentId: agentId)),
-                fromAgentKey: agent.identity.key)
+            // A genuinely new refused sync is a new event and does move the
+            // timestamp.
+            let next = try await apply(
+                ObservedTeardownRefusal(
+                    syncId: UUID().uuidString, requestedTeardowns: 9, presentWorkloads: 9,
+                    reason: "guard tripped again"))
+            #expect(next.teardownRefusalReason == "guard tripped again")
+            #expect(try #require(next.teardownRefusedAt) > refusedAt)
 
-            row = try #require(await Agent.find(agent.id, on: app.db))
-            #expect(row.teardownRefusalReason == nil)
-            #expect(row.teardownRefusedAt == nil)
+            let cleared = try await apply(nil)
+            #expect(cleared.teardownRefusalReason == nil)
+            #expect(cleared.teardownRefusedAt == nil)
         }
     }
 
@@ -434,42 +411,6 @@ final class WorkloadTombstoneTests {
             // condition clears.
             let cleared = try await app.observedStateApplier.apply(self.report(agentId: agentId))
             #expect(cleared.heldByReason[AgentWorkloadClaim.heldRowPresentReason] == 0)
-        }
-    }
-
-    @Test("A refusal repeated on heartbeats updates the row without re-logging")
-    func teardownRefusalIsDedupedPerSync() async throws {
-        try await withTombstoneApp { app, _, org, _, _ in
-            let agent = try await self.makeAgent(app: app, org: org, name: "ts-agent")
-            let agentId = try agent.requireID().uuidString
-
-            // The same refusal rides on every report while the agent's guard
-            // stands, so the row must track it without the log and counter
-            // firing per heartbeat.
-            let syncId = UUID().uuidString
-            let refusal = ObservedTeardownRefusal(
-                syncId: syncId, requestedTeardowns: 9, presentWorkloads: 9, reason: "guard tripped")
-            for _ in 0..<3 {
-                await app.agentService.applyObservedStateReport(
-                    try MessageEnvelope(
-                        message: self.report(agentId: agentId, teardownRefusal: refusal)),
-                    fromAgentKey: agent.identity.key)
-            }
-            var row = try #require(await Agent.find(agent.id, on: app.db))
-            #expect(row.teardownRefusalReason == "guard tripped")
-            let firstRefusedAt = try #require(row.teardownRefusedAt)
-
-            // A genuinely new refused sync is a new event and does move the
-            // timestamp.
-            let next = ObservedTeardownRefusal(
-                syncId: UUID().uuidString, requestedTeardowns: 9, presentWorkloads: 9,
-                reason: "guard tripped again")
-            await app.agentService.applyObservedStateReport(
-                try MessageEnvelope(message: self.report(agentId: agentId, teardownRefusal: next)),
-                fromAgentKey: agent.identity.key)
-            row = try #require(await Agent.find(agent.id, on: app.db))
-            #expect(row.teardownRefusalReason == "guard tripped again")
-            #expect(row.teardownRefusedAt ?? .distantPast >= firstRefusedAt)
         }
     }
 
@@ -693,25 +634,7 @@ final class WorkloadTombstoneTests {
         }
     }
 
-    @Test("Adoption 404s on an unknown source record")
-    func adoptionRejectsUnknownSource() async throws {
-        try await withTombstoneApp { app, _, org, _, token in
-            let newAgent = try await self.makeAgent(app: app, org: org, name: "ts-new")
-            let newId = try newAgent.requireID().uuidString
-
-            try await app.test(
-                .POST, "/api/agents/\(newId)/actions/adopt-workloads",
-                beforeRequest: { req in
-                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                    try req.content.encode(["fromAgentId": UUID().uuidString])
-                },
-                afterResponse: { res async throws in
-                    #expect(res.status == .notFound)
-                })
-        }
-    }
-
-    @Test("Adoption refuses a source the agent holds nothing from")
+    @Test("Adoption refuses a source that is unknown or that the agent holds nothing from")
     func adoptionRefusesUnprovenSource() async throws {
         try await withTombstoneApp { app, builder, org, project, token in
             let oldAgent = try await self.makeAgent(app: app, org: org, name: "ts-old")
@@ -725,16 +648,17 @@ final class WorkloadTombstoneTests {
             vm.hypervisorId = oldId
             try await vm.save(on: app.db)
 
-            try await app.test(
-                .POST, "/api/agents/\(newId)/actions/adopt-workloads",
-                beforeRequest: { req in
-                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                    try req.content.encode(["fromAgentId": oldId])
-                },
-                afterResponse: { res async throws in
-                    #expect(res.status == .conflict)
-                })
-
+            for (source, status) in [(UUID().uuidString, HTTPStatus.notFound), (oldId, HTTPStatus.conflict)] {
+                try await app.test(
+                    .POST, "/api/agents/\(newId)/actions/adopt-workloads",
+                    beforeRequest: { req in
+                        req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                        try req.content.encode(["fromAgentId": source])
+                    },
+                    afterResponse: { res async throws in
+                        #expect(res.status == status)
+                    })
+            }
             #expect(try await VM.find(vm.id, on: app.db)?.hypervisorId == oldId)
         }
     }

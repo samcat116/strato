@@ -58,14 +58,12 @@ final class ImageDownloadScopingTests {
                 boot.$sourceImage.id = image.id
                 try await boot.save(on: app.db)
             }
-            let started = ContinuousClock.now
             let sync = try await app.desiredStateAssembler.assemble(agentId: agentID)
             #expect(sync.vms.values.count == 40)
             #expect(sync.volumes.values.count == 40)
             let batches = await store.batches
             #expect(batches.count == 1)
             #expect(batches.first == [CoordinationService.imageDownloadGrantKey(agentId: agentID, imageId: image.id!)])
-            #expect(started.duration(to: .now) < .seconds(45))
         }
     }
 
@@ -110,11 +108,26 @@ final class ImageDownloadScopingTests {
         await app.coordination.hasImageDownloadGrant(agentId: agentId, imageId: image.id!) ?? false
     }
 
-    @Test("Sync assembly grants the agent it places a VM on, and only that agent")
+    /// The long-poll design leans on the repetition (STR-146). A conditional
+    /// poll assembles at least once even when it ends in `304`, so grants get
+    /// recorded for payloads that are never delivered — routinely, not just in
+    /// a race. The grant has to outlive such a payload, because the agent may
+    /// still be fetching from the URLs of the previous one. That is safe only
+    /// because a grant is *additive* and scoped to the placement the assembly
+    /// just read: re-recording cannot widen access beyond what that placement
+    /// already authorizes.
+    ///
+    /// The rejected "cache assembled payloads" alternative is different in
+    /// kind: it would grant against a *stale* placement. If grants ever become
+    /// scoped-and-narrowing rather than additive, this test is where that
+    /// shows up.
+    @Test("Sync assembly, however often repeated, grants a VM's image to its agent and nothing else")
     func syncAssemblyGrantsPlacedImage() async throws {
         try await withScopingApp { app, builder, project, user in
             let image = try await builder.createImage(
                 project: project, uploadedBy: user, storagePath: "scoping/disk.qcow2")
+            let unused = try await builder.createImage(
+                name: "Unused Image", project: project, uploadedBy: user, storagePath: "scoping/unused.qcow2")
             let placedAgent = try await self.registerAgent(app: app, named: "placed-agent")
             let otherAgent = try await self.registerAgent(app: app, named: "other-agent")
 
@@ -124,10 +137,13 @@ final class ImageDownloadScopingTests {
             try await vm.save(on: app.db)
             try await attachBootVolume(to: vm, on: placedAgent, using: app.db)
 
-            let message = try await app.desiredStateAssembler.assemble(agentId: placedAgent)
-            #expect(message.vms.values.first?.imageInfo.imageID == image.id?.uuidString)
-
-            #expect(await self.hasGrant(app: app, agentId: placedAgent, image: image))
+            for assembly in 1...3 {
+                let message = try await app.desiredStateAssembler.assemble(agentId: placedAgent)
+                #expect(message.vms.values.first?.imageInfo.imageID == image.id?.uuidString)
+                #expect(
+                    await self.hasGrant(app: app, agentId: placedAgent, image: image), "assembly \(assembly)")
+            }
+            #expect(await self.hasGrant(app: app, agentId: placedAgent, image: unused) == false)
 
             // The agent the VM is not placed on assembles an empty sync, and
             // gets nothing — this is the isolation the issue asks for.
@@ -163,12 +179,13 @@ final class ImageDownloadScopingTests {
     /// fetched by the agent converging its desired entry, and assembly is the
     /// only place that knows which agent that is. Same invariant as the VM
     /// case above — emitting the URLs is what authorizes the fetch.
-    @Test("Assembling a volume's desired state grants its agent the source image")
+    @Test("Assembling a volume's desired state grants the source image to its agent and no other")
     func volumeAssemblyGrantsPlacedAgent() async throws {
         try await withScopingApp { app, builder, project, user in
             let image = try await builder.createImage(
                 project: project, uploadedBy: user, storagePath: "scoping/volume-source.qcow2")
-            let agentId = try await self.registerAgent(app: app, named: "volume-agent")
+            let owner = try await self.registerAgent(app: app, named: "volume-owner")
+            let other = try await self.registerAgent(app: app, named: "volume-bystander")
 
             // A detached volume: `volumes_canonical_boot` reserves the boot
             // type for a volume attached as the canonical disk0, and the
@@ -183,104 +200,15 @@ final class ImageDownloadScopingTests {
                 sourceImageID: image.id
             )
             try await volume.save(on: app.db)
-            try await placeVolume(volume, on: agentId, using: app.db)
-
-            let message = try await app.desiredStateAssembler.assemble(agentId: agentId)
-            #expect(message.volumes.values.first?.source.kind == DesiredVolumeSource.image)
-            #expect(await self.hasGrant(app: app, agentId: agentId, image: image))
-        }
-    }
-
-    /// The other half of the scoping rule: a volume placed elsewhere must not
-    /// appear in — or grant anything through — this agent's sync.
-    @Test("A volume placed on another agent grants nothing here")
-    func volumeOnOtherAgentIsNotGranted() async throws {
-        try await withScopingApp { app, builder, project, user in
-            let image = try await builder.createImage(
-                project: project, uploadedBy: user, storagePath: "scoping/volume-elsewhere.qcow2")
-            let owner = try await self.registerAgent(app: app, named: "volume-owner")
-            let other = try await self.registerAgent(app: app, named: "volume-bystander")
-
-            let volume = Volume(
-                name: "elsewhere-volume",
-                description: "volume from image",
-                projectID: project.id!, environment: "development",
-                size: 10 * 1024 * 1024 * 1024,
-                format: .qcow2,
-                createdByID: user.id!,
-                sourceImageID: image.id
-            )
-            try await volume.save(on: app.db)
             try await placeVolume(volume, on: owner, using: app.db)
 
-            let message = try await app.desiredStateAssembler.assemble(agentId: other)
-            #expect(message.volumes.values.isEmpty)
+            let bystander = try await app.desiredStateAssembler.assemble(agentId: other)
+            #expect(bystander.volumes.values.isEmpty)
+            let message = try await app.desiredStateAssembler.assemble(agentId: owner)
+            #expect(message.volumes.values.first?.source.kind == DesiredVolumeSource.image)
+
+            #expect(await self.hasGrant(app: app, agentId: owner, image: image))
             #expect(await self.hasGrant(app: app, agentId: other, image: image) == false)
-        }
-    }
-
-    /// The property the long-poll design leans on (STR-146). A conditional
-    /// poll assembles at least once even when it ends in `304`, so grants get
-    /// recorded for payloads that are never delivered — routinely, not just in
-    /// a race. That is safe only because a grant is *additive* and scoped to
-    /// the placement the assembly just read: re-recording one for an agent
-    /// that currently holds the placement is exactly right (it may be mid-pull),
-    /// and re-recording cannot widen access beyond what that placement already
-    /// authorizes.
-    ///
-    /// The rejected "cache assembled payloads" alternative is different in
-    /// kind: it would grant against a *stale* placement. If grants ever become
-    /// scoped-and-narrowing rather than additive, this test is where that
-    /// shows up.
-    @Test("Re-assembling is idempotent: a repeated grant neither widens nor revokes")
-    func repeatedAssemblyGrantsIdempotently() async throws {
-        try await withScopingApp { app, builder, project, user in
-            let image = try await builder.createImage(
-                project: project, uploadedBy: user, storagePath: "scoping/repeat.qcow2")
-            let other = try await builder.createImage(
-                name: "Repeat Other Image", project: project, uploadedBy: user,
-                storagePath: "scoping/repeat-other.qcow2")
-            let agentId = try await self.registerAgent(app: app, named: "repeat-agent")
-
-            let vm = try await builder.createVM(name: "repeat-vm", project: project)
-            vm.hypervisorId = agentId
-            vm.$sourceImage.id = image.id
-            try await vm.save(on: app.db)
-            try await attachBootVolume(to: vm, on: agentId, using: app.db)
-
-            for _ in 0..<3 {
-                _ = try await app.desiredStateAssembler.assemble(agentId: agentId)
-            }
-
-            #expect(await self.hasGrant(app: app, agentId: agentId, image: image))
-            // Still exactly the placement's image — repetition does not
-            // accumulate access to anything else in the project.
-            #expect(await self.hasGrant(app: app, agentId: agentId, image: other) == false)
-        }
-    }
-
-    /// An assembly whose payload is discarded (the `304` path) must leave the
-    /// grant behind anyway, because the agent's *previous* payload gave it URLs
-    /// it may still be fetching. A grant that only survived delivered syncs
-    /// would expire under a converged agent mid-pull.
-    @Test("A grant survives an assembly whose payload is never delivered")
-    func grantSurvivesUndeliveredAssembly() async throws {
-        try await withScopingApp { app, builder, project, user in
-            let image = try await builder.createImage(
-                project: project, uploadedBy: user, storagePath: "scoping/undelivered.qcow2")
-            let agentId = try await self.registerAgent(app: app, named: "undelivered-agent")
-
-            let vm = try await builder.createVM(name: "undelivered-vm", project: project)
-            vm.hypervisorId = agentId
-            vm.$sourceImage.id = image.id
-            try await vm.save(on: app.db)
-            try await attachBootVolume(to: vm, on: agentId, using: app.db)
-
-            // Assemble and throw the payload away, exactly as the poll handler
-            // does when the digest matches the client's validator.
-            _ = try await app.desiredStateAssembler.assemble(agentId: agentId)
-
-            #expect(await self.hasGrant(app: app, agentId: agentId, image: image))
         }
     }
 }

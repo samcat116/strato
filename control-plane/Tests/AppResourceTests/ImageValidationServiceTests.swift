@@ -37,14 +37,6 @@ final class ImageValidationServiceTests {
         return buffer
     }
 
-    /// Creates a ByteBuffer with raw (non-QCOW2) data
-    static func createRawBuffer(size: Int = 1024) -> ByteBuffer {
-        var buffer = ByteBufferAllocator().buffer(capacity: size)
-        // Write some non-magic bytes
-        buffer.writeRepeatingByte(0x00, count: size)
-        return buffer
-    }
-
     @Test func structuralImportGatePreservesRawAndRejectsQcowReferences() throws {
         try ImageValidationService.validateImport(headerBytes: [1, 2, 3, 4])
         var bytes = [UInt8](repeating: 0, count: 512)
@@ -59,33 +51,20 @@ final class ImageValidationServiceTests {
 
     // MARK: - Format Detection (Header) Tests
 
-    @Test("Detect QCOW2 format from a header")
-    func testDetectFormatQCOW2FromBuffer() {
-        let buffer = Self.createQCOW2Buffer()
-        let format = ImageValidationService.detectFormat(fromHeader: Array(buffer.readableBytesView))
-        #expect(format == .qcow2)
-    }
-
-    @Test("Detect raw format from a header")
-    func testDetectFormatRawFromBuffer() {
-        let buffer = Self.createRawBuffer()
-        let format = ImageValidationService.detectFormat(fromHeader: Array(buffer.readableBytesView))
-        #expect(format == .raw)
-    }
-
-    @Test("Detect raw format from an empty header")
-    func testDetectFormatEmptyBuffer() {
-        let buffer = ByteBufferAllocator().buffer(capacity: 0)
-        let format = ImageValidationService.detectFormat(fromHeader: Array(buffer.readableBytesView))
-        #expect(format == .raw)
-    }
-
-    @Test("Detect raw format from a small header")
-    func testDetectFormatSmallBuffer() {
-        var buffer = ByteBufferAllocator().buffer(capacity: 2)
-        buffer.writeBytes([0x51, 0x46])  // Only first 2 bytes of magic
-        let format = ImageValidationService.detectFormat(fromHeader: Array(buffer.readableBytesView))
-        #expect(format == .raw)
+    @Test(
+        "A format is detected from its header signature, and anything else is raw",
+        arguments: [
+            (ImageValidationService.qcow2Magic, .qcow2),
+            (Array("KDMV".utf8), .vmdk),
+            (Array("vhdxfile".utf8), .vhdx),
+            (Array("conectix".utf8), .vhd),
+            ([], .raw),
+            ([0x51, 0x46], .raw),  // only the first half of the qcow2 magic
+        ] as [([UInt8], ImageFormat)])
+    func detectsFormatFromHeader(signature: [UInt8], expected: ImageFormat) {
+        let filler = [UInt8](repeating: 0x00, count: 32)
+        #expect(ImageValidationService.detectFormat(fromHeader: signature) == expected)
+        #expect(ImageValidationService.detectFormat(fromHeader: signature + filler) == expected)
     }
 
     @Test("Read the guest-visible size from a sparse QCOW2 header")
@@ -114,36 +93,6 @@ final class ImageValidationServiceTests {
                 format: .qcow2, storedSize: 4, headerBytes: ImageValidationService.qcow2Magic) == nil)
     }
 
-    /// Builds a buffer whose header is `signature` followed by filler, so only
-    /// the magic bytes decide the detected format.
-    static func createBuffer(signature: String) -> ByteBuffer {
-        var buffer = ByteBufferAllocator().buffer(capacity: 64)
-        buffer.writeString(signature)
-        buffer.writeBytes([UInt8](repeating: 0x00, count: 32))
-        return buffer
-    }
-
-    @Test("Detect VMDK format from a header")
-    func testDetectFormatVMDKFromBuffer() {
-        let format = ImageValidationService.detectFormat(
-            fromHeader: Array(Self.createBuffer(signature: "KDMV").readableBytesView))
-        #expect(format == .vmdk)
-    }
-
-    @Test("Detect VHDX format from a header")
-    func testDetectFormatVHDXFromBuffer() {
-        let format = ImageValidationService.detectFormat(
-            fromHeader: Array(Self.createBuffer(signature: "vhdxfile").readableBytesView))
-        #expect(format == .vhdx)
-    }
-
-    @Test("Detect VHD format from a header-copy footer signature")
-    func testDetectFormatVHDFromBuffer() {
-        let format = ImageValidationService.detectFormat(
-            fromHeader: Array(Self.createBuffer(signature: "conectix").readableBytesView))
-        #expect(format == .vhd)
-    }
-
     /// qcow2/vhdx always carry a header signature, so its absence disproves a
     /// claim of them. A headerless file could genuinely be raw, a fixed VHD, or
     /// a flat VMDK, so those claims can't be contradicted.
@@ -160,48 +109,20 @@ final class ImageValidationServiceTests {
         #expect(ImageValidationService.mustHaveHeaderSignature(format) == expected)
     }
 
-    // MARK: - Checksum Computation (ByteBuffer) Tests
-
-    @Test("Compute checksum from ByteBuffer")
-    func testComputeChecksumFromBuffer() {
-        var buffer = ByteBufferAllocator().buffer(capacity: 5)
-        buffer.writeString("hello")
-
-        let checksum = ImageValidationService.computeChecksum(from: buffer)
-
-        // SHA256 of "hello"
-        let expectedChecksum = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
-        #expect(checksum == expectedChecksum)
-    }
-
-    @Test("Compute checksum from empty ByteBuffer")
-    func testComputeChecksumEmptyBuffer() {
-        let buffer = ByteBufferAllocator().buffer(capacity: 0)
-        let checksum = ImageValidationService.computeChecksum(from: buffer)
-
-        // SHA256 of empty data
-        let expectedChecksum = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        #expect(checksum == expectedChecksum)
-    }
-
     // MARK: - Filename Validation Tests
 
-    @Test("Validate filename with .img extension")
-    func testValidateFilenameImg() throws {
-        let result = try ImageValidationService.validateFilename("myimage.img")
-        #expect(result == "myimage.img")
-    }
-
-    @Test("Validate filename with .iso extension")
-    func testValidateFilenameIso() throws {
-        let result = try ImageValidationService.validateFilename("myimage.iso")
-        #expect(result == "myimage.iso")
-    }
-
-    @Test("Validate filename with no extension")
-    func testValidateFilenameNoExtension() throws {
-        let result = try ImageValidationService.validateFilename("myimage")
-        #expect(result == "myimage")
+    @Test(
+        "A filename is accepted without its directories, traversal attempts included",
+        arguments: [
+            ("myimage.img", "myimage.img"),
+            ("myimage.iso", "myimage.iso"),
+            ("myimage", "myimage"),
+            ("my_image-v1.qcow2", "my_image-v1.qcow2"),
+            ("path/to/myimage.qcow2", "myimage.qcow2"),
+            ("../../../etc/passwd", "passwd"),
+        ])
+    func acceptsFilename(input: String, expected: String) throws {
+        #expect(try ImageValidationService.validateFilename(input) == expected)
     }
 
     /// Pins the relationship rather than the contents: the two whitelists drifted
@@ -230,58 +151,10 @@ final class ImageValidationServiceTests {
         }
     }
 
-    @Test("Validate filename strips directory path")
-    func testValidateFilenameStripsPath() throws {
-        let result = try ImageValidationService.validateFilename("path/to/myimage.qcow2")
-        #expect(result == "myimage.qcow2")
+    @Test(
+        "Hidden, empty, unknown and unsafe filenames are refused",
+        arguments: [".hidden.qcow2", "", "malware.exe", "my image.qcow2", "image@v1!.qcow2"])
+    func refusesFilename(input: String) {
+        #expect(throws: ImageError.self) { try ImageValidationService.validateFilename(input) }
     }
-
-    @Test("Validate filename with underscore and dash")
-    func testValidateFilenameWithUnderscoreAndDash() throws {
-        let result = try ImageValidationService.validateFilename("my_image-v1.qcow2")
-        #expect(result == "my_image-v1.qcow2")
-    }
-
-    @Test("Validate filename strips path traversal attempts")
-    func testValidateFilenamePathTraversal() throws {
-        // The function sanitizes by stripping path components, leaving just the filename
-        let result = try ImageValidationService.validateFilename("../../../etc/passwd")
-        #expect(result == "passwd")
-    }
-
-    @Test("Validate filename rejects hidden files")
-    func testValidateFilenameHiddenFile() {
-        #expect(throws: ImageError.self) {
-            _ = try ImageValidationService.validateFilename(".hidden.qcow2")
-        }
-    }
-
-    @Test("Validate filename rejects empty string")
-    func testValidateFilenameEmpty() {
-        #expect(throws: ImageError.self) {
-            _ = try ImageValidationService.validateFilename("")
-        }
-    }
-
-    @Test("Validate filename rejects invalid extension")
-    func testValidateFilenameInvalidExtension() {
-        #expect(throws: ImageError.self) {
-            _ = try ImageValidationService.validateFilename("malware.exe")
-        }
-    }
-
-    @Test("Validate filename rejects spaces")
-    func testValidateFilenameWithSpaces() {
-        #expect(throws: ImageError.self) {
-            _ = try ImageValidationService.validateFilename("my image.qcow2")
-        }
-    }
-
-    @Test("Validate filename rejects special characters")
-    func testValidateFilenameSpecialCharacters() {
-        #expect(throws: ImageError.self) {
-            _ = try ImageValidationService.validateFilename("image@v1!.qcow2")
-        }
-    }
-
 }

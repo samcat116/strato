@@ -211,23 +211,21 @@ final class VolumeIOLimitsTests {
         }
     }
 
-    @Test(
-        "Creating a volume with out-of-range ceilings is rejected with 400",
-        arguments: [
-            (Int64(0), Int64?.none),
-            (Volume.maxIOPSTotal + 1, Int64?.none),
-            (Int64?.none, Int64(0)) as (Int64?, Int64?),
-            (Int64?.none, Volume.maxBPSTotal + 1) as (Int64?, Int64?),
-        ] as [(Int64?, Int64?)]
-    )
-    func createRejectsOutOfRangeCeilings(iops: Int64?, bps: Int64?) async throws {
+    @Test("Creating a volume with out-of-range ceilings is rejected with 400")
+    func createRejectsOutOfRangeCeilings() async throws {
         try await withVolumeApp { app, _, project, token in
-            try await app.test(.POST, "/api/volumes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(
-                    self.createBody(project: project, iopsTotal: iops, bpsTotal: bps))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
+            let outOfRange: [(iops: Int64?, bps: Int64?)] = [
+                (0, nil), (Volume.maxIOPSTotal + 1, nil), (nil, 0), (nil, Volume.maxBPSTotal + 1),
+            ]
+            for (iops, bps) in outOfRange {
+                let name: Comment = "iops \(String(describing: iops)), bps \(String(describing: bps))"
+                try await app.test(.POST, "/api/volumes") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(
+                        self.createBody(project: project, iopsTotal: iops, bpsTotal: bps))
+                } afterResponse: { res in
+                    #expect(res.status == .badRequest, name)
+                }
             }
 
             // Rejected before the insert: no row, not a row with the caps dropped.
@@ -294,27 +292,24 @@ final class VolumeIOLimitsTests {
     /// Zero is a typo, not a removal. QEMU spells unlimited as zero, so
     /// accepting it would make the two indistinguishable on the one setting
     /// where the difference is "this tenant is capped" or not.
-    @Test(
-        "Out-of-range ceilings are rejected with 400",
-        arguments: [
-            (Int64(0), Int64?.none),
-            (Int64(-1), Int64?.none),
-            (Volume.maxIOPSTotal + 1, Int64?.none),
-            (Int64?.none, Int64(0)) as (Int64?, Int64?),
-            (Int64?.none, Volume.maxBPSTotal + 1) as (Int64?, Int64?),
-        ] as [(Int64?, Int64?)]
-    )
-    func rejectsOutOfRangeCeilings(iops: Int64?, bps: Int64?) async throws {
+    @Test("Out-of-range ceilings are rejected with 400")
+    func rejectsOutOfRangeCeilings() async throws {
         try await withVolumeApp { app, user, project, token in
             let agentId = try await self.registerAgent(app: app, named: "io-reject-agent")
             let volume = try await self.makeVolume(
                 app: app, user: user, project: project, agentId: agentId)
 
-            try await app.test(.POST, "/api/volumes/\(volume.id!)/io-limits") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(SetVolumeIOLimitsRequest(iopsTotal: iops, bpsTotal: bps))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
+            let outOfRange: [(iops: Int64?, bps: Int64?)] = [
+                (0, nil), (-1, nil), (Volume.maxIOPSTotal + 1, nil), (nil, 0), (nil, Volume.maxBPSTotal + 1),
+            ]
+            for (iops, bps) in outOfRange {
+                let name: Comment = "iops \(String(describing: iops)), bps \(String(describing: bps))"
+                try await app.test(.POST, "/api/volumes/\(volume.id!)/io-limits") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(SetVolumeIOLimitsRequest(iopsTotal: iops, bpsTotal: bps))
+                } afterResponse: { res in
+                    #expect(res.status == .badRequest, name)
+                }
             }
 
             let stored = try #require(try await Volume.find(volume.id!, on: app.db))
