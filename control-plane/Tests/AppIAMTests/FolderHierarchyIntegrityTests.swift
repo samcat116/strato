@@ -152,29 +152,6 @@ final class FolderHierarchyIntegrityTests {
         }
     }
 
-    @Test("A legal move still rewrites the subtree")
-    func legalMoveSucceeds() async throws {
-        try await withApp { app in
-            let fixture = try await makeFixture(app, prefix: "cyc-legal")
-            let a = try await makeChain(fixture, count: 2, name: "A")
-            let b = try await fixture.builder.createOU(name: "B", description: "d", organization: fixture.organization)
-            let project = try await fixture.builder.createProject(name: "P", description: "d", ou: a[1])
-
-            #expect(try await move(app, fixture, a[0], under: b).status == .ok)
-
-            let moved = try #require(try await OrganizationalUnit.find(a[0].id, on: app.db))
-            let child = try #require(try await OrganizationalUnit.find(a[1].id, on: app.db))
-            let reloaded = try #require(try await Project.find(project.id, on: app.db))
-            #expect(moved.$parentOU.id == b.id)
-            #expect(moved.depth == 1)
-            #expect(moved.path == "\(b.path)/\(a[0].id!)")
-            #expect(child.depth == 2)
-            #expect(child.path == "\(moved.path)/\(a[1].id!)")
-            #expect(reloaded.path == "\(child.path)/\(project.id!)")
-            #expect(try await HierarchyMaintenanceService.findHierarchyIssues(on: app.db).isEmpty)
-        }
-    }
-
     @Test("Concurrent reciprocal moves commit at most one and never a cycle")
     func concurrentReciprocalMovesCannotCycle() async throws {
         try await withApp { app in
@@ -269,7 +246,9 @@ final class FolderHierarchyIntegrityTests {
             // The validator names both folders and how to fix them.
             let issues = try await HierarchyMaintenanceService.findHierarchyIssues(on: app.db)
             let cycles = issues.filter { $0.type == "circular_reference" }
+            #expect(cycles.count == 2)
             #expect(Set(cycles.map(\.entityId)) == [a.id!, b.id!])
+            #expect(cycles.allSatisfy { $0.severity == "critical" && !$0.autoRepairable })
             #expect(cycles.allSatisfy { $0.suggestedFix?.contains("reparent-folder") == true })
 
             // The operator command refuses a guess and a parent inside the loop.

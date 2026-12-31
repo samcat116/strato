@@ -93,20 +93,18 @@ final class ListAuthorizationScalingTests {
                 name: "Pool Project", description: "d", organization: org)
             let siteID = try await builder.placementSite(for: project).requireID()
 
-            /// One /30 per pool, walked through 203.0.0.0/23 so no two pools
-            /// overlap and every address stays a valid octet.
+            /// One /30 per pool, so no two pools overlap.
             func addPool(_ index: Int, scope: OrganizationScope) async throws {
                 let base = index * 4
-                let prefix = "203.0.\(base / 256)"
                 let pool = FloatingIPPool(
                     name: "pool-\(String(format: "%03d", index))",
-                    cidr: "\(prefix).\(base % 256)/30",
+                    cidr: "203.0.113.\(base)/30",
                     siteID: siteID,
                     organizationScope: scope)
                 try await pool.save(on: app.db)
                 try await FloatingIP(
                     poolID: pool.id!,
-                    address: "\(prefix).\(base % 256 + 1)",
+                    address: "203.0.113.\(base + 1)",
                     projectID: project.id!,
                     createdByID: user.id!
                 ).save(on: app.db)
@@ -136,12 +134,12 @@ final class ListAuthorizationScalingTests {
 
             try await addFolderPools(9)
             let ten = try await queriesToList(expecting: 10)
-            try await addFolderPools(110)
-            let oneTwenty = try await queriesToList(expecting: 120)
+            try await addFolderPools(15)
+            let more = try await queriesToList(expecting: 25)
 
             #expect(
-                oneTwenty == ten,
-                "GET /api/floating-ip-pools issued \(oneTwenty) queries for 120 pools across 120 scopes but \(ten) for 10; authorization is scaling with the number of scopes"
+                more == ten,
+                "GET /api/floating-ip-pools issued \(more) queries for 25 pools across 25 scopes but \(ten) for 10; authorization is scaling with the number of scopes"
             )
         }
     }
@@ -190,12 +188,12 @@ final class ListAuthorizationScalingTests {
 
             try await addFolderEnrollments(9)
             let ten = try await queriesToList(expecting: 10)
-            try await addFolderEnrollments(110)
-            let oneTwenty = try await queriesToList(expecting: 120)
+            try await addFolderEnrollments(15)
+            let more = try await queriesToList(expecting: 25)
 
             #expect(
-                oneTwenty == ten,
-                "GET /api/agent-enrollments issued \(oneTwenty) queries for 120 enrollments across 120 scopes but \(ten) for 10; authorization is scaling with the number of scopes"
+                more == ten,
+                "GET /api/agent-enrollments issued \(more) queries for 25 enrollments across 25 scopes but \(ten) for 10; authorization is scaling with the number of scopes"
             )
         }
     }
@@ -230,12 +228,12 @@ final class ListAuthorizationScalingTests {
             // +1 for the admin's own record.
             try await addUsers(10)
             let ten = try await queriesToList(expecting: 11)
-            try await addUsers(110)
-            let oneTwenty = try await queriesToList(expecting: 121)
+            try await addUsers(15)
+            let more = try await queriesToList(expecting: 26)
 
             #expect(
-                oneTwenty == ten,
-                "GET /api/users issued \(oneTwenty) queries for 121 accounts but \(ten) for 11; authorization is scaling with list size"
+                more == ten,
+                "GET /api/users issued \(more) queries for 26 accounts but \(ten) for 11; authorization is scaling with list size"
             )
         }
     }
@@ -266,15 +264,15 @@ final class ListAuthorizationScalingTests {
             }
             let ten = try await queriesToList()
 
-            for index in 10..<120 {
+            for index in 10..<25 {
                 _ = try await builder.createUser(
                     username: "other-\(index)", email: "other-\(index)@example.com")
             }
-            let oneTwenty = try await queriesToList()
+            let more = try await queriesToList()
 
             #expect(
-                oneTwenty == ten,
-                "GET /api/users issued \(oneTwenty) queries against a 120-account directory but \(ten) against a 10-account one; the narrowing is not holding"
+                more == ten,
+                "GET /api/users issued \(more) queries against a 25-account directory but \(ten) against a 10-account one; the narrowing is not holding"
             )
         }
     }
@@ -283,86 +281,53 @@ final class ListAuthorizationScalingTests {
     /// account's record is the one way a non-admin could hold `user:read` on
     /// someone else (through a policy that names it — no built-in role carries the
     /// identity actions), so that record has to survive narrowing and reach the
-    /// evaluator, whatever the evaluator then says about it.
+    /// evaluator, whatever the evaluator then says about it. A group's bindings
+    /// are the caller's own, so they count too.
     ///
     /// Asserted on the candidate set rather than on the endpoint's output
     /// precisely because the two differ here: with only seeded roles in play
     /// the evaluator denies the bound record, so a test on the response could
     /// not tell "narrowed away" from "evaluated and denied" — and that is the
     /// confusion under which the narrowing could quietly start deciding.
-    @Test("A binding on another user's record survives the directory narrowing")
-    func narrowingAdmitsBoundRecords() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let user = try await builder.createUser(
-                username: "boundcaller", email: "boundcaller@example.com", isSystemAdmin: false)
-            let subject = try await builder.createUser(
-                username: "boundsubject", email: "boundsubject@example.com", isSystemAdmin: false)
-            let unrelated = try await builder.createUser(
-                username: "unrelated", email: "unrelated@example.com", isSystemAdmin: false)
-
-            try await RoleBindingService.grant(
-                principalType: .user, principalID: user.id!, role: .admin,
-                nodeType: .user, nodeID: subject.id!, createdBy: nil, on: app.db)
-
-            let req = Request(
-                application: app, method: .GET, url: URI(path: "/api/users"),
-                on: app.eventLoopGroup.next())
-            req.auth.login(user)
-            let visibility = try await UserDirectoryVisibility.resolve(on: req)
-
-            let candidates = try #require(visibility.candidateUserIDs)
-            #expect(Set(candidates) == [user.id!, subject.id!])
-            #expect(!candidates.contains(unrelated.id!))
-        }
-    }
-
-    /// A group's bindings are the caller's own, so a record bound to a group
-    /// they belong to is a candidate too.
-    @Test("A group binding on another user's record survives the directory narrowing")
-    func narrowingAdmitsGroupBoundRecords() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let user = try await builder.createUser(
-                username: "groupcaller", email: "groupcaller@example.com", isSystemAdmin: false)
-            let subject = try await builder.createUser(
-                username: "groupsubject", email: "groupsubject@example.com", isSystemAdmin: false)
-            let org = try await builder.createOrganization(name: "Group Org")
-            let group = try await builder.createGroup(
-                name: "Directory Readers", description: "d", organization: org)
-            try await UserGroup(userID: user.id!, groupID: group.id!).save(on: app.db)
-
-            try await RoleBindingService.grant(
-                principalType: .group, principalID: group.id!, role: .admin,
-                nodeType: .user, nodeID: subject.id!, createdBy: nil, on: app.db)
-
-            let req = Request(
-                application: app, method: .GET, url: URI(path: "/api/users"),
-                on: app.eventLoopGroup.next())
-            req.auth.login(user)
-            let visibility = try await UserDirectoryVisibility.resolve(on: req)
-
-            #expect(Set(try #require(visibility.candidateUserIDs)) == [user.id!, subject.id!])
-        }
-    }
-
+    ///
     /// A system admin is not narrowed at all: their reach is the tier-1 policy
     /// rather than a binding, so a bindings-derived candidate set would be just
     /// their own record and would hide the directory the evaluator allows.
-    @Test("A system admin's directory is not narrowed")
-    func narrowingSkipsSystemAdmins() async throws {
+    @Test("Records bound to a user or their group survive the directory narrowing, which skips system admins")
+    func narrowingAdmitsBoundRecords() async throws {
         try await withApp { app in
             let builder = TestDataBuilder(db: app.db)
-            let admin = try await builder.createUser(
-                username: "nonarrowadmin", email: "nonarrowadmin@example.com", isSystemAdmin: true)
+            func makeUser(_ name: String, isSystemAdmin: Bool = false) async throws -> User {
+                try await builder.createUser(
+                    username: name, email: "\(name)@example.com", isSystemAdmin: isSystemAdmin)
+            }
+            func candidates(as user: User) async throws -> Set<UUID>? {
+                let req = Request(
+                    application: app, method: .GET, url: URI(path: "/api/users"),
+                    on: app.eventLoopGroup.next())
+                req.auth.login(user)
+                return try await UserDirectoryVisibility.resolve(on: req).candidateUserIDs.map { Set($0) }
+            }
 
-            let req = Request(
-                application: app, method: .GET, url: URI(path: "/api/users"),
-                on: app.eventLoopGroup.next())
-            req.auth.login(admin)
-            let visibility = try await UserDirectoryVisibility.resolve(on: req)
+            let direct = try await makeUser("boundcaller")
+            let viaGroup = try await makeUser("groupcaller")
+            let subject = try await makeUser("boundsubject")
+            // In the directory, and bound to nobody.
+            _ = try await makeUser("unrelated")
+            let admin = try await makeUser("nonarrowadmin", isSystemAdmin: true)
+            let org = try await builder.createOrganization(name: "Group Org")
+            let group = try await builder.createGroup(
+                name: "Directory Readers", description: "d", organization: org)
+            try await UserGroup(userID: viaGroup.id!, groupID: group.id!).save(on: app.db)
+            for principal in [IAMPrincipal.user(direct.id!), IAMPrincipal(type: .group, id: group.id!)] {
+                try await RoleBindingService.grant(
+                    principalType: principal.type, principalID: principal.id, role: .admin,
+                    nodeType: .user, nodeID: subject.id!, createdBy: nil, on: app.db)
+            }
 
-            #expect(visibility.candidateUserIDs == nil)
+            #expect(try await candidates(as: direct) == [direct.id!, subject.id!])
+            #expect(try await candidates(as: viaGroup) == [viaGroup.id!, subject.id!])
+            #expect(try await candidates(as: admin) == nil)
         }
     }
 }

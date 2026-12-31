@@ -53,28 +53,14 @@ struct SPIREServiceTests {
         #expect(agentID == "agent-1")
     }
 
-    @Test("Rejects a SPIFFE ID from a foreign trust domain")
-    func rejectsForeignTrustDomain() async throws {
-        let service = makeService(trustDomain: "strato.local")
-        let id = try #require(SPIFFEIdentity(uri: "spiffe://evil.example/agent/agent-1"))
-        await #expect(throws: SPIREServiceError.self) {
-            _ = try await service.validateAgentIdentity(id)
-        }
-    }
-
-    @Test("Rejects a non-agent identity even in the correct trust domain")
-    func rejectsNonAgentIdentity() async throws {
+    @Test(
+        "Rejects an identity of another trust domain, of no agent or without an agent name",
+        arguments: [
+            "spiffe://evil.example/agent/agent-1", "spiffe://strato.local/workload/web", "spiffe://strato.local/agent/",
+        ])
+    func rejectsOtherIdentities(uri: String) async throws {
         let service = makeService()
-        let id = try #require(SPIFFEIdentity(uri: "spiffe://strato.local/workload/web"))
-        await #expect(throws: SPIREServiceError.self) {
-            _ = try await service.validateAgentIdentity(id)
-        }
-    }
-
-    @Test("Rejects an agent identity with an empty agent name")
-    func rejectsEmptyAgentName() async throws {
-        let service = makeService()
-        let id = try #require(SPIFFEIdentity(uri: "spiffe://strato.local/agent/"))
+        let id = try #require(SPIFFEIdentity(uri: uri))
         await #expect(throws: SPIREServiceError.self) {
             _ = try await service.validateAgentIdentity(id)
         }

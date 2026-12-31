@@ -56,251 +56,46 @@ final class OrganizationalUnitTests {
 
     // MARK: - Create OU Tests
 
-    @Test("Create top-level OU")
-    func testCreateTopLevelOU() async throws {
-        try await withOUTestApp { app, testUser, testOrganization, authToken in
-            try await app.test(.POST, "/api/organizations/\(testOrganization.id!)/ous") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(
-                    CreateOrganizationalUnitRequest(
-                        name: "Engineering",
-                        description: "Engineering department"
-                    ))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-
-                let response = try res.content.decode(OrganizationalUnitResponse.self)
-                #expect(response.name == "Engineering")
-                #expect(response.description == "Engineering department")
-                #expect(response.organizationId == testOrganization.id)
-                #expect(response.parentOuId == nil)
-                #expect(response.depth == 0)
+    @Test("Folders are created at the top level and nested, and a name is taken once per scope")
+    func testCreateOU() async throws {
+        try await withOUTestApp { app, _, organization, authToken in
+            func create(
+                _ name: String, under parentID: UUID? = nil
+            ) async throws -> (status: HTTPStatus, folder: OrganizationalUnitResponse?) {
+                var result: (HTTPStatus, OrganizationalUnitResponse?) = (.internalServerError, nil)
+                try await app.test(.POST, "/api/organizations/\(organization.id!)/ous") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
+                    try req.content.encode(
+                        CreateOrganizationalUnitRequest(
+                            name: name, description: "\(name) folder", parentOuId: parentID))
+                } afterResponse: { res in
+                    result = (
+                        res.status,
+                        res.status == .ok ? try res.content.decode(OrganizationalUnitResponse.self) : nil
+                    )
+                }
+                return result
             }
+
+            let top = try #require(try await create("Engineering").folder)
+            #expect(top.name == "Engineering")
+            #expect(top.description == "Engineering folder")
+            #expect(top.organizationId == organization.id)
+            #expect(top.parentOuId == nil)
+            #expect(top.depth == 0)
+
+            let nested = try #require(try await create("Backend", under: top.id).folder)
+            #expect(nested.name == "Backend")
+            #expect(nested.parentOuId == top.id)
+            #expect(nested.depth == 1)
+
+            #expect(try await create("Engineering").status == .conflict)
         }
     }
 
-    @Test("Create nested OU")
-    func testCreateNestedOU() async throws {
-        try await withOUTestApp { app, testUser, testOrganization, authToken in
-            // Create parent OU
-            let parentOU = OrganizationalUnit(
-                name: "Engineering",
-                description: "Engineering department",
-                organizationID: testOrganization.id!,
-                path: "",
-                depth: 0
-            )
-            try await parentOU.save(on: app.db)
-            parentOU.path = try await parentOU.buildPath(on: app.db)
-            try await parentOU.save(on: app.db)
+    // MARK: - Move OU Tests
 
-            // Create nested OU
-            try await app.test(.POST, "/api/organizations/\(testOrganization.id!)/ous") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(
-                    CreateOrganizationalUnitRequest(
-                        name: "Backend",
-                        description: "Backend team",
-                        parentOuId: parentOU.id
-                    ))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-
-                let response = try res.content.decode(OrganizationalUnitResponse.self)
-                #expect(response.name == "Backend")
-                #expect(response.parentOuId == parentOU.id)
-                #expect(response.depth == 1)
-            }
-        }
-    }
-
-    @Test("Create OU with duplicate name in same scope fails")
-    func testCreateDuplicateOU() async throws {
-        try await withOUTestApp { app, testUser, testOrganization, authToken in
-            // Create first OU
-            let firstOU = OrganizationalUnit(
-                name: "Duplicate",
-                description: "First OU",
-                organizationID: testOrganization.id!,
-                path: "",
-                depth: 0
-            )
-            try await firstOU.save(on: app.db)
-
-            // Try to create second OU with same name
-            try await app.test(.POST, "/api/organizations/\(testOrganization.id!)/ous") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(
-                    CreateOrganizationalUnitRequest(
-                        name: "Duplicate",
-                        description: "Second OU"
-                    ))
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
-            }
-        }
-    }
-
-    // MARK: - List OUs Tests
-
-    @Test("List top-level OUs")
-    func testListTopLevelOUs() async throws {
-        try await withOUTestApp { app, testUser, testOrganization, authToken in
-            // Create test OUs
-            let ou1 = OrganizationalUnit(
-                name: "Engineering",
-                description: "Engineering dept",
-                organizationID: testOrganization.id!,
-                path: "",
-                depth: 0
-            )
-            try await ou1.save(on: app.db)
-
-            let ou2 = OrganizationalUnit(
-                name: "Sales",
-                description: "Sales dept",
-                organizationID: testOrganization.id!,
-                path: "",
-                depth: 0
-            )
-            try await ou2.save(on: app.db)
-
-            // Create nested OU (should not appear in top-level list)
-            let nestedOU = OrganizationalUnit(
-                name: "Backend",
-                description: "Backend team",
-                organizationID: testOrganization.id!,
-                parentOUID: ou1.id,
-                path: "",
-                depth: 1
-            )
-            try await nestedOU.save(on: app.db)
-
-            try await app.test(.GET, "/api/organizations/\(testOrganization.id!)/ous") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-
-                let ous = try res.content.decode([OrganizationalUnitResponse].self)
-                #expect(ous.count == 2)
-                #expect(ous.contains { $0.name == "Engineering" })
-                #expect(ous.contains { $0.name == "Sales" })
-                #expect(!ous.contains { $0.name == "Backend" })
-            }
-        }
-    }
-
-    // MARK: - Hierarchy Operations Tests
-
-    @Test("Get OU tree")
-    func testGetOUTree() async throws {
-        try await withOUTestApp { app, testUser, testOrganization, authToken in
-            // Create OU hierarchy
-            let rootOU = OrganizationalUnit(
-                name: "Engineering",
-                description: "Engineering dept",
-                organizationID: testOrganization.id!,
-                path: "",
-                depth: 0
-            )
-            try await rootOU.save(on: app.db)
-            rootOU.path = try await rootOU.buildPath(on: app.db)
-            try await rootOU.save(on: app.db)
-
-            let childOU1 = OrganizationalUnit(
-                name: "Backend",
-                description: "Backend team",
-                organizationID: testOrganization.id!,
-                parentOUID: rootOU.id,
-                path: "",
-                depth: 1
-            )
-            try await childOU1.save(on: app.db)
-            childOU1.path = try await childOU1.buildPath(on: app.db)
-            try await childOU1.save(on: app.db)
-
-            let childOU2 = OrganizationalUnit(
-                name: "Frontend",
-                description: "Frontend team",
-                organizationID: testOrganization.id!,
-                parentOUID: rootOU.id,
-                path: "",
-                depth: 1
-            )
-            try await childOU2.save(on: app.db)
-            childOU2.path = try await childOU2.buildPath(on: app.db)
-            try await childOU2.save(on: app.db)
-
-            try await app.test(.GET, "/api/organizations/\(testOrganization.id!)/ous/\(rootOU.id!)/tree") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-
-                let tree = try res.content.decode(OrganizationalUnitTreeResponse.self)
-                #expect(tree.name == "Engineering")
-                #expect(tree.children.count == 2)
-                #expect(tree.children.contains { $0.name == "Backend" })
-                #expect(tree.children.contains { $0.name == "Frontend" })
-            }
-        }
-    }
-
-    @Test("Move OU to different parent")
-    func testMoveOU() async throws {
-        try await withOUTestApp { app, testUser, testOrganization, authToken in
-            // Create OUs
-            let ou1 = OrganizationalUnit(
-                name: "Department A",
-                description: "Dept A",
-                organizationID: testOrganization.id!,
-                path: "",
-                depth: 0
-            )
-            try await ou1.save(on: app.db)
-            ou1.path = try await ou1.buildPath(on: app.db)
-            try await ou1.save(on: app.db)
-
-            let ou2 = OrganizationalUnit(
-                name: "Department B",
-                description: "Dept B",
-                organizationID: testOrganization.id!,
-                path: "",
-                depth: 0
-            )
-            try await ou2.save(on: app.db)
-            ou2.path = try await ou2.buildPath(on: app.db)
-            try await ou2.save(on: app.db)
-
-            let childOU = OrganizationalUnit(
-                name: "Team X",
-                description: "Team X",
-                organizationID: testOrganization.id!,
-                parentOUID: ou1.id,
-                path: "",
-                depth: 1
-            )
-            try await childOU.save(on: app.db)
-            childOU.path = try await childOU.buildPath(on: app.db)
-            try await childOU.save(on: app.db)
-
-            // Move childOU from ou1 to ou2
-            try await app.test(.POST, "/api/organizations/\(testOrganization.id!)/ous/\(childOU.id!)/move") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(
-                    MoveOrganizationalUnitRequest(
-                        newParentOuId: ou2.id
-                    ))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-
-                let response = try res.content.decode(OrganizationalUnitResponse.self)
-                #expect(response.parentOuId == ou2.id)
-                #expect(response.path.contains(ou2.id!.uuidString))
-            }
-        }
-    }
-
-    @Test("Move OU rewrites the paths of descendant projects")
+    @Test("Moving a folder rewrites the paths of every folder and project beneath it")
     func testMoveOURewritesProjectPaths() async throws {
         try await withOUTestApp { app, testUser, testOrganization, authToken in
             let builder = TestDataBuilder(db: app.db)
@@ -326,6 +121,9 @@ final class OrganizationalUnitTests {
                 try req.content.encode(MoveOrganizationalUnitRequest(newParentOuId: research.id))
             } afterResponse: { res in
                 #expect(res.status == .ok)
+                let response = try res.content.decode(OrganizationalUnitResponse.self)
+                #expect(response.parentOuId == research.id)
+                #expect(response.path == "\(research.path)/\(platform.id!.uuidString)")
             }
 
             let movedPlatform = try #require(try await OrganizationalUnit.find(platform.id!, on: app.db))
@@ -340,8 +138,14 @@ final class OrganizationalUnitTests {
             #expect(!movedDirect.path.contains(engineering.id!.uuidString))
             #expect(!movedInfra.path.contains(engineering.id!.uuidString))
             #expect(movedInfra.path.contains(research.id!.uuidString))
+            #expect(movedPlatform.path == "\(research.path)/\(platform.id!.uuidString)")
+            #expect(movedDeep.path == "\(movedPlatform.path)/\(deep.id!.uuidString)")
             #expect(movedPlatform.depth == 1)
             #expect(movedDeep.depth == 2)
+
+            // The subtree is found under its new parent and no longer under the old one.
+            #expect(try await Set(research.descendants(on: app.db).map(\.id)) == [platform.id, deep.id])
+            #expect(try await engineering.descendants(on: app.db).isEmpty)
 
             // ...and the validator agrees the tree is consistent afterwards.
             #expect(try await HierarchyMaintenanceService.findHierarchyIssues(on: app.db).isEmpty)
@@ -398,55 +202,25 @@ final class OrganizationalUnitTests {
 
     // MARK: - Delete OU Tests
 
-    @Test("Delete empty OU")
-    func testDeleteEmptyOU() async throws {
-        try await withOUTestApp { app, testUser, testOrganization, authToken in
-            let ou = OrganizationalUnit(
-                name: "Delete Test",
-                description: "OU to be deleted",
-                organizationID: testOrganization.id!,
-                path: "",
-                depth: 0
-            )
-            try await ou.save(on: app.db)
+    @Test("A folder is deleted once nothing is under it")
+    func testDeleteOU() async throws {
+        try await withOUTestApp { app, _, organization, authToken in
+            let builder = TestDataBuilder(db: app.db)
+            let parent = try await builder.createOU(name: "Parent", description: "d", organization: organization)
+            let child = try await builder.createOU(
+                name: "Child", description: "d", organization: organization, parentOU: parent)
 
-            try await app.test(.DELETE, "/api/organizations/\(testOrganization.id!)/ous/\(ou.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == .noContent)
-            }
-
-            let deletedOU = try await OrganizationalUnit.find(ou.id, on: app.db)
-            #expect(deletedOU == nil)
-        }
-    }
-
-    @Test("Delete OU with children fails")
-    func testDeleteOUWithChildren() async throws {
-        try await withOUTestApp { app, testUser, testOrganization, authToken in
-            let parentOU = OrganizationalUnit(
-                name: "Parent",
-                description: "Parent OU",
-                organizationID: testOrganization.id!,
-                path: "",
-                depth: 0
-            )
-            try await parentOU.save(on: app.db)
-
-            let childOU = OrganizationalUnit(
-                name: "Child",
-                description: "Child OU",
-                organizationID: testOrganization.id!,
-                parentOUID: parentOU.id,
-                path: "",
-                depth: 1
-            )
-            try await childOU.save(on: app.db)
-
-            try await app.test(.DELETE, "/api/organizations/\(testOrganization.id!)/ous/\(parentOU.id!)") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-            } afterResponse: { res in
-                #expect(res.status == .conflict)
+            let steps: [(OrganizationalUnit, HTTPStatus)] = [
+                (parent, .conflict), (child, .noContent), (parent, .noContent),
+            ]
+            for (folder, expected) in steps {
+                try await app.test(.DELETE, "/api/organizations/\(organization.id!)/ous/\(folder.id!)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
+                } afterResponse: { res in
+                    #expect(res.status == expected, "\(folder.name)")
+                }
+                let remains = try await OrganizationalUnit.find(folder.id, on: app.db) != nil
+                #expect(remains == (expected == .conflict), "\(folder.name)")
             }
         }
     }

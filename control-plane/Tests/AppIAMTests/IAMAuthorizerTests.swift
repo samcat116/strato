@@ -213,13 +213,13 @@ final class IAMAuthorizerTests {
             let entry = try await onlyEntry(app)
             #expect(entry.action == "vm:read")
             // The row count is the point: one question, one decision, one row.
-            try await Task.sleep(for: .milliseconds(250))
+            await app.iamDecisionRecorder.flush()
             let rows = try await IAMDecisionLog.query(on: app.db).count()
             #expect(rows == 1)
         }
     }
 
-    @Test("The request memo is keyed by the whole check, not just the resource")
+    @Test("The request memo is keyed by the whole check, so each distinct check is decided and recorded")
     func requestMemoDoesNotConflateChecks() async throws {
         try await withApp { app in
             let tree = try await buildTree(app, prefix: "memokey")
@@ -240,6 +240,10 @@ final class IAMAuthorizerTests {
                 app, user: tree.user, action: "vm:start", node: node, cache: cache)
             #expect(read)
             #expect(!start)
+
+            await app.iamDecisionRecorder.flush()
+            let actions = try await IAMDecisionLog.query(on: app.db).all().compactMap(\.action)
+            #expect(actions.sorted() == ["vm:read", "vm:start"])
         }
     }
 
@@ -427,28 +431,6 @@ final class IAMAuthorizerTests {
                 .all()
             #expect(rows.count == 1)
             #expect(rows.first?.id == pending.id)
-        }
-    }
-
-    /// The create-shaped request — three checks, three decisions — still
-    /// records every one of them, and the flush is what a caller waits on
-    /// instead of a sleep.
-    @Test("Every check of a multi-check request is recorded")
-    func multiCheckRequestRecordsEveryDecision() async throws {
-        try await withApp { app in
-            let tree = try await buildTree(app, prefix: "multi")
-            let version = try await PolicySetVersionService.current(on: app.db)
-            await app.cedarPolicySet.rebuild(version: version, on: app.db)
-
-            let node = IAMNode(type: .virtualMachine, id: tree.vm.id!)
-            for action in ["vm:read", "vm:update", "vm:delete"] {
-                _ = try await check(
-                    app, user: tree.user, action: action, node: node)
-            }
-            await app.iamDecisionRecorder.flush()
-
-            let actions = try await IAMDecisionLog.query(on: app.db).all().compactMap(\.action)
-            #expect(Set(actions) == ["vm:read", "vm:update", "vm:delete"])
         }
     }
 

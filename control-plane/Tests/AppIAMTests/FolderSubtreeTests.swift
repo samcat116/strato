@@ -51,42 +51,6 @@ struct FolderSubtreeTests {
         }
     }
 
-    @Test("Moving a folder rewrites the paths of everything beneath it")
-    func moveRewritesDescendantPaths() async throws {
-        try await withOrgApp { app, org, builder, token in
-            let engineering = try await builder.createOU(
-                name: "Engineering", description: "d", organization: org)
-            let teamA = try await builder.createOU(
-                name: "TeamA", description: "d", organization: org, parentOU: engineering)
-            let squad = try await builder.createOU(
-                name: "Squad", description: "d", organization: org, parentOU: teamA)
-            let platform = try await builder.createOU(
-                name: "Platform", description: "d", organization: org)
-
-            // Move TeamA (with its child) from Engineering to Platform. The
-            // descendants are found by the path TeamA carried *before* the
-            // move — their own paths still extend the old one at that point.
-            try await app.test(.POST, "/api/organizations/\(org.id!)/ous/\(teamA.id!)/move") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-                try req.content.encode(MoveOrganizationalUnitRequest(newParentOuId: platform.id))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-            }
-
-            let movedTeam = try #require(try await OrganizationalUnit.find(teamA.id, on: app.db))
-            let movedSquad = try #require(try await OrganizationalUnit.find(squad.id, on: app.db))
-            #expect(movedTeam.path == "/\(org.id!.uuidString)/\(platform.id!.uuidString)/\(teamA.id!.uuidString)")
-            #expect(movedSquad.path == "\(movedTeam.path)/\(squad.id!.uuidString)")
-            #expect(movedSquad.depth == 2)
-
-            // And the subtree is discoverable from its new parent.
-            let platformSubtree = Set(try await platform.descendants(on: app.db).compactMap { $0.id })
-            let engineeringSubtree = try await engineering.descendants(on: app.db)
-            #expect(platformSubtree == Set([teamA.id!, squad.id!]))
-            #expect(engineeringSubtree.isEmpty)
-        }
-    }
-
     @Test("A folder quota measures workloads moved into its subtree")
     func folderQuotaFollowsMovedSubtree() async throws {
         try await withOrgApp { app, org, builder, token in

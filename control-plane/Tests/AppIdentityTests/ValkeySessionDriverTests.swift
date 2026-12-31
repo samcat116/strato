@@ -216,8 +216,8 @@ struct ValkeySessionDriverTests {
         }
     }
 
-    @Test("An expired session reads as absent")
-    func expiredSessionReadsAsAbsent() async throws {
+    @Test("A session that the store doesn't hold reads as absent")
+    func unknownSessionReadsAsAbsent() async throws {
         try await withDriver { driver, _, app in
             let unknown = SessionID(string: "does-not-exist")
             let data = try await driver.readSession(unknown, for: self.request(on: app)).get()
@@ -229,10 +229,14 @@ struct ValkeySessionDriverTests {
 
     @Test("SESSION_TTL_SECONDS overrides the default lifetime")
     func ttlFromConfiguration() async throws {
-        let configuration = try await ControlPlaneConfiguration.load(
-            environmentVariables: ["SESSION_TTL_SECONDS": "1800"], for: .testing)
-        let ttl = ValkeySessionDriver.ttlFromConfiguration(configuration)
-        #expect(ttl == 1800)
+        let cases: [([String: String], Int)] = [
+            (["SESSION_TTL_SECONDS": "1800"], 1800), ([:], ValkeySessionDriver.defaultTTL),
+        ]
+        for (environment, expected) in cases {
+            let configuration = try await ControlPlaneConfiguration.load(
+                environmentVariables: environment, for: .testing)
+            #expect(ValkeySessionDriver.ttlFromConfiguration(configuration) == expected)
+        }
     }
 
     @Test(
@@ -244,14 +248,6 @@ struct ValkeySessionDriverTests {
             _ = try await ControlPlaneConfiguration.load(
                 environmentVariables: ["SESSION_TTL_SECONDS": value], for: .testing)
         }
-    }
-
-    @Test("An unset SESSION_TTL_SECONDS uses the default lifetime")
-    func unsetTTLUsesDefault() async throws {
-        let configuration = try await ControlPlaneConfiguration.load(
-            environmentVariables: [:], for: .testing)
-        let ttl = ValkeySessionDriver.ttlFromConfiguration(configuration)
-        #expect(ttl == ValkeySessionDriver.defaultTTL)
     }
 
     @Test("Peeking at a session finds it without extending it")

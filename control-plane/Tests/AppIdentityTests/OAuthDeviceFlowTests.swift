@@ -401,33 +401,38 @@ struct OAuthDeviceFlowTests {
     func testRevokeEndpoint() async throws {
         try await withTestApp { app in
             let user = try await createTestUser(on: app.db)
-            let start = try await startDeviceFlow(app)
-            _ = try await approve(app, userCode: start.userCode, as: user)
-            try await resetPollTimer(deviceCode: start.deviceCode, on: app.db)
-            let (_, issuedToken, _) = try await pollToken(app, deviceCode: start.deviceCode)
-            let issued = try #require(issuedToken)
 
-            try await app.test(
-                .POST, "/oauth/revoke",
-                beforeRequest: { req in
-                    try req.content.encode(
-                        OAuthController.RevokeRequest(token: issued.accessToken), as: .urlEncodedForm)
+            for byRefreshToken in [false, true] {
+                let start = try await startDeviceFlow(app)
+                _ = try await approve(app, userCode: start.userCode, as: user)
+                try await resetPollTimer(deviceCode: start.deviceCode, on: app.db)
+                let (_, issuedToken, _) = try await pollToken(app, deviceCode: start.deviceCode)
+                let issued = try #require(issuedToken)
+
+                try await app.test(
+                    .POST, "/oauth/revoke",
+                    beforeRequest: { req in
+                        try req.content.encode(
+                            OAuthController.RevokeRequest(
+                                token: byRefreshToken ? issued.refreshToken : issued.accessToken),
+                            as: .urlEncodedForm)
+                    }
+                ) { res async in
+                    #expect(res.status == .ok)
                 }
-            ) { res async in
-                #expect(res.status == .ok)
-            }
 
-            try await app.test(
-                .GET, "/api/oauth/sessions",
-                beforeRequest: { req in
-                    req.headers.bearerAuthorization = BearerAuthorization(token: issued.accessToken)
+                try await app.test(
+                    .GET, "/api/oauth/sessions",
+                    beforeRequest: { req in
+                        req.headers.bearerAuthorization = BearerAuthorization(token: issued.accessToken)
+                    }
+                ) { res async in
+                    #expect(res.status == .unauthorized, "by refresh token: \(byRefreshToken)")
                 }
-            ) { res async in
-                #expect(res.status == .unauthorized)
-            }
 
-            let (refreshStatus, _, _) = try await refreshToken(app, refreshToken: issued.refreshToken)
-            #expect(refreshStatus == .badRequest)
+                let (refreshStatus, _, _) = try await refreshToken(app, refreshToken: issued.refreshToken)
+                #expect(refreshStatus == .badRequest, "by refresh token: \(byRefreshToken)")
+            }
 
             // Unknown tokens still get 200 (no token probing).
             try await app.test(

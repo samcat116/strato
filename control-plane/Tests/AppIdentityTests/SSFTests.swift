@@ -900,8 +900,8 @@ final class UserSecurityMiddlewareTests {
         }
     }
 
-    @Test("API-key requests survive an epoch mismatch and re-stamp the session")
-    func apiKeyRequestsRestampStaleSessions() async throws {
+    @Test("API-key requests survive an epoch mismatch without reviving the revoked session")
+    func apiKeyRequestsLeaveStaleSessionsRevoked() async throws {
         try await withSSFApp { app in
             let user = try await TestDataBuilder(db: app.db)
                 .createUser(username: "keyed", email: "k@example.com")
@@ -913,6 +913,11 @@ final class UserSecurityMiddlewareTests {
                 req.apiKey = APIKey()  // marks the request bearer-authenticated
             }
             #expect(res.status == .ok)
+
+            // A fresh stamp would let the revoked cookie sign in again.
+            let cookie = try #require(res.headers.setCookie?["vapor-session"]?.string)
+            let session = try #require(try await app.peekSession(SessionID(string: cookie)))
+            #expect(session[UserSecurityMiddleware.sessionEpochKey] == "0")
         }
     }
 

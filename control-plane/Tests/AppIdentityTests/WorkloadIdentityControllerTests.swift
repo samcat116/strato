@@ -52,21 +52,11 @@ final class WorkloadIdentityControllerTests: BaseTestCase {
 
     // MARK: - Authorization
 
-    @Test("Non-admins are forbidden")
-    func nonAdminForbidden() async throws {
+    @Test("Non-admins are forbidden, and requests without a login are rejected")
+    func requiresSystemAdmin() async throws {
         try await withTestApp { app in
             let token = try await makeNonAdmin(on: app.db)
-            try await app.test(.GET, "/api/workload-identity") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .forbidden)
-            }
-        }
-    }
-
-    @Test("Unauthenticated requests are rejected")
-    func unauthenticatedRejected() async throws {
-        try await withTestApp { app in
+            #expect(try await app.send(.GET, "/api/workload-identity", token: token).status == .forbidden)
             try await app.test(.GET, "/api/workload-identity") { res in
                 #expect(res.status == .unauthorized)
             }

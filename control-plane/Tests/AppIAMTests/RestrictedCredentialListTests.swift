@@ -131,74 +131,31 @@ final class RestrictedCredentialListTests {
 
     // MARK: - The regression
 
-    @Test("A project-scoped credential lists the VMs in its project")
-    func projectScopedKeyListsVMs() async throws {
+    /// A credential pointed somewhere the rows are not gets a *filtered page*,
+    /// as `/api/volumes` has always given it, rather than a refusal. The action
+    /// half was denied on its own too, since `vm:read` does not cover `org:read`.
+    @Test("A restricted credential lists what it covers, and is filtered rather than refused elsewhere")
+    func restrictedKeysListWhatTheyCover() async throws {
         try await withApp { app in
             let f = try await fixture(app)
+            let cases: [(label: String, path: String, key: String, names: [String])] = [
+                ("every action in project A", "/api/vms", f.scopedAllA, ["vm-a"]),
+                ("vm:read in project A", "/api/vms", f.vmReadA, ["vm-a"]),
+                ("every action in project A", "/api/sandboxes", f.scopedAllA, ["sandbox-a"]),
+                ("vm:read with no node scope", "/api/vms", f.actionOnly, ["vm-a", "vm-b"]),
+                ("every action in project B", "/api/vms", f.scopedAllB, ["vm-b"]),
+                ("every action in an empty project", "/api/vms", f.scopedEmpty, []),
+            ]
 
-            for (label, key) in [("all", f.scopedAllA), ("vm:read", f.vmReadA)] {
-                try await app.test(.GET, "/api/vms") { req in
+            for (label, path, key, names) in cases {
+                try await app.test(.GET, path) { req in
                     req.headers.bearerAuthorization = BearerAuthorization(token: key)
                 } afterResponse: { res async throws in
-                    #expect(res.status == .ok, "\(label) key → \(res.status)")
-                    #expect(try names(res) == ["vm-a"], "\(label) key")
+                    #expect(res.status == .ok, "\(path): \(label)")
+                    let page = try res.content.decode(NamedPage.self)
+                    #expect(page.items.map(\.name).sorted() == names, "\(path): \(label)")
+                    #expect(page.total == names.count, "\(path): \(label)")
                 }
-            }
-        }
-    }
-
-    @Test("A project-scoped credential lists the sandboxes in its project")
-    func projectScopedKeyListsSandboxes() async throws {
-        try await withApp { app in
-            let f = try await fixture(app)
-
-            try await app.test(.GET, "/api/sandboxes") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: f.scopedAllA)
-            } afterResponse: { res async throws in
-                #expect(res.status == .ok)
-                #expect(try names(res) == ["sandbox-a"])
-            }
-        }
-    }
-
-    /// The action half on its own. A `vm:read` credential with no node scope was
-    /// denied too — `vm:read` does not cover `org:read` — so this is a second,
-    /// independent 403 and needs its own assertion.
-    @Test("An action-restricted credential with no node scope lists VMs")
-    func actionOnlyKeyListsVMs() async throws {
-        try await withApp { app in
-            let f = try await fixture(app)
-
-            try await app.test(.GET, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: f.actionOnly)
-            } afterResponse: { res async throws in
-                #expect(res.status == .ok)
-                #expect(try names(res) == ["vm-a", "vm-b"])
-            }
-        }
-    }
-
-    /// The shape the two resource families disagreed about: a credential pointed
-    /// somewhere the rows are not gets a *filtered page*, as `/api/volumes` has
-    /// always given it, rather than a refusal.
-    @Test("A credential scoped elsewhere is filtered, not forbidden")
-    func keyScopedElsewhereIsFilteredNotForbidden() async throws {
-        try await withApp { app in
-            let f = try await fixture(app)
-
-            try await app.test(.GET, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: f.scopedAllB)
-            } afterResponse: { res async throws in
-                #expect(res.status == .ok)
-                #expect(try names(res) == ["vm-b"])
-            }
-
-            try await app.test(.GET, "/api/vms") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: f.scopedEmpty)
-            } afterResponse: { res async throws in
-                #expect(res.status != .forbidden)
-                #expect(res.status == .ok)
-                #expect(try res.content.decode(NamedPage.self).total == 0)
             }
         }
     }

@@ -118,32 +118,35 @@ final class WhoCanEvaluatorAgreementTests {
         }
     }
 
-    @Test("A principal that cannot reach the evaluator answers false")
+    @Test("A principal that cannot reach the evaluator answers false, whatever it was granted")
     func unreachablePrincipalsAnswerFalse() async throws {
         try await withApp { app in
             let builder = TestDataBuilder(db: app.db)
             let tree = try await buildTree(app, prefix: "Unreachable")
-            let network = try await builder.createNetwork(
-                name: "nobody-net", project: tree.project, subnet: "10.96.0.0/24", gateway: "10.96.0.1")
-            let node = IAMNode(type: .network, id: network.id!)
+
+            func canWithGrant(_ type: IAMPrincipalType, _ id: UUID) async throws -> Bool {
+                try await RoleBindingService.grant(
+                    principalType: type, principalID: id, role: .viewer,
+                    nodeType: .project, nodeID: tree.project.id!, createdBy: nil, on: app.db)
+                try await rebuild(app)
+                return try await WhoCanService.can(
+                    principalType: type, principalID: id, action: "vm:read",
+                    node: tree.vmNode, app: app, on: app.db)
+            }
 
             // Nobody can authenticate as a row that does not exist.
             for type in [IAMPrincipalType.user, .serviceAccount, .workload] {
-                let can = try await WhoCanService.can(
-                    principalType: type, principalID: UUID(), action: "network:read",
-                    node: node, app: app, on: app.db)
+                let can = try await canWithGrant(type, UUID())
                 #expect(!can, "unknown \(type.rawValue) must answer false")
             }
 
             // A disabled user cannot act on anything it still holds.
-            let disabled = try await builder.createUser(
+            let account = try await builder.createUser(
                 username: "agree-disabled", email: "agree-disabled@example.com")
-            disabled.disabledAt = Date()
-            try await disabled.save(on: app.db)
-            let can = try await WhoCanService.can(
-                principalType: .user, principalID: disabled.id!, action: "network:read",
-                node: node, app: app, on: app.db)
-            #expect(!can)
+            #expect(try await canWithGrant(.user, account.id!))
+            account.disabledAt = Date()
+            try await account.save(on: app.db)
+            #expect(try await !canWithGrant(.user, account.id!))
         }
     }
 

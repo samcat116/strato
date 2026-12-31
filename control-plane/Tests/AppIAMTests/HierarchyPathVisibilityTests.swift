@@ -150,12 +150,12 @@ final class HierarchyPathVisibilityTests {
 
     // MARK: - Breadcrumb paths
 
-    @Test("A breadcrumb names nothing a bare member may not read")
-    func entityPathIsBareForABareMember() async throws {
+    @Test("A breadcrumb names only what the caller may read")
+    func entityPathNamesOnlyWhatIsReadable() async throws {
         try await withApp { app in
             let builder = TestDataBuilder(db: app.db)
             let fixture = try await makeFixture(builder)
-            let (_, token) = try await bareMember(
+            let (user, token) = try await bareMember(
                 app, builder: builder, organization: fixture.organization, username: "path-bare")
 
             // Resolving an arbitrary VM id used to return organization → folder →
@@ -167,44 +167,25 @@ final class HierarchyPathVisibilityTests {
             let folderPath = try await entityPath(
                 app, organization: fixture.organization, type: "ou", id: fixture.folder.id!, token: token)
             #expect(folderPath.map(\.type) == ["organization"])
-        }
-    }
 
-    @Test("A breadcrumb elides the folders the caller may not read")
-    func entityPathElidesUnreadableAncestors() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let fixture = try await makeFixture(builder)
-            let (user, token) = try await bareMember(
-                app, builder: builder, organization: fixture.organization, username: "path-scoped")
             // A grant on the project alone never implies `folder:read` on the
-            // folder holding it.
+            // folder holding it, so the folder is elided.
             try await grantViewer(app, to: user, on: IAMNode(type: .project, id: fixture.nestedProject.id!))
-
-            let components = try await entityPath(
+            let elided = try await entityPath(
                 app, organization: fixture.organization, type: "project",
                 id: fixture.nestedProject.id!, token: token)
+            #expect(elided.map(\.type) == ["organization", "project"])
+            #expect(elided.map(\.name) == ["Path Org", "Nested Project"])
 
-            #expect(components.map(\.type) == ["organization", "project"])
-            #expect(components.map(\.name) == ["Path Org", "Nested Project"])
-        }
-    }
-
-    @Test("An org admin still gets the whole breadcrumb")
-    func entityPathIsCompleteForAnAdmin() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let fixture = try await makeFixture(builder)
+            // An org admin gets the whole breadcrumb.
             let admin = try await builder.createUser(username: "path-admin", email: "path-admin@example.com")
             try await builder.addUserToOrganization(
                 user: admin, organization: fixture.organization, role: "admin")
-            let token = try await admin.generateAPIKey(on: app.db)
-
-            let components = try await entityPath(
-                app, organization: fixture.organization, type: "vm", id: fixture.nestedVM.id!, token: token)
-
-            #expect(components.map(\.type) == ["organization", "organizational_unit", "project", "vm"])
-            #expect(components.map(\.name) == ["Path Org", "Engineering", "Nested Project", "nested-vm"])
+            let complete = try await entityPath(
+                app, organization: fixture.organization, type: "vm", id: fixture.nestedVM.id!,
+                token: try await admin.generateAPIKey(on: app.db))
+            #expect(complete.map(\.type) == ["organization", "organizational_unit", "project", "vm"])
+            #expect(complete.map(\.name) == ["Path Org", "Engineering", "Nested Project", "nested-vm"])
         }
     }
 
@@ -228,28 +209,7 @@ final class HierarchyPathVisibilityTests {
         }
     }
 
-    @Test("A project binding is told that project's usage, not the organization's")
-    func quotaComplianceIsScopedToTheCallersGrant() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let fixture = try await makeFixture(builder)
-            let (user, token) = try await bareMember(
-                app, builder: builder, organization: fixture.organization, username: "quota-scoped")
-            try await grantViewer(app, to: user, on: IAMNode(type: .project, id: fixture.directProject.id!))
-
-            let response = try await summary(app, organization: fixture.organization, token: token)
-
-            #expect(response.quotaCompliance.map(\.quotaName) == ["project-quota"])
-            // Two VMs of 2 vCPUs each exist in the organization; this caller may
-            // see one. Were the org-scoped quota reported, its `used` would
-            // read 4 vCPUs across 2 VMs.
-            let projectQuota = try #require(response.quotaCompliance.first)
-            #expect(projectQuota.cpuCompliance.used == 2)
-            #expect(projectQuota.vmCompliance.used == 1)
-        }
-    }
-
-    @Test("An org admin still sees the organization's quota compliance")
+    @Test("An org admin still sees the organization's quota compliance and each quota's measured usage")
     func quotaComplianceIsCompleteForAnAdmin() async throws {
         try await withApp { app in
             let builder = TestDataBuilder(db: app.db)
@@ -266,13 +226,21 @@ final class HierarchyPathVisibilityTests {
             let orgQuota = try #require(response.quotaCompliance.first { $0.quotaName == "org-quota" })
             #expect(orgQuota.cpuCompliance.used == 4)
             #expect(orgQuota.vmCompliance.used == 2)
+
+            let row = try #require(
+                try await ResourceQuota.query(on: app.db).filter(\.$name == "org-quota").first())
+            try await app.test(.GET, "/api/quotas/\(try row.requireID())/usage") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .ok, "\(res.status): \(res.body.string)")
+            }
         }
     }
 
     /// The folder branch of `QuotaVisibility.measuredNode`: a folder-scoped
     /// quota measures the folder's whole subtree, so a folder grant is what
     /// reaches it — and an unrelated project grant is not.
-    @Test("A folder-scoped quota follows the folder grant, not a sibling project's")
+    @Test("A folder or project binding is told that scope's quota usage, not the organization's or a sibling's")
     func folderScopedQuotaFollowsTheFolderGrant() async throws {
         try await withApp { app in
             let builder = TestDataBuilder(db: app.db)
@@ -301,6 +269,12 @@ final class HierarchyPathVisibilityTests {
                 app, to: projectViewer, on: IAMNode(type: .project, id: fixture.directProject.id!))
             let projectView = try await summary(app, organization: fixture.organization, token: projectToken)
             #expect(projectView.quotaCompliance.map(\.quotaName) == ["project-quota"])
+            // Two VMs of 2 vCPUs each exist in the organization; this caller may
+            // see one. Were the org-scoped quota reported, its `used` would
+            // read 4 vCPUs across 2 VMs.
+            let projectQuota = try #require(projectView.quotaCompliance.first)
+            #expect(projectQuota.cpuCompliance.used == 2)
+            #expect(projectQuota.vmCompliance.used == 1)
         }
     }
 
@@ -391,27 +365,6 @@ final class HierarchyPathVisibilityTests {
             let version = try await PolicySetVersionService.current(on: app.db)
             await app.cedarPolicySet.rebuild(version: version, on: app.db)
             #expect(try await names(project).isEmpty)
-        }
-    }
-
-    @Test("An org admin still reaches a quota's measured usage")
-    func measuredUsageStaysAvailableToAnAdmin() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let fixture = try await makeFixture(builder)
-            let admin = try await builder.createUser(username: "usage-admin", email: "usage-admin@example.com")
-            try await builder.addUserToOrganization(
-                user: admin, organization: fixture.organization, role: "admin")
-            let token = try await admin.generateAPIKey(on: app.db)
-
-            let orgQuota = try #require(
-                try await ResourceQuota.query(on: app.db).filter(\.$name == "org-quota").first())
-
-            try await app.test(.GET, "/api/quotas/\(try orgQuota.requireID())/usage") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token)
-            } afterResponse: { res in
-                #expect(res.status == .ok, "\(res.status): \(res.body.string)")
-            }
         }
     }
 }

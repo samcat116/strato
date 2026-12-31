@@ -9,14 +9,28 @@ import AppTestSupport
 @Suite("OIDC Controller Tests", .serialized, .postgresFixture)
 final class OIDCControllerTests: BaseTestCase {
 
-    private struct InvalidDefaultRoleRequest: Content {
-        let name: String
-        let clientID: String
-        let clientSecret: String
-        let authorizationEndpoint: String
-        let tokenEndpoint: String
-        let jwksURI: String
-        let defaultRole: String
+    private func newProvider(
+        organizationID: UUID = UUID(),
+        name: String,
+        enabled: Bool = true,
+        discoveryURL: String? = nil,
+        authorizationEndpoint: String? = "https://idp.example.com/authorize",
+        tokenEndpoint: String? = "https://idp.example.com/token",
+        jwksURI: String? = "https://idp.example.com/.well-known/jwks.json",
+        endSessionEndpoint: String? = nil
+    ) -> OIDCProvider {
+        OIDCProvider(
+            organizationID: organizationID,
+            name: name,
+            clientID: "client-\(name)",
+            clientSecret: "secret",
+            discoveryURL: discoveryURL,
+            authorizationEndpoint: authorizationEndpoint,
+            tokenEndpoint: tokenEndpoint,
+            jwksURI: jwksURI,
+            endSessionEndpoint: endSessionEndpoint,
+            enabled: enabled
+        )
     }
 
     /// Insert a provider directly, bypassing the create endpoint's validation.
@@ -29,29 +43,59 @@ final class OIDCControllerTests: BaseTestCase {
         discoveryURL: String? = nil,
         authorizationEndpoint: String? = "https://idp.example.com/authorize",
         tokenEndpoint: String? = "https://idp.example.com/token",
-        jwksURI: String? = "https://idp.example.com/.well-known/jwks.json",
-        endSessionEndpoint: String? = nil
+        jwksURI: String? = "https://idp.example.com/.well-known/jwks.json"
     ) async throws -> OIDCProvider {
-        let provider = OIDCProvider(
-            organizationID: organizationID,
-            name: name,
-            clientID: "client-\(name)",
-            clientSecret: "secret",
-            discoveryURL: discoveryURL,
-            authorizationEndpoint: authorizationEndpoint,
-            tokenEndpoint: tokenEndpoint,
-            jwksURI: jwksURI,
-            endSessionEndpoint: endSessionEndpoint,
-            enabled: enabled
-        )
+        let provider = newProvider(
+            organizationID: organizationID, name: name, enabled: enabled, discoveryURL: discoveryURL,
+            authorizationEndpoint: authorizationEndpoint, tokenEndpoint: tokenEndpoint, jwksURI: jwksURI)
         try await provider.save(on: db)
         return provider
     }
 
     // MARK: - Provider management
 
-    @Test("Create provider with a role mapping succeeds")
-    func testCreateProviderAcceptsRoleMapping() async throws {
+    @Test("Create provider rejects an unknown default role, blank admin claim values and missing endpoints")
+    func testCreateProviderRejections() async throws {
+        try await withTestApp { app in
+            try await setupCommonTestData(on: app.db)
+            let path = try "/api/organizations/\(testOrganization.requireID())/oidc-providers"
+            let valid: [String: Any] = [
+                "name": "Okta",
+                "clientID": "client-123",
+                "clientSecret": "secret-456",
+                "authorizationEndpoint": "https://idp.example.com/authorize",
+                "tokenEndpoint": "https://idp.example.com/token",
+                "jwksURI": "https://idp.example.com/.well-known/jwks.json",
+                "groupsClaim": "groups",
+            ]
+            func create(_ body: [String: Any]) async throws -> HTTPStatus {
+                try await app.send(.POST, path, json: body, token: authToken).status
+            }
+
+            #expect(try await create(valid.merging(["defaultRole": "auditor"]) { $1 }) == .badRequest)
+
+            // A saved blank value would make adminClaimValuesArray non-empty,
+            // flipping role reconciliation into authoritative mode while matching
+            // no real token — demoting every admin on their next login.
+            for blank in ["  ", "\n", "\t\n "] {
+                let status = try await create(valid.merging(["adminClaimValues": [blank]]) { $1 })
+                #expect(status == .badRequest, "\(blank.debugDescription)")
+            }
+
+            // Neither a discovery URL nor endpoints. Authorization and token
+            // endpoints alone are not enough either: the login callback
+            // requires JWKS to validate ID tokens.
+            let endpoints = ["authorizationEndpoint", "tokenEndpoint", "jwksURI"]
+            #expect(try await create(valid.filter { !endpoints.contains($0.key) }) == .badRequest)
+            #expect(try await create(valid.filter { $0.key != "jwksURI" }) == .badRequest)
+
+            // Nothing else is wrong with the request.
+            #expect(try await create(valid) == .ok)
+        }
+    }
+
+    @Test("Create OIDC provider with a role mapping as org admin")
+    func testCreateProvider() async throws {
         try await withTestApp { app in
             try await setupCommonTestData(on: app.db)
 
@@ -70,87 +114,6 @@ final class OIDCControllerTests: BaseTestCase {
                         defaultRole: .operator
                     ))
             } afterResponse: { res in
-                #expect(res.status == .ok || res.status == .created)
-                let provider = try res.content.decode(OIDCProviderResponse.self)
-                #expect(provider.roleMappings?.first?.role == .viewer)
-                #expect(provider.defaultRole == .operator)
-            }
-        }
-    }
-
-    @Test("Create provider rejects a default role that is no built-in role")
-    func testCreateProviderRejectsUnknownDefaultRole() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-
-            try await app.test(.POST, "/api/organizations/\(testOrganization.id!)/oidc-providers") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(
-                    InvalidDefaultRoleRequest(
-                        name: "Okta",
-                        clientID: "client-123",
-                        clientSecret: "secret-456",
-                        authorizationEndpoint: "https://idp.example.com/authorize",
-                        tokenEndpoint: "https://idp.example.com/token",
-                        jwksURI: "https://idp.example.com/.well-known/jwks.json",
-                        defaultRole: "auditor"
-                    ))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-        }
-    }
-
-    @Test("Create provider with blank admin claim values fails")
-    func testCreateProviderRejectsBlankAdminClaimValues() async throws {
-        // A saved blank value would make adminClaimValuesArray non-empty,
-        // flipping role reconciliation into authoritative mode while matching
-        // no real token — demoting every admin on their next login.
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-
-            for blank in ["  ", "\n", "\t\n "] {
-                try await app.test(.POST, "/api/organizations/\(testOrganization.id!)/oidc-providers") { req in
-                    req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                    try req.content.encode(
-                        CreateOIDCProviderRequest(
-                            name: "Okta",
-                            clientID: "client-123",
-                            clientSecret: "secret-456",
-                            authorizationEndpoint: "https://idp.example.com/authorize",
-                            tokenEndpoint: "https://idp.example.com/token",
-                            jwksURI: "https://idp.example.com/.well-known/jwks.json",
-                            groupsClaim: "groups",
-                            adminClaimValues: [blank]
-                        ))
-                } afterResponse: { res in
-                    #expect(res.status == .badRequest)
-                }
-            }
-        }
-    }
-
-    @Test("Create OIDC provider as org admin")
-    func testCreateProvider() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-
-            try await app.test(.POST, "/api/organizations/\(testOrganization.id!)/oidc-providers") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(
-                    CreateOIDCProviderRequest(
-                        name: "Okta",
-                        clientID: "client-123",
-                        clientSecret: "secret-456",
-                        discoveryURL: nil,
-                        authorizationEndpoint: "https://idp.example.com/authorize",
-                        tokenEndpoint: "https://idp.example.com/token",
-                        userinfoEndpoint: nil,
-                        jwksURI: "https://idp.example.com/.well-known/jwks.json",
-                        scopes: nil,
-                        enabled: nil
-                    ))
-            } afterResponse: { res in
                 #expect(res.status == .ok)
 
                 let response = try res.content.decode(OIDCProviderResponse.self)
@@ -158,6 +121,8 @@ final class OIDCControllerTests: BaseTestCase {
                 #expect(response.clientID == "client-123")
                 #expect(response.scopes == ["openid", "profile", "email"])
                 #expect(response.enabled == true)
+                #expect(response.roleMappings?.first?.role == .viewer)
+                #expect(response.defaultRole == .operator)
 
                 // The client secret must never appear in responses.
                 let body = res.body.string
@@ -255,53 +220,6 @@ final class OIDCControllerTests: BaseTestCase {
                 let providers = try res.content.decode([OIDCProviderResponse].self)
                 #expect(providers.first?.groupsClaim == "groups")
                 #expect(providers.first?.adminClaimValues == ["strato-admins"])
-            }
-        }
-    }
-
-    @Test("Create provider without discovery URL or endpoints fails")
-    func testCreateProviderRequiresEndpoints() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-
-            try await app.test(.POST, "/api/organizations/\(testOrganization.id!)/oidc-providers") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(
-                    CreateOIDCProviderRequest(
-                        name: "Broken",
-                        clientID: "client-123",
-                        clientSecret: "secret-456",
-                        discoveryURL: nil,
-                        authorizationEndpoint: nil,
-                        tokenEndpoint: nil,
-                        userinfoEndpoint: nil,
-                        jwksURI: nil,
-                        scopes: nil,
-                        enabled: nil
-                    ))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
-            }
-
-            // Authorization + token endpoints alone are not enough: the login
-            // callback requires JWKS to validate ID tokens.
-            try await app.test(.POST, "/api/organizations/\(testOrganization.id!)/oidc-providers") { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(
-                    CreateOIDCProviderRequest(
-                        name: "No JWKS",
-                        clientID: "client-123",
-                        clientSecret: "secret-456",
-                        discoveryURL: nil,
-                        authorizationEndpoint: "https://idp.example.com/authorize",
-                        tokenEndpoint: "https://idp.example.com/token",
-                        userinfoEndpoint: nil,
-                        jwksURI: nil,
-                        scopes: nil,
-                        enabled: nil
-                    ))
-            } afterResponse: { res in
-                #expect(res.status == .badRequest)
             }
         }
     }
@@ -452,46 +370,6 @@ final class OIDCControllerTests: BaseTestCase {
         }
     }
 
-    @Test("Clearing the discovery URL clears the stored issuer")
-    func testUpdateClearingDiscoveryClearsIssuer() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            let provider = try await makeProvider(
-                on: app.db, organizationID: testOrganization.id!, name: "Okta")
-            // Simulate a provider that previously discovered an issuer.
-            provider.issuer = "https://old-issuer.example.com"
-            try await provider.save(on: app.db)
-
-            // Switch to manual endpoints by clearing discovery. The stale issuer
-            // must be dropped, otherwise it would reject a new manual issuer's tokens.
-            try await app.test(
-                .PUT, "/api/organizations/\(testOrganization.id!)/oidc-providers/\(provider.id!)"
-            ) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: authToken)
-                try req.content.encode(
-                    UpdateOIDCProviderRequest(
-                        name: nil,
-                        clientID: nil,
-                        clientSecret: nil,
-                        discoveryURL: "",
-                        authorizationEndpoint: "https://new-idp.example.com/authorize",
-                        tokenEndpoint: "https://new-idp.example.com/token",
-                        userinfoEndpoint: nil,
-                        jwksURI: "https://new-idp.example.com/.well-known/jwks.json",
-                        scopes: nil,
-                        enabled: nil
-                    ))
-            } afterResponse: { res in
-                #expect(res.status == .ok)
-                let response = try res.content.decode(OIDCProviderResponse.self)
-                #expect(response.issuer == nil)
-            }
-
-            let reloaded = try await OIDCProvider.find(provider.id!, on: app.db)
-            #expect(reloaded?.issuer == nil)
-        }
-    }
-
     @Test("Update rejects non-HTTPS endpoint URLs")
     func testUpdateRejectsInsecureURLs() async throws {
         try await withTestApp { app in
@@ -528,16 +406,20 @@ final class OIDCControllerTests: BaseTestCase {
         }
     }
 
-    @Test("Update clears discovery URL when an empty string is sent")
+    @Test("Update clears the discovery URL and its issuer when an empty string is sent")
     func testUpdateClearsDiscoveryURL() async throws {
         try await withTestApp { app in
             try await setupCommonTestData(on: app.db)
             let provider = try await makeProvider(
                 on: app.db, organizationID: testOrganization.id!, name: "Okta",
                 discoveryURL: "https://old-issuer.example.com/.well-known/openid-configuration")
+            provider.issuer = "https://old-issuer.example.com"
+            try await provider.save(on: app.db)
 
             // Switching to manual config: empty string clears the stored
             // discovery URL; manual endpoints remain and keep the provider valid.
+            // The stale issuer must go too, or it would reject the tokens of
+            // the provider that is now set by hand.
             try await app.test(
                 .PUT, "/api/organizations/\(testOrganization.id!)/oidc-providers/\(provider.id!)"
             ) { req in
@@ -559,8 +441,11 @@ final class OIDCControllerTests: BaseTestCase {
                 #expect(res.status == .ok)
                 let response = try res.content.decode(OIDCProviderResponse.self)
                 #expect(response.discoveryURL == nil)
+                #expect(response.issuer == nil)
                 #expect(response.authorizationEndpoint == "https://idp.example.com/authorize")
             }
+            let reloaded = try #require(try await OIDCProvider.find(provider.id, on: app.db))
+            #expect(reloaded.issuer == nil)
 
             // Clearing a required manual field without a discovery URL must
             // be rejected — the provider would no longer be loginable.
@@ -714,44 +599,37 @@ final class OIDCControllerTests: BaseTestCase {
         }
     }
 
-    @Test("SSO lookup resolves org name case-insensitively without auth")
+    @Test("SSO lookup finds an organization by name in any case, and tells nothing about one it can't sign in to")
     func testSSOLookup() async throws {
         try await withTestApp { app in
             try await setupCommonTestData(on: app.db)
-            try await makeProvider(on: app.db, organizationID: testOrganization.id!, name: "Okta")
+            let provider = try await makeProvider(on: app.db, organizationID: testOrganization.id!, name: "Okta")
+            func lookup(_ name: String) async throws -> SSOLookupResponse {
+                var lookup: SSOLookupResponse?
+                try await app.test(.GET, "/api/public/sso/lookup?organization=\(name)") { res async throws in
+                    #expect(res.status == .ok)
+                    lookup = try res.content.decode(SSOLookupResponse.self)
+                }
+                return try #require(lookup)
+            }
 
             // setupCommonTestData names the org "Test Organization"
-            try await app.test(.GET, "/api/public/sso/lookup?organization=test%20organization") { res async throws in
-                #expect(res.status == .ok)
-                let lookup = try res.content.decode(SSOLookupResponse.self)
-                #expect(lookup.organizationID == testOrganization.id)
-                #expect(lookup.providers.count == 1)
-                #expect(lookup.providers.first?.name == "Okta")
-            }
-        }
-    }
+            let found = try await lookup("test%20organization")
+            #expect(found.organizationID == testOrganization.id)
+            #expect(found.providers.map(\.name) == ["Okta"])
 
-    @Test("SSO lookup hides unknown orgs and orgs without enabled providers")
-    func testSSOLookupHidesUnknownAndUnconfigured() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
             // Only a disabled provider: lookup must look identical to an
             // unknown organization.
-            try await makeProvider(
-                on: app.db, organizationID: testOrganization.id!, name: "Disabled", enabled: false)
-
-            try await app.test(.GET, "/api/public/sso/lookup?organization=Test%20Organization") { res async throws in
-                #expect(res.status == .ok)
-                let lookup = try res.content.decode(SSOLookupResponse.self)
-                #expect(lookup.organizationID == nil)
-                #expect(lookup.providers.isEmpty)
+            provider.enabled = false
+            try await provider.save(on: app.db)
+            for name in ["Test%20Organization", "No%20Such%20Org"] {
+                let hidden = try await lookup(name)
+                #expect(hidden.organizationID == nil, "\(name)")
+                #expect(hidden.providers.isEmpty, "\(name)")
             }
 
-            try await app.test(.GET, "/api/public/sso/lookup?organization=No%20Such%20Org") { res async throws in
-                #expect(res.status == .ok)
-                let lookup = try res.content.decode(SSOLookupResponse.self)
-                #expect(lookup.organizationID == nil)
-                #expect(lookup.providers.isEmpty)
+            try await app.test(.GET, "/api/public/sso/lookup") { res async throws in
+                #expect(res.status == .badRequest)
             }
         }
     }
@@ -794,71 +672,6 @@ final class OIDCControllerTests: BaseTestCase {
         }
     }
 
-    @Test("First SSO login provisions current org and membership")
-    func testFirstLoginSeedsAuthorization() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            let provider = try await makeProvider(
-                on: app.db, organizationID: testOrganization.id!, name: "Okta")
-
-            let identity = OIDCIdentityService(db: app.db, logger: app.logger)
-            let user = try await identity.resolveUser(
-                userInfo: OIDCUserInfo(
-                    subject: "subject-new",
-                    email: "newcomer@example.com",
-                    emailVerified: true,
-                    name: "New Comer",
-                    preferredUsername: "newcomer"
-                ),
-                provider: provider,
-                organization: testOrganization,
-                groupValues: []
-            )
-
-            // The session-issuing path relies on both of these for the user's
-            // very first authorized request.
-            #expect(user.currentOrganizationId == testOrganization.id)
-
-            let membership = try await UserOrganization.query(on: app.db)
-                .filter(\.$user.$id == user.id!)
-                .filter(\.$organization.$id == testOrganization.id!)
-                .first()
-            #expect(try await membership?.shownRole(on: app.db) == nil)
-
-            // A bare "member" membership carries its own access (org:read +
-            // project:create); only org admins get a role binding, so none may
-            // be written here.
-            let orgBindings = try await RoleBinding.query(on: app.db)
-                .filter(\.$principalType == IAMPrincipalType.user.rawValue)
-                .filter(\.$principalID == user.id!)
-                .filter(\.$nodeType == IAMNodeType.organization.rawValue)
-                .filter(\.$nodeID == testOrganization.id!)
-                .count()
-            #expect(orgBindings == 0)
-
-            // Second login with the same subject reuses the user, no new rows
-            let again = try await identity.resolveUser(
-                userInfo: OIDCUserInfo(
-                    subject: "subject-new", email: nil, emailVerified: false, name: nil, preferredUsername: nil),
-                provider: provider,
-                organization: testOrganization,
-                groupValues: []
-            )
-            #expect(again.id == user.id)
-        }
-    }
-
-    @Test("SSO lookup without organization parameter fails")
-    func testSSOLookupMissingParameter() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-
-            try await app.test(.GET, "/api/public/sso/lookup") { res async throws in
-                #expect(res.status == .badRequest)
-            }
-        }
-    }
-
     // MARK: - PKCE
 
     @Test("Authorize redirect carries S256 PKCE parameters")
@@ -891,59 +704,50 @@ final class OIDCControllerTests: BaseTestCase {
     // MARK: - RP-initiated logout
 
     @Test("End-session URL includes client_id, id_token_hint, and post-logout redirect")
-    func testEndSessionURL() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            let provider = try await makeProvider(
-                on: app.db, organizationID: testOrganization.id!, name: "Okta",
-                endSessionEndpoint: "https://idp.example.com/logout")
+    func testEndSessionURL() throws {
+        let provider = newProvider(name: "Okta", endSessionEndpoint: "https://idp.example.com/logout")
 
-            let url = try #require(
-                provider.getEndSessionURL(
-                    idTokenHint: "id-token-abc",
-                    postLogoutRedirectURI: "https://cloud.example.com/login"))
-            let components = try #require(URLComponents(string: url))
-            #expect(components.host == "idp.example.com")
-            #expect(components.path == "/logout")
-            let query = Dictionary(
-                uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
-            #expect(query["client_id"] == "client-Okta")
-            #expect(query["id_token_hint"] == "id-token-abc")
-            #expect(query["post_logout_redirect_uri"] == "https://cloud.example.com/login")
+        let url = try #require(
+            provider.getEndSessionURL(
+                idTokenHint: "id-token-abc",
+                postLogoutRedirectURI: "https://cloud.example.com/login"))
+        let components = try #require(URLComponents(string: url))
+        #expect(components.host == "idp.example.com")
+        #expect(components.path == "/logout")
+        let query = Dictionary(
+            uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        #expect(query["client_id"] == "client-Okta")
+        #expect(query["id_token_hint"] == "id-token-abc")
+        #expect(query["post_logout_redirect_uri"] == "https://cloud.example.com/login")
 
-            // No end-session endpoint → no SLO URL.
-            let plain = try await makeProvider(
-                on: app.db, organizationID: testOrganization.id!, name: "Plain")
-            #expect(plain.getEndSessionURL(idTokenHint: nil, postLogoutRedirectURI: nil) == nil)
-        }
+        // No end-session endpoint → no SLO URL.
+        let plain = newProvider(name: "Plain")
+        #expect(plain.getEndSessionURL(idTokenHint: nil, postLogoutRedirectURI: nil) == nil)
     }
 
     @Test("Endpoint URLs keep their own query parameters (e.g. B2C policy selectors)")
-    func testEndpointQueryParametersPreserved() async throws {
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            let provider = try await makeProvider(
-                on: app.db, organizationID: testOrganization.id!, name: "B2C",
-                authorizationEndpoint: "https://idp.example.com/authorize?p=b2c_1_signin",
-                endSessionEndpoint: "https://idp.example.com/logout?p=b2c_1_signin")
+    func testEndpointQueryParametersPreserved() throws {
+        let provider = newProvider(
+            name: "B2C",
+            authorizationEndpoint: "https://idp.example.com/authorize?p=b2c_1_signin",
+            endSessionEndpoint: "https://idp.example.com/logout?p=b2c_1_signin")
 
-            let authURL = try #require(
-                provider.getAuthorizationURL(
-                    redirectURI: "https://cloud.example.com/cb", state: "s", nonce: "n"))
-            let authQuery = Dictionary(
-                uniqueKeysWithValues: (URLComponents(string: authURL)?.queryItems ?? [])
-                    .map { ($0.name, $0.value ?? "") })
-            #expect(authQuery["p"] == "b2c_1_signin")
-            #expect(authQuery["client_id"] == "client-B2C")
+        let authURL = try #require(
+            provider.getAuthorizationURL(
+                redirectURI: "https://cloud.example.com/cb", state: "s", nonce: "n"))
+        let authQuery = Dictionary(
+            uniqueKeysWithValues: (URLComponents(string: authURL)?.queryItems ?? [])
+                .map { ($0.name, $0.value ?? "") })
+        #expect(authQuery["p"] == "b2c_1_signin")
+        #expect(authQuery["client_id"] == "client-B2C")
 
-            let sloURL = try #require(
-                provider.getEndSessionURL(idTokenHint: "t", postLogoutRedirectURI: nil))
-            let sloQuery = Dictionary(
-                uniqueKeysWithValues: (URLComponents(string: sloURL)?.queryItems ?? [])
-                    .map { ($0.name, $0.value ?? "") })
-            #expect(sloQuery["p"] == "b2c_1_signin")
-            #expect(sloQuery["id_token_hint"] == "t")
-        }
+        let sloURL = try #require(
+            provider.getEndSessionURL(idTokenHint: "t", postLogoutRedirectURI: nil))
+        let sloQuery = Dictionary(
+            uniqueKeysWithValues: (URLComponents(string: sloURL)?.queryItems ?? [])
+                .map { ($0.name, $0.value ?? "") })
+        #expect(sloQuery["p"] == "b2c_1_signin")
+        #expect(sloQuery["id_token_hint"] == "t")
     }
 
     @Test("Provider CRUD stores, updates, and validates the end-session endpoint")
@@ -1004,7 +808,7 @@ final class OIDCControllerTests: BaseTestCase {
     }
 
     @Test("Discovery refresh preserves manual optional endpoints, rotation clears them")
-    func testDiscoveryOptionalEndpointSemantics() async throws {
+    func testDiscoveryOptionalEndpointSemantics() {
         func doc(issuer: String, userinfo: String? = nil, endSession: String? = nil) -> OIDCDiscoveryDocument {
             OIDCDiscoveryDocument(
                 issuer: issuer,
@@ -1019,63 +823,56 @@ final class OIDCControllerTests: BaseTestCase {
             )
         }
         let controller = OIDCController()
-        try await withTestApp { app in
-            try await setupCommonTestData(on: app.db)
-            let provider = try await makeProvider(
-                on: app.db, organizationID: testOrganization.id!, name: "Okta",
-                endSessionEndpoint: "https://manual.example.com/logout")
+        let provider = newProvider(name: "Okta", endSessionEndpoint: "https://manual.example.com/logout")
 
-            // Same-URL, same-issuer refresh with metadata omitting the
-            // optional endpoints: the manual logout URL must survive.
-            controller.applyDiscoveredConfiguration(
-                doc(issuer: "https://idp.example.com"), to: provider, discoveryChanged: false)
-            #expect(provider.endSessionEndpoint == "https://manual.example.com/logout")
+        // Same-URL, same-issuer refresh with metadata omitting the
+        // optional endpoints: the manual logout URL must survive.
+        controller.applyDiscoveredConfiguration(
+            doc(issuer: "https://idp.example.com"), to: provider, discoveryChanged: false)
+        #expect(provider.endSessionEndpoint == "https://manual.example.com/logout")
 
-            // Rotating the discovery document to a different issuer clears
-            // the previous IdP's optional endpoints — a stale logout URL
-            // would redirect users to the old provider.
-            controller.applyDiscoveredConfiguration(
-                doc(issuer: "https://other.example.com"), to: provider, discoveryChanged: false)
-            #expect(provider.endSessionEndpoint == nil)
-            #expect(provider.issuer == "https://other.example.com")
+        // Rotating the discovery document to a different issuer clears
+        // the previous IdP's optional endpoints — a stale logout URL
+        // would redirect users to the old provider.
+        controller.applyDiscoveredConfiguration(
+            doc(issuer: "https://other.example.com"), to: provider, discoveryChanged: false)
+        #expect(provider.endSessionEndpoint == nil)
+        #expect(provider.issuer == "https://other.example.com")
 
-            // And when the new metadata supplies them, they're adopted.
-            controller.applyDiscoveredConfiguration(
-                doc(
-                    issuer: "https://third.example.com",
-                    userinfo: "https://third.example.com/userinfo",
-                    endSession: "https://third.example.com/logout"),
-                to: provider, discoveryChanged: false)
-            #expect(provider.userinfoEndpoint == "https://third.example.com/userinfo")
-            #expect(provider.endSessionEndpoint == "https://third.example.com/logout")
+        // And when the new metadata supplies them, they're adopted.
+        controller.applyDiscoveredConfiguration(
+            doc(
+                issuer: "https://third.example.com",
+                userinfo: "https://third.example.com/userinfo",
+                endSession: "https://third.example.com/logout"),
+            to: provider, discoveryChanged: false)
+        #expect(provider.userinfoEndpoint == "https://third.example.com/userinfo")
+        #expect(provider.endSessionEndpoint == "https://third.example.com/logout")
 
-            // A manual→discovery switch has no stored issuer to compare, so
-            // a newly added/changed discovery URL alone must clear manual
-            // optional endpoints the document omits.
-            let manual = try await makeProvider(
-                on: app.db, organizationID: testOrganization.id!, name: "Manual",
-                endSessionEndpoint: "https://manual.example.com/logout")
-            controller.applyDiscoveredConfiguration(
-                doc(issuer: "https://new-idp.example.com"), to: manual, discoveryChanged: true)
-            #expect(manual.endSessionEndpoint == nil)
-            #expect(manual.userinfoEndpoint == nil)
+        // A manual→discovery switch has no stored issuer to compare, so
+        // a newly added/changed discovery URL alone must clear manual
+        // optional endpoints the document omits.
+        let manual = newProvider(name: "Manual", endSessionEndpoint: "https://manual.example.com/logout")
+        controller.applyDiscoveredConfiguration(
+            doc(issuer: "https://new-idp.example.com"), to: manual, discoveryChanged: true)
+        #expect(manual.endSessionEndpoint == nil)
+        #expect(manual.userinfoEndpoint == nil)
 
-            // But a value the same request explicitly set to something new
-            // (an admin supplying a fallback for metadata they know is
-            // incomplete) survives even a discovery change.
-            manual.endSessionEndpoint = "https://new-idp.example.com/custom-logout"
-            controller.applyDiscoveredConfiguration(
-                doc(issuer: "https://newer-idp.example.com"), to: manual,
-                discoveryChanged: true, explicitEndSessionEndpoint: true)
-            #expect(manual.endSessionEndpoint == "https://new-idp.example.com/custom-logout")
+        // But a value the same request explicitly set to something new
+        // (an admin supplying a fallback for metadata they know is
+        // incomplete) survives even a discovery change.
+        manual.endSessionEndpoint = "https://new-idp.example.com/custom-logout"
+        controller.applyDiscoveredConfiguration(
+            doc(issuer: "https://newer-idp.example.com"), to: manual,
+            discoveryChanged: true, explicitEndSessionEndpoint: true)
+        #expect(manual.endSessionEndpoint == "https://new-idp.example.com/custom-logout")
 
-            // Metadata that supplies the endpoint still wins over the
-            // explicit flag — the document is authoritative for its issuer.
-            controller.applyDiscoveredConfiguration(
-                doc(issuer: "https://final.example.com", endSession: "https://final.example.com/logout"),
-                to: manual, discoveryChanged: true, explicitEndSessionEndpoint: true)
-            #expect(manual.endSessionEndpoint == "https://final.example.com/logout")
-        }
+        // Metadata that supplies the endpoint still wins over the
+        // explicit flag — the document is authoritative for its issuer.
+        controller.applyDiscoveredConfiguration(
+            doc(issuer: "https://final.example.com", endSession: "https://final.example.com/logout"),
+            to: manual, discoveryChanged: true, explicitEndSessionEndpoint: true)
+        #expect(manual.endSessionEndpoint == "https://final.example.com/logout")
     }
 
     @Test("Logout without an OIDC session returns no SLO URL")

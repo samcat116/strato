@@ -23,79 +23,30 @@ final class HierarchyPathResolverTests {
         try await app.shutdownForTesting()
     }
 
-    @Test("path for a project under a nested OU walks org -> OU chain -> project")
-    func testProjectPathViaNestedOU() async throws {
+    @Test("A path runs from the organization through its folders to the entity")
+    func pathsWalkFromTheOrganization() async throws {
         try await withApp { app, builder in
             let org = try await builder.createOrganization(name: "Acme")
             let eng = try await builder.createOU(name: "Engineering", description: "d", organization: org)
             let backend = try await builder.createOU(
                 name: "Backend", description: "d", organization: org, parentOU: eng)
-            let project = try await builder.createProject(name: "API", description: "d", ou: backend)
+            let nested = try await builder.createProject(name: "API", description: "d", ou: backend)
+            let direct = try await builder.createProject(name: "Standalone", description: "d", organization: org)
+            let vm = try await builder.createVM(name: "web-1", project: nested)
 
-            let path = try await HierarchyPathResolver.buildEntityPath(
-                entityType: "project",
-                entityID: project.id!,
-                organizationID: org.id!,
-                on: app.db
-            )
-
-            #expect(path.map { $0.type } == ["organization", "organizational_unit", "organizational_unit", "project"])
-            #expect(path.map { $0.name } == ["Acme", "Engineering", "Backend", "API"])
-        }
-    }
-
-    @Test("path for a VM appends org -> OU -> project -> vm")
-    func testVMPath() async throws {
-        try await withApp { app, builder in
-            let org = try await builder.createOrganization(name: "Acme")
-            let eng = try await builder.createOU(name: "Engineering", description: "d", organization: org)
-            let project = try await builder.createProject(name: "API", description: "d", ou: eng)
-            let vm = try await builder.createVM(name: "web-1", project: project)
-
-            let path = try await HierarchyPathResolver.buildEntityPath(
-                entityType: "vm",
-                entityID: vm.id!,
-                organizationID: org.id!,
-                on: app.db
-            )
-
-            #expect(path.map { $0.type } == ["organization", "organizational_unit", "project", "vm"])
-            #expect(path.last?.name == "web-1")
-        }
-    }
-
-    @Test("path for a project directly under the organization is org -> project")
-    func testProjectPathDirectOrg() async throws {
-        try await withApp { app, builder in
-            let org = try await builder.createOrganization(name: "Acme")
-            let project = try await builder.createProject(name: "Standalone", description: "d", organization: org)
-
-            let path = try await HierarchyPathResolver.buildEntityPath(
-                entityType: "project",
-                entityID: project.id!,
-                organizationID: org.id!,
-                on: app.db
-            )
-
-            #expect(path.map { $0.type } == ["organization", "project"])
-            #expect(path.map { $0.name } == ["Acme", "Standalone"])
-        }
-    }
-
-    @Test("unknown entity type yields only the organization root")
-    func testUnknownEntityType() async throws {
-        try await withApp { app, builder in
-            let org = try await builder.createOrganization(name: "Acme")
-
-            let path = try await HierarchyPathResolver.buildEntityPath(
-                entityType: "widget",
-                entityID: UUID(),
-                organizationID: org.id!,
-                on: app.db
-            )
-
-            #expect(path.map { $0.type } == ["organization"])
-            #expect(path.first?.name == "Acme")
+            let folders = ["organizational_unit Engineering", "organizational_unit Backend"]
+            let cases: [(type: String, id: UUID, path: [String])] = [
+                ("project", try nested.requireID(), ["organization Acme"] + folders + ["project API"]),
+                ("vm", try vm.requireID(), ["organization Acme"] + folders + ["project API", "vm web-1"]),
+                ("project", try direct.requireID(), ["organization Acme", "project Standalone"]),
+                // An unknown type yields only the root.
+                ("widget", UUID(), ["organization Acme"]),
+            ]
+            for (type, id, expected) in cases {
+                let path = try await HierarchyPathResolver.buildEntityPath(
+                    entityType: type, entityID: id, organizationID: org.requireID(), on: app.db)
+                #expect(path.map { "\($0.type) \($0.name)" } == expected)
+            }
         }
     }
 }

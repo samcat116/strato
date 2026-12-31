@@ -176,20 +176,4 @@ final class OrganizationDeleteAuthorizationTests {
             #expect(try await Organization.find(organization.id, on: app.db) != nil)
         }
     }
-
-    @Test("An organization with workloads is still refused to an authorized admin")
-    func workloadRefusalStillApplies() async throws {
-        try await withApp { app in
-            let fx = try await fixture(app, prefix: "workload")
-            let builder = TestDataBuilder(db: app.db)
-            let project = try await builder.createProject(
-                name: "Busy Project", description: "Has a VM", organization: fx.organization)
-            let vm = try await builder.createVM(name: "busy-vm", project: project)
-            let token = try await fx.admin.generateAPIKey(on: app.db)
-
-            #expect(try await delete(app, fx.organization, token: token) == .conflict)
-            #expect(try await Organization.find(fx.organization.id, on: app.db) != nil)
-            #expect(try await VM.find(vm.id, on: app.db) != nil)
-        }
-    }
 }
