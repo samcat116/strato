@@ -15,9 +15,13 @@ enum DesiredStateScope: Sendable {
     /// load balancers, floating IPs.
     case networkControllers(ofNetworks: [UUID])
 
-    /// Security group rules and memberships, which the network controllers of
-    /// all sites with a workload of the project write.
+    /// Security group rules, which the network controllers of all sites with a
+    /// workload of the project write.
     case securityGroups(ofProject: UUID)
+
+    /// The security groups of one network interface. Besides those controllers,
+    /// the workload's host is told them, and the host that its VM is moving to.
+    case securityGroupMembership(ofInterface: UUID, inProject: UUID)
 
     /// Settings that also reach the workloads on these networks.
     case networks([UUID])
@@ -39,11 +43,10 @@ enum DesiredStateScope: Sendable {
         case .networkControllers(ofNetworks: let networkIDs):
             agents = Self.controllers(ofNetworks: "ANY(\(bind: networkIDs))")
         case .securityGroups(ofProject: let projectID):
+            agents = Self.controllers(ofProject: projectID)
+        case .securityGroupMembership(ofInterface: let interfaceID, inProject: let projectID):
             agents = """
-                a.id IN (SELECT s.network_controller_agent_id FROM sites s JOIN agents host ON host.site_id = s.id
-                    WHERE upper(host.id::text) IN (
-                        SELECT upper(hypervisor_id) FROM vms WHERE project_id = \(bind: projectID)
-                        UNION SELECT upper(hypervisor_id) FROM sandboxes WHERE project_id = \(bind: projectID)))
+                \(Self.controllers(ofProject: projectID)) OR \(Self.hosts(ofInterfaces: "n.id = \(bind: interfaceID)"))
                 """
         case .networks(let networkIDs):
             agents = Self.consumers(ofNetworks: "ANY(\(bind: networkIDs))")
@@ -79,18 +82,32 @@ enum DesiredStateScope: Sendable {
         """
     }
 
-    /// The network controllers, the hosts of every VM and sandbox on the
-    /// networks, and the hosts that such a VM is moving to.
-    private static func consumers(ofNetworks networks: SQLQueryString) -> SQLQueryString {
+    private static func controllers(ofProject projectID: UUID) -> SQLQueryString {
         """
-        \(controllers(ofNetworks: networks)) OR upper(a.id::text) IN (
+        a.id IN (SELECT s.network_controller_agent_id FROM sites s JOIN agents host ON host.site_id = s.id
+            WHERE upper(host.id::text) IN (
+                SELECT upper(hypervisor_id) FROM vms WHERE project_id = \(bind: projectID)
+                UNION SELECT upper(hypervisor_id) FROM sandboxes WHERE project_id = \(bind: projectID)))
+        """
+    }
+
+    /// The network controllers and the hosts of every workload on the networks.
+    private static func consumers(ofNetworks networks: SQLQueryString) -> SQLQueryString {
+        "\(controllers(ofNetworks: networks)) OR \(hosts(ofInterfaces: "n.logical_network_id = \(networks)"))"
+    }
+
+    /// The hosts of the VMs and sandboxes with these network interfaces (`n`),
+    /// and the hosts that such a VM is moving to.
+    private static func hosts(ofInterfaces interfaces: SQLQueryString) -> SQLQueryString {
+        """
+        upper(a.id::text) IN (
             SELECT upper(v.hypervisor_id) FROM vm_network_interfaces n JOIN vms v ON v.id = n.vm_id
-            WHERE n.logical_network_id = \(networks)
+            WHERE \(interfaces)
             UNION SELECT upper(b.hypervisor_id) FROM sandbox_network_interfaces n JOIN sandboxes b ON b.id = n.sandbox_id
-            WHERE n.logical_network_id = \(networks)
+            WHERE \(interfaces)
             UNION SELECT upper(m.target_agent_id::text) FROM vm_migrations m
             JOIN vm_network_interfaces n ON n.vm_id = m.vm_id
-            WHERE m.finished_at IS NULL AND n.logical_network_id = \(networks))
+            WHERE m.finished_at IS NULL AND \(interfaces))
         """
     }
 }

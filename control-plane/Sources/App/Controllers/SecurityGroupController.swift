@@ -387,8 +387,8 @@ struct SecurityGroupController: RouteCollection {
         // sandbox attach changes the group closure the topology authority
         // receives, so skipping the sync would leave the new port group
         // unrealized until the next periodic pass.
-        await req.application.agentService.syncDesiredState(of: .securityGroups(ofProject: group.$project.id))
-        if let hostID = target.hostID { await req.application.agentService.ringDesiredStateDoorbell(agentId: hostID) }
+        await req.application.agentService.syncDesiredState(
+            of: .securityGroupMembership(ofInterface: target.interfaceID, inProject: group.$project.id))
 
         req.logger.info(
             "Security group attached",
@@ -437,8 +437,8 @@ struct SecurityGroupController: RouteCollection {
 
         // Both workloads, for the same reason as the attach path: a detach can
         // drop the last NIC referencing a group, which retires its port group.
-        await req.application.agentService.syncDesiredState(of: .securityGroups(ofProject: group.$project.id))
-        if let hostID = target.hostID { await req.application.agentService.ringDesiredStateDoorbell(agentId: hostID) }
+        await req.application.agentService.syncDesiredState(
+            of: .securityGroupMembership(ofInterface: target.interfaceID, inProject: group.$project.id))
 
         req.logger.info(
             "Security group detached",
@@ -479,14 +479,6 @@ struct SecurityGroupController: RouteCollection {
         }
         let workload: Workload
         let interfaceID: UUID
-
-        /// The host is told its workloads' group ids.
-        var hostID: String? {
-            switch workload {
-            case .vm(let vm): return vm.hypervisorId
-            case .sandbox(let sandbox): return sandbox.hypervisorId
-            }
-        }
 
         var workloadDescription: String {
             switch workload {

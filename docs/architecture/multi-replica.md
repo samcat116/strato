@@ -91,7 +91,7 @@ agent.
   | Change | Woken |
   | --- | --- |
   | Security group rules | Network controllers of the sites the project runs in |
-  | Security group attachments | The same, and the workload's host |
+  | Security group attachments | The same, the workload's host, and the host a VM is moving to |
   | ACLs, load balancers, floating IP attachments | Network controller of the network's site |
   | Network settings | The network controller and the hosts of the network's workloads |
   | DNS records, attachments, zone and VM names | Hosts and network controllers of every network of the zone, in all sites |

@@ -143,6 +143,32 @@ struct DesiredStateScopeTests {
         }
     }
 
+    @Test("A group attached to a VM that is being moved also wakes the host it is moving to")
+    func securityGroupsOfAMovingVM() async throws {
+        try await withFixture { fixture in
+            let vm = fixture.frontVM
+            let destination = try #require(
+                try await Agent.query(on: fixture.app.db).filter(\.$name == "a-idle").first()?.requireID())
+            try await VMMigration(
+                vmID: vm.requireID(), sourceAgentID: #require(vm.hypervisorId.flatMap(UUID.init(uuidString:))),
+                targetAgentID: destination, requestedByID: nil, deadline: Date().addingTimeInterval(600)
+            ).create(on: fixture.app.db)
+
+            let other = try fixture.id(
+                try await fixture.send(
+                    .POST, "/api/security-groups",
+                    ["name": "db", "projectId": fixture.project.requireID().uuidString]))
+            for action in ["attach", "detach"] {
+                try await fixture.expect(
+                    Fixture.siteAHosts.union(["b-controller"]), wokenBy: "\(action)ed group of a moving VM"
+                ) {
+                    try await fixture.send(
+                        .POST, "/api/security-groups/\(other)/\(action)", ["vmId": vm.requireID().uuidString])
+                }
+            }
+        }
+    }
+
     @Test("ACLs, load balancers and floating IPs wake the network controller of the network's site")
     func siteTopology() async throws {
         try await withFixture { fixture in
