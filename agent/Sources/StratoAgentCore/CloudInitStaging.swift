@@ -87,6 +87,9 @@ final class CloudInitStaging {
 
     deinit {
         if ownsDescriptors {
+            // Closing alone isn't enough. A child that another task is starting
+            // has a copy of the descriptor, and so the lock, until it executes.
+            _ = flock(descriptor, LOCK_UN)
             _ = closeDescriptor(descriptor)
             _ = closeDescriptor(parent)
         }
