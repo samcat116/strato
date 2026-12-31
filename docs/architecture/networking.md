@@ -318,11 +318,20 @@ services see the host as the source. Allow for this in accounting and limits.
 the tunnel and bridge, block translated access to reported site host
 addresses, and block new inbound traffic to the translator pool. The agent
 watches for firewall reloads and stops its translator on restoration failure.
-Keep host address reports current as hosts join or change addresses.
+It starts the translator again once the rules are back. A routing rule refuses
+guest packets to `64:ff9b::/96` that these rules haven't marked, so nothing is
+translated while they are missing. The mark is `0x10000000`; don't use this bit
+for anything else on the host.
+
+Keep host address reports current as hosts join or change addresses. They
+include IPv4 addresses on `lo`. Machines that aren't site hosts, such as a
+separate control plane, aren't covered: translated traffic reaches their public
+addresses like any other internet traffic.
 
 Check **Agents → Tayga** and the site's uplink warnings. A failed tunnel
 ping triggers a local restart and retries before the host loses gateway
-eligibility. A move also moves native egress and resets open translated
+eligibility. The agent checks every 3 seconds and tells the control plane about
+a loss at once. A move also moves native egress and resets open translated
 connections. If every candidate fails, the existing bindings stay in place.
 A probe checks the local translator. It cannot verify the internet path.
 
@@ -331,6 +340,8 @@ A probe checks the local translator. It cannot verify the internet path.
 Measured on 2026-12-31 with Tayga 0.9.7 and one worker, on two KVM hosts that
 were VMs on one machine. One host was the network controller, the other the
 gateway. The gap is the longest time without a successful new HTTP request.
+The agents in this test didn't report a failed Tayga at once yet, so the second
+row is an upper limit.
 
 | Event | LAN site | BGP site |
 | --- | --- | --- |
@@ -346,14 +357,8 @@ gateway. The gap is the longest time without a successful new HTTP request.
   floating IPs keep working.
 - After a boot the firewall rules load about 2 s before the translated route
   exists.
-- After `systemctl restart nftables`, NAT64 can be off for up to 18 s
-  ([#2279](https://github.com/samcat116/strato/issues/2279)).
 - `network` mode was tested with a LAN's own translator and with a simulated one
   on another prefix.
-
-After a change of the NAT64 setting, restart the site's agents until
-[#2277](https://github.com/samcat116/strato/issues/2277) is fixed. Until then a
-running resolver keeps its old answers.
 
 #### Throughput
 

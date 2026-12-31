@@ -26,8 +26,21 @@ extension NetworkServiceLinux {
             translatorStatus = .failed("The NAT64 firewall could not be restored")
             return
         }
+        await keepTranslatorGuard()
         guard await !probeTranslator() else { return }
         do { try await restartTranslator() } catch { translatorStatus = .failed(error.localizedDescription) }
+    }
+
+    /// A restart of systemd-networkd can remove routing rules that it didn't make.
+    private func keepTranslatorGuard() async {
+        guard let ingress = usesTranslationBridge ? NAT64.bridge : hostUplinkBridge else { return }
+        do {
+            let result = try await runProcess("ip", NAT64.addGuard(ingress: ingress))
+            guard result.status != 0, !result.output.contains("File exists") else { return }
+            logger.error("Cannot restore the routing rule that guards NAT64: \(result.output)")
+        } catch {
+            logger.error("Cannot restore the routing rule that guards NAT64: \(error)")
+        }
     }
 
     /// Any answer will do: a busy translator can lose one, and a restart cuts
@@ -107,7 +120,8 @@ extension NetworkServiceLinux {
             let config = try writeIfChanged(
                 NAT64.configuration(cores: ProcessInfo.processInfo.processorCount),
                 at: NAT64.directory + "/tayga.conf")
-            let unit = try writeIfChanged(NAT64.service(binary: binary, lan: lan, links: links), at: Self.unitPath)
+            let unit = try writeIfChanged(
+                NAT64.service(binary: binary, ingress: ingress, links: links), at: Self.unitPath)
             if unit { try await run("systemctl", ["daemon-reload"]) }
             if unit
                 || !(FileManager.default.fileExists(
