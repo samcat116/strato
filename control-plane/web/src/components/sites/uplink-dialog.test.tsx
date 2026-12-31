@@ -14,11 +14,11 @@ const host = (agentId: string, isGatewayHost = true) => ({
   canCarryTraffic: agentId !== "down",
 });
 
-function open(current: SiteUplink, onClose = () => {}) {
+function open(current: SiteUplink, onClose = () => {}, client = new QueryClient()) {
   vi.spyOn(sitesApi, "getUplink").mockResolvedValue(current);
   const update = vi.spyOn(sitesApi, "updateUplink").mockResolvedValue(current);
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <UplinkDialog site={{ id: "s1", name: "Lab" } as Site} onClose={onClose} />
     </QueryClientProvider>
   );
@@ -49,6 +49,40 @@ describe("UplinkDialog", () => {
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith("s1", { type: "lan", gateway: "192.0.2.1/24" })
     );
+  });
+
+  it("reads upstream NAT64 and clears its prefix when switching to gateway hosts", async () => {
+    const update = open(site({
+      type: "lan", gateway: "192.0.2.1/24", gateway6: "2001:db8::1/64",
+      nat64: "network", nat64Prefix: "2001:db8:64::/96",
+    }));
+    await screen.findByDisplayValue("2001:db8:64::/96");
+    fireEvent.change(field("NAT64"), { target: { value: "gateway" } });
+    expect(screen.queryByLabelText("NAT64 prefix")).toBeNull();
+    fireEvent.click(save());
+    await waitFor(() => expect(update).toHaveBeenCalledWith("s1", {
+      type: "lan", gateway: "192.0.2.1/24", gateway6: "2001:db8::1/64", nat64: "gateway",
+    }));
+  });
+
+  it("updates the site in cached lists without invalidating unrelated sites", async () => {
+    const client = new QueryClient();
+    const list = ["sites", { orgId: null }];
+    const other = ["sites", "s2", "uplink"];
+    client.setQueryData(list, [{ id: "s1", nat64: "off" }, { id: "s2", nat64: "network" }]);
+    client.setQueryData(other, site({}));
+    const current = site({ type: "lan", gateway: "192.0.2.1/24", nat64: "off" });
+    const update = open(current, () => {}, client);
+    update.mockResolvedValue({ ...current, nat64: "gateway" });
+    await screen.findByDisplayValue("192.0.2.1/24");
+    fireEvent.change(field("NAT64"), { target: { value: "gateway" } });
+    fireEvent.click(save());
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    await waitFor(() => expect(client.getQueryData(list)).toEqual([
+      { id: "s1", nat64: "gateway" }, { id: "s2", nat64: "network" },
+    ]));
+    expect(client.getQueryState(list)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(other)?.isInvalidated).toBe(false);
   });
 
   it("limits the gateway hosts, and needs at least one", async () => {

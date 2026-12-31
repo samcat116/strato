@@ -210,8 +210,9 @@ export function CreateNetworkDialog({
           </div>
           <NetworkServicesFields
             hasIpv4={ipv4.enabled}
+            nat64={site?.nat64}
             uplinkWarning={
-              site?.hasIPv6Uplink === false && !ipv4.enabled
+              site?.hasIPv6Uplink === false && !ipv4.enabled && site.nat64 !== "gateway"
                 ? "This site has no IPv6 uplink, so guests can't reach the internet without an IPv4 subnet."
                 : undefined
             }

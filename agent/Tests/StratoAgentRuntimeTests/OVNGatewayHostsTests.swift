@@ -163,6 +163,95 @@ final class OVNGatewayHostsTests {
         }
     }
 
+    @Test("NAT64 mirrors all gateway priorities and keeps them when every translator is down")
+    func nat64Priorities() async throws {
+        try await withTwoHosts { agent, manager in
+            for var settings in [site("nc", "b", "c"), site()] {
+                settings.translation.managed = true
+                await agent.setSiteUplink(settings)
+                try await agent.ensureGatewayChassis(for: router, networkController: "ovn-nc")
+                try await agent.reconcileTranslationPort(router)
+                func targets(_ name: String) async throws -> [GatewayChassisTarget] {
+                    let port = try #require(try await manager.getLogicalRouterPort(named: name))
+                    return try await agent.gatewayChassisBindings(of: port).map(\.target)
+                        .sorted { $0.priority > $1.priority }
+                }
+                let primary = try await targets(router.externalRouterPortName)
+                #expect(primary.count == 3)
+                #expect(try await targets(NAT64.Port(key: router.routerKey).name) == primary)
+            }
+        }
+    }
+
+    @Test("The next watch pass repairs a NAT64 move that stopped after the external port moved")
+    func retryPartialNAT64Move() async throws {
+        try await withTwoHosts { agent, manager in
+            var settings = site("nc", "b")
+            settings.translation.managed = true
+            await agent.setSiteUplink(settings)
+            try await agent.reconcileTranslationPort(router)
+            let start = ContinuousClock.now
+            try await agent.checkGateways(networkController: "ovn-nc", up: ["ovn-b"], at: start, inUse: { _ in [] })
+
+            // Only the first OVN write took effect. The next pass has no external move left to make.
+            let port = try #require(try await manager.getLogicalRouterPort(named: router.externalRouterPortName))
+            let existing = try await agent.gatewayChassisBindings(of: port)
+            let target = GatewayChassisTarget(chassisName: "ovn-nc", priority: 3, isFromSite: true)
+            try await agent.apply(
+                GatewayChassisPlan.steps(targets: [target], existing: existing), toPort: port.name)
+            #expect(Set(try await manager.getGatewayChassis().map(\.chassis_name)) == ["ovn-nc", "ovn-b"])
+            try await agent.checkGateways(
+                networkController: "ovn-nc", up: [], at: start + .seconds(5), inUse: { _ in [] })
+            #expect(try await manager.getGatewayChassis().map(\.chassis_name) == ["ovn-nc", "ovn-nc"])
+        }
+    }
+
+    @Test("NAT64 and external gateway ports follow the same two-host failover")
+    func nat64Failover() async throws {
+        try await withTwoHosts { agent, manager in
+            var settings = site("nc", "b")
+            settings.translation.managed = true
+            settings.optionalGatewayCidr6 = "2001:db8::1/64"
+            var dual = router
+            dual.uplinkAddress6 = "2001:db8::17"
+            let floating = DesiredDNATRule(
+                externalIP: "203.0.113.18", logicalIP: "10.1.0.10", logicalPort: nil, externalMAC: nil)
+            await agent.setSiteUplink(settings)
+            let port = NAT64.Port(key: router.routerKey)
+            let subnet = "fd00::/64"
+            for _ in 0..<2 {
+                try await agent.reconcileTranslationPort(router)
+                try await agent.ensureSNAT(router: dual, logicalIP: subnet)
+                try await agent.ensureSNAT(router: dual, logicalIP: "10.1.0.0/24")
+                try await agent.ensureDNAT(router: router.name, rule: floating)
+            }
+            let gateway = try #require(try await manager.getLogicalRouterPort(named: port.name))
+            let rules = try await manager.getNATRules()
+            let external = try #require(try await manager.getLogicalRouterPort(named: router.externalRouterPortName))
+            #expect(rules.filter { $0.gateway_port == gateway.uuid }.map(\.external_ip) == [port.address])
+            #expect(
+                Set(rules.filter { $0.gateway_port == external.uuid }.map(\.external_ip)) == [
+                    "203.0.113.17", "203.0.113.18", "2001:db8::17",
+                ])
+            #expect(try await agent.staticRoutes(onRouter: router.name).map(\.nexthop) == [NAT64.gateway])
+            let start = ContinuousClock.now
+            for (seconds, up) in [(0, Set(["ovn-b"])), (5, Set<String>())] {
+                try await agent.checkGateways(
+                    networkController: "ovn-nc", up: up, at: start + .seconds(seconds), inUse: { _ in [] })
+                let hosts = try await manager.getGatewayChassis().map(\.chassis_name)
+                #expect(hosts == Array(repeating: seconds == 0 ? "ovn-b" : "ovn-nc", count: 2))
+            }
+            await agent.setSiteUplink(site("nc", "b"))
+            try await agent.ensureSNAT(router: router, logicalIP: subnet)
+            try await agent.removeSwitchRouterPort(name: port.peer)
+            try await agent.removeRouterPort(name: port.name)
+            try await agent.removeExternalSwitch(name: NAT64.switchName)
+            #expect(try await manager.getLogicalSwitch(named: NAT64.switchName) == nil)
+            #expect(try await manager.getNATRules().count == 2)
+            #expect(try await agent.staticRoutes(onRouter: router.name).isEmpty)
+        }
+    }
+
     @Test("With two hosts, the agent moves the gateway when its host stops answering, and later back")
     func twoHostFailover() async throws {
         try await withTwoHosts { agent, manager in

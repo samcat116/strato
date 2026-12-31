@@ -69,6 +69,15 @@ struct HostSetupInstallerTests {
         #expect(try files(setup) == before)
     }
 
+    @Test("The checked Tayga asset installs directly and the next run recognizes the version")
+    func installTayga() async throws {
+        var setup = try upToDateHost()
+        defer { setup.remove() }
+        setup.versions["/usr/local/bin/tayga"] = nil
+        #expect(try await installer(setup).run(.everything).map(\.id) == ["tayga"])
+        #expect(try await installer(setup).plan().changes.isEmpty)
+    }
+
     @Test("Without an operator, only what nobody notices happens")
     func automatic() async throws {
         var setup = try upToDateHost()

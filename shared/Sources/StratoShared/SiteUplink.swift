@@ -3,8 +3,8 @@ import Foundation
 public typealias SiteUplinkType = Strato_Agent_V1_SiteUplinkType
 
 /// How the receiving agent's site reaches the outside network (STR-433, ADR
-/// 0017): what its hosts must agree on. Every agent of the site gets the same
-/// value. A message without one means a site that nobody has set a type for,
+/// 0017). Gateway candidates and the NAT64 prefix are shared. Whether to run
+/// the translator depends on the host. A message without one means a site that nobody has set a type for,
 /// which takes its uplink from the agents' own configuration.
 public typealias DesiredSiteUplink = Strato_Agent_V1_DesiredSiteUplink
 extension Strato_Agent_V1_DesiredSiteUplink {

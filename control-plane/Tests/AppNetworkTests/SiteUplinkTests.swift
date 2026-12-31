@@ -73,13 +73,14 @@ struct SiteUplinkTests {
 
         /// Sends a heartbeat of the agent.
         func beat(
-            _ agentID: String, chassisName: String? = nil, uplinkReady: Bool? = nil, addresses: [String]? = nil
+            _ agentID: String, chassisName: String? = nil, uplinkReady: Bool? = nil, nat64Ready: Bool? = nil,
+            addresses: [String]? = nil
         ) async throws {
             let agent = try #require(try await Agent.find(UUID(uuidString: agentID), on: app.db))
             try await app.agentService.updateAgentHeartbeat(
                 AgentHeartbeatMessage(
                     agentId: agentID, resources: agent.resources, chassisName: chassisName, uplinkReady: uplinkReady,
-                    hostAddresses: addresses),
+                    nat64Ready: nat64Ready, hostAddresses: addresses),
                 fromAgentKey: agent.identity.key)
         }
 
@@ -119,6 +120,86 @@ struct SiteUplinkTests {
                     app: app, builder: builder, project: project, site: site,
                     token: try await admin.generateAPIKey(on: app.db),
                     memberToken: try await member.generateAPIKey(on: app.db)))
+        }
+    }
+
+    @Test("NAT64 is opt-in, independently gated and recovers without reassigning hosts")
+    func nat64() async throws {
+        try await withFixture { f in
+            let caps = [AgentProtocolCompatibility.siteUplink, AgentProtocolCompatibility.nat64]
+            let a = try await f.addAgent("a", capabilities: caps)
+            let b = try await f.addAgent("b", capabilities: caps)
+            #expect(try await f.current().nat64 == .off)
+            var request = UpdateSiteUplinkRequest(type: .lan, gateway: "192.0.2.1/24", nat64: .network)
+            func put() async throws -> HTTPStatus {
+                try await f.send(.PUT, "uplink", body: request).status
+            }
+            #expect(try await put() == .badRequest)
+            request.gateway6 = "2001:db8::1/64"
+            #expect(try await put() == .ok)
+            #expect(try await f.current().nat64Prefix == "64:ff9b::/96")
+            request.nat64Prefix = "2001:db8:1234::1/96"
+            #expect(try await put() == .badRequest)
+            request.nat64Prefix = "2001:db8:1234::/96"
+            #expect(try await put() == .ok)
+            let network = try #require(try await f.desired(a)?.optionalTranslation)
+            #expect(!network.managed && network.synthesize && !network.runTranslator)
+            #expect(network.prefix == request.nat64Prefix)
+            request.nat64 = .gateway
+            #expect(try await put() == .badRequest)
+            request.nat64Prefix = nil
+            request.gateway6 = nil
+            #expect(try await put() == .ok)
+            try await f.beat(a, chassisName: "a", uplinkReady: true, nat64Ready: true, addresses: ["192.0.2.4/24"])
+            try await f.beat(b, chassisName: "b", uplinkReady: true, nat64Ready: false, addresses: ["192.0.2.5/24"])
+            #expect(try await f.gatewayHosts() == ["a"])
+            let recovering = try #require(try await f.desired(b)?.optionalTranslation)
+            #expect(recovering.runTranslator && recovering.translateAll && recovering.synthesize)
+            #expect(recovering.addresses.values == ["192.0.2.1", "192.0.2.4", "192.0.2.5"])
+            try await f.beat(a, nat64Ready: false)
+            #expect(try await f.gatewayHosts() == [])
+            #expect(try await f.desired(b)?.translation.synthesize == false)
+            try await f.beat(b, nat64Ready: true)
+            #expect(try await f.gatewayHosts() == ["b"])
+            let joining = try await f.addAgent("joining", capabilities: caps)
+            #expect(try await f.desired(b)?.translation.runTranslator == false)
+            try await f.beat(joining, addresses: ["192.0.2.6/24"])
+            let ready = try #require(try await f.desired(b)?.optionalTranslation)
+            #expect(ready.runTranslator && ready.addresses.values.contains("192.0.2.6"))
+            request.nat64 = .off
+            #expect(try await put() == .ok)
+            #expect(try await f.desired(a)?.hasTranslation == false)
+            #expect(try await f.gatewayHosts() == ["a", "b"])
+            _ = try await f.addAgent("old")
+            request.nat64 = .gateway
+            #expect(try await put() == .conflict)
+        }
+    }
+
+    @Test("DNS64 follows external IPv6-only networks in the same snapshot as their uplink")
+    func dns64Scope() async throws {
+        try await withFixture { f in
+            let agent = try await f.addAgent(
+                "host", capabilities: [AgentProtocolCompatibility.siteUplink, AgentProtocolCompatibility.nat64])
+            let request = UpdateSiteUplinkRequest(
+                type: .lan, gateway: "192.0.2.1/24", gateway6: "2001:db8::1/64", nat64: .network)
+            #expect(try await f.send(.PUT, "uplink", body: request).status == .ok)
+            let external = try LogicalNetwork(
+                name: "v6", subnet: nil, subnet6: "fd12::/64", gateway6: "fd12::1",
+                projectID: f.project.requireID(), siteID: f.site.requireID())
+            try await external.save(on: f.app.db)
+            let dual = try await f.builder.createNetwork(
+                name: "dual", project: f.project, subnet6: "fd13::/64", gateway6: "fd13::1", site: f.site)
+            func eligible() async throws -> [String]? {
+                try await DesiredStateAssembler(app: f.app).networkSnapshot(
+                    ids: [external.requireID(), dual.requireID()], siteID: f.site.requireID(),
+                    agentID: #require(UUID(uuidString: agent)), on: f.app.db
+                ).siteUplink?.translation.networks.values
+            }
+            #expect(try await eligible() == [external.requireID().uuidString])
+            external.externalAccess = false
+            try await external.save(on: f.app.db)
+            #expect(try await eligible() == [])
         }
     }
 

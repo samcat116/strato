@@ -43,7 +43,7 @@ export function Ipv4Fields({
         <CheckboxField
           id="networkIpv4Enabled"
           label="IPv4 subnet"
-          info="Also gives VMs an IPv4 address, from /8 to /30. They need one to reach services without IPv6, such as GitHub, and to use floating IPs and load balancers."
+          info="Also gives VMs an IPv4 address, from /8 to /30. They need one to use floating IPs and load balancers."
           checked={value.enabled}
           onCheckedChange={(enabled) => onChange({ ...value, enabled })}
           className="h-3.5 items-center"

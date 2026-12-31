@@ -1,0 +1,144 @@
+import Foundation
+import StratoShared
+import Testing
+@testable import StratoAgentCore
+
+@Suite("NAT64")
+struct NAT64Tests {
+    @Test("Only eligible networks get DNS64 in their catch-all block")
+    func dns64() throws {
+        let id = UUID()
+        var site = DesiredSiteUplink(type: .lan, gatewayCIDR: "192.0.2.1/24", addressPools: [], gatewayHosts: [])
+        site.translation.prefix = "2001:db8:64::/96"
+        site.translation.networks.values = [id.uuidString]
+        func render(_ network: UUID) -> String {
+            CoreDNSZoneRenderer.render(networks: [
+                .init(
+                    networkId: network, bindAddresses: ["fd00::1"], zones: [], upstreams: ["192.0.2.2"],
+                    searchDomain: nil, dns64: .init(networkID: network, site: site))
+            ]).files[0].contents
+        }
+        #expect(!render(id).contains("dns64"))
+        site.translation.synthesize = true
+        #expect(render(id).contains("prefix 2001:db8:64::/96"))
+        #expect(!render(id).contains("translate_all"))
+        #expect(!render(UUID()).contains("dns64"))
+        site.translation.translateAll = true
+        #expect(render(id).contains("translate_all"))
+        site.translation.prefix = "::/0\n}"
+        #expect(!render(id).contains("dns64"))
+    }
+
+    @Test("The transit ports separate projects even with identical subnets")
+    func addresses() throws {
+        let a = NAT64.Port(key: "a")
+        let b = NAT64.Port(key: "b")
+        #expect(a.address != b.address && a.mac != b.mac)
+        #expect(a.address == NAT64.Port(key: "a").address)
+        let subnet = try #require(IPv6CIDR(NAT64.gateway + "/64"))
+        #expect(subnet.contains(try #require(IPv6Address(a.address))))
+        #expect(try #require(IPv6CIDR("64:ff9b:1::/48")).overlaps(subnet))
+    }
+
+    @Test("A withdrawn uplink drops both sides of the transit port and the shared switch")
+    func withdrawal() {
+        let router = DesiredRouter(name: "lr-a", routerKey: "a", ports: [], snatSubnets: ["fd12::/64"])
+        let port = NAT64.Port(key: "a")
+        let plan = NetworkTopologyPlan(switches: [], routers: [router], usesTranslationBridge: true)
+        #expect(plan.expectedTopology.routerPortNames.contains(port.name))
+        #expect(plan.expectedTopology.switchRouterPortNames.contains(port.peer))
+        #expect(plan.expectedTopology.externalSwitchNames.contains(NAT64.switchName))
+        let withdrawn = plan.expectedTopology(withoutUplinksOn: [router.name])
+        #expect(!withdrawn.routerPortNames.contains(port.name))
+        #expect(!withdrawn.switchRouterPortNames.contains(port.peer))
+        #expect(!withdrawn.externalSwitchNames.contains(NAT64.switchName))
+    }
+
+    @Test("NAT64 uses public IPv4 routes and their next hops without treating an IPv6 default as IPv4")
+    func egress() throws {
+        var host = try HostRouting(
+            addressJSON: "[]",
+            routeJSON: [
+                """
+                [{"dst":"8.8.8.0/24","nexthops":[{"dev":"wan1"},{"dev":"wan2"}]},
+                 {"dst":"1.1.1.1","dev":"wan2"},{"dst":"10.0.0.0/8","dev":"private"},
+                 {"dst":"9.0.0.0/8","dev":"br-ex"},{"dst":"192.168.240.0/20","dev":"strato64"},
+                 {"dst":"1.0.0.1","dev":"guest"},{"dst":"1.0.0.2","dev":"lo"}]
+                """,
+                #"[{"dst":"default","dev":"wan6"},{"dst":"2001:db8::/64","dev":"v6"}]"#,
+            ], ruleJSON: "", devices: [], guestDevices: ["guest"])
+        #expect(!NAT64.egress(host, ingress: "br-ex").hasDefault)
+        host.routes.append(.init(destination: "default", device: "wan0"))
+        let (links, hasDefault) = NAT64.egress(host, ingress: "br-ex")
+        #expect(hasDefault)
+        #expect(links == ["wan0", "wan1", "wan2"])
+        let rules = try NAT64.firewall(ingress: "br-ex", addresses: [], links: links)
+        let service = NAT64.service(binary: "/usr/local/bin/tayga", lan: false, links: links)
+        for link in links {
+            #expect(rules.contains("\"\(link)\""))
+            #expect(service.contains("/proc/sys/net/ipv4/conf/\(link)/forwarding"))
+        }
+    }
+
+    @Test("Only managed LAN translation adds the provider bridge to the host address report")
+    func bridgeInventory() {
+        var site = DesiredSiteUplink(type: .lan, gatewayCIDR: "192.0.2.1/24", addressPools: [], gatewayHosts: [])
+        let routing = HostRouting(addresses: [
+            .init(device: "br-ex", cidr: "192.0.2.3/24"), .init(device: NAT64.bridge, cidr: NAT64.gateway + "/64"),
+        ])
+        #expect(routing.ownAddresses(bridge: "br-ex", site: site).isEmpty)
+        site.translation.managed = false
+        #expect(routing.ownAddresses(bridge: "br-ex", site: site).isEmpty)
+        site.translation.managed = true
+        #expect(routing.ownAddresses(bridge: "br-ex", site: site).map(\.ip) == ["192.0.2.3"])
+        site.uplinkType = .bgp
+        #expect(routing.ownAddresses(bridge: "br-ex", site: site).isEmpty)
+    }
+
+    @Test("Overlaps include host routes and site pools but skip the translator's own routes")
+    func conflict() {
+        var host = HostRouting(routes: [
+            .init(destination: "default", device: "eth0"),
+            .init(destination: NAT64.pool, device: NAT64.device),
+        ])
+        #expect(NAT64.conflict(host, pools: []) == nil)
+        #expect(NAT64.conflict(host, pools: ["192.168.0.0/16"]) != nil)
+        host.routes.append(.init(destination: "192.168.240.33", device: "eth1"))
+        #expect(NAT64.conflict(host, pools: []) == "192.168.240.33")
+    }
+
+    @Test("The firewall precedes the routes and protects every reported host on both types of bridge")
+    func rules() throws {
+        for bridge in [NAT64.bridge, "br-provider"] {
+            let script = try NAT64.firewall(ingress: bridge, addresses: ["192.0.2.2", "192.0.2.1", "192.0.2.1"])
+            #expect(script.contains("elements = { 192.0.2.1, 192.0.2.2 }"))
+            #expect(script.contains("ip daddr @hosts4 counter drop"))
+            #expect(script.contains("ip6 daddr 64:ff9b::/96 iifname != \"\(bridge)\" counter drop"))
+            #expect(script.contains("ip daddr \(NAT64.pool) counter drop"))
+            #expect(script.contains("ip saddr \(NAT64.pool) masquerade"))
+        }
+        #expect(throws: HostFirewallError.self) { try NAT64.firewall(ingress: "br\"*\n", addresses: []) }
+        let unit = NAT64.service(binary: "/usr/local/bin/tayga", lan: true)
+        #expect(unit.contains("Requires=strato-nat64-firewall.service"))
+        let load = try #require(unit.range(of: "nft -f"))
+        let route = try #require(unit.range(of: "route add"))
+        #expect(load.lowerBound < route.lowerBound)
+        #expect(NAT64.configuration.contains("wkpf-strict yes"))
+    }
+
+    @Test("nft accepts both NAT64 bridge configurations", .enabled(if: UplinkFirewallRulesTests.canRunNFT))
+    func syntax() async throws {
+        for bridge in [NAT64.bridge, "br-provider"] {
+            try await UplinkFirewallRulesTests.check(
+                NAT64.firewall(ingress: bridge, addresses: ["192.0.2.5"], links: ["eth1"]))
+        }
+    }
+
+    @Test("An unused translator is not a missing dependency")
+    func dependency() async {
+        let idle = await TaygaDependencyModule(status: { .notNeeded }, version: { nil }).inspect()
+        #expect(!idle.isNeeded && idle.reason == nil)
+        let failure = await TaygaDependencyModule(status: { .failed("no route") }, version: { "0.9.7" }).inspect()
+        #expect(failure.reason?.message == "no route" && failure.installedVersion == "0.9.7")
+    }
+}

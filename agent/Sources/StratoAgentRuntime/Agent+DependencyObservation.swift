@@ -135,6 +135,15 @@ extension Agent {
                 #if os(Linux)
                 registry.append(frrDependencyModule(systemd: systemd))
                 registry.append(coreDNSDependencyModule())
+                if let service {
+                    registry.append(
+                        TaygaDependencyModule(
+                            status: { await service.translatorHealth() ?? .notNeeded },
+                            version: {
+                                await DependencyVersionProbe.version(
+                                    candidates: [NAT64.binary], arguments: ["--help"])
+                            }))
+                }
                 #endif
                 if let service {
                     registry.append(SiteUplinkDependencyModule { await service.hostUplinkHealth() })
@@ -300,8 +309,8 @@ extension Agent {
             guard !shutdownRequested, let dependencyManager else { return }
             // Delivery 1 is observation-only. Even a future module accidentally
             // registered as repair-capable receives no lifecycle authority here.
-            await dependencyManager.refresh()
             await refreshUplinkFacts()
+            await dependencyManager.refresh()
             await refreshNetworkPorts()
         }
     }
@@ -347,6 +356,7 @@ extension Agent {
         // Kept when it can't be read: the host doesn't lose its name in OVN.
         if let name = try? await networkService.chassisName() { chassisName = name }
         uplinkReady = await networkService.uplinkReady()
+        nat64Ready = await networkService.translatorReady()
         networkDatabaseSite = await networkService.networkDatabaseSite()
         if let addresses = await networkService.hostAddresses() {
             // Sorted, or the same addresses could look like a change.

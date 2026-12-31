@@ -132,6 +132,11 @@ struct SiteUplinkAddressTests {
             site.uplinkGateway = "192.0.2.1/24"
             try await site.save(on: fixture.app.db)
             #expect(try await warning() == SiteUplinkAddressService.noIPv6Warning)
+            #expect(created.nat64 == .off)
+            site.nat64 = .gateway
+            try await site.save(on: fixture.app.db)
+            #expect(try await warning() == nil)
+            site.nat64 = .off
             site.uplinkGateway6 = "2001:db8::1/64"
             try await site.save(on: fixture.app.db)
             #expect(try await warning() == nil)

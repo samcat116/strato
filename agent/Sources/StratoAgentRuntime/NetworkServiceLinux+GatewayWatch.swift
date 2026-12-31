@@ -139,11 +139,15 @@ extension NetworkServiceLinux {
         hosts[networkController] = isCutOff ? .unreachable : .reachable
         guard hosts != settledGatewayHosts, let ovnManager else { return }
 
-        let ports = try await ovnManager.getLogicalRouterPorts().filter { watchedGateways[$0.name] != nil }
+        // A partial write must be retried even if reachability returns to its previous value.
+        settledGatewayHosts = nil
+        let ports = try await ovnManager.getLogicalRouterPorts()
+        let byName = Dictionary(ports.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         let rows = Dictionary(
             try await ovnManager.getGatewayChassis().compactMap { row in row.uuid.map { ($0, row.chassis_name) } },
             uniquingKeysWith: { first, _ in first })
         var moves: [(port: OVNLogicalRouterPort, from: String, to: String)] = []
+        var repairs: [(name: String, key: String)] = []
         for port in ports {
             // With several rows, an operator has bound it to another host too.
             guard let order = watchedGateways[port.name], let refs = port.gateway_chassis, refs.count == 1,
@@ -152,7 +156,15 @@ extension NetworkServiceLinux {
             var next = GatewayHostWatch.gateway(order: order, current: current) { hosts[$0] ?? .unknown }
             // The other host can look gone only because this one is cut off.
             if isCutOff, next == networkController { next = order.first { $0 != networkController } ?? next }
-            if next != current { moves.append((port, current, next)) }
+            if next != current {
+                moves.append((port, current, next))
+            } else if usesTranslationBridge, let key = OVNNaming.routerKey(fromExternalRouterPortName: port.name),
+                let peer = byName[NAT64.Port(key: key).name],
+                (peer.gateway_chassis ?? []).compactMap({ rows[$0] }) != [current]
+            {
+                // The external move succeeded but its mirror may have failed on the last pass.
+                repairs.append((port.name, key))
+            }
         }
         // The BGP sessions of a peered site are between its hosts, not with
         // an independent router. Loss of the peer's tunnels proves neither
@@ -196,6 +208,15 @@ extension NetworkServiceLinux {
 
         // Whether this is still the site's network controller is up to the database.
         try await withTopologyFence(topologyEpoch) {
+            for repair in repairs {
+                // A sync or an operator may have changed the external binding since the snapshot.
+                guard usesTranslationBridge, watchedGateways[repair.name] != nil,
+                    let port = try await ovnManager.getLogicalRouterPort(named: repair.name)
+                else { continue }
+                let bindings = try await gatewayChassisBindings(of: port)
+                guard bindings.count == 1, bindings[0].managed else { continue }
+                try await mirrorGateway(key: repair.key, targets: [bindings[0].target])
+            }
             for move in moves {
                 // A sync or an operator may have changed it since.
                 guard let port = try await ovnManager.getLogicalRouterPort(named: move.port.name) else { continue }
@@ -207,6 +228,9 @@ extension NetworkServiceLinux {
                     chassisName: move.to, priority: GatewayChassisPlan.maxHosts, isFromSite: true)
                 try await apply(
                     GatewayChassisPlan.steps(targets: [target], existing: existing), toPort: move.port.name)
+                if usesTranslationBridge, let key = OVNNaming.routerKey(fromExternalRouterPortName: move.port.name) {
+                    try await mirrorGateway(key: key, targets: [target])
+                }
                 logger.notice(
                     hosts[move.from] == .unreachable
                         ? "A gateway host stopped answering; moved its gateway to the other one"

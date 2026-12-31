@@ -199,6 +199,7 @@ extension Agent {
             hostResourceTelemetry: hostResourceTelemetry,
             chassisName: chassisName,
             uplinkReady: uplinkReady,
+            nat64Ready: nat64Ready,
             hostAddresses: hostAddresses,
             guestIdentityHealth: guestIdentityHealth,
             networkPorts: networkPorts,

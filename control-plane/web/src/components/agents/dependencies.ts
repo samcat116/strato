@@ -11,6 +11,7 @@ export const DEPENDENCY_NAMES: Record<DependencyID, string> = {
   ovn_ovs: "OVN and OVS",
   frr: "FRR",
   coredns: "CoreDNS",
+  tayga: "Tayga (NAT64)",
   site_uplink: "Site uplink",
   spire: "SPIRE agent",
   host_storage: "Storage folders",

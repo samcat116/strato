@@ -20,6 +20,8 @@ protocol NetworkServiceProtocol: Sendable {
     /// Whether this host can carry the traffic of a project router to the outside.
     /// Nil until the first sync since the agent started has checked it.
     func uplinkReady() async -> Bool?
+    func translatorHealth() async -> HostUplinkStatus?
+    func translatorReady() async -> Bool?
     /// The site that the OVN northbound database this host is configured with
     /// belongs to. Nil when it names none or can't be read.
     func networkDatabaseSite() async -> UUID?
@@ -148,6 +150,8 @@ extension NetworkServiceProtocol {
     func inspectDependencyHealth() async -> NetworkDependencyHealth { .healthy }
     func centralOVNVersion() async throws -> String? { nil }
     func hostUplinkHealth() async -> HostUplinkStatus { .notNeeded }
+    func translatorHealth() async -> HostUplinkStatus? { nil }
+    func translatorReady() async -> Bool? { nil }
     func uplinkReady() async -> Bool? { nil }
     func networkDatabaseSite() async -> UUID? { nil }
 

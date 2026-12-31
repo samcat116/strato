@@ -366,6 +366,7 @@ extension NetworkServiceLinux: NetworkActuator {
         // Without a Gateway_Chassis binding the NAT rule sits in the NB
         // unprogrammed and VM traffic egresses un-NAT'd (issue #372).
         try await ensureGatewayChassis(for: router)
+        if usesTranslationBridge { try await reconcileTranslationPort(router) }
 
         // Default route out the uplink, so SNAT'd traffic to off-subnet
         // destinations actually has a route (the NAT rule alone is not enough).
@@ -448,11 +449,16 @@ extension NetworkServiceLinux: NetworkActuator {
         let routerName = router.name
         let addressed = try resolvedUplink(for: router)
         let uplink = addressed?.uplink
-        // SNAT to the router's external IP of the rule's own address family
-        // (reconcile only calls this after ensureUplink returned .ready, so the
-        // v4 uplink config is present/valid).
+        let rules = try await snatRules(onRouter: routerName)
+        let isIPv6 = IPv6CIDR(logicalIP) != nil
+        // The LAN translation port can carry IPv6 even without native IPv6 egress.
+        if isIPv6 {
+            try await reconcileTranslationSNAT(router, subnet: logicalIP, rules: rules)
+        }
+
+        // SNAT on the external port uses the uplink address of the subnet's family.
         let externalIP: String
-        if IPv6CIDR(logicalIP) != nil {
+        if isIPv6 {
             // An IPv6 uplink is optional and additive, so a dual-stack tenant
             // network on a v4-only uplink is a normal configuration, not an
             // error. Skip the rule rather than throw: reconcile catches per
@@ -493,15 +499,18 @@ extension NetworkServiceLinux: NetworkActuator {
             }
             externalIP = externalIP4
         }
+        let gateway = try await gatewayReference(router.externalRouterPortName)
         // Idempotent: reuse a matching rule; re-point one whose external IP drifted.
-        for rule in try await snatRules(onRouter: routerName)
-        where rule.natType == "snat" && rule.logical_ip == logicalIP {
-            if rule.external_ip == externalIP { return }
+        for rule in rules
+        where rule.natType == "snat" && rule.logical_ip == logicalIP
+            && rule.external_ids?[Self.externalRoleKey] != "nat64"
+        {
+            if rule.external_ip == externalIP && rule.gateway_port == gateway { return }
             if let uuid = rule.uuid { try await ovnManager.deleteNATRule(uuid: uuid) }
         }
         let nat = OVNNAT(
             natType: "snat", external_ip: externalIP, logical_ip: logicalIP,
-            external_ids: [Self.managedKey: Self.managedValue])
+            external_ids: [Self.managedKey: Self.managedValue], gateway_port: gateway)
         _ = try await ovnManager.createNATRule(nat, onRouter: routerName)
         #endif
     }
@@ -529,7 +538,9 @@ extension NetworkServiceLinux: NetworkActuator {
             throw NetworkError.notConnected("OVN manager not connected")
         }
         for rule in try await snatRules(onRouter: routerName)
-        where rule.natType == "snat" && rule.logical_ip == logicalIP && Self.isManaged(rule.external_ids) {
+        where rule.natType == "snat" && rule.logical_ip == logicalIP && Self.isManaged(rule.external_ids)
+            && rule.external_ids?[Self.externalRoleKey] != "nat64"
+        {
             if let uuid = rule.uuid { try await ovnManager.deleteNATRule(uuid: uuid) }
         }
         #endif
@@ -540,6 +551,7 @@ extension NetworkServiceLinux: NetworkActuator {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
+        let gateway = try await gatewayReference(OVNNaming.externalRouterPortName(routerName: routerName))
         try await ensureStrayTrafficDrop(router: routerName, externalIP: rule.externalIP, rule: rule)
         // Idempotent by external IP (the rule's identity): reuse a matching
         // rule; re-point one whose attachment (logical IP/port) drifted —
@@ -549,7 +561,7 @@ extension NetworkServiceLinux: NetworkActuator {
         where existing.natType == "dnat_and_snat" && existing.external_ip == rule.externalIP {
             if existing.logical_ip == rule.logicalIP
                 && existing.logical_port == rule.logicalPort
-                && existing.external_mac == rule.externalMAC
+                && existing.external_mac == rule.externalMAC && existing.gateway_port == gateway
             {
                 return
             }
@@ -558,7 +570,7 @@ extension NetworkServiceLinux: NetworkActuator {
         let nat = OVNNAT(
             natType: "dnat_and_snat", external_ip: rule.externalIP, logical_ip: rule.logicalIP,
             external_mac: rule.externalMAC, logical_port: rule.logicalPort,
-            external_ids: [Self.managedKey: Self.managedValue])
+            external_ids: [Self.managedKey: Self.managedValue], gateway_port: gateway)
         _ = try await ovnManager.createNATRule(nat, onRouter: routerName)
         logger.info(
             "Ensured floating IP NAT",
@@ -631,6 +643,16 @@ extension NetworkServiceLinux: NetworkActuator {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
+        // A project can lose its last external network and keep the router.
+        // OVN stores the route's output port as a string, so it survives port deletion.
+        if name.hasPrefix(NAT64.Port.namePrefix) {
+            for route in try await ovnManager.getStaticRoutes()
+            where route.output_port == name && Self.isManaged(route.external_ids)
+                && route.external_ids?[Self.externalRoleKey] == "nat64"
+            {
+                if let id = route.uuid { try await ovnManager.deleteStaticRoute(uuid: id) }
+            }
+        }
         try await deleteConfirmingAbsence(
             "logical router port \(name)",
             delete: { try await ovnManager.deleteLogicalRouterPort(named: name) },
@@ -645,6 +667,10 @@ extension NetworkServiceLinux: NetworkActuator {
         }
         // Deleting a switch deletes its ports. The uplink switch may still carry
         // routers whose removal failed or was put off, or an operator's port.
+        if name == NAT64.switchName, let translation = try await ovnManager.getLogicalSwitch(named: name) {
+            let local = try await ovnManager.getLogicalSwitchPort(named: "ln-nat64")
+            guard Set(translation.ports ?? []).subtracting([local?.uuid].compactMap { $0 }).isEmpty else { return }
+        }
         if name == OVNNaming.uplinkSwitchName, let uplinkSwitch = try await ovnManager.getLogicalSwitch(named: name) {
             let localnet = try await ovnManager.getLogicalSwitchPort(named: OVNNaming.uplinkLocalnetPortName)
             let inUse = Set(uplinkSwitch.ports ?? []).subtracting([localnet?.uuid].compactMap { $0 })

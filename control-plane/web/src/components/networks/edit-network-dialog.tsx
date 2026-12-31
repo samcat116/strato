@@ -240,6 +240,7 @@ function EditNetworkForm({
           hasIpv4={!!network.subnet || ipv4.enabled}
           externalAccess={externalAccess}
           onExternalAccessChange={setExternalAccess}
+          nat64={network.nat64}
           uplinkWarning={!network.subnet && ipv4.enabled ? undefined : network.uplinkWarning}
           dhcp={dhcp}
           onDhcpChange={setDhcp}

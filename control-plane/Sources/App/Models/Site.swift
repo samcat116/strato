@@ -152,6 +152,12 @@ final class Site: Model, Content, @unchecked Sendable {
     @OptionalField(key: "uplink_gateway6")
     var uplinkGateway6: String?
 
+    @OptionalField(key: "nat64")
+    var nat64: SiteNAT64?
+
+    @OptionalField(key: "nat64_prefix")
+    var nat64Prefix: String?
+
     /// The AS number a routed site's hosts share. Nothing sets it yet, because
     /// routed sites are not available.
     @OptionalField(key: "uplink_as_number")
@@ -313,6 +319,7 @@ struct SiteResponse: Content {
     /// Whether networks can reach the outside over IPv6. Nil when only the hosts'
     /// own configuration says so.
     let hasIPv6Uplink: Bool?
+    let nat64: SiteNAT64
     let organizationId: UUID?
     let organizationalUnitId: UUID?
     let createdAt: Date?
@@ -330,6 +337,7 @@ struct SiteResponse: Content {
         self.networkControllerStatus = health.status
         self.networkControllerIssue = health.issue
         self.hasIPv6Uplink = site.hasIPv6Uplink
+        self.nat64 = site.nat64 ?? .off
         self.resourceClasses = try site.resourceClasses()
         self.burstableAdmissionAvailable = !burstableBackends.isEmpty
         self.burstableBackends = burstableBackends

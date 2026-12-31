@@ -102,6 +102,7 @@ extension NetworkServiceLinux {
         // before the authority guard: every host needs one.
         #if os(Linux)
         await reconcileHostUplink()
+        await reconcileTranslator()
         #endif
 
         // The chassis half of the link-local services — instance metadata
@@ -347,7 +348,8 @@ extension NetworkServiceLinux {
                 zones: zones.filter { $0.networkIds.values.contains { UUID(uuidString: $0) == network.networkId } },
                 upstreams: network.upstreams,
                 searchDomain: network.searchDomain,
-                objectGatewayHost: served.contains(network.networkId) ? network.objectGateway?.host : nil)
+                objectGatewayHost: served.contains(network.networkId) ? network.objectGateway?.host : nil,
+                dns64: .init(networkID: network.networkId, site: siteUplink))
         }
         await resolverSupervisor.reconcile(
             ResolverRenderRequest(networks: networks), addressesAppeared: builtPorts)
@@ -920,6 +922,9 @@ extension NetworkServiceLinux {
             let accepted = networkGenerationLedger.acceptedGeneration(for: validatedProtocolUUID(network.networkID))
             return accepted.map { $0 > network.generation } ?? false
         }
+        if !stale.isEmpty, site?.optionalTranslation != siteUplink?.optionalTranslation {
+            return siteUplink
+        }
         return AnnouncedNetwork.keeping(
             Set(stale.map { validatedProtocolUUID($0.networkID) }), from: siteUplink, in: site)
     }
@@ -948,7 +953,8 @@ extension NetworkServiceLinux {
         do {
             networkFailures += try await NetworkReconciler.reconcile(
                 networks: current, actuator: self, logger: logger, protected: protected,
-                announced: Set(AnnouncedNetwork.list(from: siteUplink).map(\.networkID)))
+                announced: Set(AnnouncedNetwork.list(from: siteUplink).map(\.networkID)),
+                usesTranslationBridge: usesTranslationBridge)
         } catch {
             // observeTopology failed (can't compute teardown safely); the
             // periodic level-triggered sync retries. Ensures already applied.

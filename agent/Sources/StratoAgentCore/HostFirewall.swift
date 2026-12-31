@@ -20,6 +20,7 @@ public struct HostFirewallTable: Sendable, Equatable {
         unit = "strato-\(purpose)-firewall.service"
     }
 
+    public static let nat64 = Self("nat64")
     /// See `UplinkFirewallRules`.
     public static let uplink = Self("uplink")
     /// See `ResolverFirewallRules`.
@@ -56,6 +57,8 @@ public protocol HostFirewallHosting: Sendable {
     func listing() async throws -> String?
     /// An element after each change that anyone makes to the packet filter.
     func changes() async throws -> AsyncStream<Void>
+    /// Withdraw dependent services while their protection is unavailable.
+    func protectionFailed() async throws
 }
 
 /// Keeps the rules of a `HostFirewallTable` loaded (STR-444).
@@ -83,6 +86,9 @@ public actor HostFirewall {
         self.settleDelay = settleDelay
         self.logger = logger
     }
+
+    /// A failed restore must not trigger a health check restart of a dependent service.
+    public var isProtected: Bool { watcher != nil && listing != nil }
 
     /// Takes over the rules of an earlier agent process, without waiting for the
     /// control plane to answer.
@@ -148,10 +154,18 @@ public actor HostFirewall {
         if isChange { logger.info("Loaded the firewall rules") }
     }
 
-    private func watchEnded() {
+    private func watchEnded() async {
         guard !Task.isCancelled else { return }
         logger.warning("Lost track of changes to the host's firewall. The next sync starts watching again")
         watcher = nil
+        await withdraw()
+    }
+
+    private func withdraw() async {
+        listing = nil
+        do { try await host.protectionFailed() } catch {
+            logger.error("Cannot stop the service after losing its firewall: \(error)")
+        }
     }
 
     private func restore() async {
@@ -188,7 +202,10 @@ public actor HostFirewall {
         let previous = tail
         let task = Task {
             await previous?.value
-            try await operation(self)
+            do { try await operation(self) } catch {
+                await withdraw()
+                throw error
+            }
         }
         tail = Task { _ = await task.result }
         try await task.value

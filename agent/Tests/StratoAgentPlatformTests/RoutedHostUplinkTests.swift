@@ -50,7 +50,7 @@ struct RoutedHostUplinkTests {
             return isDevice ? defaults[parts[4]] : nil
         }
 
-        func plan(_ target: HostUplinkTarget?) -> HostUplinkPlan {
+        func plan(_ target: HostUplinkTarget?, translatorForwarding: Set<String> = []) -> HostUplinkPlan {
             let devices = routing.devices.map { name in
                 (
                     name,
@@ -65,7 +65,7 @@ struct RoutedHostUplinkTests {
                 state: State(
                     externalIDs: externalIDs, bridges: bridges, devices: Dictionary(uniqueKeysWithValues: devices),
                     routing: routing),
-                read: read)
+                translatorForwarding: translatorForwarding, read: read)
         }
 
         mutating func apply(_ plan: HostUplinkPlan) {
@@ -460,6 +460,29 @@ struct RoutedHostUplinkTests {
         host.apply(host.plan(nil))
         #expect(host.bridges.map(\.name) == ["br-ex"])
         #expect(!host.routing.addresses.contains { $0.device == "br-ex" })
+    }
+
+    @Test("LAN NAT64 hands forwarding to the routed uplink before Tayga stops")
+    func translatorForwardingHandoff() throws {
+        var host = Host()
+        host.apply(host.plan(try lan()))
+        host.settings["net/ipv4/conf/eth0/forwarding"] = "1"  // Tayga enabled it.
+        host.settings["net/ipv4/conf/eth1/forwarding"] = "1"  // The operator enabled it.
+        let markers: Set<String> = ["eth0", "other"]
+        let plan = host.plan(try target(), translatorForwarding: markers)
+        #expect(plan.adoptedForwarding == ["eth0"])
+        host.apply(plan)
+        // If interrupted after writing OVS, the next plan must still claim the marker.
+        #expect(!host.plan(try target(), translatorForwarding: markers).isEmpty)
+        for link in markers.subtracting(plan.adoptedForwarding) {
+            host.settings["net/ipv4/conf/\(link)/forwarding"] = "0"
+        }
+        #expect(host.read("net/ipv4/conf/eth0/forwarding") == "1")
+        #expect(host.externalIDs[HostUplinkPlan.forwardingKey] == "br-ex,eth0")
+        #expect(host.plan(try target()).isEmpty)
+        host.apply(host.plan(nil))
+        #expect(host.read("net/ipv4/conf/eth0/forwarding") == "0")
+        #expect(host.read("net/ipv4/conf/eth1/forwarding") == "1")
     }
 
     @Test("A device that forwarded before the agent came goes on doing so")

@@ -135,6 +135,16 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
             }
         }
     }
+    var _jsonNat64Ready: Bool? {
+        get { hasNat64Ready ? (nat64Ready) : nil }
+        set {
+            if let value = newValue {
+                self.nat64Ready = value
+            } else {
+                clearNat64Ready()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_AgentRegisterMessage {

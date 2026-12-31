@@ -98,8 +98,18 @@ extension NetworkServiceLinux {
     private func convergeHostUplink() async throws -> HostUplinkStatus {
         let target = try HostUplinkTarget(
             site: siteUplink, configured: uplinkConfig, host: hostUplink, chassis: chassisConfig)
+        let state = try await observeHostUplink(target: target)
+        let markers = NAT64.forwardingDirectory
+        var translatorForwarding = Set<String>()
+        if target?.routed != nil, Self.ownsTranslatorUnit {
+            do {
+                translatorForwarding = Set(try FileManager.default.contentsOfDirectory(atPath: markers))
+            } catch CocoaError.fileReadNoSuchFile {
+                // No running translator.
+            }
+        }
         let plan = HostUplinkPlan(
-            target: target, state: try await observeHostUplink(target: target), read: Self.readKernelSetting)
+            target: target, state: state, translatorForwarding: translatorForwarding, read: Self.readKernelSetting)
         if plan.refused != refusedAnnouncements {
             for (network, reason) in plan.refused where refusedAnnouncements[network] != reason {
                 logger.warning(
@@ -119,6 +129,17 @@ extension NetworkServiceLinux {
             try await run("ovs-vsctl", ["--timeout=\(Self.ovsCommandTimeoutSeconds)"] + plan.ovsArguments)
             logger.info(
                 "Changed this host's uplink", metadata: ["commands": .string(plan.ovsArguments.joined(separator: " "))])
+        }
+        // Commit ownership in OVS first. The unit's stop hook restores only
+        // links whose marker still exists. A concurrent stop may have run already.
+        for link in plan.adoptedForwarding {
+            do {
+                try FileManager.default.removeItem(atPath: markers + "/" + link)
+            } catch CocoaError.fileNoSuchFile {
+                // systemd already removed the runtime directory.
+            }
+            let key = "net/ipv4/conf/\(link)/forwarding"
+            if Self.readKernelSetting(key) != "1" { try Self.writeKernelSetting(key, "1") }
         }
         hostUplinkBridge = plan.bridge
         hostUplinkLinks = plan.routed == nil ? [] : plan.uplinkDevices
@@ -285,7 +306,8 @@ extension NetworkServiceLinux {
             let routing = try HostRouting(
                 addressJSON: await run("ip", ["-j", "addr", "show"]), routeJSON: [], ruleJSON: "", devices: [],
                 guestDevices: [])
-            return routing.ownAddresses(bridge: hostUplinkBridge ?? hostUplink?.bridge ?? uplinkConfig?.bridge)
+            let bridge = hostUplinkBridge ?? hostUplink?.bridge ?? uplinkConfig?.bridge
+            return routing.ownAddresses(bridge: bridge, site: siteUplink)
         } catch {
             logger.warning("Can't read this host's addresses", metadata: ["error": .string("\(error)")])
             return nil
@@ -327,7 +349,7 @@ extension NetworkServiceLinux {
         }
     }
 
-    private func observeRouting(guestDevices: Set<String>) async throws -> HostRouting {
+    func observeRouting(guestDevices: Set<String>) async throws -> HostRouting {
         let devices = try FileManager.default.contentsOfDirectory(atPath: "/sys/class/net")
         let hasIPv6 = FileManager.default.fileExists(atPath: "/proc/sys/net/ipv6")
         return try HostRouting(

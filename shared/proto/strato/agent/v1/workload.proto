@@ -115,6 +115,9 @@ message AgentHeartbeatMessage {
   // there is none.
   // Optional:
   AgentUpdatePreview update_preview = 14;
+  // Whether this host can translate traffic. Absent until checked.
+  // Optional:
+  optional bool nat64_ready = 15;
 }
 
 // What an update would do to this host, found out without updating anything.
@@ -1869,6 +1872,40 @@ message DesiredSiteUplink {
   // control plane that can't announce networks, which means none.
   // Optional:
   DesiredSiteUplinkAnnouncedNetworksSection announced_networks = 11;
+  // Absent when the site does not use NAT64.
+  // Optional:
+  DesiredTranslation translation = 12;
+}
+
+message DesiredTranslation {
+  // Required:
+  optional string prefix = 1;
+  // A host translator requires firewall protection even at a LAN site.
+  // Required:
+  optional bool managed = 2;
+  // Independent of readiness, so a failed gateway can recover.
+  // Required:
+  optional bool run_translator = 3;
+  // Required:
+  optional bool synthesize = 4;
+  // All hosts, including ones that cannot be gateways.
+  // Required:
+  DesiredTranslationAddressesSection addresses = 5;
+  // Required:
+  optional bool translate_all = 6;
+  // IPv6-only networks with external access served by this agent.
+  // Required:
+  DesiredTranslationNetworksSection networks = 7;
+}
+
+message DesiredTranslationNetworksSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated string values = 1;
+}
+
+message DesiredTranslationAddressesSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated string values = 1;
 }
 
 message DesiredSiteUplinkHostsSection {
@@ -4816,6 +4853,8 @@ enum NodeDependencyID {
   NODE_DEPENDENCY_ID_COREDNS = 13;
   // Grafana Alloy, which sends the host's metrics and logs.
   NODE_DEPENDENCY_ID_ALLOY = 14;
+  // Sent only under network/nat64-v1.
+  NODE_DEPENDENCY_ID_TAYGA = 15;
 }
 
 // The latest level-triggered observation of one node dependency.

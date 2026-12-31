@@ -445,6 +445,15 @@ Architecture maps live in `docs/architecture/` and decisions in
   active at a time (ADR 0017). At a site with two, the network
   controller's agent chooses the active one instead of OVN.
 
+- **NAT64** — a site option that lets IPv6-only guests reach IPv4 services.
+  The gateway hosts can run Tayga, or the site can use a translator on its
+  upstream network. With Tayga on a LAN, the translation port and the uplink
+  port of a project router use the same gateway hosts.
+
+- **DNS64** — the built-in resolver creates IPv6 answers from IPv4 addresses
+  with the site's NAT64 prefix. This applies only to networks that have
+  external access and no IPv4 subnet. See [NAT64](docs/architecture/networking.md#nat64).
+
 - **Advertiser router** — an OVN router tied to one host of a routed site, with
   no address and no traffic. OVN uses it to write the addresses that live on that
   host to the kernel table FRR announces from (ADR 0017).

@@ -309,17 +309,19 @@ enum SiteUplinkAddressService {
         private var rows: [Key: SiteUplinkAddress] = [:]
         private var sharingSites: Set<UUID> = []
         private var outdatedControllers: [UUID: String] = [:]
+        private(set) var nat64: [UUID: SiteNAT64]
         private var sitesWithoutIPv6: Set<UUID> = []
 
         fileprivate init(
             rows: [SiteUplinkAddress], sharingSites: Set<UUID>, outdatedControllers: [UUID: String],
-            sitesWithoutIPv6: Set<UUID>
+            sitesWithoutIPv6: Set<UUID>, nat64: [UUID: SiteNAT64] = [:]
         ) {
             self.rows = Dictionary(
                 uniqueKeysWithValues: rows.map { (Key(siteID: $0.$site.id, projectID: $0.$project.id), $0) })
             self.sharingSites = sharingSites
             self.outdatedControllers = outdatedControllers
             self.sitesWithoutIPv6 = sitesWithoutIPv6
+            self.nat64 = nat64
         }
 
         /// Nil for a network without external access, whose router has no uplink,
@@ -345,15 +347,17 @@ enum SiteUplinkAddressService {
             return Index(rows: [], sharingSites: [], outdatedControllers: [:], sitesWithoutIPv6: [])
         }
         let rows = try await assignments(for: networks, on: db)
-        let sharing = try await Site.query(on: db)
-            .filter(\.$id ~~ siteIDs).filter(\.$uplinkCIDR == nil).all(\.$id)
+        let sites = try await Site.query(on: db).filter(\.$id ~~ siteIDs).all()
+        let sharing = sites.filter { $0.uplinkCIDR == nil }.compactMap(\.id)
         let projects = sharing.isEmpty ? [:] : try await projectsWithExternalAccess(siteIDs: sharing, on: db)
         return Index(
             rows: rows, sharingSites: Set(projects.filter { $0.value.count > 1 }.keys),
             outdatedControllers: try await outdatedControllers(siteIDs: siteIDs, on: db),
             sitesWithoutIPv6: Set(
-                try await Site.query(on: db).filter(\.$id ~~ siteIDs).all()
-                    .filter { $0.hasIPv6Uplink == false }.compactMap(\.id)))
+                sites.filter {
+                    $0.hasIPv6Uplink == false && !($0.uplinkType == .lan && $0.nat64 == .gateway)
+                }.compactMap(\.id)),
+            nat64: Dictionary(uniqueKeysWithValues: try sites.map { (try $0.requireID(), $0.nat64 ?? .off) }))
     }
 
     /// The names of network controllers that would ignore the addresses, by site.

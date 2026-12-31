@@ -23,7 +23,7 @@ enum DependencyVersionProbe {
                 try BoundedHostCommand(
                     executable: executable, arguments: arguments,
                     timeout: .seconds(5), outputLimitBytes: 16 * 1024))
-            guard result.terminationStatus == 0 else { return nil }
+            guard result.terminationStatus == 0 || NAT64.isVersionHelp(result, arguments: arguments) else { return nil }
             return parse(result.combinedOutput)
         } catch {
             return nil

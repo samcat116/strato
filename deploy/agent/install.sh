@@ -182,6 +182,7 @@ SPIRE_VERSION="1.16.1"
 ALLOY_VERSION="v1.17.1"
 SPIFFE_HELPER_VERSION="v0.11.0"
 COREDNS_VERSION="1.12.0"
+TAYGA_VERSION="0.9.7"
 
 STRATO_CONF_DIR=/etc/strato
 STRATO_STATE_DIR=/var/lib/strato
@@ -1153,6 +1154,26 @@ install_spiffe_helper() {
   log "Installed spiffe-helper to ${BIN_DIR}/spiffe-helper"
 }
 
+install_tayga() {
+  [ "$NETWORK_MODE" = "ovn" ] || return 0
+  local asset="tayga-${TAYGA_VERSION}-linux-${GOARCH}"
+  local expected
+  case "$GOARCH" in
+    amd64) expected=9508582a58b4682e7294aec2cfa1e2640fe8438fe9462ad19dcc9d76799d0165 ;;
+    arm64) expected=f613c3b61ba663da8d0865da6085b295a4d981e6ee3126a6fa6b73430938ca14 ;;
+    *) die "No pinned Tayga for $GOARCH" ;;
+  esac
+  if [ -x "$BIN_DIR/tayga" ] && echo "$expected  $BIN_DIR/tayga" | sha256sum -c - >/dev/null 2>&1; then
+    return 0
+  fi
+  local tmp
+  tmp=$(mktemp -d)
+  fetch "https://github.com/apalrd/tayga/releases/download/$TAYGA_VERSION/$asset" "$tmp/$asset" "tayga"
+  echo "$expected  $tmp/$asset" | sha256sum -c - >/dev/null || die "checksum verification failed for $asset"
+  install -m 0755 "$tmp/$asset" "$BIN_DIR/tayga"
+  rm -rf "$tmp"
+}
+
 install_coredns() {
   # The per-network DNS resolver (STR-40). Not packaged by Debian/Ubuntu in a
   # version worth pinning to, and the agent invokes it by absolute path, so it
@@ -1227,7 +1248,7 @@ apt_packages() {
     # procps supplies `sysctl`, which the per-network resolver foot uses for
     # isolation settings. iproute2's `ip` has no `sysctl` subcommand. nftables
     # supplies `nft`, for the firewall at a routed site.
-    pkgs+=(ovn-host ovn-common openvswitch-switch openvswitch-common procps nftables)
+    pkgs+=(ovn-host ovn-common openvswitch-switch openvswitch-common procps nftables iputils-ping)
     # FRR peers with the upstream routers at a BGP site. frr-pythontools has the
     # script that changes its config without dropping sessions.
     pkgs+=(frr frr-pythontools)
@@ -1539,6 +1560,7 @@ disable_libvirt_default_network
 
 install_spire_agent
 install_coredns
+install_tayga
 if [ "$INSTALL_TELEMETRY" -eq 1 ]; then
   install_alloy
   install_spiffe_helper

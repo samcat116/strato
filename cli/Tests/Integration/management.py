@@ -144,6 +144,14 @@ def check(binary, server, home):
         assert server.settings == ipv4
         run(args, extra, body=both)
         assert server.settings == both
+        if operation == "uplink-update":
+            for setting in [dict(nat64="gateway"), dict(nat64="network", nat64Prefix="2001:db8:64::/96"),
+                            dict(nat64="off")]:
+                run(args, extra, body=dict(both, **setting))
+                saved = run(["site", "uplink", SITE], extra)
+                assert all(saved.get(key) == value for key, value in setting.items()), saved
+                assert saved.get("nat64Prefix") == setting.get("nat64Prefix")
+            print("PASS: NAT64 modes and custom upstream prefix round-trip through the CLI")
         run(args + ["--clear"], extra)
         assert server.settings == {}
     pool = ["floating-ip", "pool-update", ROLE]
