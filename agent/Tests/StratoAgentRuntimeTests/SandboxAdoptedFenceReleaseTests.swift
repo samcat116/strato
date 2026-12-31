@@ -95,9 +95,9 @@ struct SandboxAdoptedFenceReleaseTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let socketPath = root.path + "/guest.sock"
-        // An unreadable reply, then the guest's answer.
+        // The first connection closes without an answer.
         let fixture = try AdoptedGuestSocketFixture(
-            path: socketPath, replies: [Data("not json".utf8), Data(#"{"type":"clock_synced","nonce":"n"}"#.utf8)])
+            path: socketPath, replies: [Data(), Data(#"{"type":"clock_synced","nonce":"n"}"#.utf8)])
         defer { fixture.closeListener() }
         let transport = SandboxIdleFenceTransport(
             minimumQuietMilliseconds: 1,
@@ -224,7 +224,8 @@ private final class AdoptedGuestSocketFixture: @unchecked Sendable {
                 let type = json["type"] as? String
             else { throw Failure.protocolMismatch }
             kinds.append(type)
-            try Self.writeLine(reply + Data([10]), client)
+            // An empty reply closes the connection without an answer.
+            if !reply.isEmpty { try Self.writeLine(reply + Data([10]), client) }
         }
         return kinds
     }
