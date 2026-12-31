@@ -44,6 +44,17 @@ final class FakeGuestCredentialSource: GuestCredentialSource {
 
 /// One guest served over a Unix socket, as a Firecracker sandbox is.
 struct GuestIdentityHarness: Sendable {
+    /// The listener opens the parent directory without following symlinks.
+    /// Keep paths short enough for a Unix socket even on macOS.
+    static func socketPath() -> String {
+        #if os(macOS)
+        let directory = "/private/tmp"
+        #else
+        let directory = "/tmp"
+        #endif
+        return "\(directory)/strato-gi-\(UUID().uuidString).sock"
+    }
+
     let guest: GuestWorkload
     let source: FakeGuestCredentialSource
     let api: GuestWorkloadAPI
@@ -71,7 +82,7 @@ struct GuestIdentityHarness: Sendable {
         let api = GuestWorkloadAPI(
             guest: guest, source: source, meter: meter, logger: logger, beforeDelivery: beforeDelivery)
         await api.start()
-        let path = "/tmp/strato-gi-\(UUID().uuidString.prefix(8)).sock"
+        let path = socketPath()
         defer { try? FileManager.default.removeItem(atPath: path) }
         let listener = try await GuestIdentityListener.unix(path: path, api: api, logger: logger)
         let harness = GuestIdentityHarness(

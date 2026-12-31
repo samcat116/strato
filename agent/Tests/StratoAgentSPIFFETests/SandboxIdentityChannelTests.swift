@@ -12,7 +12,7 @@ import Testing
 struct SandboxIdentityChannelTests {
     private let guest = GuestWorkload(kind: GuestWorkload.Kind.sandbox, id: UUID())
     private let source = FakeGuestCredentialSource()
-    private let path = "/tmp/strato-sic-\(UUID().uuidString.prefix(8)).sock"
+    private let path = GuestIdentityHarness.socketPath()
     private let control = FakeGuestControl()
 
     /// The guest's end of the control channel.

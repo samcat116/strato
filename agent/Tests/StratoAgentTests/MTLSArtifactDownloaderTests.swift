@@ -1,6 +1,7 @@
 import Foundation
 import Logging
 import NIOCore
+import NIOFileSystem
 import NIOHTTP1
 import NIOPosix
 import NIOSSL
@@ -135,7 +136,52 @@ struct MTLSArtifactDownloaderTests {
 
         #expect(try Data(contentsOf: URL(fileURLWithPath: destination)) == Data(payload.utf8))
         let allocated = try #require(SnapshotFootprint.allocatedBytes(at: destination))
+        #if os(macOS)
+        // Some temporary volumes materialize holes between writes on close.
+        // A trailing hole alone doesn't reproduce it, so match both offsets.
+        if allocated > Int64(4 * chunk) {
+            let control = destination + ".control"
+            defer { try? FileManager.default.removeItem(atPath: control) }
+            let block = Data(repeating: 1, count: chunk)
+            try block.write(to: URL(fileURLWithPath: control))
+            let handle = try #require(FileHandle(forWritingAtPath: control))
+            try handle.seek(toOffset: UInt64(40 * chunk))
+            try handle.write(contentsOf: block)
+            try handle.truncate(atOffset: UInt64(payload.utf8.count))
+            try handle.close()
+            let physical = try #require(SnapshotFootprint.allocatedBytes(at: control))
+            if physical >= payload.utf8.count {
+                #expect(allocated <= physical)
+                return
+            }
+        }
+        #endif
         #expect(allocated <= Int64(4 * chunk))
+    }
+
+    @Test("The sparse writer skips zero chunks even when the filesystem materializes holes")
+    func skipsZeroChunks() async throws {
+        let chunk = SparseChunkWriter.chunkBytes
+        let destination = NSTemporaryDirectory() + "sparse-writes-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: destination) }
+        try await FileSystem.shared.withFileHandle(
+            forWritingAt: FilePath(destination), options: .newFile(replaceExisting: true)
+        ) { handle in
+            // A write of zeros would overwrite the markers in the full and
+            // trailing partial chunks. A skipped write leaves them intact.
+            for offset in [chunk, 3 * chunk] {
+                try await handle.write(contentsOf: ByteBuffer(string: "x"), toAbsoluteOffset: Int64(offset))
+            }
+            var writer = SparseChunkWriter(handle)
+            var bytes = ByteBuffer(repeating: 0, count: 3 * chunk + 1)
+            bytes.setString("a", at: 0)
+            bytes.setString("b", at: 2 * chunk)
+            try await writer.write(bytes)
+            try await writer.finish()
+        }
+        let data = try Data(contentsOf: URL(fileURLWithPath: destination))
+        try #require(data.count == 3 * chunk + 1)
+        #expect([data[0], data[chunk], data[2 * chunk], data[3 * chunk]] == Array("axbx".utf8))
     }
 
     @Test("A body larger than the writer's buffer round-trips intact")

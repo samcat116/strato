@@ -24,7 +24,7 @@ struct GuestIdentityDeliveryTests {
         let identity = SPIFFEIdentity(
             trustDomain: "org-0123456789abcdef.strato.local", path: guest.spiffePath)
 
-        let path = "/tmp/strato-gd-\(UUID().uuidString.prefix(8)).sock"
+        let path = GuestIdentityHarness.socketPath()
         let channel = SandboxIdentityChannel(
             guest: guest, source: manager, socketPath: path, owner: nil, meter: GuestIdentityMeter(),
             logger: Logger(label: "test"), recordDelivery: { _ in }, setGuestSocket: { _ in })

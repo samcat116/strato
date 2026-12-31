@@ -22,10 +22,18 @@ public struct AgentUpdateParticipant: Sendable {
         public let reason: String
     }
 
+    static var runningExecutable: String {
+        #if os(Linux)
+        return "/proc/self/exe"
+        #else
+        return Bundle.main.executablePath ?? CommandLine.arguments[0]
+        #endif
+    }
+
     public init(vmStoragePath: String, logger: Logger) {
         self.init(
             records: AgentUpdateRecords(vmStoragePath: vmStoragePath), service: AgentUpdateGuardService(),
-            executable: "/proc/self/exe", logger: logger)
+            executable: Self.runningExecutable, logger: logger)
     }
 
     init(records: AgentUpdateRecords, service: AgentUpdateGuardService, executable: String, logger: Logger) {
