@@ -39,9 +39,10 @@ struct HostPackageUpdate: Equatable, Sendable {
 
 extension HostSetupPlanner {
     /// Newer packages of the services that VMs' networks depend on, and services
-    /// that still run what an earlier update replaced.
+    /// that still run what an earlier update replaced. Without systemd, Strato
+    /// can't make them use a new version.
     func packageUpdateSteps() async -> [HostSetupStep] {
-        guard options.installsPackages, usesOVN else { return [] }
+        guard options.installsPackages, options.usesSystemd, usesOVN else { return [] }
         let updates = await host.packageUpdates(
             for: HostNetworkService.all.flatMap(\.entry.packages).map(\.name))
         // Somebody wants to keep these as they are.
@@ -68,14 +69,14 @@ extension HostSetupPlanner {
         let names = updates.map(\.name)
         let simulation = await host.simulateInstalling(names, recommended: true, onlyUpgrade: true)
         var interrupts = HostSetupService.interrupts(service.unit) ?? ""
-        /// What to go back to if this fails: a package can need others in its own version.
-        var all = updates
+        /// Also what apt updates with these. If this fails, all of it goes back.
+        var all = names
         if case .possible(let updated, _) = simulation {
             guard updated.contains(main.name) else { return nil }
             let others = updated.filter { !names.contains($0) }
             if !others.isEmpty {
                 interrupts += " This also updates \(others.joined(separator: ", "))."
-                all += await host.packageUpdates(for: others)
+                all += others
             }
             if others.contains("ovn-central") {
                 interrupts += " That is the site's central OVN service, so update the site's other hosts first."
@@ -96,9 +97,9 @@ extension HostSetupPlanner {
                 conflict: Self.conflict(simulation, names: names, options: ["--only-upgrade"]),
                 clears: fits ? [HostRequirementCheck.versionID(of: service.entry)] : [],
                 updatesPackages: true, fixesSecurity: fixesSecurity),
-            group: service.group, actions: [.updatePackages(updates, all: all)],
+            group: service.group, actions: [.updatePackages(names, all: all)],
             // One that is stopped stays stopped.
-            restarts: options.usesSystemd && host.isRunning(service) ? [service.unit] : [])
+            restarts: host.isRunning(service) ? [service.unit] : [])
     }
 
     private static func restartStep(_ service: HostNetworkService) -> HostSetupStep {
@@ -176,17 +177,26 @@ extension HostSetupHost {
         return Set(list.split(whereSeparator: \.isNewline).map { String($0.prefix { $0 != ":" }) })
     }
 
-    /// When apt last heard which versions there are. Every update that finds
-    /// something new changes the lists. Ubuntu's daily one leaves a stamp anyway.
-    /// In whole seconds, so that the control plane sees no change where there is none.
+    /// The versions of the ones of `packages` that are installed.
+    func installedVersions(of packages: [String]) async -> [(name: String, version: String)]? {
+        await output("/usr/bin/dpkg-query", ["-W", "-f", #"${Package}\t${Version}\n"#] + packages)?
+            .split(whereSeparator: \.isNewline).compactMap { line in
+                let fields = line.split(separator: "\t")
+                return fields.count == 2 ? (String(fields[0]), String(fields[1])) : nil
+            }
+    }
+
+    /// When apt last got its lists. In whole seconds, so that the control plane
+    /// sees no change where there is none.
     func packagesCheckedAt() -> Date? {
-        let dates = [
-            "/var/lib/apt/periodic/update-success-stamp", "/var/lib/apt/periodic/update-stamp",
-            "/var/lib/apt/lists", "/var/lib/apt/lists/partial",
-        ].compactMap { path in
+        func date(_ path: String) -> Date? {
             (try? FileManager.default.attributesOfItem(atPath: root + path))?[.modificationDate] as? Date
         }
-        return dates.max().map { Date(timeIntervalSince1970: $0.timeIntervalSince1970.rounded(.down)) }
+        // Ubuntu writes these only after a success. The lists themselves also
+        // change when only a part of them arrived.
+        let successes = ["update-success-stamp", "update-stamp"].compactMap { date("/var/lib/apt/periodic/\($0)") }
+        return (successes.max() ?? date("/var/lib/apt/lists"))
+            .map { Date(timeIntervalSince1970: $0.timeIntervalSince1970.rounded(.down)) }
     }
 
     // MARK: - Running programs
@@ -204,13 +214,19 @@ extension HostSetupHost {
 
     /// The programs of the daemons that run, as Linux names them.
     private func runningPrograms(_ service: HostNetworkService) -> [String] {
+        runningDaemons(service).map(\.program)
+    }
+
+    /// The daemons that run, by their files with the process id.
+    func runningDaemons(_ service: HostNetworkService) -> [(pidFile: String, program: String)] {
         service.pidFiles.compactMap { file in
             guard let pid = text(file)?.trimmingCharacters(in: .whitespacesAndNewlines), !pid.isEmpty,
                 let program = try? FileManager.default.destinationOfSymbolicLink(atPath: "\(root)/proc/\(pid)/exe")
             else { return nil }
             // Another process can have the number of a daemon that is gone.
             let name = (file as NSString).lastPathComponent.dropLast(".pid".count)
-            return program.hasSuffix("/\(name)") || program.hasSuffix("/\(name)\(Self.replaced)") ? program : nil
+            return program.hasSuffix("/\(name)") || program.hasSuffix("/\(name)\(Self.replaced)")
+                ? (file, program) : nil
         }
     }
 }

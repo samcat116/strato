@@ -203,8 +203,8 @@ doesn't look at it. A host that the installer didn't set up reports nothing, and
   whether a daemon still runs the old one is read from `/proc/<pid>/exe`, which
   Linux marks as deleted once the package has replaced the file.
 - Open vSwitch's package would restart it and lose the flows. The installer holds
-  that back with a temporary `/usr/sbin/policy-rc.d`, and then reloads the
-  service, which saves the flows and puts them back. OVN's package restarts
+  that back with a temporary `/usr/sbin/policy-rc.d`, which asks the host's own
+  one about everything else, and then reloads the service, which saves the flows and puts them back. OVN's package restarts
   `ovn-controller` without removing what it set up, so its own way is kept.
 - `needsOperator` separates what VMs can notice from what they can't.
   `--automatic` does only the second kind. It leaves a step alone that something

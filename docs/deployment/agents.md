@@ -150,9 +150,10 @@ sudo strato-agent host setup
 
 It looks for newer packages, says what it would do, and asks. It then updates one
 of the three after the other, and checks that the new version works before it goes
-on. If it doesn't, the earlier version comes back, as long as Ubuntu still has it
-to download. In a test with a broken Open vSwitch, the VMs had no network for about
-a minute until then. Strato never starts these updates by itself.
+on. For FRR that includes the BGP sessions that it had. If something doesn't work,
+the earlier version comes back, as long as Ubuntu still has it to download. In a
+test with a broken Open vSwitch, the VMs had no network for about a minute until
+then. Strato never starts these updates by itself.
 
 | Update | What VMs notice | Measured |
 |---|---|---|
@@ -179,7 +180,8 @@ rules to load and faster hardware, so take them as a rough guide.
 - The agent doesn't look for new packages itself. It reads what Ubuntu's daily
   check found, and its page says when that was.
 - On hosts that were set up with `--no-deps`, Strato doesn't look after packages.
-  Ubuntu or your own tool updates them.
+  Ubuntu or your own tool updates them. With `--no-systemd` it can't restart these
+  services, so it doesn't mention their updates: look for them with `apt-get`.
 
 After other updates, `sudo needrestart -r l` lists what still runs with old
 libraries.

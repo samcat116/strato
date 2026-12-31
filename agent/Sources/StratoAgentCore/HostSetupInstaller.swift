@@ -228,9 +228,9 @@ public struct HostSetupInstaller: Sendable {
             }
         }
         for case .updatePackages(let updates, _) in steps.flatMap(\.actions) {
-            log("Downloading \(updates.map(\.name).joined(separator: ", "))")
+            log("Downloading \(updates.joined(separator: ", "))")
             do {
-                try await updatePackages(updates, ["--download-only"])
+                try await updatePackages(updates, ["--only-upgrade", "--download-only"])
             } catch {
                 throw Failure.notStarted("\(outcome). \(error)")
             }
@@ -289,7 +289,7 @@ public struct HostSetupInstaller: Sendable {
                 log(step.change.summary)
                 for action in step.actions {
                     // apt can stop halfway.
-                    if case .updatePackages(_, let all) = action { undo.append(downgrade(all)) }
+                    if case .updatePackages(_, let all) = action { undo.append(try await downgrade(all)) }
                     undo += try await perform(action, programs: programs)
                 }
             }
@@ -357,9 +357,7 @@ public struct HostSetupInstaller: Sendable {
                 ["-o", "DPkg::Lock::Timeout=300"] + HostSetupHost.installArguments(names, recommended: recommended))
             return []
         case .updatePackages(let updates, let all):
-            // Open vSwitch loads its new version in a gentler way than its package does.
-            let holdsBack = all.contains { $0.name == HostSoftwareCatalog.ovs.packages[0].name }
-            try await holdingBackRestarts(holdsBack) { try await updatePackages(updates) }
+            try await holdingBackRestarts(of: all) { try await updatePackages(updates) }
             return []
         case .run(let executable, let arguments, let undo):
             try await host.run(executable, arguments)
@@ -374,36 +372,48 @@ public struct HostSetupInstaller: Sendable {
         }
     }
 
-    private func updatePackages(_ updates: [HostPackageUpdate], _ options: [String] = []) async throws {
-        try await updatePackages(["--only-upgrade"] + options + updates.map(\.name))
-    }
-
-    private func updatePackages(_ arguments: [String]) async throws {
+    private func updatePackages(_ names: [String], _ options: [String] = ["--only-upgrade"]) async throws {
         try await host.run(
             "/usr/bin/env",
             // needrestart would restart services by itself.
             ["NEEDRESTART_SUSPEND=1", "\(HostSetupFiles.servicePolicyVariable)=1", "/usr/bin/apt-get"]
-                + ["-o", "DPkg::Lock::Timeout=300"] + HostSetupHost.installArguments(arguments, recommended: true))
+                + ["-o", "DPkg::Lock::Timeout=300"]
+                + HostSetupHost.installArguments(options + names, recommended: true))
     }
 
-    private func downgrade(_ updates: [HostPackageUpdate]) -> Undo {
-        {
-            try await holdingBackRestarts(false) {
-                try await updatePackages(["--allow-downgrades"] + updates.map { "\($0.name)=\($0.installed)" })
+    /// Goes back to the versions that are there now. An earlier group may have
+    /// updated some of these packages, and that stays.
+    private func downgrade(_ names: [String]) async throws -> Undo {
+        guard let installed = await host.installedVersions(of: names), !installed.isEmpty else {
+            throw HostCommandFailure(command: "dpkg-query -W", output: "It doesn't say which versions are installed.")
+        }
+        return {
+            try await holdingBackRestarts(of: names) {
+                try await updatePackages(installed.map { "\($0.name)=\($0.version)" }, ["--allow-downgrades"])
             }
         }
     }
 
-    /// Keeps the scripts of Open vSwitch's packages from restarting it, unless
-    /// this host has a policy for that already.
-    private func holdingBackRestarts(_ holdsBack: Bool, _ work: () async throws -> Void) async throws {
-        let path = HostSetupPaths.servicePolicy
-        // An interrupted run left it.
-        if host.text(path) == HostSetupFiles.servicePolicy { host.deleteFile(path) }
-        guard holdsBack, !host.exists(path) else { return try await work() }
-        _ = try host.replaceFile(path, with: Data(HostSetupFiles.servicePolicy.utf8), permissions: 0o755)
-        defer { host.deleteFile(path) }
-        try await work()
+    /// Keeps the scripts of Open vSwitch's packages from restarting it, because
+    /// it loads another version in a gentler way afterwards.
+    private func holdingBackRestarts(of packages: [String], _ work: () async throws -> Void) async throws {
+        let (path, own) = (HostSetupPaths.servicePolicy, HostSetupPaths.ownServicePolicy)
+        // Also what an interrupted run left.
+        func restore() throws {
+            if host.text(path) == HostSetupFiles.servicePolicy { host.deleteFile(path) }
+            _ = try host.move(own, to: path)
+        }
+        try restore()
+        guard packages.contains(HostSoftwareCatalog.ovs.packages[0].name) else { return try await work() }
+        _ = try host.move(path, to: own)
+        do {
+            _ = try host.replaceFile(path, with: Data(HostSetupFiles.servicePolicy.utf8), permissions: 0o755)
+            try await work()
+        } catch {
+            try? restore()
+            throw error
+        }
+        try restore()
     }
 
     /// Puts everything back in the opposite order, and carries on when a part
@@ -460,31 +470,56 @@ public struct HostSetupInstaller: Sendable {
             try? await systemctl("reset-failed", unit)
             try await systemctl("restart", unit)
             try await wait(for: unit, polls: 60) { await isOVNConnected() }
-        default:
-            try await systemctl("enable", unit)
-            try? await systemctl("reset-failed", unit)
-            try await systemctl("restart", unit)
-            // A service that refuses its config starts first, and then stops.
-            for _ in 0..<5 {
-                try await Task.sleep(for: pollInterval)
-                guard await isActive(unit) else { throw notRunning(unit) }
+        case HostSetupService.frr:
+            let daemons = host.runningDaemons(.frr).map(\.pidFile)
+            let peers = await bgpPeers()
+            try await restartAndWatch(unit)
+            // The unit counts as running while one of its daemons doesn't.
+            try await wait(for: unit, polls: 30) {
+                Set(daemons).isSubset(of: host.runningDaemons(.frr).map(\.pidFile))
+                    && !host.runsReplacedProgram(.frr)
             }
+            try await wait(for: unit, polls: 120) { await peers.isSubset(of: bgpPeers()) }
+        default: try await restartAndWatch(unit)
         }
+    }
+
+    private func restartAndWatch(_ unit: String) async throws {
+        try await systemctl("enable", unit)
+        try? await systemctl("reset-failed", unit)
+        try await systemctl("restart", unit)
+        // A service that refuses its config starts first, and then stops.
+        for _ in 0..<5 {
+            try await Task.sleep(for: pollInterval)
+            guard await isActive(unit) else { throw notRunning(unit) }
+        }
+    }
+
+    /// The BGP neighbors that this host has a session with.
+    private func bgpPeers() async -> Set<String> {
+        let summary = await host.output(FRRHost.vtysh, ["-c", "show bgp vrf all summary json"])
+        // vtysh can print warnings around it.
+        let json = summary.flatMap { text in
+            text.firstIndex(of: "{").flatMap { start in text.lastIndex(of: "}").map { text[start...$0] } }
+        }
+        let sessions = json.flatMap { try? FRRSession.parse(Data($0.utf8)) } ?? []
+        return Set(sessions.filter(\.isEstablished).map(\.peer))
     }
 
     /// Loads the version on the disk. A reload keeps the rules that carry the
     /// VMs' traffic, and a restart loses them until OVN has sent them again.
     private func reloadOpenVSwitch() async throws {
         let unit = HostSetupService.ovs
-        guard await !isOVSCurrent() else { return }
-        do {
-            try await systemctl("reload", unit)
-            try await wait(for: unit, polls: 15) { await isOVSCurrent() }
-        } catch {
-            log("Open vSwitch can't reload, so it restarts. \(error)")
-            try? await systemctl("reset-failed", unit)
-            try await systemctl("restart", unit)
-            try await wait(for: unit, polls: 30) { await isOVSCurrent() }
+        if await !isOVSCurrent() {
+            do {
+                try await systemctl("reload", unit)
+                try await wait(for: unit, polls: 15) { await isOVSCurrent() }
+            } catch {
+                log("Open vSwitch can't reload, so it restarts. \(error)")
+                try? await systemctl("reset-failed", unit)
+                try await systemctl("restart", unit)
+                try await wait(for: unit, polls: 30) { await isOVSCurrent() }
+            }
         }
         // The reload sets this while it puts the rules back. Left behind by one
         // that failed, it would keep new rules out.

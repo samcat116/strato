@@ -29,6 +29,9 @@ struct HostPackageUpdateTests {
             var commands: [String] = []
             var failing: [String] = []
             var isConnected = true
+            /// FRR's state of its only BGP session.
+            var session = "Established"
+            var sessionAfterRestart = "Established"
             /// Whether Open vSwitch was kept from restarting while apt ran.
             var policies: [Bool] = []
         }
@@ -82,6 +85,9 @@ struct HostPackageUpdateTests {
                 }
                 if executable == "/usr/bin/env" { try update(arguments, fails: fails) }
                 if fails { throw HostCommandFailure(command: command, output: "it doesn't work") }
+                if command == "systemctl restart frr.service" {
+                    state.withLockedValue { $0.session = $0.sessionAfterRestart }
+                }
                 for service in HostNetworkService.all
                 where command == "systemctl restart \(service.unit)" || command == "systemctl reload \(service.unit)" {
                     try start(service)
@@ -99,6 +105,12 @@ struct HostPackageUpdateTests {
                         state.packages[name].map { Self.policy(name, versions: $0, archive: state.archive) }
                     }.joined()
                 case "/usr/bin/apt-mark": return state.held
+                case "/usr/bin/dpkg-query":
+                    guard arguments.contains(where: { $0.contains("${Version}") }) else { return nil }
+                    return arguments.compactMap { name in state.packages[name].map { "\(name)\t\($0[0])\n" } }.joined()
+                case FRRHost.vtysh:
+                    return "% A warning\n"
+                        + #"{"default":{"ipv4Unicast":{"peers":{"10.9.0.1":{"state":"\#(state.session)"}}}}}"# + "\n"
                 case "/usr/bin/apt-get":
                     guard !state.isPhased else { return "" }
                     guard !state.failing.contains("--simulate") else { return nil }
@@ -378,6 +390,49 @@ struct HostPackageUpdateTests {
                 Self.apt + "--allow-downgrades openvswitch-switch=3.7.1-2 openvswitch-common=3.7.1-2 "
                     + "python3-openvswitch=3.7.1-2"))
         #expect(!packages.setup.host.exists(HostSetupPaths.servicePolicy))
+        // The way back doesn't restart Open vSwitch in the rough way either.
+        #expect(packages.policies == [true, true])
+    }
+
+    @Test("A later update that fails leaves the versions that an earlier one installed")
+    func rollBackAfterEarlierUpdate() async throws {
+        let packages = try PackageHost()
+        defer { packages.setup.remove() }
+        packages.offer(["openvswitch-switch": "3.7.1-3", "openvswitch-common": "3.7.1-3", "ovn-host": "26.03.3-0"])
+        packages.change {
+            // OVN's update would bring it along, if Open vSwitch weren't updated first.
+            $0.alsoPlanned = "Inst openvswitch-common [3.7.1-2] (3.7.1-3 Ubuntu:26.04 [amd64])\n"
+            $0.failing = ["--only-upgrade ovn-host"]
+        }
+        await #expect(throws: HostSetupInstaller.Interrupted.self) { try await packages.installer.run(.everything) }
+        #expect(
+            packages.commands.contains(
+                Self.apt + "--allow-downgrades ovn-host=26.03.0-2 openvswitch-common=3.7.1-3"))
+    }
+
+    @Test("FRR goes back when a BGP session doesn't return, and isn't blamed for one that was down before")
+    func lostSession() async throws {
+        let packages = try PackageHost()
+        defer { packages.setup.remove() }
+        packages.offer(["frr": "10.5.1-1ubuntu4.1"])
+        packages.change { $0.sessionAfterRestart = "Active" }
+        await #expect(throws: HostSetupInstaller.Failure.self) { try await packages.installer.run(.everything) }
+        #expect(packages.commands.contains(Self.apt + "--allow-downgrades frr=10.5.1-1ubuntu4"))
+
+        // It is still down now.
+        packages.offer(["frr": "10.5.1-1ubuntu4.2"])
+        #expect(try await packages.installer.run(.everything).map(\.id) == ["frr-update"])
+    }
+
+    @Test("Without systemd, Strato can't load new versions and leaves the packages alone")
+    func withoutSystemd() async throws {
+        let packages = try PackageHost()
+        defer { packages.setup.remove() }
+        packages.offer(["frr": "10.5.1-1ubuntu4.1"])
+        try packages.replaceProgram(.ovn)
+        try packages.setup.write("systemd = no\n", to: HostSetupOptions.path)
+        let report = try await packages.plan()
+        #expect(report.changes.filter(\.updatesPackages).isEmpty)
     }
 
     @Test("A reload of Open vSwitch that doesn't work becomes a restart")
@@ -391,20 +446,23 @@ struct HostPackageUpdateTests {
         #expect(packages.commands.last?.hasSuffix("flow-restore-wait") == true)
     }
 
-    @Test("A policy of the host's own stays, and one that an interrupted run left goes")
+    @Test("A policy of the host's own comes back afterwards, also when an interrupted run left Strato's")
     func servicePolicy() async throws {
         let packages = try PackageHost()
         defer { packages.setup.remove() }
         packages.offer(["openvswitch-switch": "3.7.1-3"])
         try packages.setup.write("#!/bin/sh\nexit 101\n", to: HostSetupPaths.servicePolicy)
         _ = try await packages.installer.run(.everything)
-        #expect(packages.policies == [false])
+        #expect(packages.policies == [true])
         #expect(try packages.setup.text(HostSetupPaths.servicePolicy) == "#!/bin/sh\nexit 101\n")
+        #expect(!packages.setup.host.exists(HostSetupPaths.ownServicePolicy))
 
         packages.offer(["frr": "10.5.1-1ubuntu4.1"])
+        try packages.setup.write("own", to: HostSetupPaths.ownServicePolicy)
         try packages.setup.write(HostSetupFiles.servicePolicy, to: HostSetupPaths.servicePolicy)
         _ = try await packages.installer.run(.everything)
-        #expect(!packages.setup.host.exists(HostSetupPaths.servicePolicy))
+        #expect(try packages.setup.text(HostSetupPaths.servicePolicy) == "own")
+        #expect(!packages.setup.host.exists(HostSetupPaths.ownServicePolicy))
     }
 
     @Test("The report says how old apt's lists are")
@@ -412,6 +470,8 @@ struct HostPackageUpdateTests {
         let packages = try PackageHost()
         defer { packages.setup.remove() }
         #expect(try await packages.plan().optionalPackagesCheckedAt == nil)
+        // Newer, because a try that failed changes it too.
+        try packages.setup.write("", to: "/var/lib/apt/lists/partial/file")
         try packages.setup.write("", to: "/var/lib/apt/periodic/update-success-stamp")
         let date = Date(timeIntervalSince1970: 1_800_000_000)
         try FileManager.default.setAttributes(
@@ -436,6 +496,22 @@ struct HostPackageUpdateTests {
             process.waitUntilExit()
             #expect(process.terminationStatus == (held && isSettingUp ? 101 : 0), "\(service)")
         }
+    }
+
+    @Test("Strato's policy asks the one that the host had")
+    func policyDelegates() throws {
+        let directory = try makePolicy()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let own = directory + "/policy-rc.d.before-strato"
+        try "#!/bin/sh\n[ \"$1 $2\" = \"ssh restart\" ] && exit 104\n".write(
+            toFile: own, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: own)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["\(directory)/policy", "ssh", "restart"]
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 104)
     }
 
     private func makePolicy() throws -> String {

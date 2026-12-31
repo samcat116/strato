@@ -247,14 +247,17 @@ enum HostSetupFiles {
 
     /// Asked by the scripts of a package before they stop or start a service. In
     /// place only while Open vSwitch is updated. One that an interrupted run left
-    /// behind keeps no other package from restarting anything.
+    /// behind still asks the policy that the host had before.
     static let servicePolicy = """
         #!/bin/sh
         # Written by strato-agent, which removes this file again. While it updates Open
         # vSwitch, the package must not restart it: the VMs' network would stop for
         # longer than with the reload that comes afterwards.
-        [ -n "$\(servicePolicyVariable)" ] || exit 0
-        case "$1" in openvswitch-switch* | ovs*) exit 101 ;; esac
+        if [ -n "$\(servicePolicyVariable)" ]; then
+          case "$1" in openvswitch-switch* | ovs*) exit 101 ;; esac
+        fi
+        own="${0%/*}/\((HostSetupPaths.ownServicePolicy as NSString).lastPathComponent)"
+        [ -x "$own" ] && exec "$own" "$@"
         exit 0
 
         """

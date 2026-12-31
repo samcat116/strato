@@ -139,8 +139,8 @@ back up both OVN databases and verify a recovery path before changing
 production. Follow the
 [OVN upgrade order](https://docs.ovn.org/en/stable/intro/install/ovn-upgrades.html):
 upgrade the chassis/host controllers first (`sudo strato-agent host setup` on each
-host does that), then upgrade and restart the central service, preserving its persistent NB/SB database volumes. Verify the running
-central version, the tier-gated logical flows, chassis connectivity and both
-new and already-established connection revocation in a disposable staging
-network before relying on the fix. A successful new-connection test alone is
-not enough.
+host does that), then upgrade and restart the central service, preserving its
+persistent NB/SB database volumes. Verify the running central version, the
+tier-gated logical flows, chassis connectivity and both new and
+already-established connection revocation in a disposable staging network before
+relying on the fix. A successful new-connection test alone is not enough.

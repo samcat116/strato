@@ -30,7 +30,7 @@ enum HostSetupAction: Equatable, Sendable {
     case install(HostSoftwareDownload)
     case installPackages([String], recommended: Bool)
     /// - Parameter all: Also the packages that apt updates with these.
-    case updatePackages([HostPackageUpdate], all: [HostPackageUpdate])
+    case updatePackages([String], all: [String])
     /// - Parameter undo: The arguments that take it back.
     case run(String, [String], undo: [String]? = nil)
 }
