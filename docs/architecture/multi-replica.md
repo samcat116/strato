@@ -51,12 +51,15 @@ ordering), so any replica can serve any HTTP request.
 ## Cluster time
 
 PostgreSQL is also the source of truth for durable time. Each 30-second
-maintenance pass reads `clock_timestamp()` once and threads that `ClusterInstant` through
-heartbeat staleness, convergence, retention, finalizer, command, and rollout
-decisions. Accepting transactions use the same database clock when they stamp
-deadlines, sampling it after admission and row locks so lock waits do not spend
-the resulting convergence budget. A replica-local `Date()` is not a valid clock
-for durable state.
+maintenance pass reads `clock_timestamp()` once and threads that
+`ClusterInstant` through convergence, retention, finalizer, command, and rollout
+decisions. Heartbeats are the exception: agents write them while the pass runs,
+and one that is newer than the instant would count as invalid. So the pass reads
+the clock again after it has read the heartbeats, and the write that marks an
+agent offline compares with the clock at that moment. Accepting transactions use
+the same database clock when they stamp deadlines, sampling it after admission
+and row locks so lock waits do not spend the resulting convergence budget. A
+replica-local `Date()` is not a valid clock for durable state.
 
 The maintenance read also measures PostgreSQL-minus-replica wall-clock offset.
 `control_plane_clock_offset_seconds` exports the signed value per process; the
