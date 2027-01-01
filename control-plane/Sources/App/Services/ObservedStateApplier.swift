@@ -550,7 +550,7 @@ struct ObservedStateApplier {
             let site = try await Site.find(agent.$site.id, on: db)
         {
             let scope = try await DesiredStateAssembler(app: app).networkAssemblyScope(
-                agentId: agentId, agent: agent, site: site, ownVMs: [], ownSandboxes: [], on: db)
+                agent: agent, site: site, on: db)
             networkIDs = scope.networkIDs
             authority = (agent.$site.id, reporterID)
         } else {

@@ -14,15 +14,15 @@ import Vapor
 /// DNS work — and every later phase is a driver reading `DNSZoneAssembler`'s
 /// output. The first of those drivers landed in STR-39: a zone attached to a
 /// network is realized into the OVN `DNS` table by that network's topology
-/// authority, so the writes below ring the fleet doorbell.
+/// authority and answered by the resolvers of its hosts, so the writes below
+/// wake them.
 ///
-/// Fleet-wide rather than per-agent, on `SecurityGroupController`'s terms: a
-/// zone's blast radius is every network it is attached to, which may span
-/// sites, so the affected agents aren't known at the mutation site. Purely a
-/// latency optimization either way — a lost doorbell is caught by the agent's
-/// own periodic re-fetch. Routes that cannot change anything realized (a zone
-/// created or deleted with no attachments — an unattached zone is never sent
-/// to any agent) deliberately don't ring.
+/// A zone reaches every host with a workload on a network it is attached to,
+/// which may span sites (`DesiredStateScope.names`). Purely a latency
+/// optimization: a lost doorbell is caught by the agent's own periodic
+/// re-fetch. Routes that cannot change anything realized (a zone created or
+/// deleted with no attachments — an unattached zone is never sent to any agent)
+/// wake no host.
 struct DNSController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
         let zones = routes.grouped("api", "dns-zones")
@@ -201,9 +201,9 @@ struct DNSController: RouteCollection {
             throw Abort(.conflict, reason: "A DNS zone named '\(zone.name)' already exists in this project")
         }
         // A rename moves every name in the zone; a description edit realizes
-        // nothing, so only the former is worth a fleet-wide re-assembly.
+        // nothing, so only the former wakes anyone.
         if renamed {
-            await req.application.agentService.syncDesiredStateToFleet()
+            try await req.application.agentService.syncDesiredState(of: .names(zones: [zone.requireID()], networks: []))
         }
         return try await Self.responses(for: [zone], on: req.db)[0]
     }
@@ -248,7 +248,7 @@ struct DNSController: RouteCollection {
             metadata: ["dnsZoneId": .string(zoneID.uuidString), "name": .string(zone.name)])
         // No agent has an unattached zone, but the outside exporter may.
         if zone.inboundEnabled {
-            await req.application.agentService.syncDesiredStateToFleet()
+            await req.application.agentService.syncDesiredState(of: .noHost)
         }
         return .noContent
     }
@@ -289,7 +289,7 @@ struct DNSController: RouteCollection {
         }
 
         if changed {
-            await req.application.agentService.syncDesiredStateToFleet()
+            await req.application.agentService.syncDesiredState(of: .noHost)
             let event: AuditEventType = enabled ? .dnsInboundEnabled : .dnsInboundDisabled
             await req.audit.record(
                 AuditRecord(
@@ -406,7 +406,7 @@ struct DNSController: RouteCollection {
                 reason: "\(request.type.recordDescription(capitalized: true)) with that value already exists at "
                     + "'\(DNSName.qualified(name: name, inZone: zone.name))'")
         }
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(of: .names(zones: [zoneID], networks: []))
         return try DNSRecordResponse(from: record, zoneName: zone.name)
     }
 
@@ -472,7 +472,9 @@ struct DNSController: RouteCollection {
                 reason: "\(record.type.recordDescription(capitalized: true)) with that value already exists at "
                     + "'\(DNSName.qualified(name: record.name, inZone: zone.name))'")
         }
-        if servedChange { await req.application.agentService.syncDesiredStateToFleet() }
+        if servedChange {
+            await req.application.agentService.syncDesiredState(of: .names(zones: [zoneID], networks: []))
+        }
         return try DNSRecordResponse(from: record, zoneName: zone.name)
     }
 
@@ -493,7 +495,7 @@ struct DNSController: RouteCollection {
             try await record.delete(on: db)
             try await DNSZoneService.advanceNetworkGenerations(affectedNetworkIDs, on: db)
         }
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(of: .names(zones: [zoneID], networks: []))
         return .noContent
     }
 
@@ -556,7 +558,7 @@ struct DNSController: RouteCollection {
             return zone
         }
 
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(of: .names(zones: [zoneID], networks: [networkID]))
 
         req.logger.info(
             "DNS zone attached to network",
@@ -611,7 +613,7 @@ struct DNSController: RouteCollection {
             try await attachment.delete(on: db)
             try await DNSZoneService.advanceNetworkGenerations([networkID], on: db)
         }
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(of: .names(zones: [zoneID], networks: [networkID]))
 
         req.logger.info(
             "DNS zone detached from network",

@@ -97,7 +97,7 @@ enum SnapshotArtifactMutation {
             }
             effectiveReassignedAgentId = selected
             if resolution.changed, let previous = resolution.previousAgentID {
-                await app.agentService.syncDesiredState(agentId: previous)
+                await app.agentService.ringDesiredStateDoorbell(agentId: previous)
             }
         }
 
@@ -182,7 +182,7 @@ enum SnapshotArtifactMutation {
         if let previousArtifactAgentId, let finalReassignedAgentId,
             previousArtifactAgentId != finalReassignedAgentId
         {
-            await app.agentService.syncDesiredState(agentId: previousArtifactAgentId)
+            await app.agentService.ringDesiredStateDoorbell(agentId: previousArtifactAgentId)
         }
         return accepted
     }

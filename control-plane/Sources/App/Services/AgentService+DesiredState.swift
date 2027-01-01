@@ -31,6 +31,10 @@ extension AgentService {
     /// itself, so giving the controller's topology sync a head start lets the
     /// common case (first VM on a fresh network) converge on the peer's first
     /// attempt instead of waiting out a dependency-pending retry.
+    ///
+    /// The controller's state covers its whole site, so a change that can't
+    /// alter topology, such as a VM start, rings only the host itself
+    /// (`ringDesiredStateDoorbell`).
     func syncDesiredState(agentId: String) async {
         if let controllerId = await siteNetworkControllerID(forAgentId: agentId), controllerId != agentId {
             await ringDesiredStateDoorbell(agentId: controllerId)
@@ -74,6 +78,23 @@ extension AgentService {
         await app.replicaBridge.ringDoorbell(agentKey: agentKey)
     }
 
+    /// Ring the doorbells of the hosts that a change concerns. Rings the whole
+    /// fleet if they can't be determined.
+    func syncDesiredState(of scope: DesiredStateScope) async {
+        let agentKeys: [String]
+        do {
+            agentKeys = try await scope.agentKeys(on: app.db)
+        } catch {
+            app.logger.warning("Cannot determine which hosts a change concerns; ringing all of them: \(error)")
+            await syncDesiredStateToFleet()
+            return
+        }
+        // Without a host to wake, the outside DNS exporter still has to hear it.
+        let doorbells = agentKeys.isEmpty ? [CoordinationService.doorbellNoAgent] : agentKeys
+        for agentKey in doorbells { await applyDoorbell(agentKey: agentKey) }
+        await app.replicaBridge.ringDoorbells(agentKeys: doorbells)
+    }
+
     /// The local half of a doorbell, shared by the in-process ring and the
     /// broadcast subscriber. Does whatever this replica can do about the agent
     /// and nothing else — which for most replicas, most of the time, is
@@ -97,8 +118,7 @@ extension AgentService {
     }
 
     /// Ring the fleet-wide doorbell: every agent's desired state may have
-    /// changed. The entry point for mutations whose effect is not scoped to a
-    /// placement — security groups, networks, site topology, floating IPs.
+    /// changed. For changes that `DesiredStateScope` can't narrow down.
     ///
     /// Before STR-146 these callers reached only the agents socketed to the
     /// calling replica, so in a multi-replica deployment the rest waited out

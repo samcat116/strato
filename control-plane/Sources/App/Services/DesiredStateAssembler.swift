@@ -30,16 +30,8 @@ struct DesiredStateAssembler {
     struct NetworkAssemblyScope {
         let networkIDs: Set<UUID>
         let authoritative: Bool
-        let floatingIPAgentIDs: Set<String>
-        /// VMs whose topology this agent authors. These are already loaded
-        /// with NICs while deriving the network scope, so security-group
-        /// assembly must reuse them rather than querying the same rows again.
-        let coveredVMs: [VM]
-        /// Sandboxes whose topology this agent authors (STR-102), on the same
-        /// terms and for the same reason as `coveredVMs`: the network scope
-        /// already loads them with NICs to union their logical-network
-        /// references, so seeding the group closure from them costs no query.
-        let coveredSandboxes: [Sandbox]
+        /// The hosts whose topology this agent authors, itself included.
+        let hostIDs: Set<String>
     }
 
     /// The full authoritative sync for an agent. Image download URLs are
@@ -82,8 +74,7 @@ struct DesiredStateAssembler {
             .with(\.$networkInterfaces) { $0.with(\.$addresses) }
             .all()
 
-        let scope = try await networkAssemblyScope(
-            agentId: agentId, agent: agent, site: site, ownVMs: vms, ownSandboxes: sandboxes, on: db)
+        let scope = try await networkAssemblyScope(agent: agent, site: site, on: db)
 
         // DHCP/DNS config lives on the logical-network row. Query exactly the
         // union used by local workload specs and authoritative topology.
@@ -265,7 +256,7 @@ struct DesiredStateAssembler {
         // Keyed by network id, matching how the NAT rule lands on that
         // network's router.
         let floatingIPsByNetwork = try await desiredFloatingIPs(
-            forAgentIDs: scope.floatingIPAgentIDs,
+            forAgentIDs: scope.hostIDs,
             networkIDs: scope.networkIDs,
             on: db)
         let loadBalancersByNetwork = try await desiredLoadBalancers(
@@ -504,8 +495,7 @@ struct DesiredStateAssembler {
         let securityGroups: [DesiredSecurityGroup]?
         if scope.authoritative {
             securityGroups = try await desiredSecurityGroups(
-                forVMs: scope.coveredVMs, sandboxes: scope.coveredSandboxes,
-                siteID: try site.requireID(), on: db)
+                onHosts: scope.hostIDs, siteID: try site.requireID(), on: db)
         } else {
             securityGroups = nil
         }

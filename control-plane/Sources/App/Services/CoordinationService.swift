@@ -1113,13 +1113,13 @@ actor CoordinationService {
     /// fleet-wide broadcast here.
     nonisolated static let doorbellChannel = "agent:doorbell"
 
-    /// Doorbell agent key meaning "every agent". Used by the fleet-wide
-    /// callers — a security-group edit, a network change, a site
-    /// reconfiguration — whose blast radius is the whole fleet rather than one
-    /// placement, so enumerating agent keys to ring them individually would be
-    /// a database read that tells the recipients nothing they can't work out
-    /// themselves. Not a legal SPIFFE ID, so it cannot collide with a real key.
+    /// Doorbell agent key meaning "every agent", for changes whose hosts can't
+    /// be told apart. Not a legal SPIFFE ID, so it cannot collide with a real key.
     nonisolated static let doorbellAllAgents = "*"
+
+    /// Doorbell agent key meaning "no agent", for changes that only those who
+    /// listen for any ring want to hear. Not a legal SPIFFE ID either.
+    nonisolated static let doorbellNoAgent = "-"
 
     /// Encode a doorbell payload. The publisher's replica id rides along so
     /// subscribers can drop their own echo — every replica receives what it

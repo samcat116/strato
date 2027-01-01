@@ -41,7 +41,7 @@ actor WorkloadPlacementService {
         // Doorbell delivery queries app.db. Release the pinned placement lease
         // first, including on deployments with one connection per event loop.
         if let importer = imageBaseImporter.withLockedValue({ $0 }), importer != agentID {
-            await app.agentService.syncDesiredState(agentId: importer)
+            await app.agentService.ringDesiredStateDoorbell(agentId: importer)
         }
         if let agentID { await app.agentService.syncDesiredState(agentId: agentID) }
     }

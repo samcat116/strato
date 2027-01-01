@@ -50,7 +50,7 @@ struct NetworkACLController: RouteCollection {
         }
 
         acl.$rules.value = []
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(of: .networkControllers(ofNetworks: [networkID]))
         req.logger.info(
             "Network ACL created",
             metadata: [
@@ -81,7 +81,7 @@ struct NetworkACLController: RouteCollection {
             try await acl.delete(on: db)
         }
 
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(of: .networkControllers(ofNetworks: [networkID]))
         req.logger.info(
             "Network ACL deleted",
             metadata: ["networkId": .string(networkID.uuidString)])
@@ -137,7 +137,7 @@ struct NetworkACLController: RouteCollection {
                 reason: "Rule number \(request.ruleNumber) already exists for \(request.direction.rawValue) traffic")
         }
 
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(of: .networkControllers(ofNetworks: [networkID]))
         req.logger.info(
             "Network ACL rule created",
             metadata: [
@@ -176,7 +176,7 @@ struct NetworkACLController: RouteCollection {
             try await NetworkACLService.bumpNetworkGeneration(networkID, on: db)
         }
 
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(of: .networkControllers(ofNetworks: [networkID]))
         req.logger.info(
             "Network ACL rule deleted",
             metadata: [

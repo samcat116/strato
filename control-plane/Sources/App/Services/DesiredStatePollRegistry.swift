@@ -56,11 +56,9 @@ actor DesiredStatePollRegistry {
     ///
     /// Without this, a burst of mutations costs one full assembly per ring per
     /// parked poll: the woken poll re-assembles, finds the same digest, parks
-    /// again, and is woken by the next ring. Fleet-wide rings make that worse
-    /// than it sounds, because they wake *every* parked poll on *every*
-    /// replica — a script adding twenty security-group rules would otherwise
-    /// burn twenty assemblies per agent in the fleet, for a change most of them
-    /// are not affected by.
+    /// again, and is woken by the next ring. A script adding twenty
+    /// security-group rules would otherwise burn twenty assemblies of a network
+    /// controller's state, which covers its whole site.
     ///
     /// The cost is up to this much added doorbell latency, which is nothing
     /// against the reconcile that follows (a VM create is seconds of work
@@ -126,8 +124,14 @@ actor DesiredStatePollRegistry {
     func wait(
         agentKey: String, until deadline: ContinuousClock.Instant, after count: UInt64
     ) async -> ParkOutcome {
-        guard isStopping || max(lastDelivery[agentKey] ?? 0, lastDeliveryToAll) <= count else { return .parked }
+        guard isStopping || !hasDelivery(for: agentKey, after: count) else { return .parked }
         return await wait(agentKey: agentKey, until: deadline, limit: Self.maxParkedPollsPerAgent)
+    }
+
+    /// Whether a ring that concerns the agent was delivered since
+    /// `deliveryCount` was `count`.
+    func hasDelivery(for agentKey: String, after count: UInt64) -> Bool {
+        max(lastDelivery[agentKey] ?? 0, lastDeliveryToAll) > count
     }
 
     /// Park until the doorbell rings for any agent, or return at once if it has
@@ -193,10 +197,9 @@ actor DesiredStatePollRegistry {
     }
 
     /// Wake every poll parked here, whoever it belongs to. The fleet-wide
-    /// counterpart of `ring`, for changes whose blast radius is the whole
-    /// fleet (security groups, networks, site topology). Each woken poll still
-    /// re-assembles and decides for itself, so the ones that were not actually
-    /// affected simply park again.
+    /// counterpart of `ring`, for changes whose hosts can't be told apart. Each
+    /// woken poll still re-assembles and decides for itself, so the ones that
+    /// were not actually affected simply park again.
     func ringAll() {
         ringCount += 1
         pendingAll = true

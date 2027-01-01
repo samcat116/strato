@@ -116,7 +116,7 @@ extension AgentMaintenanceLoop {
                     return (result, !hadFailed && current.updateReview.verdict == .goBack)
                 }
                 // Its next poll would tell it too, only later.
-                if goesBack { await app.agentService.syncDesiredState(agentId: id.uuidString) }
+                if goesBack { await app.agentService.ringDesiredStateDoorbell(agentId: id.uuidString) }
                 switch result {
                 case .cleared:
                     // A superseded assignment can be replaced in this tick.
@@ -208,7 +208,7 @@ extension AgentMaintenanceLoop {
                 ])
             // Ring now for low latency; the agent's unconditional refetch is
             // the correctness backstop.
-            await app.agentService.syncDesiredState(agentId: nextId.uuidString)
+            await app.agentService.ringDesiredStateDoorbell(agentId: nextId.uuidString)
         } catch {
             app.logger.error("Agent auto-update sweep failed: \(error)")
         }
@@ -246,7 +246,7 @@ extension AgentMaintenanceLoop {
                 "strato.agent.name": .string(assigned.name), "version": .string(assigned.version),
                 "changes": .array((assigned.hostSetup?.automaticChanges ?? []).map { .string($0.id) }),
             ])
-        await app.agentService.syncDesiredState(agentId: id.uuidString)
+        await app.agentService.ringDesiredStateDoorbell(agentId: id.uuidString)
     }
 
     /// Lets one agent whose assignment was parked change its host, as long as the
@@ -290,7 +290,7 @@ extension AgentMaintenanceLoop {
             }
             if !changed || !mayChange { canAssign = false }
             guard changed else { continue }
-            await app.agentService.syncDesiredState(agentId: id.uuidString)
+            await app.agentService.ringDesiredStateDoorbell(agentId: id.uuidString)
         }
         return canAssign
     }

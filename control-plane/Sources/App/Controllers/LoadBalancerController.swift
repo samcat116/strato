@@ -116,7 +116,7 @@ struct LoadBalancerController: RouteCollection {
             throw Abort(.conflict, reason: "A load balancer named '\(name)' already exists in this project")
         }
 
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(of: .networkControllers(ofNetworks: [networkID]))
         return try await response(for: loadBalancer, on: req.db)
     }
 
@@ -162,7 +162,10 @@ struct LoadBalancerController: RouteCollection {
                 .conflict, reason: "A load balancer named '\(name ?? loadBalancer.name)' already exists in this project"
             )
         }
-        if realizedChange { await req.application.agentService.syncDesiredStateToFleet() }
+        if realizedChange {
+            await req.application.agentService.syncDesiredState(
+                of: .networkControllers(ofNetworks: [loadBalancer.$logicalNetwork.id]))
+        }
         guard let refreshed = try await LoadBalancer.find(id, on: req.db) else { throw Abort(.notFound) }
         return try await response(for: refreshed, on: req.db)
     }
@@ -192,7 +195,7 @@ struct LoadBalancerController: RouteCollection {
             try await RoleBindingService.revokeAll(nodeType: .loadBalancer, nodeID: id, on: db)
             try await QuotaEnforcementService.release(for: current, on: db)
         }
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(of: .networkControllers(ofNetworks: [networkID]))
         return .noContent
     }
 
@@ -226,7 +229,8 @@ struct LoadBalancerController: RouteCollection {
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "Listener port \(request.port) already exists on this load balancer")
         }
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(
+            of: .networkControllers(ofNetworks: [loadBalancer.$logicalNetwork.id]))
         return try LoadBalancerListenerResponse(from: listener)
     }
 
@@ -248,7 +252,8 @@ struct LoadBalancerController: RouteCollection {
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "Listener port \(request.port) already exists on this load balancer")
         }
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(
+            of: .networkControllers(ofNetworks: [loadBalancer.$logicalNetwork.id]))
         return try LoadBalancerListenerResponse(from: listener)
     }
 
@@ -266,7 +271,8 @@ struct LoadBalancerController: RouteCollection {
             try await Self.markPendingAndBump(loadBalancerID, on: db)
             try await LoadBalancerListener.query(on: db).filter(\.$id == listenerID).delete()
         }
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(
+            of: .networkControllers(ofNetworks: [loadBalancer.$logicalNetwork.id]))
         return .noContent
     }
 
@@ -297,7 +303,8 @@ struct LoadBalancerController: RouteCollection {
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "This backend is already attached to the load balancer")
         }
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(
+            of: .networkControllers(ofNetworks: [loadBalancer.$logicalNetwork.id]))
         return try LoadBalancerBackendResponse(from: backend, interface: target.interface)
     }
 
@@ -320,7 +327,8 @@ struct LoadBalancerController: RouteCollection {
             try await Self.markPendingAndBump(loadBalancerID, on: db)
             try await LoadBalancerBackend.query(on: db).filter(\.$id == backendID).delete()
         }
-        await req.application.agentService.syncDesiredStateToFleet()
+        await req.application.agentService.syncDesiredState(
+            of: .networkControllers(ofNetworks: [loadBalancer.$logicalNetwork.id]))
         return .noContent
     }
 

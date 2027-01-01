@@ -437,7 +437,7 @@ struct VolumeController: RouteCollection {
                         pool: currentPool, agents: agents, at: instant, on: db, app: app)
                 case .local:
                     if let preselectedLocalAgentID {
-                        await app.agentService.syncDesiredState(agentId: preselectedLocalAgentID)
+                        await app.agentService.ringDesiredStateDoorbell(agentId: preselectedLocalAgentID)
                         return
                     }
                     let selected: Agent
@@ -477,7 +477,7 @@ struct VolumeController: RouteCollection {
                             vmId: VolumeService.volumeReservationID(volumeId))
                         throw error
                     }
-                    await app.agentService.syncDesiredState(agentId: agentId)
+                    await app.agentService.ringDesiredStateDoorbell(agentId: agentId)
                 }
             },
             app: app)
@@ -617,7 +617,7 @@ struct VolumeController: RouteCollection {
                     : try await VolumeService.agentIDsWithPhysicalReplicas(of: volume, on: db)
                 if racedAgentIDs.contains(where: { $0 != lostAgentID?.uuidString }) {
                     for agentID in racedAgentIDs {
-                        await app.agentService.syncDesiredState(agentId: agentID)
+                        await app.agentService.ringDesiredStateDoorbell(agentId: agentID)
                     }
                     return
                 }
@@ -917,7 +917,7 @@ struct VolumeController: RouteCollection {
             let previousReconciler,
             previousReconciler != volume.reconcilerAgentId
         {
-            await req.application.agentService.syncDesiredState(agentId: previousReconciler)
+            await req.application.agentService.ringDesiredStateDoorbell(agentId: previousReconciler)
         }
 
         req.logger.info(
@@ -1534,7 +1534,7 @@ struct VolumeController: RouteCollection {
             targetGeneration: accepted.targetGeneration, agentIDs: sourceAgentIds,
             strategy: .placement { @Sendable db in
                 for agentId in sourceAgentIds {
-                    await app.agentService.syncDesiredState(agentId: agentId)
+                    await app.agentService.ringDesiredStateDoorbell(agentId: agentId)
                 }
             },
             app: app)
@@ -1805,7 +1805,7 @@ struct VolumeController: RouteCollection {
             try await VolumeSnapshotExportService.request(snapshot, in: project, incremental: isCeph, on: db)
         }
         if let previousAgentID, previousAgentID != agentID {
-            await req.application.agentService.syncDesiredState(agentId: previousAgentID)
+            await req.application.agentService.ringDesiredStateDoorbell(agentId: previousAgentID)
         }
 
         req.logger.info(
@@ -1874,7 +1874,7 @@ struct VolumeController: RouteCollection {
     private func reachableAgentHolding(_ volume: Volume, req: Request) async throws -> String? {
         let resolution = try await VolumeService.resolveAgentHolding(volume, on: req.db)
         if resolution.changed, let previous = resolution.previousAgentID {
-            await req.application.agentService.syncDesiredState(agentId: previous)
+            await req.application.agentService.ringDesiredStateDoorbell(agentId: previous)
         }
         return resolution.agentID
     }

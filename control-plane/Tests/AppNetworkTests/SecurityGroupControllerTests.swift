@@ -779,7 +779,7 @@ final class SecurityGroupControllerTests {
             let authorityID = try #require(UUID(uuidString: vm.hypervisorId!))
             let authority = try #require(try await Agent.find(authorityID, on: app.db))
             let emptyGroups = try await app.desiredStateAssembler.desiredSecurityGroups(
-                forVMs: [], sandboxes: [], siteID: authority.$site.id, on: app.db)
+                onHosts: [], siteID: authority.$site.id, on: app.db)
             #expect(emptyGroups.isEmpty)
             #expect(
                 try await SecurityGroupSiteObservation.query(on: app.db)

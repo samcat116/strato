@@ -738,7 +738,7 @@ struct VMController: RouteCollection {
         // A hostname edit moves this VM's derived records, which are realized
         // by a topology authority that may not be this VM's own agent — and,
         // for a zone attached across sites, not even in its site (STR-39). So
-        // it rings the fleet rather than the placement, like a zone edit. The
+        // it wakes every host that answers for the zone, like a zone edit. The
         // change never bumps the VM's generation: nothing about the VM itself
         // is re-realized, only the network-carried zone it registers into.
         let hostnameChanged = existingVM.hostname != originalHostname
@@ -747,9 +747,8 @@ struct VMController: RouteCollection {
         // mutation's own dispatch, so each needs an explicit nudge at whichever
         // of the three exits below it leaves by. A hostname edit is realized by
         // a topology authority that may be neither this VM's agent nor even in
-        // its site (STR-39), so it rings the fleet; the other two are served
-        // entirely on the VM's own host, so they ring that one. The fleet ring is a superset, which is why this is
-        // `else if` rather than two independent sends.
+        // its site (STR-39), so it wakes the hosts of the VM's zones; the other
+        // two are served entirely on the VM's own host, so they wake only that one.
         if let description = updateRequest.description {
             existingVM.description = description
         }
@@ -796,6 +795,7 @@ struct VMController: RouteCollection {
                 return changed || requestedAnnotations != nil
             }
             await Self.nudgeAfterMetadataOrHostnameUpdate(
+                vmID: existingVMID,
                 hostnameChanged: hostnameChanged,
                 guestMetadataChanged: guestMetadataChanged,
                 placedAgentId: existingVM.hypervisorId,
@@ -901,9 +901,10 @@ struct VMController: RouteCollection {
                         on: db)
                 }
                 if let placedAgentId = existingVM.hypervisorId {
-                    await req.application.agentService.syncDesiredState(agentId: placedAgentId)
+                    await req.application.agentService.ringDesiredStateDoorbell(agentId: placedAgentId)
                 }
                 await Self.nudgeAfterMetadataOrHostnameUpdate(
+                    vmID: existingVMID,
                     hostnameChanged: hostnameChanged,
                     // The generation sync above already carries this switch to the
                     // placed agent. Only the fleet-scoped hostname nudge remains.
@@ -980,6 +981,7 @@ struct VMController: RouteCollection {
             // redundant placement ring in the other branch is harmless (identical
             // syncs diff to nothing on the agent) and keeps one exit rule.
             await Self.nudgeAfterMetadataOrHostnameUpdate(
+                vmID: existingVMID,
                 hostnameChanged: hostnameChanged,
                 guestMetadataChanged: false,
                 placedAgentId: existingVM.hypervisorId,
@@ -1037,7 +1039,7 @@ struct VMController: RouteCollection {
         }
 
         if changed, let placedAgentId = updatedVM.hypervisorId {
-            await req.application.agentService.syncDesiredState(agentId: placedAgentId)
+            await req.application.agentService.ringDesiredStateDoorbell(agentId: placedAgentId)
         }
         return try await Self.detailResponse(for: updatedVM, on: req)
     }
@@ -1074,7 +1076,7 @@ struct VMController: RouteCollection {
             await GuestIdentityAudit.issuanceChanged(to: enabled, for: changed, req: req)
         }
         if let agentID = vm.hypervisorId {
-            await req.application.agentService.syncDesiredState(agentId: agentID)
+            await req.application.agentService.ringDesiredStateDoorbell(agentId: agentID)
         }
         return try await Self.detail(for: vm, on: req)
     }
@@ -1282,15 +1284,24 @@ struct VMController: RouteCollection {
     }
 
     private static func nudgeAfterMetadataOrHostnameUpdate(
+        vmID: UUID,
         hostnameChanged: Bool,
         guestMetadataChanged: Bool,
         placedAgentId: String?,
         app: Application
     ) async {
         if hostnameChanged {
-            await app.agentService.syncDesiredStateToFleet()
-        } else if guestMetadataChanged, let placedAgentId {
-            await app.agentService.syncDesiredState(agentId: placedAgentId)
+            do {
+                let networkIDs = try await VMNetworkInterface.query(on: app.db).filter(\.$vm.$id == vmID)
+                    .all(\.$logicalNetwork.$id)
+                await app.agentService.syncDesiredState(of: .names(zones: [], networks: networkIDs))
+            } catch {
+                app.logger.warning("Cannot load the networks of a renamed VM; ringing all hosts: \(error)")
+                await app.agentService.syncDesiredStateToFleet()
+            }
+        }
+        if hostnameChanged || guestMetadataChanged, let placedAgentId {
+            await app.agentService.ringDesiredStateDoorbell(agentId: placedAgentId)
         }
     }
 

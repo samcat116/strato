@@ -320,10 +320,10 @@ High-frequency, high-cost mistakes in this codebase. Check these by name.
 - Valkey **fails open**. Any new use must degrade to correct-but-slower, never
   to incorrect. Agents converge via their unconditional desired-state refetch
   even with Valkey down.
-- A mutation must ring the fleet-wide doorbell so whichever replica holds the
-  agent's parked poll acts on it. Forgetting it works locally and
-  fails in production, where it silently waits for the agent's periodic
-  re-fetch.
+- A mutation must ring the doorbell of every host whose desired state it changes
+  (`syncDesiredState(of:)` for shared resources), so whichever replica holds the
+  agent's parked poll acts on it. A host that is left out silently waits for its
+  next poll, up to 45 seconds. `WokenHosts` finds those in a test.
 - Singleton work (sweeps) needs a `lock:sweep:*` lock, or every replica runs it.
 
 **Authorization**

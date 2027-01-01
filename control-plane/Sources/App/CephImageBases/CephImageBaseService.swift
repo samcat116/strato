@@ -256,7 +256,7 @@ struct CephImageBaseService: Sendable {
     }
 
     private func nudge(_ agentIDs: Set<String>) async {
-        for agentID in agentIDs.sorted() { await app.agentService.syncDesiredState(agentId: agentID) }
+        for agentID in agentIDs.sorted() { await app.agentService.ringDesiredStateDoorbell(agentId: agentID) }
     }
 }
 

@@ -349,6 +349,14 @@ actor ReplicaMessageBridge {
         await app.coordination.publishDoorbell(agentKey: agentKey, fromReplica: app.replicaID)
     }
 
+    /// Ring the doorbells of many agents at once, so that the caller waits for
+    /// one round trip and not for one per agent.
+    func ringDoorbells(agentKeys: [String]) async {
+        await withDiscardingTaskGroup { group in
+            for agentKey in agentKeys { group.addTask { await self.ringDoorbell(agentKey: agentKey) } }
+        }
+    }
+
     // MARK: - Replica pub/sub subscriptions (issue #261)
 
     /// Agent-key sentinel published on the doorbell channel to verify the

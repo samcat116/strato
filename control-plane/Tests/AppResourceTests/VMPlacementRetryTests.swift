@@ -568,7 +568,7 @@ struct VMPlacementRetryTests {
                         }
                         return host
                     }
-                    await dispatch.syncDesiredState(agentId: placed)
+                    await dispatch.syncDesiredState(agentId: placed, includingNetworkController: true)
                 }, on: app.db, app: app
             ) { _ in vm.setDesiredStatus(.running) }
             let delivered: String = try await pollUntil {

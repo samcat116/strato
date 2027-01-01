@@ -284,7 +284,7 @@ struct CephStorageController: RouteCollection {
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "This site already has a Ceph cluster")
         }
-        await req.agentService.syncDesiredStateToFleet()
+        await req.agentService.syncDesiredState(of: .sites([cluster.$site.id]))
         // Accepted, not created: the storage controller is only starting.
         let response = Response(status: .accepted)
         try response.content.encode(try await ManagedCephCluster.response(for: cluster, on: req.db))
@@ -304,7 +304,7 @@ struct CephStorageController: RouteCollection {
             try await ManagedCephCluster.setController(input.storageControllerAgentId, of: cluster, on: db)
             return cluster
         }
-        await req.agentService.syncDesiredStateToFleet()
+        await req.agentService.syncDesiredState(of: .sites([cluster.$site.id]))
         return try await ManagedCephCluster.response(for: cluster, on: req.db)
     }
 
@@ -377,7 +377,7 @@ struct CephStorageController: RouteCollection {
             try await change(cluster, db)
             return cluster
         }
-        await req.agentService.syncDesiredStateToFleet()
+        await req.agentService.syncDesiredState(of: .sites([cluster.$site.id]))
         let response = Response(status: .accepted)
         try response.content.encode(try await ManagedCephCluster.response(for: cluster, on: req.db))
         return response
@@ -521,7 +521,7 @@ struct CephStorageController: RouteCollection {
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "Ceph cluster is still in use")
         }
-        if cluster.managed { await req.agentService.syncDesiredStateToFleet() }
+        if cluster.managed { await req.agentService.syncDesiredState(of: .sites([cluster.$site.id])) }
         return .noContent
     }
 
@@ -593,7 +593,7 @@ struct CephStorageController: RouteCollection {
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "The project already has access, or the storage pool's name is taken")
         }
-        if result.isNew { await req.agentService.syncDesiredStateToFleet() }
+        if result.isNew { await req.agentService.syncDesiredState(of: .sites([cluster.$site.id])) }
         return result.response
     }
 
@@ -747,7 +747,7 @@ struct CephStorageController: RouteCollection {
                 reason: "Ceph project access, clientName, storage-pool name, or namespace is already assigned")
         }
         if let siteID = result.nudgeSiteID {
-            await nudgeSiteAgents(siteID: siteID, req: req)
+            await req.agentService.syncDesiredState(of: .sites([siteID]))
         }
         return result.response
     }
@@ -806,7 +806,7 @@ struct CephStorageController: RouteCollection {
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "Ceph project storage is still in use")
         }
-        await nudgeSiteAgents(siteID: siteID, req: req)
+        await req.agentService.syncDesiredState(of: .sites([siteID]))
         return .noContent
     }
 
@@ -944,23 +944,5 @@ struct CephStorageController: RouteCollection {
             ON CONFLICT (cluster_id, credential_id) DO NOTHING
             """
         ).run()
-    }
-
-    /// Push the newly appended ledger row immediately. Periodic full-state
-    /// sync remains the correctness backstop for offline and future agents.
-    private func nudgeSiteAgents(siteID: UUID, req: Request) async {
-        do {
-            let agentIDs = try await Agent.query(on: req.db)
-                .filter(\.$site.$id == siteID)
-                .all(\.$id)
-            for agentID in agentIDs {
-                await req.application.agentService.syncDesiredState(
-                    agentId: agentID.uuidString)
-            }
-        } catch {
-            req.logger.error(
-                "Failed to nudge site agents after retiring a Ceph credential: \(error)",
-                metadata: ["siteId": .string(siteID.uuidString)])
-        }
     }
 }

@@ -379,7 +379,7 @@ struct SandboxController: RouteCollection {
             await GuestIdentityAudit.issuanceChanged(to: enabled, for: changed, req: req)
         }
         if let agentID = sandbox.hypervisorId {
-            await req.application.agentService.syncDesiredState(agentId: agentID)
+            await req.application.agentService.ringDesiredStateDoorbell(agentId: agentID)
         }
         return try await Self.detailResponse(for: sandbox, on: req)
     }

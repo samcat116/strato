@@ -316,8 +316,8 @@ extension VM: FinalizableResource {
     static func reap(_ vm: VM, on db: any Database, app: Application) async throws -> Bool {
         let vmID = try vm.requireID()
 
-        let (reaped, certified, request) = try await db.transaction {
-            tx -> (Bool, GuestIdentityAudit.Subject?, ResourceEvent?) in
+        let (reaped, certified, request, networkIDs) = try await db.transaction {
+            tx -> (Bool, GuestIdentityAudit.Subject?, ResourceEvent?, [UUID]) in
             // Attached data volumes are released, not deleted: they outlive
             // the VM. The canonical boot volume has already been reaped — its
             // finalizer is what allowed this VM to reach the claim. Necessary
@@ -344,8 +344,10 @@ extension VM: FinalizableResource {
             }
 
             guard try await ResourceFinalizerService.reapClaim(VM.self, id: vmID, in: tx) else {
-                return (false, nil, nil)
+                return (false, nil, nil, [])
             }
+            let networkIDs = try await VMNetworkInterface.query(on: tx).filter(\.$vm.$id == vmID)
+                .all(\.$logicalNetwork.$id)
             // Before the row goes, which takes the registration with it.
             let certified = try await GuestIdentityAudit.Subject.certified(.init(vm), on: tx)
             // Bindings first, unlike the delete-then-revoke order the other
@@ -357,7 +359,7 @@ extension VM: FinalizableResource {
             let request = try await ResourceFinalizerService.recordDeletionCompleted(vm, in: tx)
             try await vm.delete(on: tx)
             try await QuotaEnforcementService.release(for: vm, on: tx)
-            return (true, certified, request)
+            return (true, certified, request, networkIDs)
         }
 
         guard reaped else { return false }
@@ -380,7 +382,7 @@ extension VM: FinalizableResource {
         if let agentId = vm.hypervisorId {
             await app.agentService.syncDesiredState(agentId: agentId)
         } else {
-            await app.agentService.syncDesiredStateToFleet()
+            await app.agentService.syncDesiredState(of: .names(zones: [], networks: networkIDs))
         }
         return true
     }

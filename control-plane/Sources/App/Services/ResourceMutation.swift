@@ -14,13 +14,44 @@ protocol AgentDispatch: Sendable {
     /// Signal that the agent's desired state changed by ringing the broadcast
     /// doorbell. Losing the signal is safe: the agent re-fetches
     /// unconditionally on its own interval regardless.
-    func syncDesiredState(agentId: String) async
+    ///
+    /// `includingNetworkController` also signals the network controller of the
+    /// agent's site. Its state covers the whole site, so only for changes that
+    /// may alter topology.
+    func syncDesiredState(agentId: String, includingNetworkController: Bool) async
 }
 
 extension AgentService: AgentDispatch {
     func agentIsOnline(agentId: String) async -> Bool {
         guard let agent = await getAgentInfo(agentId) else { return false }
         return agent.status == .online
+    }
+
+    func syncDesiredState(agentId: String, includingNetworkController: Bool) async {
+        if includingNetworkController {
+            await syncDesiredState(agentId: agentId)
+        } else {
+            await ringDesiredStateDoorbell(agentId: agentId)
+        }
+    }
+}
+
+extension OperationResourceKind {
+    /// Whether the mutation can change what a site's network controller is sent:
+    /// which networks, interfaces and security groups its site uses. Volumes and
+    /// snapshots have none of these, and a running workload has the same ones as
+    /// a stopped one.
+    func mayChangeTopology(_ mutation: VMOperationKind) -> Bool {
+        switch self {
+        case .virtualMachine, .sandbox:
+            switch mutation {
+            case .create, .delete, .attach, .detach: true
+            case .boot, .shutdown, .reboot, .pause, .resume, .resize, .snapshot, .snapshotDelete, .restore,
+                .snapshotExport, .throttle, .run, .guestConfig:
+                false
+            }
+        default: false
+        }
     }
 }
 
@@ -336,7 +367,9 @@ struct ResourceMutation {
                             app: app)
                         continue
                     }
-                    await agentDispatch.syncDesiredState(agentId: agentId)
+                    await agentDispatch.syncDesiredState(
+                        agentId: agentId,
+                        includingNetworkController: R.operationResourceKind.mayChangeTopology(kind))
                 }
             }
 
@@ -448,7 +481,9 @@ struct ResourceMutation {
             guard resource.generation != expectedGeneration else { return }
             for agentId in try await resource.placementAgentIDs(on: db)
             where await agentDispatch.agentIsOnline(agentId: agentId) {
-                await agentDispatch.syncDesiredState(agentId: agentId)
+                await agentDispatch.syncDesiredState(
+                    agentId: agentId,
+                    includingNetworkController: R.operationResourceKind.mayChangeTopology(mutation))
             }
         } catch {
             logger.error(

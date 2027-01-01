@@ -199,18 +199,8 @@ extension DesiredStateAssembler {
     ///   its own VMs' ports to the shared NB, but topology belongs to the
     ///   controller — two level-triggered writers would fight over teardown.
     func networkAssemblyScope(
-        agentId: String,
-        agent: Agent,
-        site: Site,
-        ownVMs: [VM],
-        ownSandboxes: [Sandbox],
-        on db: any Database
+        agent: Agent, site: Site, on db: any Database
     ) async throws -> NetworkAssemblyScope {
-        // A network referenced by either a VM or a sandbox on this host must be
-        // realized here (issue #416).
-        var ownReferences = Set(ownVMs.flatMap { $0.networkInterfaces.map(\.logicalNetworkID) })
-        ownReferences.formUnion(ownSandboxes.flatMap { $0.networkInterfaces.map(\.logicalNetworkID) })
-
         guard let agentUUID = agent.id, site.id == agent.$site.id else {
             throw Abort(.internalServerError, reason: "Cannot assemble topology without an agent site")
         }
@@ -223,51 +213,31 @@ extension DesiredStateAssembler {
             app.logger.warning(
                 "Site has no network controller; its networks will not be reconciled",
                 metadata: ["site": .string(site.name), "strato.agent.name": .string(agent.name)])
-            return NetworkAssemblyScope(
-                networkIDs: [],
-                authoritative: false,
-                floatingIPAgentIDs: [],
-                coveredVMs: [],
-                coveredSandboxes: [])
+            return NetworkAssemblyScope(networkIDs: [], authoritative: false, hostIDs: [])
         }
         guard controllerID == agentUUID else {
-            return NetworkAssemblyScope(
-                networkIDs: [],
-                authoritative: false,
-                floatingIPAgentIDs: [],
-                coveredVMs: [],
-                coveredSandboxes: [])
+            return NetworkAssemblyScope(networkIDs: [], authoritative: false, hostIDs: [])
         }
 
-        let siteAgentIDs = try await Agent.query(on: db)
+        let hostIDs = try await Agent.query(on: db)
             .filter(\.$site.$id == siteID)
-            .all()
-            .compactMap { $0.id?.uuidString }
-        let siteVMs = try await VM.query(on: db)
-            .filter(\.$hypervisorId ~~ siteAgentIDs)
-            .with(\.$networkInterfaces)
-            .all()
-        var ids = Set(siteVMs.flatMap { $0.networkInterfaces.map(\.logicalNetworkID) })
-        // Sandboxes placed anywhere in the site reference networks the
-        // controller must realize too (issue #416) — and, since STR-102, the
-        // security groups whose port groups it must author. Both come off this
-        // one query: it already loads the NICs, so `coveredSandboxes` below is
-        // a reuse of these rows, not a second read of them.
-        let siteSandboxes = try await Sandbox.query(on: db)
-            .filter(\.$hypervisorId ~~ siteAgentIDs)
-            .with(\.$networkInterfaces)
-            .all()
-        ids.formUnion(siteSandboxes.flatMap { $0.networkInterfaces.map(\.logicalNetworkID) })
-        let pinned = try await LogicalNetwork.query(on: db)
-            .filter(\.$site.$id == siteID)
-            .all()
-        ids.formUnion(pinned.compactMap(\.id))
+            .all(\.$id)
+            .map(\.uuidString)
+        // A site can have thousands of workloads on a few networks, so the
+        // database narrows them down (#2269). Sandboxes placed anywhere in the
+        // site reference networks the controller must realize too (issue #416).
+        struct Row: Decodable { let id: UUID }
+        let networks = try await db.requireSQL().raw(
+            """
+            SELECT id FROM logical_networks WHERE site_id = \(bind: siteID)
+            UNION SELECT n.logical_network_id FROM vm_network_interfaces n JOIN vms v ON v.id = n.vm_id
+            WHERE v.hypervisor_id = ANY(\(bind: hostIDs))
+            UNION SELECT n.logical_network_id FROM sandbox_network_interfaces n JOIN sandboxes s ON s.id = n.sandbox_id
+            WHERE s.hypervisor_id = ANY(\(bind: hostIDs))
+            """
+        ).all(decoding: Row.self)
         return NetworkAssemblyScope(
-            networkIDs: ids,
-            authoritative: true,
-            floatingIPAgentIDs: Set(siteAgentIDs),
-            coveredVMs: siteVMs,
-            coveredSandboxes: siteSandboxes)
+            networkIDs: Set(networks.map(\.id)), authoritative: true, hostIDs: Set(hostIDs))
     }
 
     /// VM NIC id → attached security-group ids (sorted for stable wire output)
@@ -332,11 +302,20 @@ extension DesiredStateAssembler {
     /// port group with no members matches nothing, so realizing it early costs
     /// an OVN row and changes no traffic.
     func desiredSecurityGroups(
-        forVMs vms: [VM], sandboxes: [Sandbox], siteID: UUID, on db: any Database
+        onHosts hostIDs: Set<String>, siteID: UUID, on db: any Database
     ) async throws -> [DesiredSecurityGroup] {
-        var projectIDs = Set(vms.map { $0.$project.id } + sandboxes.map { $0.$project.id })
+        let sql = try db.requireSQL()
+        let hosts = Array(hostIDs)
+        struct Row: Decodable { let id: UUID }
+        let projects = try await sql.raw(
+            """
+            SELECT project_id AS id FROM vms WHERE hypervisor_id = ANY(\(bind: hosts))
+            UNION SELECT project_id FROM sandboxes WHERE hypervisor_id = ANY(\(bind: hosts))
+            """
+        ).all(decoding: Row.self)
+        var projectIDs = Set(projects.map(\.id))
         // A project with no remaining workload in this site is absent from the
-        // current covered arrays. Its persisted scope rows are the durable
+        // hosts' workloads. Its persisted scope rows are the durable
         // breadcrumb that lets this authority remove those rows instead of
         // leaving an old pending/degraded site in the group aggregate forever.
         let priorScope = try await SecurityGroupSiteObservation.query(on: db)
@@ -346,28 +325,20 @@ extension DesiredStateAssembler {
         projectIDs.formUnion(priorScope.map { $0.securityGroup.$project.id })
         try await SecurityGroupSiteConvergence.reconcileScopes(projectIDs: projectIDs, on: db)
 
-        let vmInterfaceIDs = vms.flatMap { $0.networkInterfaces.compactMap(\.id) }
-        let sandboxInterfaceIDs = sandboxes.flatMap { $0.networkInterfaces.compactMap(\.id) }
-        // Both seeds, not just the VM one: an agent (or a whole site) hosting
-        // sandboxes and no VM NICs would otherwise silently receive no groups
-        // at all, and nothing downstream would report the omission.
-        guard !vmInterfaceIDs.isEmpty || !sandboxInterfaceIDs.isEmpty else { return [] }
-
-        var groupIDs: Set<UUID> = []
-        if !vmInterfaceIDs.isEmpty {
-            groupIDs.formUnion(
-                try await VMInterfaceSecurityGroup.query(on: db)
-                    .filter(\.$interface.$id ~~ vmInterfaceIDs)
-                    .all()
-                    .map { $0.$securityGroup.id })
-        }
-        if !sandboxInterfaceIDs.isEmpty {
-            groupIDs.formUnion(
-                try await SandboxInterfaceSecurityGroup.query(on: db)
-                    .filter(\.$interface.$id ~~ sandboxInterfaceIDs)
-                    .all()
-                    .map { $0.$securityGroup.id })
-        }
+        // Both workloads, not just VMs: a site hosting sandboxes and no VM NICs
+        // would otherwise silently receive no groups at all, and nothing
+        // downstream would report the omission.
+        let attached = try await sql.raw(
+            """
+            SELECT g.security_group_id AS id FROM vm_interface_security_groups g
+            JOIN vm_network_interfaces n ON n.id = g.interface_id JOIN vms v ON v.id = n.vm_id
+            WHERE v.hypervisor_id = ANY(\(bind: hosts))
+            UNION SELECT g.security_group_id FROM sandbox_interface_security_groups g
+            JOIN sandbox_network_interfaces n ON n.id = g.interface_id JOIN sandboxes s ON s.id = n.sandbox_id
+            WHERE s.hypervisor_id = ANY(\(bind: hosts))
+            """
+        ).all(decoding: Row.self)
+        var groupIDs = Set(attached.map(\.id))
 
         // Reference closure: rules pointing at groups outside the attached
         // set pull those groups in (definitions only — their ACLs matter for
