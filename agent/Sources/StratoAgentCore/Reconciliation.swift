@@ -1117,7 +1117,11 @@ public actor Reconciler {
             // this adds is supersession, which is recorded only once the whole
             // item succeeded, so a failed reboot retries on the next sync
             // instead of being silently swallowed.
-            if let edges = item.appliedEdges { await actuator.recordAppliedEdges(item, edges) }
+            // A queued shutdown can have deferred a restore that the previous
+            // item on this lane has since completed.
+            if let edges = item.appliedEdges {
+                await actuator.recordAppliedEdges(item, edges.merging(edgeRecord))
+            }
             await actuator.resourceEnforcementDidConverge(item)
             logger.info(
                 "Workload converged to desired state",

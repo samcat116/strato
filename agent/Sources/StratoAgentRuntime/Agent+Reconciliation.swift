@@ -148,8 +148,11 @@ extension Agent: ReconcileActuator {
             updateEdgeRecord(
                 item,
                 { entry in
-                    guard entry.appliedEdges != applied || entry.pendingEdges != nil else { return false }
-                    entry.appliedEdges = applied
+                    // Even a no-step acknowledgement may have been planned
+                    // before a preceding item finished on the workload lane.
+                    let merged = applied.merging(entry.appliedEdges)
+                    guard entry.appliedEdges != merged || entry.pendingEdges != nil else { return false }
+                    entry.appliedEdges = merged
                     entry.pendingEdges = nil
                     return true
                 })

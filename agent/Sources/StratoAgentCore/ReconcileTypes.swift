@@ -374,6 +374,20 @@ public struct AppliedEdgeNonces: Codable, Equatable, Sendable {
         self.reboot = edges.rebootGeneration
         self.restore = edges.restore?.generation
     }
+
+    /// Reboot and restore advance independently. A plan can predate a completed
+    /// edge, just as a recovered intent can predate a newer acknowledgement.
+    package func merging(_ other: Self?) -> Self {
+        guard let other else { return self }
+        func later(_ a: Int64?, _ b: Int64?) -> Int64? {
+            switch (a, b) {
+            case (let a?, let b?): return max(a, b)
+            case (let a?, nil): return a
+            case (nil, let b): return b
+            }
+        }
+        return Self(reboot: later(reboot, other.reboot), restore: later(restore, other.restore))
+    }
 }
 
 /// The control-plane instruction driving a work item, tagged by workload kind.

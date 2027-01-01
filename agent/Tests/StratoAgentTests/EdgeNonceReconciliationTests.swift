@@ -369,6 +369,35 @@ struct EdgeNonceReconciliationTests {
 
     // MARK: - Durable acknowledgement (STR-366)
 
+    @Test("a shutdown planned behind a restore cannot make the next boot restore again")
+    func queuedShutdownPreservesCompletedRestore() async {
+        let vmId = UUID()
+        let id = vmId.uuidString
+        let actuator = MockEdgeActuator(presence: [id: .managed(.running)])
+        await actuator.setNonces([id: AppliedEdgeNonces(restore: 1)])
+        let queue = SerialTaskQueue()
+        let reconciler = Reconciler(
+            actuator: actuator, queue: queue, logger: Logger(label: "test"), metadataStore: MetadataStore())
+
+        // Both syncs see the same nonce record. The shutdown defers a restore it
+        // hasn't yet seen the preceding item complete on this VM's lane.
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        await queue.enqueue(keys: [id]) { for await _ in gate {} }
+        await reconciler.apply(
+            DesiredStateMessage(vms: [Self.vm(vmId, generation: 2, restoreGeneration: 2)]))
+        await reconciler.apply(
+            DesiredStateMessage(vms: [Self.vm(vmId, status: .shutdown, generation: 3, restoreGeneration: 2)]))
+        release.finish()
+        await queue.waitForQueuedWork(key: id)
+        #expect(await actuator.performed.map(\.step) == [.restore, .shutdown])
+        #expect(await actuator.durable[id] == AppliedEdgeNonces(restore: 2))
+
+        await reconciler.apply(
+            DesiredStateMessage(vms: [Self.vm(vmId, generation: 4, restoreGeneration: 2)]))
+        await queue.waitForQueuedWork(key: id)
+        #expect(await actuator.performed.map(\.step) == [.restore, .shutdown, .boot])
+    }
+
     @Test("a completed reboot is acknowledged before a later guest-config step fails")
     func rebootAcknowledgedBeforeLaterFailure() async {
         let vmId = UUID()

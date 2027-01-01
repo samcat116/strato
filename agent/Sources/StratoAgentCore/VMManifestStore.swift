@@ -180,20 +180,8 @@ public struct VMManifestEntry: Codable, Sendable {
         guard let pending = pendingEdges else { return nil }
         var copy = self
         copy.pendingEdges = nil
-        if let applied = appliedEdges {
-            copy.appliedEdges = AppliedEdgeNonces(
-                reboot: Self.later(applied.reboot, pending.reboot),
-                restore: Self.later(applied.restore, pending.restore))
-        }
+        copy.appliedEdges = appliedEdges?.merging(pending)
         return copy
-    }
-
-    private static func later(_ a: Int64?, _ b: Int64?) -> Int64? {
-        switch (a, b) {
-        case (let a?, let b?): return max(a, b)
-        case (let a?, nil): return a
-        case (nil, let b): return b
-        }
     }
 
     /// Records the desired spec after re-adopting a surviving VM without
