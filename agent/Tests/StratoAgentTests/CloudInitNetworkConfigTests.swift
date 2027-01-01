@@ -755,15 +755,16 @@ struct CloudInitNetworkConfigTests {
 
     // MARK: - Default routes of a VM on two networks (#2232)
 
-    private static func nic(_ number: Int, dhcp: Bool, external: Bool?, ipv6: Bool = true) -> ResolvedNetworkAttachment
-    {
+    private static func nic(
+        _ number: Int, dhcp: Bool, external: Bool?, ipv6: Bool = true, metadata: Bool = false, routed: [String] = []
+    ) -> ResolvedNetworkAttachment {
         ResolvedNetworkAttachment(
             network: "net\(number)", attachment: .tap(interface: "tap\(number)"),
             macAddress: "52:54:00:00:00:0\(number)",
             ipAddress: "10.\(number).0.5", netmask: "255.255.255.0", gateway: "10.\(number).0.1",
             ip6Address: ipv6 ? "fd00:\(number)::5" : nil, prefixLength6: ipv6 ? 64 : nil,
             gateway6: ipv6 ? "fd00:\(number)::1" : nil,
-            dhcpEnabled: dhcp, externalAccess: external)
+            dhcpEnabled: dhcp, metadataEnabled: metadata, externalAccess: external, routedSubnets: routed)
     }
 
     /// The lines of each NIC, without the header.
@@ -817,6 +818,50 @@ struct CloudInitNetworkConfigTests {
         ])
         #expect(!sections[0].contains("gateway"))
         #expect(!sections[1].contains("overrides"))
+    }
+
+    @Test(
+        "The NIC without external access routes the project's other internal networks", arguments: [false, true],
+        [0, 1])
+    func internalNetworksStayReachable(dhcp: Bool, externalIndex: Int) throws {
+        let subnets = ["10.9.0.0/24", "fd00:9::/64", "10.8.0.0/24\n  evil: true", "fd00:8::/129"]
+        let sections = try Self.sections(
+            (0...1).map {
+                let external = $0 == externalIndex
+                return Self.nic(
+                    $0 + 1, dhcp: dhcp, external: external, metadata: true, routed: external ? [] : subnets)
+            })
+        let number = 2 - externalIndex
+        let onLink = dhcp ? "\n        on-link: true" : ""
+        let other = sections[1 - externalIndex]
+        #expect(
+            other.contains(
+                """
+                      - to: "10.9.0.0/24"
+                        via: "10.\(number).0.1"\(onLink)
+                      - to: "fd00:9::/64"
+                        via: "fd00:\(number)::1"\(onLink)
+                """))
+        #expect(!other.contains("evil") && !other.contains("/129"))
+        // netplan takes one list of routes per NIC.
+        #expect(other.components(separatedBy: "routes:").count == 2)
+        #expect(!sections[externalIndex].contains("10.9.0.0"))
+    }
+
+    @Test("Of two NICs on the internal router, one carries the routes, and a default route needs none")
+    func subnetRoutesAreWrittenOnce() throws {
+        let subnets = ["10.9.0.0/24", "fd00:9::/64"]
+        let sections = try Self.sections([
+            Self.nic(1, dhcp: false, external: false, routed: subnets),
+            Self.nic(2, dhcp: false, external: false, routed: subnets),
+            Self.nic(3, dhcp: false, external: true, ipv6: false),
+        ])
+        #expect(sections[0].contains("10.9.0.0/24"))
+        // It has the IPv6 default route, so the prefix needs no route there.
+        #expect(sections[0].contains("gateway6: fd00:1::1"))
+        #expect(!sections[0].contains("fd00:9::/64"))
+        #expect(!sections[1].contains("10.9.0.0/24"))
+        #expect(!sections[2].contains("routes:"))
     }
 
     @Test("Each family's default route goes to a NIC that has the family")

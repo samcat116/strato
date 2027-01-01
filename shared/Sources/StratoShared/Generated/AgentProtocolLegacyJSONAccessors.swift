@@ -4253,6 +4253,16 @@ extension Strato_Agent_V1_MetadataNIC {
             }
         }
     }
+    var _jsonRoutedSubnets: [String]? {
+        get { hasRoutedSubnets ? (routedSubnets.values) : nil }
+        set {
+            if let value = newValue {
+                self.routedSubnets = Strato_Agent_V1_MetadataNICRoutedSubnetsSection.with { $0.values = value }
+            } else {
+                clearRoutedSubnets()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_NetworkSpec {
@@ -4458,6 +4468,16 @@ extension Strato_Agent_V1_NetworkSpec {
                 self.externalAccess = value
             } else {
                 clearExternalAccess()
+            }
+        }
+    }
+    var _jsonRoutedSubnets: [String]? {
+        get { hasRoutedSubnets ? (routedSubnets.values) : nil }
+        set {
+            if let value = newValue {
+                self.routedSubnets = Strato_Agent_V1_NetworkSpecRoutedSubnetsSection.with { $0.values = value }
+            } else {
+                clearRoutedSubnets()
             }
         }
     }

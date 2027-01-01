@@ -141,6 +141,9 @@ struct DesiredStateAssembler {
         let volumeDiskAttachments = try await VolumeService.diskAttachments(
             for: vms.flatMap(\.volumes), accessibleFrom: agentId, on: db)
 
+        let internalNetworks = try await internalNetworks(
+            beside: vms, networksByID: networksByID, siteID: site.requireID(), on: db)
+
         var entries: [DesiredVMState] = []
         var incomingEntries: [UUID: DesiredVMState] = [:]
         for vm in vms {
@@ -152,6 +155,8 @@ struct DesiredStateAssembler {
             // consumer — which would read as two NICs having gone missing.
             let resolvedInterfaces = VMSpecBuilder.resolvedInterfaces(
                 from: vm.networkInterfaces, networks: networksByID, logger: app.logger)
+            let routedSubnets = VMSpecBuilder.routedSubnets(
+                for: resolvedInterfaces, internalNetworks: internalNetworks)
             let spec: VMSpec
             do {
                 spec = try VMSpecBuilder.buildVMSpec(
@@ -161,7 +166,8 @@ struct DesiredStateAssembler {
                     diskAttachmentsByVolumeID: volumeDiskAttachments,
                     resolvedInterfaces: resolvedInterfaces,
                     securityGroupsByInterface: securityGroupsByInterface,
-                    siteResolverCapable: siteResolverCapable
+                    siteResolverCapable: siteResolverCapable,
+                    routedSubnets: routedSubnets
                 )
             } catch {
                 await recordVMAssemblyFailure(vm: vm, vmId: vmId, error: error, on: db)
@@ -212,7 +218,8 @@ struct DesiredStateAssembler {
                 identityAudiences: identityAudiences,
                 identityTTLSeconds: identityTTLSeconds,
                 bucketAccess: bucketAccess[vmId],
-                siteResolverCapable: siteResolverCapable)
+                siteResolverCapable: siteResolverCapable,
+                routedSubnets: routedSubnets)
 
             // A zero nonce is "never asked for", and sending it would be a
             // slightly different claim than sending nothing — so both are

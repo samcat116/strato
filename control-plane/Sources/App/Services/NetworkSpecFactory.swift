@@ -22,7 +22,7 @@ extension NetworkSpec {
     /// answer on the resolver address and is combined with the network's opt-out.
     static func build(
         interface: some NetworkAddressable, network: LogicalNetwork, securityGroupIds: [UUID]? = nil,
-        siteResolverCapable: Bool? = true
+        siteResolverCapable: Bool? = true, routedSubnets: [String]? = nil
     ) -> NetworkSpec {
         let ipv4 = interface.ipv4Address
         let ipv6 = interface.ipv6Address
@@ -55,7 +55,8 @@ extension NetworkSpec {
             metadataEnabled: network.metadataEnabled,
             resolverEnabled: siteResolverCapable.map { $0 && network.resolverEnabled },
             resolverAddresses: network.resolverAddressesIfEnabled(siteCapable: siteResolverCapable),
-            externalAccess: network.externalAccess
+            externalAccess: network.externalAccess,
+            routedSubnets: routedSubnets
         )
     }
 }

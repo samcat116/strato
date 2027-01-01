@@ -81,6 +81,9 @@ public struct ResolvedNetworkAttachment: Sendable {
     /// Whether this NIC's network leads outside. Nil from a control plane that
     /// predates the field. See `CloudInitProvisioner.defaultRouteRanks`.
     public let externalAccess: Bool?
+    /// The project's other subnets that only this NIC's router reaches, as
+    /// CIDRs. Empty unless another NIC of the VM leads outside.
+    public let routedSubnets: [String]
 
     public init(
         network: String,
@@ -98,7 +101,8 @@ public struct ResolvedNetworkAttachment: Sendable {
         domainName: String? = nil,
         metadataEnabled: Bool = false,
         resolverAddresses: [String] = [],
-        externalAccess: Bool? = nil
+        externalAccess: Bool? = nil,
+        routedSubnets: [String] = []
     ) {
         self.network = network
         self.attachment = attachment
@@ -116,6 +120,7 @@ public struct ResolvedNetworkAttachment: Sendable {
         self.metadataEnabled = metadataEnabled
         self.resolverAddresses = resolverAddresses
         self.externalAccess = externalAccess
+        self.routedSubnets = routedSubnets
     }
 }
 

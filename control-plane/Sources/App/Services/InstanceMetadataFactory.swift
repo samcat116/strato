@@ -52,7 +52,8 @@ extension InstanceMetadata {
         identityAudiences: [String] = [],
         identityTTLSeconds: Int? = nil,
         bucketAccess: InstanceBucketAccess? = nil,
-        siteResolverCapable: Bool? = nil
+        siteResolverCapable: Bool? = nil,
+        routedSubnets: [UUID: [String]] = [:]
     ) -> InstanceMetadata {
         InstanceMetadata(
             instanceId: vmId,
@@ -74,7 +75,8 @@ extension InstanceMetadata {
             nics: resolvedInterfaces.map {
                 MetadataNIC.build(
                     interface: $0.interface, network: $0.network,
-                    siteResolverCapable: siteResolverCapable)
+                    siteResolverCapable: siteResolverCapable,
+                    routedSubnets: routedSubnets[$0.interface.logicalNetworkID])
             },
             // The same complete key list the spec carries. Duplicated deliberately
             // (see `InstanceMetadata.sshAuthorizedKeys`): the spec copy
@@ -123,7 +125,8 @@ extension MetadataNIC {
     /// IMDS tell a guest everything the seed ISO's static network config used
     /// to on networks where DHCP is off.
     static func build(
-        interface: VMNetworkInterface, network: LogicalNetwork, siteResolverCapable: Bool? = nil
+        interface: VMNetworkInterface, network: LogicalNetwork, siteResolverCapable: Bool? = nil,
+        routedSubnets: [String]? = nil
     ) -> MetadataNIC {
         let ipv4 = interface.ipv4Address
         let ipv6 = interface.ipv6Address
@@ -149,7 +152,8 @@ extension MetadataNIC {
             dhcpEnabled: network.dhcpEnabled,
             metadataEnabled: network.metadataEnabled,
             resolverAddresses: network.resolverAddressesIfEnabled(siteCapable: siteResolverCapable) ?? [],
-            externalAccess: network.externalAccess
+            externalAccess: network.externalAccess,
+            routedSubnets: routedSubnets
         )
     }
 }

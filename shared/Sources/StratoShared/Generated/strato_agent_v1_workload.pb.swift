@@ -16748,6 +16748,17 @@ public nonisolated struct Strato_Agent_V1_MetadataNIC: @unchecked Sendable {
   /// Clears the value of `externalAccess`. Subsequent reads from it will return its default value.
   public mutating func clearExternalAccess() {_uniqueStorage()._externalAccess = nil}
 
+  /// See `NetworkSpec.routed_subnets`.
+  /// Optional:
+  public var routedSubnets: Strato_Agent_V1_MetadataNICRoutedSubnetsSection {
+    get {_storage._routedSubnets ?? Strato_Agent_V1_MetadataNICRoutedSubnetsSection()}
+    set {_uniqueStorage()._routedSubnets = newValue}
+  }
+  /// Returns true if `routedSubnets` has been explicitly set.
+  public var hasRoutedSubnets: Bool {_storage._routedSubnets != nil}
+  /// Clears the value of `routedSubnets`. Subsequent reads from it will return its default value.
+  public mutating func clearRoutedSubnets() {_uniqueStorage()._routedSubnets = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -17063,6 +17074,20 @@ public nonisolated struct Strato_Agent_V1_NetworkSpec: @unchecked Sendable {
   public var hasExternalAccess: Bool {_storage._externalAccess != nil}
   /// Clears the value of `externalAccess`. Subsequent reads from it will return its default value.
   public mutating func clearExternalAccess() {_uniqueStorage()._externalAccess = nil}
+
+  /// The project's other subnets that only this NIC's router reaches, as CIDRs of
+  /// either family. Sent for a NIC without external access in a VM that also has
+  /// one with it: the default route goes to the other NIC, whose router doesn't
+  /// reach them, so the guest needs routes of their own.
+  /// Optional:
+  public var routedSubnets: Strato_Agent_V1_NetworkSpecRoutedSubnetsSection {
+    get {_storage._routedSubnets ?? Strato_Agent_V1_NetworkSpecRoutedSubnetsSection()}
+    set {_uniqueStorage()._routedSubnets = newValue}
+  }
+  /// Returns true if `routedSubnets` has been explicitly set.
+  public var hasRoutedSubnets: Bool {_storage._routedSubnets != nil}
+  /// Clears the value of `routedSubnets`. Subsequent reads from it will return its default value.
+  public mutating func clearRoutedSubnets() {_uniqueStorage()._routedSubnets = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -23193,6 +23218,21 @@ public nonisolated struct Strato_Agent_V1_MetadataNICResolverAddressesSection: S
 
 /// Collection presence is separate from its contents; the enclosing field
 /// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_MetadataNICRoutedSubnetsSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [String] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
 public nonisolated struct Strato_Agent_V1_NetworkSpecDnsServersSection: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -23224,6 +23264,21 @@ public nonisolated struct Strato_Agent_V1_NetworkSpecSecurityGroupIdsSection: Se
 /// Collection presence is separate from its contents; the enclosing field
 /// defines whether absence is permitted.
 public nonisolated struct Strato_Agent_V1_NetworkSpecResolverAddressesSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [String] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_NetworkSpecRoutedSubnetsSection: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
@@ -35279,7 +35334,7 @@ nonisolated extension Strato_Agent_V1_MachineProfile: SwiftProtobuf.Message, Swi
 
 nonisolated extension Strato_Agent_V1_MetadataNIC: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".MetadataNIC"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}device_name\0\u{3}mac_address\0\u{3}network_id\0\u{3}network_name\0\u{3}ip_address\0\u{3}prefix_length\0\u{1}gateway\0\u{3}ipv6_address\0\u{3}ipv6_prefix_length\0\u{1}gateway6\0\u{1}mtu\0\u{3}dns_servers\0\u{3}domain_name\0\u{3}dhcp_enabled\0\u{3}metadata_enabled\0\u{3}resolver_addresses\0\u{3}external_access\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}device_name\0\u{3}mac_address\0\u{3}network_id\0\u{3}network_name\0\u{3}ip_address\0\u{3}prefix_length\0\u{1}gateway\0\u{3}ipv6_address\0\u{3}ipv6_prefix_length\0\u{1}gateway6\0\u{1}mtu\0\u{3}dns_servers\0\u{3}domain_name\0\u{3}dhcp_enabled\0\u{3}metadata_enabled\0\u{3}resolver_addresses\0\u{3}external_access\0\u{3}routed_subnets\0")
 
   fileprivate class _StorageClass {
     var _deviceName: String? = nil
@@ -35299,6 +35354,7 @@ nonisolated extension Strato_Agent_V1_MetadataNIC: SwiftProtobuf.Message, SwiftP
     var _metadataEnabled: Bool? = nil
     var _resolverAddresses: Strato_Agent_V1_MetadataNICResolverAddressesSection? = nil
     var _externalAccess: Bool? = nil
+    var _routedSubnets: Strato_Agent_V1_MetadataNICRoutedSubnetsSection? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -35326,6 +35382,7 @@ nonisolated extension Strato_Agent_V1_MetadataNIC: SwiftProtobuf.Message, SwiftP
       _metadataEnabled = source._metadataEnabled
       _resolverAddresses = source._resolverAddresses
       _externalAccess = source._externalAccess
+      _routedSubnets = source._routedSubnets
     }
   }
 
@@ -35361,6 +35418,7 @@ nonisolated extension Strato_Agent_V1_MetadataNIC: SwiftProtobuf.Message, SwiftP
         case 15: try { try decoder.decodeSingularBoolField(value: &_storage._metadataEnabled) }()
         case 16: try { try decoder.decodeSingularMessageField(value: &_storage._resolverAddresses) }()
         case 17: try { try decoder.decodeSingularBoolField(value: &_storage._externalAccess) }()
+        case 18: try { try decoder.decodeSingularMessageField(value: &_storage._routedSubnets) }()
         default: break
         }
       }
@@ -35424,6 +35482,9 @@ nonisolated extension Strato_Agent_V1_MetadataNIC: SwiftProtobuf.Message, SwiftP
       try { if let v = _storage._externalAccess {
         try visitor.visitSingularBoolField(value: v, fieldNumber: 17)
       } }()
+      try { if let v = _storage._routedSubnets {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 18)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -35450,6 +35511,7 @@ nonisolated extension Strato_Agent_V1_MetadataNIC: SwiftProtobuf.Message, SwiftP
         if _storage._metadataEnabled != rhs_storage._metadataEnabled {return false}
         if _storage._resolverAddresses != rhs_storage._resolverAddresses {return false}
         if _storage._externalAccess != rhs_storage._externalAccess {return false}
+        if _storage._routedSubnets != rhs_storage._routedSubnets {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -35461,7 +35523,7 @@ nonisolated extension Strato_Agent_V1_MetadataNIC: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Strato_Agent_V1_NetworkSpec: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".NetworkSpec"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}interface_id\0\u{3}device_name\0\u{3}order_index\0\u{1}network\0\u{3}network_id\0\u{3}mac_address\0\u{3}ip_address\0\u{1}netmask\0\u{1}gateway\0\u{3}ipv6_address\0\u{3}ipv6_prefix_length\0\u{1}gateway6\0\u{1}mtu\0\u{3}dhcp_enabled\0\u{3}dns_servers\0\u{3}domain_name\0\u{3}lease_time\0\u{3}security_group_ids\0\u{3}metadata_enabled\0\u{3}resolver_enabled\0\u{3}resolver_addresses\0\u{3}external_access\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}interface_id\0\u{3}device_name\0\u{3}order_index\0\u{1}network\0\u{3}network_id\0\u{3}mac_address\0\u{3}ip_address\0\u{1}netmask\0\u{1}gateway\0\u{3}ipv6_address\0\u{3}ipv6_prefix_length\0\u{1}gateway6\0\u{1}mtu\0\u{3}dhcp_enabled\0\u{3}dns_servers\0\u{3}domain_name\0\u{3}lease_time\0\u{3}security_group_ids\0\u{3}metadata_enabled\0\u{3}resolver_enabled\0\u{3}resolver_addresses\0\u{3}external_access\0\u{3}routed_subnets\0")
 
   fileprivate class _StorageClass {
     var _interfaceID: String? = nil
@@ -35486,6 +35548,7 @@ nonisolated extension Strato_Agent_V1_NetworkSpec: SwiftProtobuf.Message, SwiftP
     var _resolverEnabled: Bool? = nil
     var _resolverAddresses: Strato_Agent_V1_NetworkSpecResolverAddressesSection? = nil
     var _externalAccess: Bool? = nil
+    var _routedSubnets: Strato_Agent_V1_NetworkSpecRoutedSubnetsSection? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -35518,6 +35581,7 @@ nonisolated extension Strato_Agent_V1_NetworkSpec: SwiftProtobuf.Message, SwiftP
       _resolverEnabled = source._resolverEnabled
       _resolverAddresses = source._resolverAddresses
       _externalAccess = source._externalAccess
+      _routedSubnets = source._routedSubnets
     }
   }
 
@@ -35558,6 +35622,7 @@ nonisolated extension Strato_Agent_V1_NetworkSpec: SwiftProtobuf.Message, SwiftP
         case 20: try { try decoder.decodeSingularBoolField(value: &_storage._resolverEnabled) }()
         case 21: try { try decoder.decodeSingularMessageField(value: &_storage._resolverAddresses) }()
         case 22: try { try decoder.decodeSingularBoolField(value: &_storage._externalAccess) }()
+        case 23: try { try decoder.decodeSingularMessageField(value: &_storage._routedSubnets) }()
         default: break
         }
       }
@@ -35636,6 +35701,9 @@ nonisolated extension Strato_Agent_V1_NetworkSpec: SwiftProtobuf.Message, SwiftP
       try { if let v = _storage._externalAccess {
         try visitor.visitSingularBoolField(value: v, fieldNumber: 22)
       } }()
+      try { if let v = _storage._routedSubnets {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 23)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -35667,6 +35735,7 @@ nonisolated extension Strato_Agent_V1_NetworkSpec: SwiftProtobuf.Message, SwiftP
         if _storage._resolverEnabled != rhs_storage._resolverEnabled {return false}
         if _storage._resolverAddresses != rhs_storage._resolverAddresses {return false}
         if _storage._externalAccess != rhs_storage._externalAccess {return false}
+        if _storage._routedSubnets != rhs_storage._routedSubnets {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -41517,6 +41586,36 @@ nonisolated extension Strato_Agent_V1_MetadataNICResolverAddressesSection: Swift
   }
 }
 
+nonisolated extension Strato_Agent_V1_MetadataNICRoutedSubnetsSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".MetadataNICRoutedSubnetsSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_MetadataNICRoutedSubnetsSection, rhs: Strato_Agent_V1_MetadataNICRoutedSubnetsSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
 nonisolated extension Strato_Agent_V1_NetworkSpecDnsServersSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".NetworkSpecDnsServersSection"
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
@@ -41601,6 +41700,36 @@ nonisolated extension Strato_Agent_V1_NetworkSpecResolverAddressesSection: Swift
   }
 
   public static func ==(lhs: Strato_Agent_V1_NetworkSpecResolverAddressesSection, rhs: Strato_Agent_V1_NetworkSpecResolverAddressesSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_NetworkSpecRoutedSubnetsSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".NetworkSpecRoutedSubnetsSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_NetworkSpecRoutedSubnetsSection, rhs: Strato_Agent_V1_NetworkSpecRoutedSubnetsSection) -> Bool {
     if lhs.values != rhs.values {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true

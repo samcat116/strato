@@ -143,6 +143,25 @@ extension DesiredStateAssembler {
         }
     }
 
+    /// The networks that `VMSpecBuilder.routedSubnets` chooses from, in one query
+    /// for the whole sync. None unless a VM needs such routes.
+    func internalNetworks(
+        beside vms: [VM], networksByID: [UUID: LogicalNetwork], siteID: UUID, on db: any Database
+    ) async throws -> [LogicalNetwork] {
+        let projectIDs = Set(
+            vms.flatMap { vm -> [UUID] in
+                let networks = vm.networkInterfaces.compactMap { networksByID[$0.logicalNetworkID] }
+                guard VMSpecBuilder.needsRoutedSubnets(networks) else { return [] }
+                return networks.filter { !$0.externalAccess }.map(\.$project.id)
+            })
+        guard !projectIDs.isEmpty else { return [] }
+        return try await LogicalNetwork.query(on: db)
+            .filter(\.$project.$id ~~ Array(projectIDs))
+            .filter(\.$site.$id == siteID)
+            .filter(\.$externalAccess == false)
+            .all()
+    }
+
     /// The optional ACL attached to each authoritative logical network. One
     /// bounded eager load avoids a rule query per switch, and both the outer
     /// index and each rule list are made deterministic before they reach the

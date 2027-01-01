@@ -201,7 +201,8 @@ extension Strato_Agent_V1_MetadataNIC: Codable {
         dhcpEnabled: Bool = false,
         metadataEnabled: Bool = false,
         resolverAddresses: [String] = [],
-        externalAccess: Bool? = nil
+        externalAccess: Bool? = nil,
+        routedSubnets: [String]? = nil
     ) {
         self.init()
         self._jsonDeviceName = deviceName
@@ -221,6 +222,7 @@ extension Strato_Agent_V1_MetadataNIC: Codable {
         self._jsonMetadataEnabled = metadataEnabled
         self._jsonResolverAddresses = resolverAddresses
         self.optionalExternalAccess = externalAccess
+        self._jsonRoutedSubnets = routedSubnets
     }
 
     // `dnsServers` tolerates absence for the same reason the collections on
@@ -247,13 +249,14 @@ extension Strato_Agent_V1_MetadataNIC: Codable {
         _jsonMetadataEnabled = try c.decodeIfPresent(Bool.self, forKey: .metadataEnabled) ?? false
         _jsonResolverAddresses = try c.decodeIfPresent([String].self, forKey: .resolverAddresses) ?? []
         optionalExternalAccess = try c.decodeIfPresent(Bool.self, forKey: .externalAccess)
+        _jsonRoutedSubnets = try c.decodeIfPresent([String].self, forKey: .routedSubnets)
     }
 
     private enum CodingKeys: String, CodingKey {
         case deviceName; case macAddress; case networkId; case networkName; case ipAddress; case prefixLength;
         case gateway; case ipv6Address; case ipv6PrefixLength; case gateway6; case mtu; case dnsServers;
         case domainName; case dhcpEnabled; case metadataEnabled; case resolverAddresses;
-        case externalAccess
+        case externalAccess; case routedSubnets
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -276,6 +279,7 @@ extension Strato_Agent_V1_MetadataNIC: Codable {
         try container.encode(_jsonMetadataEnabled, forKey: .metadataEnabled)
         try container.encode(_jsonResolverAddresses, forKey: .resolverAddresses)
         try container.encodeIfPresent(optionalExternalAccess, forKey: .externalAccess)
+        try container.encodeIfPresent(_jsonRoutedSubnets, forKey: .routedSubnets)
     }
 
 }

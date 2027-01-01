@@ -704,6 +704,11 @@ tells the agent. The other NICs offer a default route with a lower priority:
 - **Static addresses:** only the leading NIC gets a gateway, and the others
   ignore router advertisements.
 
+A project's networks with and without external access are on separate routers.
+So a NIC without external access also gets routes to the project's other networks
+without it (`routed_subnets`). They are written once, when the VM first boots. To
+reach a network that is created later, add a route by hand in the guest.
+
 The advertised preference also reaches guests that are running. The rest comes
 with the seed, which cloud-init applies at the first boot only. Set the route
 metrics by hand in an older VM with several networks, in

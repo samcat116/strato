@@ -153,6 +153,42 @@ struct VMSpecBuilder {
             }
     }
 
+    /// Which of the project's other subnets each NIC has to route by itself, by
+    /// the id of the NIC's network (#2232).
+    ///
+    /// A project's networks without external access share a router of their own
+    /// (`LogicalNetwork.routerKey`). A VM that also has a NIC with external
+    /// access sends its default route there, and that router doesn't reach them.
+    /// Other VMs need no such routes and get none.
+    ///
+    /// `internalNetworks` are the networks without external access of these
+    /// projects at the site.
+    static func routedSubnets(
+        for resolved: [(interface: VMNetworkInterface, network: LogicalNetwork)],
+        internalNetworks: [LogicalNetwork]
+    ) -> [UUID: [String]] {
+        guard needsRoutedSubnets(resolved.map(\.network)) else { return [:] }
+        let attached = Set(resolved.map(\.interface.logicalNetworkID))
+        var subnets: [UUID: [String]] = [:]
+        for (interface, network) in resolved where !network.externalAccess {
+            let others =
+                internalNetworks
+                .filter { other in
+                    other.routerKey == network.routerKey && other.$site.id == network.$site.id
+                        && other.id.map { !attached.contains($0) } ?? false
+                }
+                .flatMap { [$0.subnet, $0.subnet6].compactMap { $0 } }
+                .sorted()
+            if !others.isEmpty { subnets[interface.logicalNetworkID] = others }
+        }
+        return subnets
+    }
+
+    /// Whether a VM has NICs on both of a project's routers.
+    static func needsRoutedSubnets(_ networks: [LogicalNetwork]) -> Bool {
+        networks.contains(where: \.externalAccess) && networks.contains { !$0.externalAccess }
+    }
+
     /// Builds network specs from the VM's interfaces (see
     /// `resolvedInterfaces(from:networks:logger:)` for ordering, the eager-load
     /// requirement, and what happens to a NIC whose network wasn't loaded).
@@ -181,14 +217,16 @@ struct VMSpecBuilder {
     static func networkSpecs(
         fromResolved resolved: [(interface: VMNetworkInterface, network: LogicalNetwork)],
         securityGroupsByInterface: [UUID: [UUID]] = [:],
-        siteResolverCapable: Bool? = true
+        siteResolverCapable: Bool? = true,
+        routedSubnets: [UUID: [String]] = [:]
     ) -> [NetworkSpec] {
         resolved.map { interface, network in
             NetworkSpec.build(
                 interface: interface,
                 network: network,
                 securityGroupIds: interface.id.flatMap { id in securityGroupsByInterface[id] },
-                siteResolverCapable: siteResolverCapable)
+                siteResolverCapable: siteResolverCapable,
+                routedSubnets: routedSubnets[interface.logicalNetworkID])
         }
     }
 
@@ -226,7 +264,8 @@ struct VMSpecBuilder {
         diskAttachmentsByVolumeID: [UUID: DiskAttachment] = [:],
         resolvedInterfaces: [(interface: VMNetworkInterface, network: LogicalNetwork)],
         securityGroupsByInterface: [UUID: [UUID]] = [:],
-        siteResolverCapable: Bool? = true
+        siteResolverCapable: Bool? = true,
+        routedSubnets: [UUID: [String]] = [:]
     ) throws -> VMSpec {
         let cpuCount = vm.cpu > 0 ? vm.cpu : (image?.defaultCpu ?? 1)
         let memorySize = vm.memory > 0 ? vm.memory : (image?.defaultMemory ?? 1024 * 1024 * 1024)  // 1GB default
@@ -277,7 +316,8 @@ struct VMSpecBuilder {
             networks: networkSpecs(
                 fromResolved: resolvedInterfaces,
                 securityGroupsByInterface: securityGroupsByInterface,
-                siteResolverCapable: siteResolverCapable),
+                siteResolverCapable: siteResolverCapable,
+                routedSubnets: routedSubnets),
             // nil, not an explicit `.headless`, so the key is omitted
             // entirely and stays out of the sync digest for headless VMs
             // (issue #566).

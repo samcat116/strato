@@ -782,6 +782,7 @@ public struct CloudInitProvisioner: Sendable {
         var metadataV4RouteClaimed = false
         var metadataV6RouteClaimed = false
         var claimedResolverRoutes: Set<String> = []
+        var claimedSubnetRoutes: Set<String> = []
         // A netplan document may carry only one unqualified default route per
         // address family, so one static NIC at most writes its gateway.
         let ranks = defaultRouteRanks(attachments)
@@ -821,6 +822,12 @@ public struct CloudInitProvisioner: Sendable {
             let resolverV4 = hasIPv4 ? nic.resolverAddresses.first(where: { IPv4Address($0) != nil }) : nil
             let resolverV6 =
                 hasIPv6 ? nic.resolverAddresses.first(where: { IPv6Address($0) != nil }) : nil
+
+            // The default route leads to another NIC's router, which doesn't
+            // reach these. Two NICs on one router get the same list.
+            let subnetRoutes = nic.subnetRoutes(
+                v4: hasIPv4 && defaultV4Owner != index, v6: hasIPv6 && defaultV6Owner != index
+            ).filter { claimedSubnetRoutes.insert($0.destination).inserted }
 
             if nic.dhcpEnabled {
                 // OVN's DHCP responder delivers IP, gateway, and DNS; just bring
@@ -862,7 +869,7 @@ public struct CloudInitProvisioner: Sendable {
                 metadataV6RouteClaimed = metadataV6RouteClaimed || dhcpMetadataV6
                 section += linkLocalRoutesBlock(
                     metadataIPv4: false, metadataIPv6: dhcpMetadataV6,
-                    resolverIPv4: nil, resolverIPv6: dhcpResolverV6)
+                    resolverIPv4: nil, resolverIPv6: dhcpResolverV6, subnets: subnetRoutes)
                 sections.append(section)
                 continue
             }
@@ -966,7 +973,7 @@ public struct CloudInitProvisioner: Sendable {
             }
             section += linkLocalRoutesBlock(
                 metadataIPv4: staticMetadataV4, metadataIPv6: staticMetadataV6,
-                resolverIPv4: staticResolverV4, resolverIPv6: staticResolverV6)
+                resolverIPv4: staticResolverV4, resolverIPv6: staticResolverV6, subnets: subnetRoutes)
             sections.append(section)
         }
 
@@ -985,8 +992,11 @@ public struct CloudInitProvisioner: Sendable {
     /// Every network offers a default route, also one without external access,
     /// where it leads only to the project's other networks. A guest that took
     /// that one couldn't reach the outside or answer it. So NICs on networks
-    /// with external access come first, in the order of the request. Any
-    /// network's router reaches the project's other networks.
+    /// with external access come first, in the order of the request.
+    ///
+    /// A project's networks with and without external access are on separate
+    /// routers. The NICs that don't lead get explicit routes to what only their
+    /// router reaches: `ResolvedNetworkAttachment.routedSubnets`.
     static func defaultRouteRanks(_ attachments: [ResolvedNetworkAttachment]) -> [Int: Int] {
         let eligible = attachments.indices.filter {
             attachments[$0].offersDefaultIPv4Route || attachments[$0].offersDefaultIPv6Route
@@ -1030,7 +1040,8 @@ public struct CloudInitProvisioner: Sendable {
                     domainName: nic.optionalDomainName,
                     metadataEnabled: nic.metadataEnabled,
                     resolverAddresses: nic.resolverAddresses.values,
-                    externalAccess: nic.optionalExternalAccess)
+                    externalAccess: nic.optionalExternalAccess,
+                    routedSubnets: nic.routedSubnets.values)
             },
             renameInterfaces: false)
     }
@@ -1089,8 +1100,12 @@ public struct CloudInitProvisioner: Sendable {
     /// both renderers (above) and a self-referential next hop needs an `onlink`
     /// flag that cloud-init's v2 conversion drops, so a no-op on those guests
     /// is the best available outcome.
+    ///
+    /// `subnets` are routes of another kind that share the block, since a NIC
+    /// can have only one.
     static func linkLocalRoutesBlock(
-        metadataIPv4: Bool, metadataIPv6: Bool, resolverIPv4: String?, resolverIPv6: String?
+        metadataIPv4: Bool, metadataIPv6: Bool, resolverIPv4: String?, resolverIPv6: String?,
+        subnets: [SubnetRoute] = []
     ) -> String {
         var block = ""
         // Metadata first, so a NIC that carries both renders the same bytes it
@@ -1100,6 +1115,12 @@ public struct CloudInitProvisioner: Sendable {
         if metadataIPv6 { block += ipv6Route(to: InstanceMetadataEndpoint.cidrV6) }
         if let resolverIPv4 { block += ipv4Route(to: "\(resolverIPv4)/32") }
         if let resolverIPv6 { block += ipv6Route(to: "\(resolverIPv6)/128") }
+        for route in subnets {
+            block += "\n      - to: \"\(route.destination)\"\n        via: \"\(route.gateway)\""
+            // The address may arrive after the route, and older versions of
+            // networkd give up on a gateway they can't reach yet.
+            if route.onLink { block += "\n        on-link: true" }
+        }
         return block.isEmpty ? "" : "\n    routes:" + block
     }
 
@@ -1113,6 +1134,13 @@ public struct CloudInitProvisioner: Sendable {
         // the guest every other setting in this document too.
         "\n      - to: \(destination)\n        via: \"::\""
     }
+}
+
+/// A route to one of the project's other subnets through a NIC's own router.
+struct SubnetRoute: Equatable {
+    let destination: String
+    let gateway: String
+    let onLink: Bool
 }
 
 enum CloudInitProvisionerError: LocalizedError {
@@ -1139,6 +1167,24 @@ extension ResolvedNetworkAttachment {
     fileprivate var offersDefaultIPv6Route: Bool {
         guard rendersNetworkConfig, ip6Address != nil else { return false }
         return dhcpEnabled || gateway6 != nil
+    }
+
+    /// Routes to `routedSubnets`, for the wanted families that have a gateway.
+    fileprivate func subnetRoutes(v4: Bool, v6: Bool) -> [SubnetRoute] {
+        routedSubnets.compactMap { subnet in
+            // Only what parses may go into the YAML document.
+            let parts = subnet.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 2, let prefix = Int(parts[1]), prefix >= 0 else { return nil }
+            let gateway: String?
+            if IPv4Address(parts[0]) != nil, prefix <= 32 {
+                gateway = v4 ? self.gateway : nil
+            } else if IPv6Address(parts[0]) != nil, prefix <= 128 {
+                gateway = v6 ? gateway6 : nil
+            } else {
+                return nil
+            }
+            return gateway.map { SubnetRoute(destination: "\(parts[0])/\(prefix)", gateway: $0, onLink: dhcpEnabled) }
+        }
     }
 
     private var rendersNetworkConfig: Bool {
