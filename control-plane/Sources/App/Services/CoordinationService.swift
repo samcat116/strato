@@ -1125,8 +1125,8 @@ actor CoordinationService {
     /// subscribers can drop their own echo — every replica receives what it
     /// publishes, and the publisher has already run the local half inline.
     ///
-    /// `agentKey` is one or more SPIFFE IDs with a `|` between them. No SPIFFE
-    /// ID or replica id contains one.
+    /// `agentKey` is a SPIFFE ID and contains no `|`, so a single separator is
+    /// unambiguous.
     nonisolated static func doorbellPayload(agentKey: String, fromReplica replicaId: String) -> String {
         "\(replicaId)|\(agentKey)"
     }

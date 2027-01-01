@@ -86,7 +86,7 @@ agent.
   ignores its own echo.
 - **Changes to shared resources** wake only the hosts they concern, because each
   woken host has its full state built again. `DesiredStateScope` finds them with
-  one query and one message carries up to 500 agent keys:
+  one query, and each gets its own message on the channel:
 
   | Change | Woken |
   | --- | --- |

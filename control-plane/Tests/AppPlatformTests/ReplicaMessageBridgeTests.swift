@@ -161,7 +161,7 @@ final class ReplicaMessageBridgeTests {
         }
     }
 
-    @Test("The doorbells of many hosts reach another replica one by one")
+    @Test("The doorbells of many hosts each reach another replica")
     func manyDoorbellsAreDelivered() async throws {
         try await withBridge { bridge, delegate, store, _ in
             let publisherApp = try await Application.make(.testing)

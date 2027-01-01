@@ -349,11 +349,11 @@ actor ReplicaMessageBridge {
         await app.coordination.publishDoorbell(agentKey: agentKey, fromReplica: app.replicaID)
     }
 
-    /// Broadcast the doorbells of many agents in a few messages.
+    /// Ring the doorbells of many agents at once, so that the caller waits for
+    /// one round trip and not for one per agent.
     func ringDoorbells(agentKeys: [String]) async {
-        for start in stride(from: 0, to: agentKeys.count, by: 500) {
-            await ringDoorbell(
-                agentKey: agentKeys[start..<min(start + 500, agentKeys.count)].joined(separator: "|"))
+        await withDiscardingTaskGroup { group in
+            for agentKey in agentKeys { group.addTask { await self.ringDoorbell(agentKey: agentKey) } }
         }
     }
 
@@ -474,7 +474,7 @@ actor ReplicaMessageBridge {
                 metadata: ["strato.agent.identity": .string(agentKey)])
             return
         }
-        for key in agentKey.split(separator: "|") { await delegate.deliverDoorbell(agentKey: String(key)) }
+        await delegate.deliverDoorbell(agentKey: agentKey)
     }
 }
 
