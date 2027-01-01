@@ -157,6 +157,35 @@ struct NAT64Tests {
         #expect(rule.lowerBound < route.lowerBound)
     }
 
+    @Test("Only live IPv4 default next hops outside the translator count")
+    func defaultLinks() throws {
+        let routes = """
+            [{"dst":"default","dev":"eth0","flags":["linkdown"]},
+             {"dst":"default","dev":"eth1","type":"unreachable"},
+             {"dst":"default","dev":"eth2","protocol":"83"},
+             {"dst":"default","dev":"br-ex"},
+             {"dst":"default","dev":"strato64"},
+             {"dst":"default","dev":"lo"},
+             {"dst":"default","nexthops":[{"dev":"wan0","flags":["dead"]},{"dev":"wan1"}]},
+             {"dst":"0.0.0.0/0","dev":"wan2"}]
+            """
+        #expect(try NAT64.defaultLinks(routes, ingress: "br-ex") == ["wan1", "wan2"])
+    }
+
+    @Test("A fresh agent can recover forwarding links only from its matching unit", arguments: [NAT64.bridge, "br-ex"])
+    func restartWithoutRoute(ingress: String) throws {
+        let binary = "/usr/local/bin/tayga"
+        let links = ["bond0.2", "eth1"]
+        let unit = NAT64.service(binary: binary, ingress: ingress, links: links)
+        let running = try #require(NAT64.installedLinks(unit: unit, binary: binary, ingress: ingress))
+        #expect(NAT64.links([], hasDefault: false, running: running) == links)
+        #expect(NAT64.installedLinks(unit: unit, binary: binary, ingress: "other") == nil)
+        #expect(NAT64.installedLinks(unit: unit + "extra", binary: binary, ingress: ingress) == nil)
+        #expect(NAT64.installedLinks(unit: "foreign", binary: binary, ingress: ingress) == nil)
+        let malformed = NAT64.service(binary: binary, ingress: ingress, links: ["bad*"])
+        #expect(NAT64.installedLinks(unit: malformed, binary: binary, ingress: ingress) == nil)
+    }
+
     @Test("A running translator keeps its uplinks while the default route is gone (#2299)")
     func shortRouteLoss() {
         #expect(NAT64.links([], hasDefault: false, running: ["eth1", "eth0"]) == ["eth0", "eth1"])

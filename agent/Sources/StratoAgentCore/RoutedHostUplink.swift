@@ -212,10 +212,14 @@ public struct HostRouting: Sendable, Equatable {
         public let origin: String?
         /// A default route need not have a gateway, and an IPv4 route may use an IPv6 next hop.
         public let isIPv6: Bool
+        /// Keep unreachable entries for conflict checks, but not as evidence of forwarding.
+        public let canForward: Bool
 
         public init(
-            destination: String, device: String?, gateway: String? = nil, origin: String? = nil, isIPv6: Bool? = nil
+            destination: String, device: String?, gateway: String? = nil, origin: String? = nil, isIPv6: Bool? = nil,
+            canForward: Bool = true
         ) {
+            self.canForward = canForward
             self.isIPv6 = isIPv6 ?? destination.contains(":")
             self.destination = destination
             self.device = device
@@ -284,6 +288,7 @@ public struct HostRouting: Sendable, Equatable {
         struct Hop: Decodable {
             let gateway: String?
             let dev: String?
+            let flags: [String]?
         }
         struct Via: Decodable {
             let host: String?
@@ -294,6 +299,8 @@ public struct HostRouting: Sendable, Equatable {
         let via: Via?
         let `protocol`: String?
         let nexthops: [Hop]?
+        let flags: [String]?
+        let type: String?
     }
 
     private struct RuleJSON: Decodable {
@@ -322,10 +329,14 @@ public struct HostRouting: Sendable, Equatable {
         }
         let routes = try routeJSON.enumerated().flatMap { index, json in
             try decode(RouteJSON.self, json).flatMap { route in
-                (route.nexthops ?? [.init(gateway: route.gateway ?? route.via?.host, dev: route.dev)]).map {
-                    Route(
+                let direct = RouteJSON.Hop(gateway: route.gateway ?? route.via?.host, dev: route.dev, flags: nil)
+                return (route.nexthops ?? [direct]).map {
+                    let flags = (route.flags ?? []) + ($0.flags ?? [])
+                    return Route(
                         destination: route.dst, device: $0.dev, gateway: $0.gateway, origin: route.protocol,
-                        isIPv6: index == 1)
+                        isIPv6: index == 1,
+                        canForward: (route.type ?? "unicast") == "unicast"
+                            && !flags.contains("dead") && !flags.contains("linkdown"))
                 }
             }
         }
