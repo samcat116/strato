@@ -136,12 +136,14 @@ enum IPAMService {
     private static func highestReleasedAddress(
         networkID: UUID, from first: String, through last: String, on db: any Database
     ) async throws -> String? {
+        // Without the table's name, this would sort by the text in the output, where
+        // 10.0.0.6 comes after 10.0.0.11.
         try await db.requireSQL().raw(
             """
             SELECT host(address) AS address FROM released_addresses
             WHERE logical_network_id = \(bind: networkID)
               AND address BETWEEN \(bind: first)::inet AND \(bind: last)::inet
-            ORDER BY address DESC LIMIT 1
+            ORDER BY released_addresses.address DESC LIMIT 1
             """
         ).first()?.decode(column: "address", as: String.self)
     }
