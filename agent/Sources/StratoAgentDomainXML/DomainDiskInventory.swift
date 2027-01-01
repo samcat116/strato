@@ -69,6 +69,10 @@ public struct DomainDisk: Sendable, Equatable {
 /// same reason `DomainXMLBuilder` does.
 public enum DomainDiskInventory {
 
+    /// Why a `direct` disk isn't one, when only the domain document was there to
+    /// ask. `QEMUBlockDevicePolicy.explaining` has the storage backend's reason.
+    public static let directModeNotInstalled = "the installed disk does not use cache-none/io_uring"
+
     /// Recovers the installed policy after an interrupted attachment. Missing
     /// or unsupported attributes must not become an invented conservative echo.
     public static func blockPolicy(
@@ -95,7 +99,7 @@ public enum DomainDiskInventory {
         else { throw DomainInventoryError.unparseable("unsupported block policy for volume \(volumeId)") }
         var reasons = ["non-rotational model disabled: libvirt cannot express rotation_rate for virtio-blk"]
         if requestedMode == .direct && (cacheMode != BlockDeviceCacheMode.none || ioMode != .ioUring) {
-            reasons.append("the installed disk does not use cache-none/io_uring")
+            reasons.append(directModeNotInstalled)
         }
         return AppliedBlockDevicePolicy(
             active: true, requestedMode: requestedMode,
