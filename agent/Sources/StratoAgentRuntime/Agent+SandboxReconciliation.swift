@@ -921,6 +921,11 @@ extension Agent {
         } catch {
             logger.error("Failed to send observed-state report: \(error)")
         }
+        guard epoch == observedReportEpoch, membershipRegistration == registrationGeneration,
+            protocolAgreement?.inventorySessionID == agreement.inventorySessionID,
+            manifestStatus?.inventoryComplete != false
+        else { return }
+        await desiredStatePoller?.refreshAppliedMemberships(observed)
     }
 
     /// Reads this host's volumes for a report, but waits only a few seconds.

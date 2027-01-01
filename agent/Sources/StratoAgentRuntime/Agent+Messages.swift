@@ -184,6 +184,12 @@ extension Agent {
                     return fabric
                 }
                 membershipRegistration = fabricRegistration
+                if registrationGeneration == fabricRegistration,
+                    inventorySessionID == protocolAgreement?.inventorySessionID
+                {
+                    await desiredStatePoller?.noteMembershipPass(
+                        vms: message.vms.values, observations: observedNetworkFabric.portMemberships ?? [])
+                }
                 // One belt survives the version gates' retirement inside
                 // `apply`: a nil `volumes` field skips the volume half
                 // entirely, because misreading silence there destroys the only

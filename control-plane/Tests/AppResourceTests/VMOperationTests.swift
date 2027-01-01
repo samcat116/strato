@@ -130,7 +130,7 @@ final class VMOperationTests {
         }
     }
 
-    @Test("Hot attach refreshes once on applied NIC evidence and waits for policy readback")
+    @Test("Hot attach keeps membership pending until policy readback without changing desired state")
     func hotAttachMembership() async throws {
         try await withVMTestApp { app, _, vm, token in
             let agent = try await placeOnAgent(app: app, vm: vm)
@@ -202,7 +202,7 @@ final class VMOperationTests {
             try await apply(active, at: generation - 1, ids: applied)
             #expect(try await VMNetworkInterface.find(id, on: app.db)?.securityGroupStatus == nil)
             let refresh = try await apply(waiting, at: generation, ids: applied)
-            #expect(refresh)
+            #expect(!refresh)
             let readbackPending = ObservedPortMembershipState(
                 interfaceId: id, portName: port, securityGroupIds: [groupID], status: .error,
                 failureClassification: .blocked)

@@ -675,6 +675,86 @@ struct SecurityGroupReconcilerTests {
         #expect(!ready.hasLastError)
     }
 
+    @Test("Applied NIC interrupts an unchanged conditional poll and re-runs membership once", arguments: [true, false])
+    func hotAttachConditionalPoll(realized: Bool) async throws {
+        let vmID = UUID()
+        let id = UUID()
+        let nic = NetworkSpec(
+            interfaceId: id, deviceName: "net1", orderIndex: 1, network: "secondary",
+            networkId: UUID(), securityGroupIds: [groupId])
+        let vm = DesiredVMState(
+            vmId: vmID, hypervisorType: .qemu,
+            spec: VMSpec(cpus: 1, memoryBytes: 1 << 30, boot: .disk(firmware: nil), networks: [nic]),
+            desiredStatus: .running, generation: 2)
+        let payload = try WireProtocol.encodeEnvelope(DesiredStateMessage(vms: [vm]))
+        let etag = "\"unchanged\""
+        let actuator = RecordingSecurityGroupActuator()
+        let (parked, didPark) = AsyncStream<Void>.makeStream()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let poller = DesiredStatePoller<ContinuousClock>(
+            fetch: { validator in
+                if let validator {
+                    #expect(validator == etag)
+                    didPark.yield(())
+                    // Cancellation can race with a 304 already on its way.
+                    for await _ in gate { break }
+                    await actuator.recordConditionalCancellation(Task.isCancelled)
+                    return DesiredStatePollResponse(status: 304, etag: etag, body: Data())
+                }
+                return DesiredStatePollResponse(status: 200, etag: etag, body: payload)
+            },
+            deliver: { envelope in
+                do {
+                    let message = try envelope.decode(as: DesiredStateMessage.self)
+                    let targets = try DesiredStateDerivations(message: message).portMemberships
+                    let rows = await SecurityGroupReconciler.reconcileMembership(
+                        memberships: targets, actuator: actuator, logger: Logger(label: "test"))
+                    await actuator.recordPass(rows)
+                } catch {
+                    Issue.record("Failed to deliver desired state: \(error)")
+                }
+            }, logger: Logger(label: "test"))
+
+        await poller.runOnce()
+        let first = await actuator.lastPass
+        #expect(first.first?.optionalFailureClassification == .blocked)
+        await poller.noteMembershipPass(vms: [vm], observations: first)
+        func applied(_ generation: Int64, _ interface: UUID) -> ObservedVMState {
+            ObservedVMState(
+                vmId: vmID, status: .running, observedGeneration: generation,
+                appliedNetworkInterfaceIds: [interface])
+        }
+        // Neither an old generation nor a replacement slot occupant may
+        // consume the trigger. The next request must still be conditional.
+        await poller.refreshAppliedMemberships([applied(1, id), applied(2, UUID())])
+        let request = Task {
+            await poller.runOnce()
+            didPark.finish()
+        }
+        var iterator = parked.makeAsyncIterator()
+        let started: Void? = await iterator.next()
+        #expect(started != nil)
+        let port = OVNNaming.vmPortName(vmId: vmID.uuidString, nicIndex: 1)
+        if realized {
+            await actuator.seedMembership(port: port, groups: [OVNNaming.dropPortGroupName, pg])
+        }
+        await poller.refreshAppliedMemberships([applied(2, id)])
+        release.finish()
+        await request.value
+        #expect(await actuator.cancelledWait == true)
+
+        await poller.runOnce()
+        let second = await actuator.lastPass
+        #expect(await actuator.observedPorts == [port, port])
+        #expect(second.first?.status == (realized ? .active : .error))
+        await poller.noteMembershipPass(vms: [vm], observations: second)
+        await poller.refreshAppliedMemberships([applied(2, id)])
+        await poller.runOnce()
+        #expect(await poller.notModifiedResponses == 1)
+        #expect(await poller.deliveredSyncs == 2)
+        #expect(await actuator.observedPorts == [port, port])
+    }
+
     @Test("A port joins the drop group before any allow group")
     func membershipDropGroupFirst() async {
         let actuator = RecordingSecurityGroupActuator(membership: ["vm-A": []])
@@ -778,6 +858,11 @@ private actor RecordingSecurityGroupActuator: SecurityGroupActuator {
     private(set) var added: [Membership] = []
     private(set) var removed: [Membership] = []
     private(set) var observedPorts: [String] = []
+    private(set) var lastPass: [ObservedPortMembershipState] = []
+    private(set) var cancelledWait = false
+
+    func recordPass(_ rows: [ObservedPortMembershipState]) { lastPass = rows }
+    func recordConditionalCancellation(_ cancelled: Bool) { cancelledWait = cancelled }
 
     private var observed: [ObservedPortGroup]
     private var membership: [String: Set<String>]

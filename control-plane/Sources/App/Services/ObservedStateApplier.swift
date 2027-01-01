@@ -258,9 +258,8 @@ struct ObservedStateApplier {
             uniquingKeysWith: { first, _ in first }
         )
 
-        var refreshMembership = false
         if report.hasPortMemberships {
-            refreshMembership = try await applyObservedPortMemberships(
+            try await applyObservedPortMemberships(
                 report.portMemberships.values, reportedBy: report.agentID,
                 vms: report.hasManifestStatus && !report.manifestStatus.inventoryComplete ? [:] : reported,
                 at: instant, on: db)
@@ -306,7 +305,7 @@ struct ObservedStateApplier {
         // the loud path below reads whether the same report also observed the
         // workload.
         var unrecognizedOutcome = try await applyUnrecognizedWorkloads(strays, on: db)
-        unrecognizedOutcome.desiredStateChanged = migrationOutcome.changed || refreshMembership
+        unrecognizedOutcome.desiredStateChanged = migrationOutcome.changed
         unrecognizedOutcome.peersToSync = migrationOutcome.peers
 
         let dbVMs = try await VM.query(on: db)
@@ -801,19 +800,18 @@ struct ObservedStateApplier {
         vms: [UUID: ObservedVMState],
         at instant: ClusterInstant,
         on db: any Database
-    ) async throws -> Bool {
-        var refresh = false
+    ) async throws {
         for observed in observations {
             let interfaceID = try UUID(protocolString: observed.interfaceID)
-            let needsRefresh = try await db.transaction { tx -> Bool in
+            try await db.transaction { tx in
                 try await SecurityGroupService.lockMembership(interfaceID: interfaceID, on: tx)
                 if let nic = try await VMNetworkInterface.query(on: tx)
                     .filter(\.$id == interfaceID)
                     .with(\.$vm)
                     .first()
                 {
-                    guard nic.vm.hypervisorId == agentId else { return false }
-                    guard nic.detachGeneration == nil else { return false }
+                    guard nic.vm.hypervisorId == agentId else { return }
+                    guard nic.detachGeneration == nil else { return }
                     if let attach = nic.attachGeneration {
                         // A port name can be reused. Only a current manifest
                         // for this exact NIC may carry its membership verdict.
@@ -824,7 +822,7 @@ struct ObservedStateApplier {
                             vm.hasAppliedNetworkInterfaceIds,
                             vm.appliedNetworkInterfaceIds.values.contains(interfaceID.uuidString),
                             observed.portName == "vm-\(vmID.uuidString)\(suffix)"
-                        else { return false }
+                        else { return }
                     }
                     let current = try await VMInterfaceSecurityGroup.query(on: tx)
                         .filter(\.$interface.$id == interfaceID)
@@ -832,14 +830,13 @@ struct ObservedStateApplier {
                         .map { $0.$securityGroup.id }
                         .sorted { $0.uuidString < $1.uuidString }
                     guard current == (try observed.securityGroupIds.values.map { try UUID(protocolString: $0) }) else {
-                        return false
+                        return
                     }
                     // A blocked readback has no actuator error. Recognize
                     // the old agent's cached pre-create diagnostic too.
                     let waiting = observed.status == .error && observed.optionalFailureClassification == .blocked
                         && (!observed.hasLastError
                             || observed.lastError == "logical switch port \(observed.portName) does not exist yet")
-                    let firstWait = waiting && nic.securityGroupStatus != "pending"
                     if waiting {
                         nic.securityGroupStatus = "pending"
                         nic.securityGroupLastError = nil
@@ -848,32 +845,29 @@ struct ObservedStateApplier {
                         recordMembership(observed, at: instant, on: nic)
                     }
                     try await nic.save(on: tx)
-                    // Re-drive the ordinary membership pass once, after the
-                    // inventory fence commits. Duplicates must not loop.
-                    return firstWait && nic.attachGeneration != nil
+                    // The reporting agent re-fetches on applied NIC evidence.
+                    // This observation does not change desired state or its ETag.
+                    return
                 }
                 if let nic = try await SandboxNetworkInterface.query(on: tx)
                     .filter(\.$id == interfaceID)
                     .with(\.$sandbox)
                     .first()
                 {
-                    guard nic.sandbox.hypervisorId == agentId else { return false }
+                    guard nic.sandbox.hypervisorId == agentId else { return }
                     let current = try await SandboxInterfaceSecurityGroup.query(on: tx)
                         .filter(\.$interface.$id == interfaceID)
                         .all()
                         .map { $0.$securityGroup.id }
                         .sorted { $0.uuidString < $1.uuidString }
                     guard current == (try observed.securityGroupIds.values.map { try UUID(protocolString: $0) }) else {
-                        return false
+                        return
                     }
                     recordMembership(observed, at: instant, on: nic)
                     try await nic.save(on: tx)
                 }
-                return false
             }
-            refresh = refresh || needsRefresh
         }
-        return refresh
     }
 
     private func recordMembership(
