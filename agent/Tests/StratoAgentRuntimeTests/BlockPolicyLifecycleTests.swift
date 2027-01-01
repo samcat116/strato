@@ -13,8 +13,14 @@ private actor BlockPolicyTestStorage: CephStorageBackend {
 
     func prepareAttachmentForQEMU(_ attachment: DiskAttachment) { preparationCount += 1 }
 
-    init(attachment: DiskAttachment) {
+    private let capabilities: StorageBlockDeviceCapabilities
+
+    init(
+        attachment: DiskAttachment,
+        capabilities: StorageBlockDeviceCapabilities = .init(discardSupported: true, directIOSupported: true)
+    ) {
         self.attachment = attachment
+        self.capabilities = capabilities
     }
 
     func createVolume(volumeId: String, sizeBytes: Int64, format: DiskFormat) async throws
@@ -47,7 +53,7 @@ private actor BlockPolicyTestStorage: CephStorageBackend {
         for attachment: DiskAttachment
     ) async -> StorageBlockDeviceCapabilities {
         capabilityProbeCount += 1
-        return StorageBlockDeviceCapabilities(discardSupported: true, directIOSupported: true)
+        return capabilities
     }
     func listVolumes() async throws -> [String: DiskAttachment] { [:] }
     func invalidateForCredentialRevocation() async {}
@@ -58,7 +64,11 @@ private actor BlockPolicyAttachHypervisor: HypervisorService {
     private var rejectAttach = true
     private var policies: [AppliedBlockDevicePolicy?] = []
 
+    /// What reading the domain back gives as the reason, as libvirt knows no other.
+    private var reasonInDomain: String?
+
     func allowAttach() { rejectAttach = false }
+    func readBack(reason: String) { reasonInDomain = reason }
     func receivedPolicies() -> [AppliedBlockDevicePolicy?] { policies }
 
     func createVM(
@@ -106,7 +116,10 @@ private actor BlockPolicyAttachHypervisor: HypervisorService {
         guard !rejectAttach, let policy = policies.last ?? nil else {
             throw HypervisorServiceError.diskError("disk not installed")
         }
-        return policy
+        guard let reasonInDomain else { return policy }
+        var read = policy
+        read.fallbackReason = reasonInDomain
+        return read
     }
 
     func detachDisk(vmId: String, volumeId: String, deviceName: String) async throws {
@@ -147,6 +160,17 @@ extension Agent {
             spec: entry.spec.withVolumes(
                 entry.spec.volumes.values.map { $0.withAppliedBlockPolicy(nil) }))
         managedVMs[vmId] = pending.recordingAdoption(of: pending.spec)
+    }
+
+    fileprivate func replaceBlockPolicyReason(vmId: String, with reason: String) {
+        guard let entry = managedVMs[vmId] else { return }
+        managedVMs[vmId] = entry.with(
+            spec: entry.spec.withVolumes(
+                entry.spec.volumes.values.map { volume in
+                    var policy = volume.appliedBlockPolicy
+                    policy.fallbackReason = reason
+                    return volume.withAppliedBlockPolicy(policy)
+                }))
     }
 
     fileprivate func attachVolumesForManifestTest(_ volumes: [VolumeSpec], vmId: String) {
@@ -260,6 +284,59 @@ struct BlockPolicyLifecycleTests {
         #expect(await agent.recordedBlockPolicy(vmId: vmId, volumeId: volumeId) == applied)
         #expect(await hypervisor.receivedPolicies().count == 2)
 
+        try await agent.shutDownBlockPolicyTestResources()
+    }
+
+    @Test("A hot-attached Ceph volume keeps the backend's reason, also when it is read back")
+    func cephReason() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("block-policy-ceph-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let (vmID, volumeID) = (UUID(), UUID())
+        let vmId = vmID.uuidString
+        let desired = DesiredVolumeState(
+            volumeId: volumeID, desiredStatus: .present, generation: 1, sizeBytes: 1 << 30, format: "raw",
+            attachment: DesiredVolumeAttachment(vmId: vmID, deviceName: .disk(1)), blockMode: .direct)
+        let hypervisor = BlockPolicyAttachHypervisor()
+        await hypervisor.allowAttach()
+        let generic = "rotation; \(DomainDiskInventory.directModeNotInstalled)"
+        await hypervisor.readBack(reason: generic)
+        let agent = Agent(
+            agentID: "test-agent", webSocketURL: "ws://127.0.0.1/agent/ws",
+            configuration: runtimeTestConfiguration(path: directory.path, volumeStoragePath: directory.path),
+            logger: Logger(label: "block-policy-ceph-test"))
+        await agent.configureBlockPolicyTest(
+            vmId: vmId, volumeId: volumeID,
+            backend: BlockPolicyTestStorage(
+                attachment: .rbd(
+                    pool: "volumes", image: "strato-volume-1", namespace: "project-a", user: "strato-project",
+                    monEndpoints: ["v2:mon.example:3300"], clusterId: UUID(), credentialId: UUID(),
+                    configPath: "/unused/ceph.conf"),
+                capabilities: .init(
+                    discardSupported: true, directIOSupported: false, directIOUnavailableReason: "native RBD")),
+            hypervisor: hypervisor, desired: desired,
+            volumeSpec: VolumeSpec(volumeId: volumeID, deviceName: .disk(1), blockMode: .direct))
+        func reason() async -> String? {
+            await agent.recordedBlockPolicy(vmId: vmId, volumeId: volumeID)?.fallbackReason
+        }
+
+        try await agent.volumeReconcileAttach(
+            ReconcileWorkItem(
+                kind: .volume, id: volumeID.uuidString, generation: 1, steps: [.attach], target: .volume(desired)))
+        let attached = try #require(await reason())
+        #expect(attached.contains("direct I/O disabled: native RBD"))
+
+        // After a crash between the attachment and its record.
+        await agent.forgetBlockPolicyForCrashTest(vmId: vmId)
+        await agent.recoverBlockPolicy(vmId: vmId, volumeId: volumeID)
+        #expect(await reason() == attached)
+
+        // One that an earlier agent recorded.
+        await agent.replaceBlockPolicyReason(vmId: vmId, with: generic)
+        await agent.recoverBlockPolicy(vmId: vmId, volumeId: volumeID)
+        #expect(await reason() == attached)
         try await agent.shutDownBlockPolicyTestResources()
     }
 }

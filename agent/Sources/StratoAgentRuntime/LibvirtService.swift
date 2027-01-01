@@ -2729,7 +2729,7 @@ actor LibvirtService: HypervisorService {
     /// before it has anywhere to load into: reverting a `SHUTOFF` domain to a
     /// system checkpoint starts it, so "checkpoint → stop → restart the agent →
     /// restore" needs nothing remembered here either.
-    func restoreVM(vmId: String, snapshotId: String) async throws {
+    func restoreVM(vmId: String, snapshotId: String) async throws -> GuestClockSync.Outcome {
         try await perform("restore", vmId: vmId) {
             let dom = try await domain(vmId)
             let definition = try await inactiveDomainXML(dom, vmId: vmId)
@@ -2791,6 +2791,27 @@ actor LibvirtService: HypervisorService {
             logger.info(
                 "libvirt domain restored from checkpoint",
                 metadata: ["strato.vm.id": .string(vmId), "snapshotId": .string(snapshotId)])
+        }
+        // The guest runs by now, so nothing here makes the restore fail: trying it
+        // again would rewind the guest a second time.
+        return await GuestClockSync.run {
+            let dom = try await domain(vmId)
+            try await call(
+                "libvirt-set-guest-time", vmId: vmId, seconds: StageBudget.guestClockSeconds
+            ) { client, deadline in
+                let now = Date().timeIntervalSince1970
+                try await client.domainSetTime(
+                    dom: dom, seconds: Int64(now), nseconds: UInt32(now.truncatingRemainder(dividingBy: 1) * 1e9),
+                    flags: 0, deadline: deadline)
+            }
+        } guestTime: {
+            let dom = try await domain(vmId)
+            let time = try await call(
+                "libvirt-get-guest-time", vmId: vmId, seconds: StageBudget.guestClockSeconds
+            ) { client, deadline in
+                try await client.domainGetTime(dom: dom, flags: 0, deadline: deadline)
+            }
+            return Date(timeIntervalSince1970: TimeInterval(time.seconds) + TimeInterval(time.nseconds) / 1e9)
         }
     }
 

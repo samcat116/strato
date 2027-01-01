@@ -21519,7 +21519,8 @@ components:
           type: string
           description: >-
             Why the VM can't get credentials, whatever the gateway has. Its
-            instance metadata may be off, for example.
+            instance metadata may be off, for example, or the gateway may
+            refuse the VM's identity token.
         siteId: { type: string, format: uuid }
         endpoint:
           type: string

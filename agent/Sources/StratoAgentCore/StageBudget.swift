@@ -55,6 +55,10 @@ public enum StageBudget {
     // behavior promptly instead of stalling the report. A live agent answers in
     // milliseconds.
     public static let guestAgentSeconds = 5
+    // Setting a restored guest's clock through its agent (#2334). Longer than
+    // the 5 seconds after which libvirt itself gives up on a silent agent, so
+    // that no abandoned call is still in the way of the next attempt.
+    public static let guestClockSeconds = 7
     // A full-VM checkpoint or restore (issue #564): QEMU writes (or reads) the
     // guest's entire RAM plus device state through a background job. The cost
     // scales with guest memory at disk speed, exactly like image

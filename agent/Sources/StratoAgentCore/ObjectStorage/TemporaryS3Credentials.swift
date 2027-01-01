@@ -49,14 +49,40 @@ public struct TemporaryS3Credentials: Codable, Equatable, Sendable, CustomString
                 headers: ["content-type": "application/x-www-form-urlencoded"],
                 body: Data(AWSRequestSignature.queryString(form).utf8)))
         guard response.status == 200 else {
+            let code = ObjectGatewayClient.errorCode(response)
+            // The gateway says no more than this, whatever it has against the token.
+            if code == "AccessDenied", let claims = TokenClaims(token) {
+                guard claims.algorithm.hasPrefix("RS") else {
+                    throw ObjectGatewayError.tokenWithoutRSA(claims.algorithm)
+                }
+                throw ObjectGatewayError.tokenRefused(issuer: claims.issuer)
+            }
             throw ObjectGatewayError.refused(
-                operation: "give a VM temporary credentials", status: response.status,
-                code: ObjectGatewayClient.errorCode(response))
+                operation: "give a VM temporary credentials", status: response.status, code: code)
         }
         guard let credentials = TemporaryS3Credentials(response.body) else {
             throw ObjectGatewayError.unexpectedAnswer("give a VM temporary credentials")
         }
         return credentials
+    }
+}
+
+/// What an identity token says about how to check it. Only for explanations: the
+/// signature isn't checked here.
+private struct TokenClaims {
+    let algorithm: String
+    let issuer: String
+
+    init?(_ token: String) {
+        let parts = token.split(separator: ".").prefix(2).map { part -> [String: Any]? in
+            var text = part.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            text += String(repeating: "=", count: (4 - text.count % 4) % 4)
+            return Data(base64Encoded: text).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        }
+        guard parts.count == 2, let algorithm = parts[0]?["alg"] as? String, let issuer = parts[1]?["iss"] as? String
+        else { return nil }
+        self.algorithm = algorithm
+        self.issuer = issuer
     }
 }
 
@@ -72,6 +98,9 @@ public actor BucketCredentials {
     /// A guest that keeps asking doesn't make the host ask the gateway each time.
     static let pause: TimeInterval = 5
     static let maxAtOnce = 8
+    /// Credentials that still work for longer than this hide a problem with
+    /// getting the next ones, which the next sweeps may solve.
+    static let warning: TimeInterval = 15 * 60
 
     /// Gets a VM's identity token for `InstanceBucketAccess.audience`.
     public typealias TokenSource = @Sendable (_ vmID: UUID) async throws -> String
@@ -142,6 +171,17 @@ public actor BucketCredentials {
         if let current = known[id], current.expiresAt > now().addingTimeInterval(60) { return current }
         if let last = failures[id], now() < last.at.addingTimeInterval(Self.pause) { throw last.error }
         return try await fetch(id)
+    }
+
+    /// Why VMs have no credentials, or soon won't (#2249).
+    public func problems() -> [UUID: String] {
+        let soon = now().addingTimeInterval(Self.warning)
+        return failures.filter { id, _ in (known[id]?.expiresAt ?? .distantPast) <= soon }
+            .mapValues { String(Self.reason($0.error).prefix(500)) }
+    }
+
+    private static func reason(_ error: any Error) -> String {
+        (error as? any LocalizedError)?.errorDescription ?? "\(error)"
     }
 
     func renew() async {

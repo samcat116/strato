@@ -1069,12 +1069,19 @@ extension Agent: ReconcileActuator {
         guard let desired = item.desired, desired.hasRestore else {
             throw HypervisorServiceError.invalidConfiguration("restore work item without a restore nonce")
         }
-        try await reconcileService(for: item.id).restoreVM(
+        let clock = try await reconcileService(for: item.id).restoreVM(
             vmId: item.id, snapshotId: desired.restore.snapshotID)
         await sendVMLog(
             vmId: item.id, level: .info, eventType: .operation,
             message: "VM restored from checkpoint \(desired.restore.snapshotID)",
             operation: "restore")
+        if case .notSet(let reason) = clock {
+            await sendVMLog(
+                vmId: item.id, level: .warning, eventType: .operation,
+                message: "The VM's clock still shows the time of the checkpoint, because its guest agent couldn't "
+                    + "set it (\(reason)). It stays behind until the guest synchronizes its time",
+                operation: "restore")
+        }
     }
 
     func convergenceDidChange() async {

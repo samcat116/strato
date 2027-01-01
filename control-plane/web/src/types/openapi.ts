@@ -11687,7 +11687,7 @@ export interface components {
             status?: "pending" | "ready" | "error" | "deleting";
             /** @description Why the gateway doesn't have the access as wanted. */
             lastError?: string;
-            /** @description Why the VM can't get credentials, whatever the gateway has. Its instance metadata may be off, for example. */
+            /** @description Why the VM can't get credentials, whatever the gateway has. Its instance metadata may be off, for example, or the gateway may refuse the VM's identity token. */
             issue?: string;
             /** Format: uuid */
             siteId?: string;

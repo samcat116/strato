@@ -207,8 +207,9 @@ struct CurrentSchemaBaselineTests {
             // NAT64 adds two sites columns and one agents column.
             // #2264 adds one agents column with its function and a partial index.
             // #2271 adds an agents index.
+            // #2249 adds an object_storage_roles column.
             #expect(upgradedCounts.tables == 108)
-            #expect(upgradedCounts.columns == 1456)
+            #expect(upgradedCounts.columns == 1457)
             #expect(upgradedCounts.constraints == 563)
             #expect(upgradedCounts.indexes == 391)
             #expect(upgradedCounts.enums == baselineCounts.enums)

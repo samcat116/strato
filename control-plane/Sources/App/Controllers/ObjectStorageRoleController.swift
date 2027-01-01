@@ -72,12 +72,12 @@ struct ObjectStorageRoleController: RouteCollection {
         }
         return VMBucketAccessResponse(
             vmId: try vm.requireID(), buckets: buckets, status: role?.status, lastError: role?.lastError,
-            issue: buckets.isEmpty ? nil : try await issue(with: vm, req), siteId: role?.account.gateway.$site.id,
+            issue: buckets.isEmpty ? nil : try await issue(with: vm, role, req), siteId: role?.account.gateway.$site.id,
             endpoint: role?.account.gateway.endpoint, roleArn: try role.map { try $0.arn(in: $0.account) })
     }
 
     /// Why the VM can't get credentials from its metadata service.
-    private func issue(with vm: VM, _ req: Request) async throws -> String? {
+    private func issue(with vm: VM, _ role: ObjectStorageRole?, _ req: Request) async throws -> String? {
         let vmID = try vm.requireID()
         if req.application.identityTokenIssuer == nil {
             return "This installation doesn't publish the keys of its identity tokens. An operator has to set "
@@ -101,7 +101,7 @@ struct ObjectStorageRoleController: RouteCollection {
         {
             return "Agent '\(agent.name)' on the VM's host is too old. Update it"
         }
-        return nil
+        return role?.credentialsProblem.map { "The VM's host can't get credentials: \($0)" }
     }
 
     /// The gateway's agent changes the role, and the VM's host hands out credentials
