@@ -206,13 +206,15 @@ struct CurrentSchemaBaselineTests {
             // #2179 adds short-lived tokens tied to one account and trust.
             // NAT64 adds two sites columns and one agents column.
             // #2264 adds one agents column with its function and a partial index.
-            #expect(upgradedCounts.tables == 108)
-            #expect(upgradedCounts.columns == 1456)
-            #expect(upgradedCounts.constraints == 563)
-            #expect(upgradedCounts.indexes == 390)
+            // #2222 adds one table (three columns, primary key), and four triggers
+            // with two functions that fill and empty it.
+            #expect(upgradedCounts.tables == 109)
+            #expect(upgradedCounts.columns == 1459)
+            #expect(upgradedCounts.constraints == 564)
+            #expect(upgradedCounts.indexes == 392)
             #expect(upgradedCounts.enums == baselineCounts.enums)
-            #expect(upgradedCounts.triggers == baselineCounts.triggers + 52)
-            #expect(upgradedCounts.functions == baselineCounts.functions + 11)
+            #expect(upgradedCounts.triggers == baselineCounts.triggers + 56)
+            #expect(upgradedCounts.functions == baselineCounts.functions + 13)
             let logs = try await MigrationLog.query(on: app.db).sort(\.$batch).all()
             #expect(logs.first?.name == CurrentSchemaBaseline().name)
             #expect(logs.count > 1, "the equivalence check must exercise the forward chain")

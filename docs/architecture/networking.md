@@ -435,6 +435,14 @@ unique `mac_address` constraint. A database trigger releases the ledger row when
 an interface is deleted, including by cascade. A startup audit reports duplicate
 groups through a gauge.
 
+`IPAMService` gives a new interface the address above the highest one that was in
+use on its network, and starts again from the gaps when the range is used up. It
+then takes the address that has been free the longest. Neighbors, including the
+network's resolver, remember the MAC address of a deleted VM for minutes and send
+it the replies for its address, so an address that was just given back would lose
+its first seconds of traffic. Database triggers record each released address in
+`released_addresses`, and the row goes when the address is used again.
+
 IPAM's allocation (`vm_interface_addresses`) is what the control plane assigned.
 What the guest actually configured is reported by the QEMU guest agent per MAC
 and stored separately (`vm_interface_observed_addresses`), so the API and UI show
