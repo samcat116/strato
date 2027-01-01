@@ -97,11 +97,14 @@ extension AgentService {
     /// Fluent pools are per event loop. Admit only the head of each agent's
     /// ordered lane and leave at least half of each pool for other work.
     /// No waiter holds a session. Cancellation passes the slot straight on.
+    private func tryAcquireInventorySlot(for pool: ObjectIdentifier) -> Bool {
+        guard inventoryPools[pool, default: InventoryPool()].active < inventorySlotsPerLoop else { return false }
+        inventoryPools[pool, default: InventoryPool()].active += 1
+        return true
+    }
+
     private func acquireInventorySlot(for pool: ObjectIdentifier) async -> Bool {
-        if inventoryPools[pool, default: InventoryPool()].active < inventorySlotsPerLoop {
-            inventoryPools[pool, default: InventoryPool()].active += 1
-            return true
-        }
+        if tryAcquireInventorySlot(for: pool) { return true }
         let id = UUID()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -145,8 +148,10 @@ extension AgentService {
         on db: any Database, operation: @Sendable () async throws -> Value
     ) async throws -> Value? {
         let pool = ObjectIdentifier(db.eventLoop)
-        guard inventoryPools[pool, default: InventoryPool()].active < inventorySlotsPerLoop else { return nil }
-        return try await withFinalizerSlot(on: db, operation: operation)
+        guard tryAcquireInventorySlot(for: pool) else { return nil }
+        defer { releaseInventorySlot(for: pool) }
+        try Task.checkCancellation()
+        return try await operation()
     }
 
     /// Handle an agent's full observed-state report: verify the authenticated

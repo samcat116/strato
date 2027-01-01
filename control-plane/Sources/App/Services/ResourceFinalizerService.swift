@@ -208,18 +208,28 @@ enum ResourceFinalizerService {
         vmID: UUID, on db: any Database, app: Application
     ) async throws -> ClearOutcome? {
         try await app.agentService.withFreeFinalizerSlot(on: db) {
-            try await reapOfflineVM(vmID: vmID, on: db, app: app)
+            try await reapOfflineVM(vmID: vmID, on: db, app: app, requiresOfflineToken: true)
         }
     }
 
     private static func reapOfflineVM(
-        vmID: UUID, on db: any Database, app: Application
+        vmID: UUID, on db: any Database, app: Application, requiresOfflineToken: Bool = false
     ) async throws -> ClearOutcome {
         try await db.finalizingTransaction(app: app) { tx in
+            if requiresOfflineToken {
+                // The candidate may have changed since the scan. Check before
+                // touching storage, without reversing the volume-first lock order.
+                guard let current = try await VM.find(vmID, on: tx) else { return .alreadyGone }
+                guard current.isTerminating else { return .notTerminating }
+                guard current.finalizers.contains(ResourceFinalizer.offlineReap.rawValue) else {
+                    return .held(current.finalizers)
+                }
+            }
             try await abandonBootVolumeForOfflineVM(vmID: vmID, on: tx, app: app)
             guard let vm = try await VM.find(vmID, on: tx) else { return .alreadyGone }
             let token: ResourceFinalizer =
-                vm.finalizers.contains(ResourceFinalizer.offlineReap.rawValue) ? .offlineReap : .agentAbsent
+                requiresOfflineToken || vm.finalizers.contains(ResourceFinalizer.offlineReap.rawValue)
+                ? .offlineReap : .agentAbsent
             return try await clear(token, from: vm, on: tx, app: app)
         }
     }
