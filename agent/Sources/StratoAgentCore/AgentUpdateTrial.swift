@@ -111,6 +111,13 @@ struct AgentUpdateProgress: Codable, Sendable, Equatable {
     var reason: String?
 }
 
+/// What the guard concluded so far, for itself after a restart of it or of the
+/// host. Only the version that wrote this reads it.
+private struct AgentUpdateGuardNotes: Codable {
+    let trialID: UUID
+    let starts: AgentUpdateJudge.JudgedStarts
+}
+
 /// The records of an update, in a directory of their own beside the agent's
 /// other state.
 struct AgentUpdateRecords: Sendable {
@@ -133,6 +140,16 @@ struct AgentUpdateRecords: Sendable {
     }
 
     func save(_ progress: AgentUpdateProgress) throws { try write(progress, to: "progress.json") }
+
+    /// Nil until the guard of this very trial has judged a start.
+    func judgedStarts(of trial: AgentUpdateTrial) throws -> AgentUpdateJudge.JudgedStarts? {
+        let notes: AgentUpdateGuardNotes? = try read("guard.json")
+        return notes?.trialID == trial.id ? notes?.starts : nil
+    }
+
+    func save(_ starts: AgentUpdateJudge.JudgedStarts, of trial: AgentUpdateTrial) throws {
+        try write(AgentUpdateGuardNotes(trialID: trial.id, starts: starts), to: "guard.json")
+    }
 
     func controlPlane() throws -> AgentControlPlaneAccess? { try read("control-plane.json") }
 

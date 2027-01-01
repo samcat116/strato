@@ -436,6 +436,10 @@ A third file, `control-plane.json`, is only for the guard. It says how the agent
 that installs the update reaches the control plane, because part of the agent's
 config can be in the environment of its service, which the guard doesn't have.
 
+The guard keeps `guard.json` for itself: which starts of the new agent it has
+judged, and which of them don't count because the host had no identity. A guard
+that starts again, for example after a reboot, doesn't judge them anew.
+
 **When the guard goes back** (`AgentUpdateJudge`)
 
 | What it sees | Time |
