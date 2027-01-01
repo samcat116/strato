@@ -342,10 +342,60 @@ final class ResourceFinalizerTests {
             release()
             let pending = try #require(try await VM.find(vmID, on: app.db))
             #expect(pending.finalizers.contains(ResourceFinalizer.offlineReap.rawValue))
+            try await service.waitForFreeInventorySlots()
             try await self.backdate(VM.self, id: vmID, bySeconds: 600, on: app.db)
             await app.agentMaintenance.sweepOrphanedTerminatingResources()
             #expect(try await VM.find(vmID, on: app.db) == nil)
             #expect(try await self.deletionCompleted(for: vmID, on: app.db) != nil)
+        }
+    }
+
+    @Test("An agent that returns finishes an interrupted offline DELETE", arguments: [1, 3])
+    func returningAgentFinishesOfflineDelete(reports: Int) async throws {
+        try await withFinalizerApp { app, _, _, vm, _ in
+            let agentID = try await self.placeOnAgent(app: app, vm: vm)
+            let vmID = try vm.requireID()
+            // What an offline DELETE leaves behind when its replica stops.
+            vm.finalizers = [ResourceFinalizer.offlineReap.rawValue]
+            vm.setFixtureDesiredStatus(.absent)
+            try await vm.save(on: app.db)
+            for _ in 0..<reports {
+                // Each report comes sooner than the sweep's minimum age.
+                try await self.backdate(VM.self, id: vmID, bySeconds: 600, on: app.db)
+                await app.agentService.applyObservedStateReport(
+                    try self.emptyReport(agentId: agentID), fromAgentKey: agentKey("finalizer-agent"))
+                await app.agentMaintenance.sweepOrphanedTerminatingResources()
+            }
+            #expect(try await VM.find(vmID, on: app.db) == nil)
+            #expect(try await self.deletionCompleted(for: vmID, on: app.db) != nil)
+        }
+    }
+
+    @Test("The orphan sweep leaves an offline DELETE for later while every slot is taken", .timeLimit(.minutes(1)))
+    func sweepDoesNotQueue() async throws {
+        try await withFinalizerApp { app, _, _, vm, _ in
+            let vmID = try vm.requireID()
+            vm.hypervisorId = UUID().uuidString
+            vm.finalizers = [ResourceFinalizer.offlineReap.rawValue]
+            vm.setFixtureDesiredStatus(.absent)
+            try await vm.save(on: app.db)
+            try await self.backdate(VM.self, id: vmID, bySeconds: 600, on: app.db)
+            let release = try await self.holdInventorySlots(app)
+            defer { release() }
+            let sweep = Task { await app.agentMaintenance.sweepOrphanedTerminatingResources() }
+            let finished = await withTaskGroup(of: Bool.self) { group in
+                group.addTask {
+                    await sweep.value; return true
+                }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(5)); sweep.cancel(); return false
+                }
+                let first = await group.next() ?? false
+                group.cancelAll()
+                return first
+            }
+            #expect(finished)
+            #expect(try await VM.find(vmID, on: app.db) != nil)
         }
     }
 
@@ -774,5 +824,13 @@ private extension AgentService {
             try await Task.sleep(for: .milliseconds(10))
         }
         try #require(inventoryWaiterCount > 0)
+    }
+
+    func waitForFreeInventorySlots() async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while inventoryPools.values.contains(where: { $0.active > 0 }), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(inventoryPools.values.allSatisfy { $0.active == 0 })
     }
 }

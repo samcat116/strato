@@ -55,7 +55,9 @@ extension AgentMaintenanceLoop {
             for vm in vms where vm.finalizers.contains(ResourceFinalizer.offlineReap.rawValue) {
                 guard let id = vm.id, !Task.isCancelled else { continue }
                 do {
-                    _ = try await ResourceFinalizerService.abandonOfflineVM(vmID: id, on: db, app: app)
+                    let outcome = try await ResourceFinalizerService.retryAbandonedOfflineVM(
+                        vmID: id, on: db, app: app)
+                    if outcome == nil { break }
                 } catch {
                     app.logger.error("Retrying offline VM deletion failed for \(id): \(error)")
                 }

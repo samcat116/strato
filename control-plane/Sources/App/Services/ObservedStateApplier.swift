@@ -96,9 +96,16 @@ struct ObservedStateApplier {
         on db: any Database
     ) async throws -> Bool {
         guard resource.isTerminating else { return false }
-        switch try await ResourceFinalizerService.clear(
+        var outcome = try await ResourceFinalizerService.clear(
             .agentAbsent, from: resource, on: db, app: app)
-        {
+        // The agent came back before an interrupted offline delete was resumed.
+        // Its word is better than that delete's assumption, and the sweep can't
+        // be left to finish: every report makes the row too recent for it.
+        if case .held(let remaining) = outcome, remaining.contains(ResourceFinalizer.offlineReap.rawValue) {
+            outcome = try await ResourceFinalizerService.clear(
+                .offlineReap, from: resource, on: db, app: app)
+        }
+        switch outcome {
         case .reaped:
             app.logger.info("\(removedMessage)", metadata: metadata)
         case .held(let remaining):

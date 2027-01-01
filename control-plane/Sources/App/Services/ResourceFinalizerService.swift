@@ -198,13 +198,29 @@ enum ResourceFinalizerService {
         vmID: UUID, on db: any Database, app: Application
     ) async throws -> ClearOutcome {
         try await app.agentService.withFinalizerSlot(on: db) {
-            try await db.finalizingTransaction(app: app) { tx in
-                try await abandonBootVolumeForOfflineVM(vmID: vmID, on: tx, app: app)
-                guard let vm = try await VM.find(vmID, on: tx) else { return .alreadyGone }
-                let token: ResourceFinalizer =
-                    vm.finalizers.contains(ResourceFinalizer.offlineReap.rawValue) ? .offlineReap : .agentAbsent
-                return try await clear(token, from: vm, on: tx, app: app)
-            }
+            try await reapOfflineVM(vmID: vmID, on: db, app: app)
+        }
+    }
+
+    /// The sweep's try at an interrupted `abandonOfflineVM`. Nil when every slot
+    /// is taken; the next sweep tries again.
+    static func retryAbandonedOfflineVM(
+        vmID: UUID, on db: any Database, app: Application
+    ) async throws -> ClearOutcome? {
+        try await app.agentService.withFreeFinalizerSlot(on: db) {
+            try await reapOfflineVM(vmID: vmID, on: db, app: app)
+        }
+    }
+
+    private static func reapOfflineVM(
+        vmID: UUID, on db: any Database, app: Application
+    ) async throws -> ClearOutcome {
+        try await db.finalizingTransaction(app: app) { tx in
+            try await abandonBootVolumeForOfflineVM(vmID: vmID, on: tx, app: app)
+            guard let vm = try await VM.find(vmID, on: tx) else { return .alreadyGone }
+            let token: ResourceFinalizer =
+                vm.finalizers.contains(ResourceFinalizer.offlineReap.rawValue) ? .offlineReap : .agentAbsent
+            return try await clear(token, from: vm, on: tx, app: app)
         }
     }
 

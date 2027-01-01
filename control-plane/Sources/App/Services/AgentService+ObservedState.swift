@@ -139,6 +139,16 @@ extension AgentService {
         return try await operation()
     }
 
+    /// For a sweep, which comes back on its own and must not hold up the
+    /// maintenance tick behind queued reports. Nil when no slot is free.
+    func withFreeFinalizerSlot<Value: Sendable>(
+        on db: any Database, operation: @Sendable () async throws -> Value
+    ) async throws -> Value? {
+        let pool = ObjectIdentifier(db.eventLoop)
+        guard inventoryPools[pool, default: InventoryPool()].active < inventorySlotsPerLoop else { return nil }
+        return try await withFinalizerSlot(on: db, operation: operation)
+    }
+
     /// Handle an agent's full observed-state report: verify the authenticated
     /// connection owns the claimed agent, refresh the agent row's resources and
     /// liveness (mirroring the heartbeat path), then hand the workload contents
