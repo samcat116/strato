@@ -1,20 +1,5 @@
 #if os(Linux)
 import Foundation
-import StratoAgentCore
-import Testing
-
-/// Installs `script` as the executable `path`.
-///
-/// Another process writes that file. A test that forks while this one holds it
-/// open for writing makes executing it fail with ETXTBSY.
-func installScript(_ script: String, at path: String) async throws {
-    let source = path + ".source"
-    try script.write(toFile: source, atomically: true, encoding: .utf8)
-    let install = try await ProcessRunner.run(
-        executableURL: URL(fileURLWithPath: "/usr/bin/install"), arguments: ["-m", "755", source, path],
-        timeout: .seconds(30))
-    try #require(install.terminationStatus == 0, "\(install.combinedOutput)")
-}
 
 /// Starts a process with a VMM's exact arguments that serves no API.
 func startUnreachableVMM(apiSocket: String, id: String) throws -> Process {

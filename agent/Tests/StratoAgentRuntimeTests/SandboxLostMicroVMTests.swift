@@ -2,6 +2,7 @@
 import Foundation
 import Logging
 import StratoAgentCore
+import StratoAgentTestSupport
 import StratoShared
 import Testing
 
@@ -246,7 +247,7 @@ struct SandboxLostMicroVMTests {
         let logger = Logger(label: "lost-microvm-test")
         let binary = root.path + "/firecracker"
         if !jailed {
-            try await installScript(fakeFirecrackerScript, at: binary)
+            try await offPool { try installScript(fakeFirecrackerScript, at: binary) }
         }
         let sockets = root.path + "/sockets"
         let runtime = try FirecrackerSandboxRuntime(

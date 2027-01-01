@@ -2,6 +2,7 @@
 import Foundation
 import Logging
 import StratoAgentCore
+import StratoAgentTestSupport
 import StratoShared
 import SwiftFirecracker
 import Testing
@@ -524,7 +525,7 @@ struct FirecrackerServiceProcessEvidenceTests {
                         volumeId: UUID(), deviceName: .disk(0),
                         attachment: .file(path: disk, format: .raw), bootOrder: 0)
                 ])
-            try await installScript(fakeFirecrackerScript, at: binary)
+            try await offPool { try installScript(fakeFirecrackerScript, at: binary) }
         }
 
         func service(

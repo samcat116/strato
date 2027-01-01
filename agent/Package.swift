@@ -321,6 +321,7 @@ let package = Package(
                 "StratoAgentCore",
                 "StratoAgentSPIFFE",
                 "StratoAgentSPIFFETestSupport",
+                "StratoAgentTestSupport",
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
                 .product(name: "NIOHTTP1", package: "swift-nio"),
