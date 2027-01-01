@@ -89,7 +89,7 @@ public enum NAT64 {
     public static func egress(_ host: HostRouting, ingress: String) -> (links: [String], hasDefault: Bool) {
         var links = Set<String>()
         var hasDefault = false
-        for route in host.routes where !route.isIPv6 {
+        for route in host.routes where !route.isIPv6 && route.canForward {
             guard let link = route.device, !["lo", bridge, device, ingress].contains(link),
                 !host.guestDevices.contains(link), !link.hasPrefix(resolverHostInterfacePrefix),
                 !SharedUplinkAddress.devices.contains(link), route.origin != HostNetworkStep.routeOrigin
@@ -105,6 +105,30 @@ public enum NAT64 {
             links.insert(link)
         }
         return (links.sorted(), hasDefault)
+    }
+
+    /// A single IPv4 main-table query on the fast watch. Even if the
+    /// response includes a more specific route, it cannot prove readiness.
+    public static func defaultLinks(_ json: String, ingress: String) throws -> Set<String> {
+        var host = try HostRouting(
+            addressJSON: "[]", routeJSON: [json], ruleJSON: "", devices: [], guestDevices: [])
+        host.routes.removeAll { $0.destination != "default" && $0.destination != "0.0.0.0/0" }
+        return Set(egress(host, ingress: ingress).links)
+    }
+
+    /// The unit survives an agent restart. Recover only the links from an exact
+    /// Strato unit for this ingress, never execute or copy arbitrary unit text.
+    public static func installedLinks(unit: String, binary: String, ingress: String) -> [String]? {
+        let prefix = "ExecStartPre=/bin/sh -ec 'p=/proc/sys/net/ipv4/conf/"
+        let links = unit.split(separator: "\n").compactMap { line -> String? in
+            guard line.hasPrefix(prefix) else { return nil }
+            return String(line.dropFirst(prefix.count).prefix { $0 != "/" })
+        }
+        guard !links.isEmpty, links == Set(links).sorted(),
+            (try? firewall(ingress: ingress, addresses: [], links: links)) != nil,
+            unit == service(binary: binary, ingress: ingress, links: links)
+        else { return nil }
+        return links
     }
 
     /// The links to use now. A route can be gone for a moment, such as while BGP

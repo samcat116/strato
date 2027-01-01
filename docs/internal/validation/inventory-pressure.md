@@ -19,10 +19,13 @@ A missing hint or unavailable Valkey leaves normal timeout behavior in effect.
 The database session fence and placement checks still govern all writes.
 
 An offline VM DELETE commits a `vm.offline-reap` finalizer with the request.
-If the background task stops, the orphan sweep can resume the same cleanup
-after a minute. An online delete waiting for `agent.absent` cannot enter this
-path merely because its host later disconnects. Both paths preserve unknown
-finalizers and remove the boot volume before the VM.
+If the background task stops, the orphan sweep can resume cleanup on its
+next pass with a free permit. It skips busy pools without joining the queue.
+An absence report can finish the VM delete once its boot volume is gone.
+Until then the token survives repeated reports, even when an older replica
+refreshes the row timestamp. An online delete waiting for `agent.absent`
+cannot enter this path merely because its host later disconnects. Both paths
+preserve unknown finalizers and remove the boot volume before the VM.
 
 Each resource transaction forwards desired-state notifications on commit.
 The report delivers them after releasing its inventory lock. Offline deletes

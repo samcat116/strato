@@ -43,12 +43,15 @@ extension AgentMaintenanceLoop {
         let cutoff = instant.date.addingTimeInterval(-Self.orphanedTerminatingBudgetSeconds)
 
         do {
-            // `finalizers` is filtered in Swift, not SQL: Fluent cannot express
-            // array cardinality, and the scanned set is only workloads that
-            // have been terminating for at least a minute — normally empty.
+            // Older replicas refresh updated_at on every absence report.
+            // The explicit offline token authorizes recovery independently
+            // of that timestamp. Keep the age guard for ordinary orphans.
             let vms = try await VM.query(on: db)
                 .filter(\.$desiredStatus == .absent)
-                .filterAged(before: cutoff, by: \.$updatedAt, fallingBackTo: \.$createdAt)
+                .group(.or) { candidates in
+                    candidates.filterAged(before: cutoff, by: \.$updatedAt, fallingBackTo: \.$createdAt)
+                        .filter(.sql(embed: "\(bind: ResourceFinalizer.offlineReap.rawValue) = ANY(finalizers)"))
+                }
                 .all()
             await reapOrphanedTerminating(vms.filter { $0.finalizers.isEmpty }, kind: "VM", on: db)
 

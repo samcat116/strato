@@ -343,7 +343,11 @@ final class ResourceFinalizerTests {
             let pending = try #require(try await VM.find(vmID, on: app.db))
             #expect(pending.finalizers.contains(ResourceFinalizer.offlineReap.rawValue))
             try await service.waitForFreeInventorySlots()
-            try await self.backdate(VM.self, id: vmID, bySeconds: 600, on: app.db)
+            // An older replica can keep confirming absence without recognizing
+            // the offline token. Each confirmation refreshes updated_at.
+            for _ in 0..<3 {
+                _ = try await ResourceFinalizerService.clear(.agentAbsent, from: pending, on: app.db, app: app)
+            }
             await app.agentMaintenance.sweepOrphanedTerminatingResources()
             #expect(try await VM.find(vmID, on: app.db) == nil)
             #expect(try await self.deletionCompleted(for: vmID, on: app.db) != nil)
@@ -368,6 +372,54 @@ final class ResourceFinalizerTests {
             }
             #expect(try await VM.find(vmID, on: app.db) == nil)
             #expect(try await self.deletionCompleted(for: vmID, on: app.db) != nil)
+        }
+    }
+
+    @Test("Repeated VM absence without volume inventory preserves the offline boot cleanup")
+    func returningAgentWithoutVolumeInventory() async throws {
+        try await withFinalizerApp { app, _, _, vm, _ in
+            let agentID = try await self.placeOnAgent(app: app, vm: vm)
+            let vmID = try vm.requireID()
+            let boot = try await attachBootVolume(to: vm, on: agentID, using: app.db)
+            let bootID = try boot.requireID()
+            boot.finalizers = [ResourceFinalizer.agentAbsent.rawValue]
+            boot.setFixtureDesiredStatus(.absent)
+            try await boot.save(on: app.db)
+            vm.setFixtureDesiredStatus(.absent)
+            vm.finalizers = [ResourceFinalizer.offlineReap.rawValue, ResourceFinalizer.bootVolumeAbsent.rawValue]
+            try await vm.save(on: app.db)
+
+            let report = try self.emptyReport(agentId: agentID)
+            for _ in 0..<3 {
+                await app.agentService.applyObservedStateReport(report, fromAgentKey: agentKey("finalizer-agent"))
+            }
+            let pending = try #require(try await VM.find(vmID, on: app.db))
+            #expect(pending.finalizers.contains(ResourceFinalizer.offlineReap.rawValue))
+            await app.agentMaintenance.sweepOrphanedTerminatingResources()
+            #expect(try await Volume.find(bootID, on: app.db) == nil)
+            #expect(try await VM.find(vmID, on: app.db) == nil)
+            #expect(try await self.deletionCompleted(for: vmID, on: app.db) != nil)
+        }
+    }
+
+    @Test("An offline retry cannot clear an online delete or its boot volume")
+    func staleOfflineRetry() async throws {
+        try await withFinalizerApp { app, _, _, vm, token in
+            let agentID = try await self.placeOnAgent(app: app, vm: vm)
+            let vmID = try vm.requireID()
+            let boot = try await attachBootVolume(to: vm, on: agentID, using: app.db)
+            try await app.test(
+                .DELETE, "/api/vms/\(vmID)", headers: ["Authorization": "Bearer \(token)"]
+            ) { res in #expect(res.status == .accepted) }
+
+            let pending = try #require(try await VM.find(vmID, on: app.db))
+            #expect(pending.finalizers.contains(ResourceFinalizer.agentAbsent.rawValue))
+            let result = try await ResourceFinalizerService.retryAbandonedOfflineVM(
+                vmID: vmID, on: app.db, app: app)
+            #expect(result == .held(pending.finalizers))
+            #expect(try await Volume.find(boot.requireID(), on: app.db) != nil)
+            #expect(try await VM.find(vmID, on: app.db)?.finalizers == pending.finalizers)
+            #expect(try await self.deletionCompleted(for: vmID, on: app.db) == nil)
         }
     }
 
