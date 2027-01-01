@@ -167,7 +167,10 @@ its cluster role. A missing probe or an initially healthy, disabled probe
 leaves verification pending. A fresh, healthy required probe starts the
 60-second interval. A second distinct healthy probe and fresh inventory
 are needed to finish it. The control plane ages evidence by receipt time.
-Pending probes do not extend the 600-second health budget.
+Both receipts must fall at or after the end of the verification interval
+and at or before the 600-second health deadline. A delayed sweep can accept
+them while both remain fresh. A later heartbeat cannot replace missing or
+early inventory, and pending probes do not extend the deadline.
 
 Within each target registration the sweep records the last Ceph inspection
 sequence it evaluated. A cached heartbeat repeats the same sequence. A

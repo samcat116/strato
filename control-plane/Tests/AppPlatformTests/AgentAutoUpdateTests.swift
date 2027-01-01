@@ -1358,8 +1358,15 @@ final class AgentAutoUpdateTests {
         }
     }
 
-    @Test("Checks that finished within the health budget pass in a late sweep", arguments: [-1, 1])
-    func lateSweep(evidenceAfterDeadline: TimeInterval) async throws {
+    @Test(
+        "A late sweep requires both receipts within the completed verification window",
+        arguments: [
+            (inventory: -1.0, dependencies: -1.0, passes: true),
+            (0, 0, true), (-1, 0, true), (0, -1, true),
+            (-1, 1, false), (1, -1, false), (1, 1, false),
+            (-2, 0, false), (0, -2, false),
+        ])
+    func lateSweep(inventory: TimeInterval, dependencies: TimeInterval, passes: Bool) async throws {
         try await withAutoUpdateApp { app, _, org, _ in
             let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
             let host = try await self.makeAgent(app: app, org: org, name: "late-agent")
@@ -1369,13 +1376,16 @@ final class AgentAutoUpdateTests {
             host.updateTargetRegisteredAt = now
             host.updateVerificationStartedAt = deadline.addingTimeInterval(
                 -AgentMaintenanceLoop.autoUpdateVerificationSeconds - 1)
-            self.targetHealth(host, at: deadline.addingTimeInterval(evidenceAfterDeadline))
+            // Verification finishes one second before the deadline. A newer
+            // heartbeat alone cannot make an early inventory count, or vice versa.
+            host.lastHeartbeat = deadline.addingTimeInterval(10)
+            host.updateInventoryReceivedAt = deadline.addingTimeInterval(inventory)
+            host.dependencyObservationsReceivedAt = deadline.addingTimeInterval(dependencies)
             try await host.save(on: app.db)
             await self.sweep(app, at: .testing(deadline.addingTimeInterval(20)))
             let row = try await self.reload(host, on: app)
-            let isInTime = evidenceAfterDeadline < 0
-            #expect((row.updateFailureReason == nil) == isInTime)
-            #expect((row.updateDesiredVersion == nil) == isInTime)
+            #expect((row.updateFailureReason == nil) == passes)
+            #expect((row.updateDesiredVersion == nil) == passes)
         }
     }
 
