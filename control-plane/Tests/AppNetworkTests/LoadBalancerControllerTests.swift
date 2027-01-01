@@ -278,7 +278,8 @@ final class LoadBalancerControllerTests {
                     enabled: true, intervalSeconds: 2, timeoutSeconds: 1, successThreshold: 1, failureThreshold: 2))
             try await lb.save(on: app.db)
             let id = try lb.requireID()
-            try await LoadBalancerListener(loadBalancerID: id, port: 80, backendPort: 80).save(on: app.db)
+            let listener = LoadBalancerListener(loadBalancerID: id, port: 80, backendPort: 80)
+            try await listener.save(on: app.db)
             let vm = try await builder.createVM(name: "http", project: project)
             let nic = VMNetworkInterface(
                 vmID: try vm.requireID(), logicalNetworkID: try network.requireID(),
@@ -311,6 +312,31 @@ final class LoadBalancerControllerTests {
                     #expect(body.generation == 1)
                     #expect(body.backends.map(\.healthStatus) == [expected])
                 }
+            }
+
+            // A fresh verdict on port 80 cannot describe the replacement port.
+            let path = "/api/load-balancers/\(id)"
+            let listenerID = try listener.requireID()
+            try await app.test(.PUT, "\(path)/listeners/\(listenerID)") { request in
+                request.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try request.content.encode(UpdateLoadBalancerListenerRequest(port: 80, backendPort: 8081))
+            } afterResponse: { response in
+                #expect(response.status == .ok)
+            }
+            try await app.test(.GET, path) { request in
+                request.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { response in
+                #expect(response.status == .ok)
+                let body = try response.content.decode(LoadBalancerResponse.self)
+                #expect(body.generation == 2)
+                #expect(body.backends.map(\.healthStatus) == [.unknown])
+            }
+            try await app.test(.GET, "\(path)/backends") { request in
+                request.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { response in
+                #expect(response.status == .ok)
+                let backends = try response.content.decode([LoadBalancerBackendResponse].self)
+                #expect(backends.map(\.healthStatus) == [.unknown])
             }
         }
     }

@@ -73,10 +73,12 @@ struct LoadBalancerReconcilerTests {
         func tick(_ status: String?) -> Set<String> {
             now.addTimeInterval(2)
             let monitors = status.map {
-                [LoadBalancerServiceMonitorObservation(
-                    ipAddress: "10.1.0.20", port: 6443, protocolName: "tcp",
-                    logicalPort: OVNNaming.vmPortName(vmId: vmID.uuidString, nicIndex: 1),
-                    sourceIP: "10.1.0.1", status: $0)]
+                [
+                    LoadBalancerServiceMonitorObservation(
+                        ipAddress: "10.1.0.20", port: 6443, protocolName: "tcp",
+                        logicalPort: OVNNaming.vmPortName(vmId: vmID.uuidString, nicIndex: 1),
+                        sourceIP: "10.1.0.1", status: $0)
+                ]
             }
             return LoadBalancerBackendHealthMapper.refresh(
                 &states, watching: watched, monitors: monitors, observedAt: now)
