@@ -94,8 +94,12 @@ enum ObjectStorageRoles {
         return try await ObjectStorageRole.find(id, on: db)
     }
 
-    /// Takes in what an agent says about an account's roles.
-    static func record(_ reports: [ObservedObjectRole], of accountID: UUID, in db: any Database) async throws {
+    /// Takes in what an agent says about an account's roles. Returns the VMs whose
+    /// role the gateway has for the first time: only now do their hosts hear of it.
+    static func record(
+        _ reports: [ObservedObjectRole], of accountID: UUID, in db: any Database
+    ) async throws -> [UUID] {
+        var new: [UUID] = []
         for report in reports.sorted(by: { $0.roleID < $1.roleID }) {
             guard let id = UUID(uuidString: report.roleID), try await ObjectStorageRole.lockRow(id, on: db),
                 let role = try await ObjectStorageRole.find(id, on: db), role.$account.id == accountID,
@@ -104,14 +108,38 @@ enum ObjectStorageRoles {
             else { continue }
             role.change(\.lastError, to: report.optionalLastError)
             if !report.hasLastError {
+                let isNew = role.observedGeneration == 0
                 role.change(\.observedGeneration, to: report.generation)
                 if try await ObjectStorageRoleBucket.query(on: db).filter(\.$role.$id == id).count() == 0 {
                     try await role.delete(on: db)
                     continue
                 }
+                if isNew { new.append(role.$vm.id) }
             }
             if role.hasChanges { try await role.save(on: db) }
         }
+        return new
+    }
+
+    /// Takes in why the host `agentID` can't get credentials for its VMs. One that
+    /// it no longer names is over. Writes only what changed.
+    static func recordProblems(
+        _ problems: [UUID: String], from agentID: String, on db: any Database
+    ) async throws {
+        let sql = try db.requireSQL()
+        let reported = problems.sorted { $0.key.uuidString < $1.key.uuidString }
+        try await sql.raw(
+            """
+            UPDATE object_storage_roles AS role SET credentials_problem = current.problem
+            FROM (
+                SELECT vms.id, reported.problem FROM vms
+                LEFT JOIN unnest(\(bind: reported.map(\.key))::uuid[], \(bind: reported.map(\.value))::text[])
+                    AS reported(id, problem) ON reported.id = vms.id
+                WHERE vms.hypervisor_id = \(bind: agentID)
+            ) AS current
+            WHERE role.vm_id = current.id AND role.credentials_problem IS DISTINCT FROM current.problem
+            """
+        ).run()
     }
 
     /// Before `bucketIDs` are forgotten: their names may be taken again, and

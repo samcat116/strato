@@ -479,6 +479,11 @@ only moved onto the modern job API in 10.9. `LibvirtProbe.minimumVersion` gates
 all rather than advertising a capture it cannot take. A checkpoint delete works
 on a stopped VM.
 
+A restore rewinds the guest's clock too, and nothing outside the guest can set it. So after each restore
+the agent asks the guest agent to set the host's current time (`domainSetTime`), for up to ten seconds
+(`GuestClockSync`). The restore counts as done either way, because trying it again would rewind the guest
+a second time. If the clock wasn't set, the VM's log says so with the reason.
+
 A libvirt node is a full-capability QEMU node, and nothing in
 its lifecycle path needs a raw monitor, so no domain it manages is ever tainted
 by `qemuDomainMonitorCommand`.

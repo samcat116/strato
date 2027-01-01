@@ -278,7 +278,9 @@ unsupported attributes, logs the reason, and reports it in `appliedBlockPolicy.f
 
 RBD volumes are raw only. Native RBD advertises discard, because unmap is a librbd operation. A
 `direct` request on RBD falls back with a reason, because QEMU's RBD driver has its own
-asynchronous I/O.
+asynchronous I/O. The reason is the same for a boot disk, a hot-attached disk and a policy read back from
+the domain. For a local disk whose policy was read back, it only says that the disk isn't in direct mode:
+the probe needs an image that no VM has open.
 
 `cachedShared` shares nothing by itself: a local volume made from an image is an independent copy,
 so guests have no common host pages.
@@ -771,12 +773,14 @@ A VM's access to buckets (`object_storage_roles`, with a row for each bucket in
 `strato-object-storage`. Its inline policy is made like that of a key.
 
 - **Setting up.** The agent that manages the gateway makes the role, and makes the account trust
-  Strato's issuer. The control plane tells the VM's host of the role only once the gateway has had it.
+  Strato's issuer. The control plane tells the VM's host of the role only once the gateway has had it,
+  and wakes the host at that moment.
 - **Credentials.** The host gets a token for the VM from the control plane, and trades it for
   credentials with `AssumeRoleWithWebIdentity`. They are good for an hour, and the host renews them half an
   hour before they end. The metadata service hands them out at
   `/latest/meta-data/iam/security-credentials/`, behind its session token. The host keeps them only in
-  memory.
+  memory. If it can't get them, it reports why (`bucket_credentials_problem`), which the API shows as the
+  access's `issue`. A failed renewal counts only in the last 15 minutes of the old credentials.
 - **The audience** is never given to the guest itself, and the control plane signs tokens for it only
   while the VM has a bucket. So `GUEST_IDENTITY_AUDIENCES` doesn't have to name it.
 - **Taking away.** The role's policy decides at each request, so a change also applies to credentials

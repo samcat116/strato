@@ -109,4 +109,6 @@ strato vm snapshot list "$VM"
 
 Set `CHECKPOINT` to the checkpoint ID. To rewind the VM and resume it with the captured state, use `strato vm snapshot restore "$VM" "$CHECKPOINT"`. Later writes are lost. To remove the checkpoint, use `strato vm snapshot delete "$VM" "$CHECKPOINT"`.
 
+**A restore also rewinds the guest's clock.** If the guest runs the QEMU guest agent, Strato sets the clock to the current time right after the restore. Without the agent, the clock stays at the time of the checkpoint until the guest's own time synchronization corrects it, which can take half an hour. The VM's log then has a warning with the reason. In a network without a time server nothing corrects it, so install `qemu-guest-agent` in such guests before you take checkpoints.
+
 Async mutations wait up to ten minutes by default. Use `--no-wait -o json` for an immediate receipt. For a large export or restore, follow the returned operation ID with `strato operation wait "$OPERATION" --timeout 3700`. A client timeout does not cancel the operation.
