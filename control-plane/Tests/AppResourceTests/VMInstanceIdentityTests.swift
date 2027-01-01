@@ -319,6 +319,121 @@ final class VMInstanceIdentityTests {
         }
     }
 
+    /// Simulate a transport failure outside the idempotency middleware so
+    /// the first client sees no acceptance, even though dispatch has begun.
+    private struct LoseAcceptance: AsyncMiddleware {
+        func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
+            let response = try await next.respond(to: request)
+            if request.headers.first(name: "X-Lose-Acceptance") == "1", response.status == .accepted {
+                return Response(status: .badGateway)
+            }
+            return response
+        }
+    }
+
+    @Test("A failed commit frees the key and lost create and delete responses replay exactly once")
+    func recoverLostVMAcceptances() async throws {
+        try await withIdentityTestApp { app, user, _, project, token in
+            app.middleware.use(LoseAcceptance(), at: .beginning)
+            let builder = TestDataBuilder(db: app.db)
+            let image = try await builder.createImage(project: project, uploadedBy: user)
+            let network = try await builder.createNetwork(name: "recovery-net", project: project)
+            let gib = Int64(1) << 30
+            let request = CreateVMBody(
+                name: "recover-me", imageId: image.id, projectId: project.id,
+                cpu: 1, memory: gib, disk: 10 * gib, networkId: try network.requireID())
+            let createKey = UUID().uuidString
+            let deleteKey = UUID().uuidString
+            let sql = try #require(app.db as? any SQLDatabase)
+            // Reject the first completion after the VM writes. Subsequent
+            // completions must already carry the body, before middleware runs.
+            try await sql.raw("CREATE SEQUENCE claim_attempt").run()
+            try await sql.raw(
+                """
+                CREATE FUNCTION check_vm_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF nextval('claim_attempt') = 1 OR NEW.response_body IS NULL THEN
+                        RAISE EXCEPTION 'refused claim completion';
+                    END IF;
+                    RETURN NEW;
+                END $$
+                """
+            ).run()
+            try await sql.raw(
+                """
+                CREATE TRIGGER check_vm_claim BEFORE UPDATE ON idempotency_keys
+                FOR EACH ROW EXECUTE FUNCTION check_vm_claim()
+                """
+            ).run()
+
+            try await app.test(.POST, "/api/vms") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                req.headers.replaceOrAdd(name: "Idempotency-Key", value: createKey)
+                try req.content.encode(request)
+            } afterResponse: { res in
+                #expect(res.status == .internalServerError)
+            }
+            #expect(try await IdempotencyKey.query(on: app.db).count() == 0)
+            #expect(try await VM.query(on: app.db).filter(\.$name == request.name).count() == 0)
+
+            try await app.test(.POST, "/api/vms") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                req.headers.replaceOrAdd(name: "Idempotency-Key", value: createKey)
+                req.headers.replaceOrAdd(name: "X-Lose-Acceptance", value: "1")
+                try req.content.encode(request)
+            } afterResponse: { res in
+                #expect(res.status == .badGateway)
+            }
+            let create = try #require(try await IdempotencyKey.query(on: app.db).filter(\.$key == createKey).first())
+            let vmID = try #require(create.resourceID)
+            let createBody = try #require(create.responseBody)
+            try await sql.raw("UPDATE vms SET name = 'changed' WHERE id = \(bind: vmID)").run()
+            try await app.test(.POST, "/api/vms") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                req.headers.replaceOrAdd(name: "Idempotency-Key", value: createKey)
+                try req.content.encode(request)
+            } afterResponse: { res in
+                #expect(res.status == .accepted)
+                #expect(Data(res.body.readableBytesView) == createBody)
+                let replay = try res.content.decode(AcceptedMutationBody.self)
+                #expect(replay.resource.name == request.name)
+                #expect(replay.mutationId == create.mutationID)
+                #expect(replay.targetGeneration == create.targetGeneration)
+            }
+
+            let path = "/api/vms/\(vmID)"
+            try await app.test(.DELETE, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                req.headers.replaceOrAdd(name: "Idempotency-Key", value: deleteKey)
+                req.headers.replaceOrAdd(name: "X-Lose-Acceptance", value: "1")
+            } afterResponse: { res in
+                #expect(res.status == .badGateway)
+            }
+            await app.backgroundTasks.drain(timeout: .seconds(10))
+            #expect(try await VM.find(vmID, on: app.db) == nil)
+            let deletion = try #require(
+                try await IdempotencyKey.query(on: app.db).filter(\.$key == deleteKey).first())
+            try await app.test(.DELETE, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                req.headers.replaceOrAdd(name: "Idempotency-Key", value: deleteKey)
+            } afterResponse: { res in
+                #expect(res.status == .accepted)
+                #expect(Data(res.body.readableBytesView) == deletion.responseBody)
+                #expect(try res.content.decode(AcceptedMutationBody.self).mutationId == deletion.mutationID)
+            }
+            for mutation in [VMOperationKind.create, .delete] {
+                #expect(
+                    try await ResourceEvent.query(on: app.db)
+                        .filter(\.$resourceKind == .virtualMachine).filter(\.$resourceID == vmID)
+                        .filter(\.$mutation == mutation).filter(\.$phase == .requested).count() == 1)
+            }
+            // One aborted attempt and two commits. No redundant cache writes.
+            #expect(
+                try await sql.raw("SELECT last_value FROM claim_attempt").first(
+                    decodingColumn: "last_value", as: Int.self) == 3)
+        }
+    }
+
     @Test("Different idempotency keys preserve two identical create intents")
     func differentKeysCreateTwoVMs() async throws {
         try await withIdentityTestApp { app, user, _, project, token in

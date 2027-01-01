@@ -109,7 +109,7 @@ struct VMController: RouteCollection {
         routes.get("api", "vm-cpu-types", use: cpuTypes)
         let vms = routes.grouped("api", "vms")
         vms.get(use: index)
-        vms.post(use: create).supportsIdempotency()
+        vms.post(use: create).supportsIdempotency(commitsResponseBody: true)
         vms.group(":vmID") { vm in
             vm.get(use: show)
             vm.get("guest-config", use: guestConfiguration)
@@ -118,7 +118,7 @@ struct VMController: RouteCollection {
             vm.put(use: update).supportsIdempotency()
             vm.patch(use: patchMetadata)
             vm.put("certificate-issuance", use: setCertificateIssuance)
-            vm.delete(use: delete).supportsIdempotency()
+            vm.delete(use: delete).supportsIdempotency(commitsResponseBody: true)
             vm.post("start", use: start).supportsIdempotency()
             vm.post("retry-placement", use: retryPlacement).supportsIdempotency()
             vm.post("stop", use: stop).supportsIdempotency()
@@ -1704,6 +1704,7 @@ struct VMController: RouteCollection {
         let accepted = try await req.resourceMutation.accept(
             .delete, on: vm, actor: actor, dispatch: strategy,
             on: req.db, app: app,
+            captureResponseWithoutKey: true,
             idempotencyResponseBody: { @Sendable vm, accepted, db in
                 try await AcceptedMutation(
                     Self.detail(
@@ -1760,12 +1761,8 @@ struct VMController: RouteCollection {
             }
             vm.setDesiredStatus(.absent)
         }
-        // The delete path skips the enforcement lookup: a client follows a
-        // delete through the operations façade with `mutationId`, so nothing
-        // reads this body beyond the id, and the VM may already be reaped.
-        if let response = accepted.cachedResponse() { return response }
-        return try await Self.acceptedResponse(
-            for: vm, accepted, on: req, resolvingEnforcement: false)
+        // The background reap can already have removed the VM and its NICs.
+        return try accepted.committedResponse()
     }
 
     func pause(req: Request) async throws -> Response {

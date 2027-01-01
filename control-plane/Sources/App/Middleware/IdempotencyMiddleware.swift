@@ -38,12 +38,13 @@ struct IdempotencyMiddleware: AsyncMiddleware {
         request.idempotencyContext = context
 
         if let claim = try await IdempotencyService.activeClaim(for: context, on: request.db) {
-            let response = try await replay(claim, matching: context, on: request)
-            return try await storeSuccessfulBody(response, for: context, on: request)
+            return try await replayAndCacheIfNeeded(claim, matching: context, on: request)
         }
 
         do {
             let response = try await next.respond(to: request)
+            // Avoid another checkout to write the bytes we just committed.
+            if request.route?.commitsIdempotencyResponseBody == true { return response }
             return try await storeSuccessfulBody(response, for: context, on: request)
         } catch is IdempotencyReplayRequired {
             // `reserve` only emits this after PostgreSQL has waited for the
@@ -55,16 +56,14 @@ struct IdempotencyMiddleware: AsyncMiddleware {
                     .conflict,
                     reason: "A request with this idempotency key is still in progress")
             }
-            let response = try await replay(claim, matching: context, on: request)
-            return try await storeSuccessfulBody(response, for: context, on: request)
+            return try await replayAndCacheIfNeeded(claim, matching: context, on: request)
         } catch {
             // A winner can commit after the preflight lookup above while this
             // duplicate is still in controller validation, before it reaches
             // `reserve`. Prefer that committed outcome over a stale preflight
             // error such as "already started" or a post-create name conflict.
             if let claim = try await IdempotencyService.activeClaim(for: context, on: request.db) {
-                let response = try await replay(claim, matching: context, on: request)
-                return try await storeSuccessfulBody(response, for: context, on: request)
+                return try await replayAndCacheIfNeeded(claim, matching: context, on: request)
             }
             throw error
         }
@@ -72,6 +71,15 @@ struct IdempotencyMiddleware: AsyncMiddleware {
 
     static func isMutation(_ method: HTTPMethod) -> Bool {
         method == .POST || method == .PUT || method == .PATCH || method == .DELETE
+    }
+
+    private func replayAndCacheIfNeeded(
+        _ claim: IdempotencyKey, matching context: IdempotencyRequestContext, on request: Request
+    ) async throws -> Response {
+        let response = try await replay(claim, matching: context, on: request)
+        // Older create claims can lack a body. Enrich those on successful replay.
+        if claim.responseBody != nil { return response }
+        return try await storeSuccessfulBody(response, for: context, on: request)
     }
 
     private func replay(
@@ -115,6 +123,9 @@ struct IdempotencyMiddleware: AsyncMiddleware {
             try await request.authorize(
                 "vm:read", on: IAMNode(type: .virtualMachine, id: resourceID))
             if let accepted {
+                if request.route?.commitsIdempotencyResponseBody == true, claim.responseBody != nil {
+                    return try cachedResponse(from: claim)
+                }
                 return try await VMController.acceptedResponse(for: vm, accepted, on: request)
             }
             guard responseStatus == .ok else {
