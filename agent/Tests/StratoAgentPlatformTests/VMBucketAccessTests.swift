@@ -219,16 +219,15 @@ struct BucketCredentialsTests {
                 }
                 return "token-of-\(id.uuidString)"
             }, makeTransport: { [service] _ in service },
-            now: { [service] in service.clock.withLock { $0 } }, logger: Logger(label: "test"))
+            now: { [service] in service.clock.withLock { $0 } }, sweepsByItself: false, logger: Logger(label: "test"))
         await credentials.update(roles)
         await credentials.renew()
         let initial = service.requests.withLock { $0.count }
+        service.clock.withLock { $0 += 3600 }
 
         // Occupy every worker. The remaining VM asks for a refresh before
         // the sweep can reach it, regardless of dictionary iteration order.
-        // Hold first: the sweep that `update` started may still be to come.
         hold.withLock { $0 = true }
-        service.clock.withLock { $0 += 3600 }
         let sweep = Task { await credentials.renew() }
         var queued = Set(roles.keys)
         for await id in started.prefix(workers) { queued.remove(id) }

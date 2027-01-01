@@ -80,6 +80,8 @@ public actor BucketCredentials {
     private let token: TokenSource
     private let makeTransport: TransportFactory
     private let now: @Sendable () -> Date
+    /// Off in tests that do every sweep themselves.
+    private let sweepsByItself: Bool
     private let logger: Logger
 
     private var wanted: [UUID: InstanceBucketAccess] = [:]
@@ -96,11 +98,12 @@ public actor BucketCredentials {
 
     init(
         token: @escaping TokenSource, makeTransport: @escaping TransportFactory,
-        now: @escaping @Sendable () -> Date, logger: Logger
+        now: @escaping @Sendable () -> Date, sweepsByItself: Bool = true, logger: Logger
     ) {
         self.token = token
         self.makeTransport = makeTransport
         self.now = now
+        self.sweepsByItself = sweepsByItself
         self.logger = logger
     }
 
@@ -118,6 +121,7 @@ public actor BucketCredentials {
             renewal = nil
             return
         }
+        guard sweepsByItself else { return }
         if renewal == nil {
             renewal = Task { [weak self] in
                 while !Task.isCancelled {
