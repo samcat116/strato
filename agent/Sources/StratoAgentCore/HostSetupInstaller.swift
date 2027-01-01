@@ -170,11 +170,14 @@ public struct HostSetupInstaller: Sendable {
 
     private func carryOut(_ scope: Scope, done: inout [HostSetupChange]) async throws {
         var steps = try await steps(scope)
-        if steps.contains(where: { $0.group == .packages }) {
-            // The files that the packages bring decide what is left to do.
-            for group in [HostSetupStep.Group.protection, .packages] {
-                done += try await apply(steps.filter { $0.group == group }, programs: [:], scope)
-            }
+        let addsPackageSource = steps.contains { $0.change.id == HostPackageSource.stepID }
+        if addsPackageSource || steps.contains(where: { $0.group == .packages }) {
+            done += try await apply(steps.filter { $0.group == .protection }, programs: [:], scope)
+            // What apt finds there decides what is left to do, and so do the files
+            // that the packages bring. A host that can't reach the source can do
+            // without, until an operator updates these packages.
+            if addsPackageSource { await refreshPackageLists() }
+            done += try await apply(steps.filter { $0.group == .packages }, programs: [:], scope)
             steps = try await self.steps(scope).filter { $0.group != .packages }
         }
 

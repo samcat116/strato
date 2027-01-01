@@ -1,0 +1,8 @@
+# The packages in Strato's package source: checksum, then where host-packages.sh
+# gets the file. See README.md before you change this.
+a4180c307ee12c594ababcb276404f4bd9b48d8248846cd8171c7326dc18c2be  https://launchpad.net/ubuntu/+archive/primary/+files/ovn-central_26.03.3-0ubuntu0.26.04.1_amd64.deb
+164d3659602776a0c7e90cdaa11823393c008cca4a585d0d5a42d5ca017b80f6  https://launchpad.net/ubuntu/+archive/primary/+files/ovn-common_26.03.3-0ubuntu0.26.04.1_amd64.deb
+f1e8d7764c2e6e5952d41208ddd70c2119f0eb19226945b94751dc833da2aa25  https://launchpad.net/ubuntu/+archive/primary/+files/ovn-host_26.03.3-0ubuntu0.26.04.1_amd64.deb
+dc26f12d199a29088d514c62d32ecb8560eb843209682cbe90d53dcbef26d11d  https://launchpad.net/ubuntu/+archive/primary/+files/ovn-central_26.03.3-0ubuntu0.26.04.1_arm64.deb
+f0a628fbf3741afc5bec1cf66e6390d816b9fa1a9cc4fe47466d6bd780b4d71c  https://launchpad.net/ubuntu/+archive/primary/+files/ovn-common_26.03.3-0ubuntu0.26.04.1_arm64.deb
+11e925ef88368dbf9eb82c8360691171eb6c09f706245202ee48ff4da00bb9c2  https://launchpad.net/ubuntu/+archive/primary/+files/ovn-host_26.03.3-0ubuntu0.26.04.1_arm64.deb

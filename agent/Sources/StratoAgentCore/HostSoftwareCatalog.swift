@@ -164,6 +164,8 @@ public enum HostSoftwareCatalog {
         let architectures = Architecture.allCases
         let managedPackageBaseline =
             "Ubuntu 26.04 or later; an alternative distribution may supply compatible dependencies externally"
+        /// What this release was tested with, where that is newer than Ubuntu's.
+        let packagesFromStrato = HostPackageSource.versions
         let software: [Entry]
     }
 

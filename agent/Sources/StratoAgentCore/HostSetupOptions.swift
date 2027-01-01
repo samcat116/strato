@@ -196,6 +196,8 @@ enum HostSetupPaths {
     static let helperConfig = "/etc/spiffe-helper/helper.conf"
     static let needrestart = "/etc/needrestart/conf.d/50-strato.conf"
     static let unattendedUpgrades = "/etc/apt/apt.conf.d/52strato-unattended-upgrades"
+    static let packageSource = "/etc/apt/sources.list.d/strato.sources"
+    static let packagePreferences = "/etc/apt/preferences.d/strato"
     static let servicePolicy = "/usr/sbin/policy-rc.d"
     /// Where the host's own policy is while Strato's is in place.
     static let ownServicePolicy = "/usr/sbin/policy-rc.d.before-strato"

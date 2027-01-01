@@ -93,7 +93,9 @@ but exactly one agent, the site's **network controller**, writes shared topology
   rejected unless the endpoint is `ssl:`, and host preflight checks that the PEM
   files exist.
 - **Agent image.** Hypervisors run `ovn-controller`, OVS, and FRR only. The agent
-  image and `deploy/ovn-central` are based on Ubuntu 26.04 (OVN 26.03).
+  image and `deploy/ovn-central` are based on Ubuntu 26.04 (OVN 26.03). Hosts and
+  `deploy/ovn-central` get OVN 26.03.3 from Strato's own package source, because
+  Ubuntu still has 26.03.0.
 
 ### Designating the controller
 

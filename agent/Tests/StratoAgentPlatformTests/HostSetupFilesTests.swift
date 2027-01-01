@@ -84,12 +84,35 @@ struct HostSetupFilesTests {
         #expect(HostSetupFiles.agentTelemetryDropIn == dropIn)
     }
 
+    @Test("The versions in Strato's package source are those of the signed set")
+    func packageVersions() throws {
+        let list = try String(
+            contentsOf: HostSetupTestHost.repository.appendingPathComponent("deploy/host-packages/Packages"),
+            encoding: .utf8)
+        for (name, version) in HostPackageSource.versions {
+            for architecture in ["amd64", "arm64"] {
+                #expect(
+                    list.contains("Package: \(name)\nArchitecture: \(architecture)\nVersion: \(version)\n"),
+                    "\(name) for \(architecture)")
+            }
+            #expect(HostPackageSource.preferences.contains(" \(name)"))
+        }
+    }
+
     @Test("What holds back automatic updates, and QEMU's access to Ceph's config")
     func protection() throws {
         let needrestart = try file(after: #"cat > "$NEEDRESTART_CONF_DIR/50-strato.conf" <<"#)
         #expect(HostSetupFiles.needrestart == needrestart)
         let unattendedUpgrades = try file(after: #"cat > "$APT_CONF_DIR/52strato-unattended-upgrades" <<"#)
         #expect(HostSetupFiles.unattendedUpgrades == unattendedUpgrades)
+        let directory = HostSetupTestHost.repository.appendingPathComponent("deploy/host-packages")
+        for (marker, name, text) in [
+            (#"cat > "$APT_SOURCES_DIR/strato.sources" <<"#, "strato.sources", HostPackageSource.sources),
+            (#"cat > "$APT_PREFERENCES_DIR/strato" <<"#, "strato.pref", HostPackageSource.preferences),
+        ] {
+            #expect(try file(after: marker) == text)
+            #expect(try String(contentsOf: directory.appendingPathComponent(name), encoding: .utf8) == text)
+        }
         #expect(HostSetupFiles.appArmorRule == "/var/lib/strato/ceph/*/*/ceph.conf r,")
         #expect(installer.contains(#"local rule="$STRATO_STATE_DIR/ceph/*/*/ceph.conf r,""#))
     }

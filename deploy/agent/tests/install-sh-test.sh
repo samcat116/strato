@@ -72,6 +72,7 @@ HARNESS="$WORK_DIR/harness.sh"
   extract_function restart_spire_agent
   extract_function upgrade_spire_agent
   extract_function protect_host_services
+  extract_function add_package_source
   extract_function move_old_alloy
   extract_function fetch
   extract_function download_spire_agent
@@ -492,6 +493,16 @@ check "a node without SDN gets no FRR" 0 "$(printf '%s\n' "$PACKAGES" | grep -c 
 # shellcheck disable=SC2034  # read by functions sourced from install.sh
 NETWORK_MODE=ovn
 check "an SDN node gets FRR and its reload script" "frr frr-pythontools" "$(apt_packages | grep frr | xargs)"
+NOT_UPDATED="$(
+  # shellcheck disable=SC2034  # read by install_deps, sourced from install.sh
+  INSTALL_DEPS=1
+  apt-get() { echo "$*"; }
+  package_installed() { case "$1" in openvswitch-* | frr | socat) ;; *) return 1 ;; esac; }
+  install_deps
+)"
+check "a second run doesn't update what VMs' networks run on" "frr-pythontools ovn-common ovn-host" \
+  "$(printf '%s\n' "$NOT_UPDATED" | tr ' ' '\n' | grep -E '^(ovn|openvswitch|frr)' | sort | xargs)"
+check "and does update the rest, as before" socat "$(printf '%s\n' "$NOT_UPDATED" | tr ' ' '\n' | grep -x socat)"
 
 # --- upgrade_spire_agent -----------------------------------------------------
 
@@ -868,6 +879,31 @@ fi
 check "--no-deps leaves updates to the operator" free "$(protect 0 ovn)"
 check "but still stops the restarts" yes "$([ -f "$NEEDRESTART_CONF" ] && echo yes)"
 check "without SDN there is nothing to hold back" free "$(protect 1 user)"
+
+# --- add_package_source ------------------------------------------------------
+
+echo "add_package_source: newer OVN than Ubuntu's, only where Strato looks after the packages"
+APT_SOURCES_DIR="$WORK_DIR/sources.list.d"
+APT_PREFERENCES_DIR="$WORK_DIR/preferences.d"
+OS_RELEASE_FILE="$WORK_DIR/os-release"
+# source_for <INSTALL_DEPS> <NETWORK_MODE> <Ubuntu release> [<apt-get's result>]
+source_for() {
+  rm -rf "$APT_SOURCES_DIR" "$APT_PREFERENCES_DIR"
+  echo "VERSION_CODENAME=$3" > "$OS_RELEASE_FILE"
+  (
+    set -e
+    eval "apt-get() { return ${4:-0}; }"
+    INSTALL_DEPS="$1" NETWORK_MODE="$2" USE_SYSTEMD=1 add_package_source
+  ) || { echo failed; return; }
+  if [ -f "$APT_SOURCES_DIR/strato.sources" ] && [ -f "$APT_PREFERENCES_DIR/strato" ]; then echo added; else echo none; fi
+}
+check "a node with SDN on Ubuntu 26.04" added "$(source_for 1 ovn resolute)"
+check "the source is the one that was signed" "" \
+  "$(diff "$SCRIPT_DIR/../../host-packages/strato.sources" "$APT_SOURCES_DIR/strato.sources")"
+check "a source that can't be reached doesn't stop the install" added "$(source_for 1 ovn resolute 100)"
+check "another Ubuntu release" none "$(source_for 1 ovn stonking)"
+check "--no-deps" none "$(source_for 0 ovn resolute)"
+check "without SDN" none "$(source_for 1 user resolute)"
 
 # --- companion binaries ------------------------------------------------------
 

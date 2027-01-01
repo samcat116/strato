@@ -215,6 +215,9 @@ HELPER_CONF_DIR=/etc/spiffe-helper
 
 NEEDRESTART_CONF_DIR=/etc/needrestart/conf.d
 APT_CONF_DIR=/etc/apt/apt.conf.d
+APT_SOURCES_DIR=/etc/apt/sources.list.d
+APT_PREFERENCES_DIR=/etc/apt/preferences.d
+OS_RELEASE_FILE=/etc/os-release
 
 log() { echo "==> $*"; }
 warn() { echo "warning: $*" >&2; }
@@ -1268,7 +1271,14 @@ apt_packages() {
 install_deps() {
   [ "$INSTALL_DEPS" -eq 1 ] || { log "Skipping package install (--no-deps)"; return 0; }
   local pkgs
-  mapfile -t pkgs < <(apt_packages | grep -vx cephadm)
+  # apt would update the ones that are there, and VMs can notice that for these.
+  # `strato-agent host setup` does it with more care.
+  mapfile -t pkgs < <(apt_packages | grep -vx cephadm | while read -r pkg; do
+    case "$pkg" in
+      ovn-* | openvswitch-* | frr*) package_installed "$pkg" || echo "$pkg" ;;
+      *) echo "$pkg" ;;
+    esac
+  done)
   log "Installing host packages: ${pkgs[*]}"
   DEBIAN_FRONTEND=noninteractive apt-get -q install -y "${pkgs[@]}"
   if [ "$CEPH_CLUSTER" -eq 1 ]; then
@@ -1318,8 +1328,52 @@ Unattended-Upgrade::Package-Blacklist {
 EOF
 }
 
+# Versions of host packages that this release was tested with, where Ubuntu doesn't
+# have them yet (deploy/host-packages). Its key signed this one set and nothing
+# else. Only for the Ubuntu release that they were built for, and not where
+# somebody else looks after the packages. HostPackageSource.swift has the same files.
+add_package_source() {
+  [ "$INSTALL_DEPS" -eq 1 ] && [ "$NETWORK_MODE" = "ovn" ] && [ "$USE_SYSTEMD" -eq 1 ] || return 0
+  grep -qsE '^VERSION_CODENAME="?resolute"?$' "$OS_RELEASE_FILE" || return 0
+  log "Adding Strato's package source, for OVN"
+  mkdir -p "$APT_SOURCES_DIR" "$APT_PREFERENCES_DIR"
+  cat > "$APT_SOURCES_DIR/strato.sources" << 'EOF'
+# Written by Strato, which replaces this file. Versions of host packages that
+# Strato needs and Ubuntu doesn't have yet. Which ones apt may take from here is
+# in /etc/apt/preferences.d/strato.
+Types: deb
+URIs: https://github.com/samcat116/strato/releases/download/
+Suites: host-packages-1/
+Signed-By:
+ -----BEGIN PGP PUBLIC KEY BLOCK-----
+ .
+ mDMEazgaCxYJKwYBBAHaRw8BAQdAPtQWW4oGcwgOUXrMRule59yMb0HKK8wyEdVE
+ 9eBgQ4q0JVN0cmF0byBob3N0LXBhY2thZ2VzLTEgKG9uZS10aW1lIGtleSmIkwQT
+ FgoAOxYhBNDZgqOPmP1E1BE9o5kAB8DEYh/7BQJrOBoLAhsDBQsJCAcCAiICBhUK
+ CQgLAgQWAgMBAh4HAheAAAoJEJkAB8DEYh/7HtQBANTRXpflNoamxsH5Zy9lbY/b
+ JHKFiEDUa0a/x9Mcj/UsAQCFSegK1y/jgz853L5mv+6UjSJKskgcfWCy+OmGc4fE
+ Ag==
+ =0i4m
+ -----END PGP PUBLIC KEY BLOCK-----
+EOF
+  cat > "$APT_PREFERENCES_DIR/strato" << 'EOF'
+Explanation: Written by Strato, which replaces this file. Strato's package source
+Explanation: may offer these packages only. A newer version from Ubuntu wins.
+Package: ovn-central ovn-common ovn-host
+Pin: release o=Strato
+Pin-Priority: 500
+
+Package: *
+Pin: release o=Strato
+Pin-Priority: -1
+EOF
+  DEBIAN_FRONTEND=noninteractive apt-get -q update \
+    || warn "apt-get update failed; OVN can come from Ubuntu in an older version. Once that is fixed, run: sudo strato-agent host setup"
+}
+
 # Before the packages: installing them can already start needrestart.
 protect_host_services
+add_package_source
 install_deps
 
 # --- libvirt configuration ---------------------------------------------------

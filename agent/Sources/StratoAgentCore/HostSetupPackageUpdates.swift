@@ -44,15 +44,24 @@ extension HostSetupPlanner {
     /// that still run what an earlier update replaced.
     func packageUpdateSteps() async -> [HostSetupStep] {
         guard updatesNetworkPackages else { return [] }
-        let updates = await host.packageUpdates(
+        var updates = await host.packageUpdates(
             for: HostNetworkService.all.flatMap(\.entry.packages).map(\.name))
+        var unlisted: [HostPackageUpdate] = []
+        for update in await unlistedPackageUpdates() {
+            if let known = updates.firstIndex(where: { $0.name == update.name }) {
+                guard await host.isVersion(updates[known].available, olderThan: update.available) else { continue }
+                updates.remove(at: known)
+            }
+            unlisted.append(update)
+        }
+        updates += unlisted
         // Somebody wants to keep these as they are.
         let held = updates.isEmpty ? [] : await host.heldPackages()
         var steps: [HostSetupStep] = []
         for service in HostNetworkService.all {
             let ours = service.entry.packages.compactMap { package in updates.first { $0.name == package.name } }
             if let first = ours.first, !ours.contains(where: { held.contains($0.name) }),
-                let step = await updateStep(service, main: first, updates: ours)
+                let step = await updateStep(service, main: first, updates: ours, unlisted: unlisted)
             {
                 steps.append(step)
             } else if host.runsReplacedProgram(service) {
@@ -62,14 +71,21 @@ extension HostSetupPlanner {
         return steps
     }
 
+    /// - Parameter unlisted: Updates from Strato's source that apt doesn't know yet.
     /// - Returns: nil when apt keeps the update back, as Ubuntu does while only
     ///   some hosts get it.
     private func updateStep(
-        _ service: HostNetworkService, main: HostPackageUpdate, updates: [HostPackageUpdate]
+        _ service: HostNetworkService, main: HostPackageUpdate, updates: [HostPackageUpdate],
+        unlisted: [HostPackageUpdate]
     ) async -> HostSetupStep? {
         let names = updates.map(\.name)
         let options = ["--only-upgrade"]
-        let simulation = await host.simulateInstalling(names, recommended: true, options: options)
+        let isUnlisted = unlisted.contains(main)
+        let simulation =
+            isUnlisted
+            // Packages from one source need each other in the same version.
+            ? .possible(updated: unlisted.map(\.name), removed: [])
+            : await host.simulateInstalling(names, recommended: true, options: options)
         var interrupts = HostSetupService.interrupts(service.unit) ?? ""
         // Also what apt updates with these. If this fails, all of it goes back.
         var all = names
@@ -94,12 +110,19 @@ extension HostSetupPlanner {
             change: HostSetupChange(
                 id: "\(service.entry.id)-update",
                 summary: "\(fixesSecurity ? "Install a security update of" : "Update") \(name): "
-                    + "\(main.installed) to \(main.available).",
+                    + "\(main.installed) to \(main.available)"
+                    + (HostPackageSource.versions[main.name] == main.available
+                        ? ", from Strato's package source." : "."),
                 interrupts: interrupts, needsOperator: true,
                 conflict: Self.conflict(simulation, names: names, options: options),
                 clears: fits ? [HostRequirementCheck.versionID(of: service.entry)] : [],
                 updatesPackages: true, fixesSecurity: fixesSecurity),
-            group: HostSetupService.group(of: service.unit), actions: [.updatePackages(names, all: all)],
+            group: HostSetupService.group(of: service.unit),
+            // With its version, apt says so when it can't get one that it doesn't know.
+            actions: [
+                .updatePackages(
+                    isUnlisted ? updates.map { "\($0.name)=\($0.available)" } : names, all: all)
+            ],
             // One that is stopped stays stopped.
             restarts: host.isRunning(service) ? [service.unit] : [])
     }

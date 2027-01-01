@@ -1,0 +1,24 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64 arm64
+Codename: resolute
+Date: Fri, 01 Jan 2027 21:26:35 +0000
+Label: Strato
+Origin: Strato
+Suite: host-packages-1
+MD5Sum:
+ b6405f504881725387d69f8f99360cab             7598 Packages
+SHA1:
+ 0b468363811ff70b5f2dbbb408d7865a9225b252             7598 Packages
+SHA256:
+ 7ec6c21aa9c7d1cd731e3b2250ba19611c1eab38f73bc0c8f3c2ef192ded7591             7598 Packages
+SHA512:
+ 8863c462a214f5498f46a1f25694e58fcf8ef0079671ee07ea4efd3c205bcdbc31e09c083af3782e8937bc210d4ec90cf9835cd7086ea87f1dcb603be86c538d             7598 Packages
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYKAB0WIQTQ2YKjj5j9RNQRPaOZAAfAxGIf+wUCazgaCwAKCRCZAAfAxGIf
++9aUAP97wm7NHdsgL3zzTJ9FTpUxSumuCmyiLs9TGk/FmTlPQAD+Kwdzy//r36yS
+H0ZNVPc9b3WQUaLagn6Ae6sazPrmbAk=
+=r7cY
+-----END PGP SIGNATURE-----

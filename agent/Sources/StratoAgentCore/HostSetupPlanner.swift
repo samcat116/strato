@@ -74,6 +74,7 @@ public struct HostSetupPlanner {
     /// Everything that makes the host differ, in the order in which it is done.
     func steps() async -> [HostSetupStep] {
         var steps = protectionSteps()
+        steps += packageSourceSteps()
         steps += await packageSteps()
         let updates = await packageUpdateSteps()
         steps += updates
@@ -170,7 +171,7 @@ public struct HostSetupPlanner {
     }
 
     /// Whether both say the same, apart from comments.
-    private static func sameLines(_ text: String?, _ wanted: String) -> Bool {
+    static func sameLines(_ text: String?, _ wanted: String) -> Bool {
         func lines(_ text: String) -> [String] {
             text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty && !$0.hasPrefix("#") && !$0.hasPrefix("//") }

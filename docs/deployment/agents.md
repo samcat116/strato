@@ -161,6 +161,14 @@ the earlier version comes back, as long as Ubuntu still has it to download. In a
 test with a broken Open vSwitch, the VMs had no network for about a minute until
 then. Strato never starts these updates by itself.
 
+Ubuntu can be months behind with a fix that Strato needs. Strato therefore has a
+[package source of its own](https://github.com/samcat116/strato/tree/main/deploy/host-packages),
+so far with OVN 26.03.3. The installer adds it on Ubuntu 26.04 as
+`/etc/apt/sources.list.d/strato.sources`, and hosts that were set up before get it
+with an agent update or with the command above. apt may take only OVN from there,
+and a newer version from Ubuntu still wins. The packages are signed, and each Strato
+release names the versions that it was tested with.
+
 | Update | What VMs notice | Measured |
 |---|---|---|
 | Open vSwitch | Their network stops for a moment. Open connections survive. | less than 1 s |
@@ -192,7 +200,8 @@ rules to load and faster hardware, so take them as a rough guide.
 After other updates, `sudo needrestart -r l` lists what still runs with old
 libraries.
 
-To add both files to a host set up before this, run the installer again.
+To add both files to a host set up before this, run the installer again. It leaves
+Open vSwitch, OVN and FRR in the versions that the host has.
 
 ## Enrolling a node
 

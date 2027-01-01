@@ -1,0 +1,9 @@
+Explanation: Written by Strato, which replaces this file. Strato's package source
+Explanation: may offer these packages only. A newer version from Ubuntu wins.
+Package: ovn-central ovn-common ovn-host
+Pin: release o=Strato
+Pin-Priority: 500
+
+Package: *
+Pin: release o=Strato
+Pin-Priority: -1

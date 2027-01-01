@@ -39,6 +39,8 @@ struct HostPackageUpdateTests {
             var sessionAfterUpdate: String?
             /// What a restart leads to once the old version is back.
             var sessionAfterGoingBack = "Established"
+            /// Whether the host can get the lists of Strato's package source.
+            var reachesSource = true
             /// Whether Open vSwitch was kept from restarting while apt ran.
             var policies: [Bool] = []
         }
@@ -93,6 +95,12 @@ struct HostPackageUpdateTests {
                 }
                 if executable == "/usr/bin/env" { try update(arguments, fails: fails) }
                 if fails { throw HostCommandFailure(command: command, output: "it doesn't work") }
+                if command == "apt-get -q update", setup.host.exists(HostSetupPaths.packageSource) {
+                    guard state.withLockedValue({ $0.reachesSource }) else {
+                        throw HostCommandFailure(command: command, output: "no connection")
+                    }
+                    offer(HostPackageSource.versions.filter { $0.key != "ovn-central" })
+                }
                 if command == "systemctl restart frr.service" {
                     state.withLockedValue { $0.session = $0.sessionAfterRestart }
                 }
@@ -113,6 +121,8 @@ struct HostPackageUpdateTests {
                         state.packages[name].map { Self.policy(name, versions: $0, archive: state.archive) }
                     }.joined()
                 case "/usr/bin/apt-mark": return state.held
+                case "/usr/bin/dpkg":
+                    return arguments[1].compare(arguments[3], options: .numeric) == .orderedAscending ? "" : nil
                 case "/usr/bin/dpkg-query":
                     guard arguments.contains(where: { $0.contains("${Version}") }) else { return nil }
                     return arguments.compactMap { name in state.packages[name].map { "\(name)\t\($0[0])\n" } }.joined()
@@ -259,6 +269,112 @@ struct HostPackageUpdateTests {
         #expect(ordinary.allSatisfy { !$0.fixesSecurity })
         #expect(ordinary[0].summary == "Update Open vSwitch: 3.7.1-2 to 3.7.1-3.")
         #expect(ordinary[1].interrupts.contains("so update the site's other hosts first."))
+    }
+
+    private static let fromStrato = HostPackageSource.versions["ovn-host"] ?? ""
+
+    private func hostWithSource(release: String = "resolute") throws -> PackageHost {
+        let packages = try PackageHost()
+        try packages.setup.write("ID=ubuntu\nVERSION_CODENAME=\(release)\n", to: "/etc/os-release")
+        return packages
+    }
+
+    @Test("A host gets Strato's package source by itself, and an operator the update from it in the same plan")
+    func packageSource() async throws {
+        let packages = try hostWithSource()
+        defer { packages.setup.remove() }
+        packages.change { $0.archive = "host-packages-1" }
+        // apt doesn't know the source yet.
+        let changes = try await packages.plan().changes
+        #expect(changes.map(\.id) == ["package-source", "ovn-host-update"])
+        #expect(changes.map(\.needsOperator) == [false, true])
+        #expect(
+            changes[1].summary == "Update OVN: 26.03.0-2 to \(Self.fromStrato), from Strato's package source.")
+
+        #expect(try await packages.installer.run(.automatic).map(\.id) == ["package-source"])
+        #expect(packages.commands == ["apt-get -q update"])
+        #expect(try packages.setup.text(HostSetupPaths.packageSource) == HostPackageSource.sources)
+        #expect(try packages.setup.text(HostSetupPaths.packagePreferences) == HostPackageSource.preferences)
+        #expect(try await packages.plan().changes.map(\.summary) == [changes[1].summary])
+        #expect(try await packages.installer.run(.everything).map(\.id) == ["ovn-host-update"])
+        #expect(try await packages.plan().changes.isEmpty)
+    }
+
+    @Test("One run of an operator adds the source and installs the update from it")
+    func packageSourceAndUpdate() async throws {
+        let packages = try hostWithSource()
+        defer { packages.setup.remove() }
+        #expect(
+            try await packages.installer.run(.everything).map(\.id) == ["package-source", "ovn-host-update"])
+        #expect(
+            packages.commands == [
+                "apt-get -q update", Self.apt + "--only-upgrade --download-only ovn-host ovn-common",
+                Self.apt + "--only-upgrade ovn-host ovn-common",
+            ])
+    }
+
+    @Test("Without a connection to the source, Strato goes on and an operator's update fails before it starts")
+    func unreachableSource() async throws {
+        let packages = try hostWithSource()
+        defer { packages.setup.remove() }
+        packages.change { $0.reachesSource = false }
+        #expect(try await packages.installer.run(.automatic).map(\.id) == ["package-source"])
+        #expect(try await packages.plan().changes.map(\.id) == ["ovn-host-update"])
+
+        // apt refuses a version that it doesn't know.
+        let wanted = "ovn-host=\(Self.fromStrato) ovn-common=\(Self.fromStrato)"
+        packages.change { $0.failing = ["--download-only \(wanted)"] }
+        let error = await #expect(throws: HostSetupInstaller.Failure.self) {
+            try await packages.installer.run(.everything)
+        }
+        #expect(error?.description.hasPrefix("Nothing was changed.") == true)
+        #expect(packages.policies.isEmpty)
+    }
+
+    @Test("A newer version from Ubuntu wins, and other Ubuntu releases and unmanaged packages get no source")
+    func packageSourceIsNotUsed() async throws {
+        let newer = try hostWithSource()
+        defer { newer.setup.remove() }
+        newer.offer(["ovn-host": "26.03.4-0ubuntu0.26.04.1", "ovn-common": "26.03.4-0ubuntu0.26.04.1"])
+        #expect(
+            try await newer.plan().changes.last?.summary
+                == "Install a security update of OVN: 26.03.0-2 to 26.03.4-0ubuntu0.26.04.1.")
+
+        let later = try hostWithSource(release: "stonking")
+        defer { later.setup.remove() }
+        #expect(try await later.plan().changes.isEmpty)
+
+        let unmanaged = try hostWithSource()
+        defer { unmanaged.setup.remove() }
+        try unmanaged.setup.write("packages = no\n", to: HostSetupOptions.path)
+        #expect(try await unmanaged.plan().changes.isEmpty)
+    }
+
+    @Test("A version of Strato's source that apt knows and wouldn't install stays without a word")
+    func pinnedByOperator() {
+        let policy = """
+            ovn-host:
+              Installed: 26.03.0-2
+              Candidate: 26.03.0-2
+              Version table:
+                 26.03.3-0ubuntu0.26.04.1 -1
+                     -1 https://github.com/samcat116/strato/releases/download host-packages-1/ Packages
+             *** 26.03.0-2 500
+                    500 http://archive.ubuntu.com/ubuntu resolute/main amd64 Packages
+                    100 /var/lib/dpkg/status
+            ovn-central:
+              Installed: (none)
+              Candidate: 26.03.0-2
+              Version table:
+                 26.03.0-2 500
+                    500 http://archive.ubuntu.com/ubuntu resolute/main amd64 Packages
+
+            """
+        #expect(
+            HostPackagePolicy.read(policy) == [
+                "ovn-host": .init(installed: "26.03.0-2", versions: ["26.03.0-2", "26.03.3-0ubuntu0.26.04.1"]),
+                "ovn-central": .init(installed: nil, versions: ["26.03.0-2"]),
+            ])
     }
 
     @Test("Packages that somebody holds back, or that Ubuntu hands out slowly, stay without a word")

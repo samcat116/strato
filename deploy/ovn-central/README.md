@@ -17,7 +17,9 @@ docker compose up -d --build
 ```
 
 The container uses host networking and listens on plain TCP: `6641`
-(northbound) and `6642` (southbound). The image is Ubuntu 26.04 (OVN 26.03).
+(northbound) and `6642` (southbound). The image is Ubuntu 26.04 with OVN 26.03.3 from
+[Strato's package source](../host-packages/). To build it without Compose, add
+`--build-context host-packages=../host-packages`.
 
 Plain TCP assumes that the site network is trusted. Otherwise, issue certificates
 with `ovn-pki` and switch the remotes to `ssl:`. On the agent, point
@@ -121,26 +123,24 @@ condition, so don't interpret it as evidence of the bug. No matching rows,
 unreadable output, or the presence of the condition alone does not establish
 end-to-end revocation.
 
-As of December 28, 2026, the Ubuntu 26.04 stable release, updates, security and
-backports repositories offer only
-[`ovn-central` 26.03.0-2](https://packages.ubuntu.com/resolute/ovn-central)
-on amd64 and arm64. Do not enable `resolute-proposed` or change OVN release series to work around
-this. Until a supported fixed build is in use and validated, do not rely on
+Ubuntu 26.04 itself still has 26.03.0-2. This image gets 26.03.3 from
+[Strato's package source](../host-packages/), and so do hosts. A native OVN central
+host gets it with `sudo strato-agent host setup` if it also runs the agent.
+
+Until the fixed version runs, do not rely on
 security group rule removal alone for immediate isolation of established
 connections. If isolation cannot wait, use an independent, authorized isolation
 mechanism (such as stopping the affected workload) and verify the connection
 can no longer pass traffic. Do not flush the site's conntrack state wholesale.
 
-When a fixed package on the supported release series becomes available, check
-`apt-cache policy ovn-central ovn-host` after refreshing package lists in an
-isolated staging build. Refresh the Ubuntu base and rebuild the affected
-images without reusing the package-install cache. Plan a maintenance window;
+To move a running site to it, plan a maintenance window;
 back up both OVN databases and verify a recovery path before changing
 production. Follow the
 [OVN upgrade order](https://docs.ovn.org/en/stable/intro/install/ovn-upgrades.html):
 upgrade the chassis/host controllers first (`sudo strato-agent host setup` on each
-host does that), then upgrade and restart the central service, preserving its
-persistent NB/SB database volumes. Verify the running central version, the
+host does that), then the central service with
+`docker compose build --pull --no-cache && docker compose up -d`, which keeps its
+NB/SB database volumes. Verify the running central version, the
 tier-gated logical flows, chassis connectivity and both new and
 already-established connection revocation in a disposable staging network before
 relying on the fix. A successful new-connection test alone is not enough.

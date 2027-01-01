@@ -6,7 +6,17 @@ FROM ubuntu:26.04
 # Strato site (issue #343). Every hypervisor in the site points its
 # ovn-controller (`ovn_remote`) and the Strato agent's NB client
 # (`ovn_northbound`) at this host.
+#
+# OVN comes from Strato's package source, where that has a newer version than
+# Ubuntu. 26.03.3 is the first one in which removing a security group rule also
+# stops open connections (#1657). The image must not quietly get an older OVN when
+# the source can't be reached, so that fails the build.
 RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=host-packages strato.sources /etc/apt/sources.list.d/strato.sources
+COPY --from=host-packages strato.pref /etc/apt/preferences.d/strato
+RUN apt-get update -o APT::Update::Error-Mode=any \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         ovn-central \
         ovn-common \

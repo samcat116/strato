@@ -1,0 +1,49 @@
+name: Host Packages
+
+# Strato's package source for hosts (deploy/host-packages): an apt repository in a
+# GitHub release. The set is signed before it is committed, so there is no key
+# here. Every change checks that the packages are the signed ones, and main
+# publishes the set once. A published set never changes.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'deploy/host-packages/**'
+      - '.github/workflows/host-packages.yaml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'deploy/host-packages/**'
+      - '.github/workflows/host-packages.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: host-packages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check the signed set
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck --severity=warning deploy/host-packages/host-packages.sh
+      - run: deploy/host-packages/host-packages.sh build "$RUNNER_TEMP/set"
+
+  publish:
+    name: Publish the set
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: deploy/host-packages/host-packages.sh publish
+        env:
+          GH_TOKEN: ${{ github.token }}

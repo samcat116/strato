@@ -1,0 +1,17 @@
+# Written by Strato, which replaces this file. Versions of host packages that
+# Strato needs and Ubuntu doesn't have yet. Which ones apt may take from here is
+# in /etc/apt/preferences.d/strato.
+Types: deb
+URIs: https://github.com/samcat116/strato/releases/download/
+Suites: host-packages-1/
+Signed-By:
+ -----BEGIN PGP PUBLIC KEY BLOCK-----
+ .
+ mDMEazgaCxYJKwYBBAHaRw8BAQdAPtQWW4oGcwgOUXrMRule59yMb0HKK8wyEdVE
+ 9eBgQ4q0JVN0cmF0byBob3N0LXBhY2thZ2VzLTEgKG9uZS10aW1lIGtleSmIkwQT
+ FgoAOxYhBNDZgqOPmP1E1BE9o5kAB8DEYh/7BQJrOBoLAhsDBQsJCAcCAiICBhUK
+ CQgLAgQWAgMBAh4HAheAAAoJEJkAB8DEYh/7HtQBANTRXpflNoamxsH5Zy9lbY/b
+ JHKFiEDUa0a/x9Mcj/UsAQCFSegK1y/jgz853L5mv+6UjSJKskgcfWCy+OmGc4fE
+ Ag==
+ =0i4m
+ -----END PGP PUBLIC KEY BLOCK-----
