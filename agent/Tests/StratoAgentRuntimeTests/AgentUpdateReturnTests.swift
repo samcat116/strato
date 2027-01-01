@@ -88,7 +88,9 @@ struct AgentUpdateReturnTests {
     @Test("A new agent tells the guard what the control plane thinks of it")
     func onTrial() async throws {
         try await withLab { lab in
-            try lab.writeTrial(state: "pending", binarySHA256: AgentUpdater.sha256Hex(ofFileAt: "/proc/self/exe"))
+            try lab.writeTrial(
+                state: "pending",
+                binarySHA256: AgentUpdater.sha256Hex(ofFileAt: AgentUpdateParticipant.runningExecutable))
             await lab.agent.joinAgentUpdate()
             var progress = try lab.progress()
             #expect(progress["starts"] as? Int == 1)
@@ -110,7 +112,9 @@ struct AgentUpdateReturnTests {
     @Test("Whoever assigns another version ends the trial of this one")
     func anotherVersion() async throws {
         try await withLab { lab in
-            try lab.writeTrial(state: "pending", binarySHA256: AgentUpdater.sha256Hex(ofFileAt: "/proc/self/exe"))
+            try lab.writeTrial(
+                state: "pending",
+                binarySHA256: AgentUpdater.sha256Hex(ofFileAt: AgentUpdateParticipant.runningExecutable))
             await lab.agent.joinAgentUpdate()
             _ = await lab.agent.reasonToWaitForLastUpdate()
             let progress = try lab.progress()

@@ -314,10 +314,10 @@ enum GuestIdentitySocket {
         let address = try SocketAddress(unixDomainSocketPath: path)
         #endif
         guard descriptor >= 0 else { throw IOError(errnoCode: errno, reason: "socket") }
-        // Connecting takes write permission, which only the owner gets. Linux
-        // creates the socket file with the descriptor's mode; changing the file
-        // afterwards would follow a symlink put in its place.
+        #if os(Linux)
+        // Linux creates the socket file with the descriptor's mode.
         _ = fchmod(descriptor, 0o600)
+        #endif
         let bound = address.withSockAddr { pointer, length in
             #if os(Linux)
             Glibc.bind(descriptor, pointer, socklen_t(length))
@@ -330,6 +330,16 @@ enum GuestIdentitySocket {
             close(descriptor)
             throw error
         }
+        #if os(macOS)
+        // Darwin assigns the mode at bind time. Set it on the directory entry
+        // before handing the socket to the listener.
+        guard fchmodat(directory, name, 0o600, AT_SYMLINK_NOFOLLOW) == 0 else {
+            let error = IOError(errnoCode: errno, reason: "set socket mode")
+            close(descriptor)
+            unlinkat(directory, name, 0)
+            throw error
+        }
+        #endif
         if let owner, fchownat(directory, name, owner.uid, owner.gid, AT_SYMLINK_NOFOLLOW) != 0 {
             let error = IOError(errnoCode: errno, reason: "give away socket")
             close(descriptor)
