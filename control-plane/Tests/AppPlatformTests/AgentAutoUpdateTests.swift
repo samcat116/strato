@@ -1358,6 +1358,27 @@ final class AgentAutoUpdateTests {
         }
     }
 
+    @Test("Checks that finished within the health budget pass in a late sweep", arguments: [-1, 1])
+    func lateSweep(evidenceAfterDeadline: TimeInterval) async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+            let host = try await self.makeAgent(app: app, org: org, name: "late-agent")
+            host.assignUpdate(version: Self.target, source: .rollout, at: .testing(now))
+            host.version = Self.target
+            let deadline = now.addingTimeInterval(AgentMaintenanceLoop.autoUpdateHealthBudgetSeconds)
+            host.updateTargetRegisteredAt = now
+            host.updateVerificationStartedAt = deadline.addingTimeInterval(
+                -AgentMaintenanceLoop.autoUpdateVerificationSeconds - 1)
+            self.targetHealth(host, at: deadline.addingTimeInterval(evidenceAfterDeadline))
+            try await host.save(on: app.db)
+            await self.sweep(app, at: .testing(deadline.addingTimeInterval(20)))
+            let row = try await self.reload(host, on: app)
+            let isInTime = evidenceAfterDeadline < 0
+            #expect((row.updateFailureReason == nil) == isInTime)
+            #expect((row.updateDesiredVersion == nil) == isInTime)
+        }
+    }
+
     @Test(
         "disappearance and stale inventory or dependencies fail an active window",
         arguments: ["heartbeat", "inventory", "dependencies"])

@@ -357,12 +357,14 @@ extension AgentMaintenanceLoop {
             let budget = awaitsHostSetup ? hostSetupBudgetSeconds : autoUpdateHealthBudgetSeconds
             let expired = attemptedAt.map { now.timeIntervalSince($0) > budget } ?? false
             var startedVerification = false
-            if !awaitsHostSetup, !expired, cluster.pending == nil, agent.hasFreshUpdateHealth(at: instant) {
+            if !awaitsHostSetup, cluster.pending == nil, agent.hasFreshUpdateHealth(at: instant) {
+                // The reports have to be in time, not this sweep, which can be late.
                 if let startedAt = agent.updateVerificationStartedAt,
                     now.timeIntervalSince(startedAt) >= autoUpdateVerificationSeconds,
                     let inventoryAt = agent.updateInventoryReceivedAt,
                     let dependenciesAt = agent.dependencyObservationsReceivedAt,
-                    min(inventoryAt, dependenciesAt).timeIntervalSince(startedAt) >= autoUpdateVerificationSeconds
+                    min(inventoryAt, dependenciesAt).timeIntervalSince(startedAt) >= autoUpdateVerificationSeconds,
+                    attemptedAt.map({ max(inventoryAt, dependenciesAt).timeIntervalSince($0) <= budget }) ?? true
                 {
                     agent.clearUpdateAssignment()
                     try await agent.save(on: db)
@@ -372,7 +374,7 @@ extension AgentMaintenanceLoop {
                         metadata: ["strato.agent.name": .string(agent.name), "version": .string(agent.version)])
                     return .cleared
                 }
-                if agent.updateVerificationStartedAt == nil {
+                if !expired, agent.updateVerificationStartedAt == nil {
                     agent.updateVerificationStartedAt = now
                     startedVerification = true
                 }
