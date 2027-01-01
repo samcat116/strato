@@ -423,6 +423,7 @@ extension Strato_Agent_V1_NodeDependencyObservation: Codable {
         compatibility: NodeDependencyCompatibility,
         functionalState: NodeDependencyFunctionalState,
         checkedAt: Date,
+        probeSequence: Int64? = nil,
         lastHealthyAt: Date? = nil,
         reason: NodeDependencyFailureReason? = nil,
         consecutiveFailures: Int = 0,
@@ -441,6 +442,7 @@ extension Strato_Agent_V1_NodeDependencyObservation: Codable {
         self._jsonCompatibility = compatibility
         self._jsonFunctionalState = functionalState
         self._jsonCheckedAt = checkedAt
+        self._jsonProbeSequence = probeSequence
         self._jsonLastHealthyAt = lastHealthyAt
         self._jsonReason = reason
         self._jsonConsecutiveFailures = consecutiveFailures
@@ -480,6 +482,7 @@ extension Strato_Agent_V1_NodeDependencyObservation: Codable {
     private enum CodingKeys: String, CodingKey {
         case id; case role; case desiredState; case ownership; case supervisorState; case installedVersion;
         case daemonVersion; case compatibility; case functionalState; case checkedAt; case lastHealthyAt; case reason;
+        case probeSequence
         case consecutiveFailures; case remediationCount; case restartCount; case affectedCapabilities
     }
 
@@ -496,6 +499,7 @@ extension Strato_Agent_V1_NodeDependencyObservation: Codable {
         self._jsonCompatibility = try container.decode(NodeDependencyCompatibility.self, forKey: .compatibility)
         self._jsonFunctionalState = try container.decode(NodeDependencyFunctionalState.self, forKey: .functionalState)
         self._jsonCheckedAt = try container.decode(Date.self, forKey: .checkedAt)
+        self._jsonProbeSequence = try container.decodeIfPresent(Int64.self, forKey: .probeSequence)
         self._jsonLastHealthyAt = try container.decodeIfPresent(Date.self, forKey: .lastHealthyAt)
         self._jsonReason = try container.decodeIfPresent(NodeDependencyFailureReason.self, forKey: .reason)
         self._jsonConsecutiveFailures = try container.decode(Int.self, forKey: .consecutiveFailures)
@@ -517,6 +521,7 @@ extension Strato_Agent_V1_NodeDependencyObservation: Codable {
         try container.encode(_jsonCompatibility, forKey: .compatibility)
         try container.encode(_jsonFunctionalState, forKey: .functionalState)
         try container.encode(_jsonCheckedAt, forKey: .checkedAt)
+        try container.encodeIfPresent(_jsonProbeSequence, forKey: .probeSequence)
         try container.encodeIfPresent(_jsonLastHealthyAt, forKey: .lastHealthyAt)
         try container.encodeIfPresent(_jsonReason, forKey: .reason)
         try container.encode(_jsonConsecutiveFailures, forKey: .consecutiveFailures)

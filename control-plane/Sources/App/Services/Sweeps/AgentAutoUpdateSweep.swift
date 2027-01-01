@@ -351,7 +351,8 @@ extension AgentMaintenanceLoop {
                 agent.updateAttemptedAt = now
                 try await agent.save(on: db)
             }
-            let attemptedAt = agent.updateAttemptedAt ?? agent.updateTargetRegisteredAt
+            let attemptedAt =
+                agent.updateAttemptedAt ?? agent.updateTargetRegisteredAt
                 ?? agent.updateHealthBaseline?.assignedAt
             let budget = awaitsHostSetup ? hostSetupBudgetSeconds : autoUpdateHealthBudgetSeconds
             let expired = attemptedAt.map { now.timeIntervalSince($0) > budget } ?? false
@@ -392,7 +393,10 @@ extension AgentMaintenanceLoop {
                 Telemetry.agentAutoUpdateFailed(reason: "health_budget")
                 return failure
             }
-            if let probeAt = cluster.probeAt { agent.updateHealthBaseline?.cephProbeAt = probeAt }
+            if let probeAt = cluster.probeAt {
+                agent.updateHealthBaseline?.cephProbeAt = probeAt
+                agent.updateHealthBaseline?.cephProbeSequence = cluster.sequence
+            }
             if startedVerification || cluster.probeAt != nil { try await agent.save(on: db) }
             return .wait
         }

@@ -656,7 +656,9 @@ extension Agent {
             if isTarget { resumeUpdateVerification(at: receivedAt) }
             updateTargetRegisteredAt = isTarget ? receivedAt : nil
             // Registration can carry a cached probe. Require a later check on this socket.
-            updateHealthBaseline?.cephProbeAt = dependencyObservations.first { $0.id == .cephCluster }?.checkedAt.date
+            let cached = dependencyObservations.first { $0.id == .cephCluster }
+            updateHealthBaseline?.cephProbeAt = cached?.checkedAt.date
+            updateHealthBaseline?.cephProbeSequence = cached?.optionalProbeSequence
             updateVerificationStartedAt = nil
             updateInventoryReceivedAt = nil
         }
@@ -1182,7 +1184,9 @@ struct AgentUpdateHealthBaseline: Codable, Sendable {
     let assignedAt: Date
     let capabilities: [String]
     let inventoryHealthy: Bool
-    /// Agent time orders probes within one registration only. Never compare it to cluster time.
+    /// Compare sequences only within a registration. Timestamps are the
+    /// compatibility fallback for agents that have never sent a sequence.
+    var cephProbeSequence: Int64?
     var cephProbeAt: Date?
     /// When somebody asked for another try of the same assignment.
     var requestedAgainAt: Date?
@@ -1286,6 +1290,7 @@ extension Agent {
     /// The sweep consumes each probe once, under the assignment row lock.
     struct ClusterEvidence {
         let probeAt: Date?
+        var sequence: Int64? = nil
         let pending: String?
     }
 
@@ -1300,16 +1305,23 @@ extension Agent {
             return ClusterEvidence(probeAt: nil, pending: "Waiting for the managed Ceph cluster probe")
         }
         let checkedAt = probe.checkedAt.date
-        if let previous = baseline.cephProbeAt, checkedAt < previous {
-            return ClusterEvidence(probeAt: nil, pending: "Ignoring an older managed Ceph cluster probe")
+        let sequence = probe.optionalProbeSequence
+        let newer: Bool
+        if let previous = baseline.cephProbeSequence {
+            // A legacy or replayed heartbeat cannot downgrade the ordering
+            // guarantee once this session has provided a sequence.
+            newer = sequence.map { $0 > previous } ?? false
+        } else {
+            newer = sequence != nil || baseline.cephProbeAt.map { checkedAt > $0 } ?? true
         }
-        if checkedAt == baseline.cephProbeAt {
+        if !newer {
             return ClusterEvidence(probeAt: nil, pending: "Waiting for a newer managed Ceph cluster probe")
         }
         if updateVerificationStartedAt == nil, probe.desiredState == .disabled, probe.functionalState == .healthy {
-            return ClusterEvidence(probeAt: checkedAt, pending: "Waiting for the agent to apply its managed Ceph role")
+            return ClusterEvidence(
+                probeAt: checkedAt, sequence: sequence, pending: "Waiting for the agent to apply its managed Ceph role")
         }
-        return ClusterEvidence(probeAt: checkedAt, pending: nil)
+        return ClusterEvidence(probeAt: checkedAt, sequence: sequence, pending: nil)
     }
 
     func updateHealthVerificationFailure(

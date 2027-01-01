@@ -4585,6 +4585,16 @@ extension Strato_Agent_V1_NodeDependencyObservation {
             self.affectedCapabilities = Strato_Agent_V1_NodeDependencyObservationAffectedCapabilitiesSection.with { $0.values = value }
         }
     }
+    var _jsonProbeSequence: Int64? {
+        get { hasProbeSequence ? (probeSequence) : nil }
+        set {
+            if let value = newValue {
+                self.probeSequence = value
+            } else {
+                clearProbeSequence()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedAgentUpdateStatus {

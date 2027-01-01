@@ -161,48 +161,26 @@ unproven, and asks the operator to acknowledge it with `force`.
 
 ## Observation and decision rules
 
-For [#2345](https://github.com/samcat116/strato/issues/2345), **connected**
-means the current authenticated management session is live. **Ready** means
-the named capability has current, affirmative evidence. **Converged** requires
-success for the requested generation with no failure for that generation.
-**Cleanup complete** requires confirmed removal from the responsible system.
-An API 404 establishes row absence only.
+On a host with working managed Ceph at assignment, registration can contain
+a cached probe. The first inventory can also arrive before the agent knows
+its cluster role. A missing probe or an initially healthy, disabled probe
+leaves verification pending. A fresh, healthy required probe starts the
+60-second interval. A second distinct healthy probe and fresh inventory
+are needed to finish it. The control plane ages evidence by receipt time.
+Pending probes do not extend the 600-second health budget.
 
-Use the cluster clock to age accepted reports. A missing prerequisite is
-pending. Expired evidence or a superseded session or generation cannot
-advance a wait or trigger rollback. A fresh contradiction for the applicable
-assignment can fail it. Keep the last observation time and reason visible
-while refreshing. The network and disconnect budgets below are proposed
-acceptance targets, not measured guarantees. Measure lag from the indicated
-source transition to visibility in the API.
+Within each target registration the sweep records the last Ceph inspection
+sequence it evaluated. A cached heartbeat repeats the same sequence. A
+lower or missing sequence cannot advance verification once a sequence has
+been received. Older agents use increasing `checkedAt` timestamps until
+they send a sequence, so clock corrections can delay their verification.
+A new registration resets the comparison to its own cached observation.
 
-| Condition | Authoritative observation and scope | Decision and lag budget |
-| --- | --- | --- |
-| Managed Ceph update (#2327) | Current target registration, update assignment and attempt, inventory receipt and required cluster probe | Missing or initially disabled stays pending. Require receipts under 60 s old, a healthy 60 s interval and verification within 600 s of the health clock starting. Evaluate on the next sweep. |
-| NIC security group (#2331) | Current VM host session, interface identity, attachment and policy generation, OVN port and enforced membership | Port creation starts a membership recheck. Attachment alone leaves policy pending. Publish verified enforcement or a current error within 5 s of the port or policy transition. |
-| Backend health (#2243) | Active controller session, load balancer generation, backend address, port and check configuration, OVN Service_Monitor transition | Unknown until sampled. Reflect both directions within 5 s of OVN changing state. A previous backend at the same address cannot authorize removal of its replacement. |
-| Network and cleanup (#2332) | Current site controller, network ID and generation, OVN switch and requested ports. Retain the deletion operation across row removal. | Target submission to OVN within 10 s and OVN to API within 5 s. Keep cleanup pending until switch absence is verified for that deletion, then publish completion within 5 s. |
-| Disconnect (#2340) | Active socket for management, last accepted heartbeat for online status, independent path probes for forwarding | Publish disconnect or reconnect within 5 s. Heartbeat age reaches offline at 60 s. Show forwarding as unknown without a probe under 10 s old. Socket loss alone cannot authorize failover. |
-
-For a previously working managed cluster, the agent reports `ceph_cluster`
-as required only after loading a desired cluster. Disabled can look healthy
-before that happens. The sweep waits for a newer probe after registration
-and records the last probe it evaluated on the assignment. Agent `checkedAt`
-orders probes within that registration only. Replaying a consumed sample or
-delivering an older one cannot finish the interval. A new disabled probe
-after verification starts, an unhealthy required dependency or loss of
-another capability fails promptly. Pending probes never extend the budget.
-The existing host setup and lost-contact recovery clocks still apply.
-
-This checks the host role. The probe carries no cluster generation, and the
-sweep sees snapshots, so it cannot establish the precise configuration
-revision or reconstruct transitions between sweeps. For the remaining
-acceptance work, timestamp resource changes, agent observations and API
-publication on real hosts. Repeat with a dropped notification and require
-repair by periodic reconciliation. Replay those traces in API, CLI and UI
-waits, checking obsolete errors clear and deletion stays distinguishable from
-cleanup. Transition-driven network refresh, durable cleanup tracking and
-separate connection and forwarding indicators remain to be verified or built.
+A new disabled probe after verification starts, an unhealthy required
+dependency or a lost capability fails the assignment. Host setup and
+lost-contact recovery have separate clocks. A required probe confirms that
+the host loaded a role. It carries no cluster generation, and the sweep
+cannot reconstruct transitions between snapshots.
 
 ## Operator-triggered updates
 

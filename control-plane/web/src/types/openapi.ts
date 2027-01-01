@@ -10862,6 +10862,11 @@ export interface components {
             compatibility: "unknown" | "compatible" | "incompatible";
             /** @enum {string} */
             functionalState: "unknown" | "starting" | "healthy" | "degraded" | "unhealthy";
+            /**
+             * Format: int64
+             * @description Inspection order within one agent registration. Absent on older agents.
+             */
+            probeSequence?: number;
             /** Format: date-time */
             checkedAt: string;
             /** Format: date-time */

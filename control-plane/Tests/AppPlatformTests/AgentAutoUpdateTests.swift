@@ -1200,8 +1200,10 @@ final class AgentAutoUpdateTests {
             checkedAt: date, affectedCapabilities: [.cephClusterHost])
     }
 
-    @Test("A manual update waits for the managed Ceph role and distinct current-session probes")
-    func managedClusterStartup() async throws {
+    @Test(
+        "A manual update waits for the managed Ceph role and distinct current-session probes",
+        arguments: [false, true])
+    func managedClusterStartup(sequenced: Bool) async throws {
         try await withAutoUpdateApp { app, _, org, token in
             let host = try await self.makeAgent(app: app, org: org, name: "ceph-host", autoUpdate: false)
             let id = try host.requireID().uuidString
@@ -1224,14 +1226,17 @@ final class AgentAutoUpdateTests {
             let now = try await ClusterClock.read(on: app.db).date
             let old = UUID()
             try await app.agentService.beginObservedInventorySession(for: key, sessionID: old)
-            try await app.agentService.beginObservedInventorySession(for: key, sessionID: UUID())
+            let session = UUID()
+            try await app.agentService.beginObservedInventorySession(for: key, sessionID: session)
             try self.register(row, version: Self.target, at: now)
-            let disabled = self.clusterProbe(.disabled, at: now)
+            var disabled = self.clusterProbe(.disabled, at: now)
+            if sequenced { disabled.probeSequence = 1 }
             row.dependencyObservations = [disabled]
             self.targetHealth(row, at: now)
             try await row.save(on: app.db)
             let start = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.up) + 20)
-            let healthy = self.clusterProbe(.required, at: start)
+            var healthy = self.clusterProbe(.required, at: start)
+            if sequenced { healthy.probeSequence = 2 }
             try await app.agentService.updateAgentHeartbeat(
                 AgentHeartbeatMessage(agentId: id, resources: row.resources, dependencyObservations: [healthy]),
                 fromAgentKey: key, inventorySession: old)
@@ -1249,9 +1254,14 @@ final class AgentAutoUpdateTests {
             }
 
             func report(_ probe: NodeDependencyObservation, after seconds: TimeInterval) async throws -> Agent {
+                let heartbeat = AgentHeartbeatMessage(
+                    agentId: id, resources: row.resources, dependencyObservations: [probe])
+                let envelope = try MessageEnvelope(message: heartbeat)
+                try await app.agentService.updateAgentHeartbeat(
+                    envelope.decode(as: AgentHeartbeatMessage.self), fromAgentKey: key, inventorySession: session)
                 let current = try await self.reload(host, on: app)
+                #expect(current.dependencyObservations.first?.optionalProbeSequence == probe.optionalProbeSequence)
                 let received = start.addingTimeInterval(seconds)
-                current.dependencyObservations = [probe]
                 self.targetHealth(current, at: received)
                 try await current.save(on: app.db)
                 await self.sweep(app, at: .testing(received))
@@ -1260,7 +1270,16 @@ final class AgentAutoUpdateTests {
             #expect(try await report(healthy, after: 0).updateVerificationStartedAt == start)
             #expect(try await report(disabled, after: 30).updateFailureReason == nil)
             #expect(try await report(healthy, after: 60).updateDesiredVersion == Self.target)
-            let later = self.clusterProbe(.required, at: start.addingTimeInterval(61))
+            if sequenced {
+                // Neither a missing sequence nor an old one with a newer
+                // wall clock can finish the interval.
+                var replay = self.clusterProbe(.required, at: start.addingTimeInterval(3600))
+                #expect(try await report(replay, after: 60).updateDesiredVersion == Self.target)
+                replay.probeSequence = 1
+                #expect(try await report(replay, after: 60).updateDesiredVersion == Self.target)
+            }
+            var later = self.clusterProbe(.required, at: start.addingTimeInterval(sequenced ? -3600 : 61))
+            if sequenced { later.probeSequence = 3 }
             #expect(try await report(later, after: 61).updateDesiredVersion == nil)
             #expect(try await self.review(of: host, on: app)?.verdict == .keep)
         }

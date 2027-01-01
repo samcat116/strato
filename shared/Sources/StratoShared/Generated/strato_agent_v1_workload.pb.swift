@@ -17258,6 +17258,16 @@ public nonisolated struct Strato_Agent_V1_NodeDependencyObservation: @unchecked 
   /// Clears the value of `affectedCapabilities`. Subsequent reads from it will return its default value.
   public mutating func clearAffectedCapabilities() {_uniqueStorage()._affectedCapabilities = nil}
 
+  /// Optional: increasing inspection number, comparable only within one registration.
+  public var probeSequence: Int64 {
+    get {_storage._probeSequence ?? 0}
+    set {_uniqueStorage()._probeSequence = newValue}
+  }
+  /// Returns true if `probeSequence` has been explicitly set.
+  public var hasProbeSequence: Bool {_storage._probeSequence != nil}
+  /// Clears the value of `probeSequence`. Subsequent reads from it will return its default value.
+  public mutating func clearProbeSequence() {_uniqueStorage()._probeSequence = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -35548,7 +35558,7 @@ nonisolated extension Strato_Agent_V1_NodeDependencyFailureReason: SwiftProtobuf
 
 nonisolated extension Strato_Agent_V1_NodeDependencyObservation: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".NodeDependencyObservation"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}role\0\u{3}desired_state\0\u{1}ownership\0\u{3}supervisor_state\0\u{3}installed_version\0\u{3}daemon_version\0\u{1}compatibility\0\u{3}functional_state\0\u{3}checked_at\0\u{3}last_healthy_at\0\u{1}reason\0\u{3}consecutive_failures\0\u{3}remediation_count\0\u{3}restart_count\0\u{3}affected_capabilities\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}role\0\u{3}desired_state\0\u{1}ownership\0\u{3}supervisor_state\0\u{3}installed_version\0\u{3}daemon_version\0\u{1}compatibility\0\u{3}functional_state\0\u{3}checked_at\0\u{3}last_healthy_at\0\u{1}reason\0\u{3}consecutive_failures\0\u{3}remediation_count\0\u{3}restart_count\0\u{3}affected_capabilities\0\u{3}probe_sequence\0")
 
   fileprivate class _StorageClass {
     var _id: Strato_Agent_V1_NodeDependencyID? = nil
@@ -35567,6 +35577,7 @@ nonisolated extension Strato_Agent_V1_NodeDependencyObservation: SwiftProtobuf.M
     var _remediationCount: Int64? = nil
     var _restartCount: Int64? = nil
     var _affectedCapabilities: Strato_Agent_V1_NodeDependencyObservationAffectedCapabilitiesSection? = nil
+    var _probeSequence: Int64? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -35593,6 +35604,7 @@ nonisolated extension Strato_Agent_V1_NodeDependencyObservation: SwiftProtobuf.M
       _remediationCount = source._remediationCount
       _restartCount = source._restartCount
       _affectedCapabilities = source._affectedCapabilities
+      _probeSequence = source._probeSequence
     }
   }
 
@@ -35627,6 +35639,7 @@ nonisolated extension Strato_Agent_V1_NodeDependencyObservation: SwiftProtobuf.M
         case 14: try { try decoder.decodeSingularInt64Field(value: &_storage._remediationCount) }()
         case 15: try { try decoder.decodeSingularInt64Field(value: &_storage._restartCount) }()
         case 16: try { try decoder.decodeSingularMessageField(value: &_storage._affectedCapabilities) }()
+        case 17: try { try decoder.decodeSingularInt64Field(value: &_storage._probeSequence) }()
         default: break
         }
       }
@@ -35687,6 +35700,9 @@ nonisolated extension Strato_Agent_V1_NodeDependencyObservation: SwiftProtobuf.M
       try { if let v = _storage._affectedCapabilities {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 16)
       } }()
+      try { if let v = _storage._probeSequence {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 17)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -35712,6 +35728,7 @@ nonisolated extension Strato_Agent_V1_NodeDependencyObservation: SwiftProtobuf.M
         if _storage._remediationCount != rhs_storage._remediationCount {return false}
         if _storage._restartCount != rhs_storage._restartCount {return false}
         if _storage._affectedCapabilities != rhs_storage._affectedCapabilities {return false}
+        if _storage._probeSequence != rhs_storage._probeSequence {return false}
         return true
       }
       if !storagesAreEqual {return false}

@@ -19802,6 +19802,10 @@ components:
         functionalState:
           type: string
           enum: [unknown, starting, healthy, degraded, unhealthy]
+        probeSequence:
+          type: integer
+          format: int64
+          description: Inspection order within one agent registration. Absent on older agents.
         checkedAt:
           type: string
           format: date-time
