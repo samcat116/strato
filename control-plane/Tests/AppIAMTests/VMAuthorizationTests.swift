@@ -138,18 +138,18 @@ final class VMAuthorizationTests {
             let adminToken = try await admin.generateAPIKey(on: app.db)
 
             app.iamDecisionLogConfig.recordDecisions = true
-            for (vmID, caller) in [(deletedVMID, token), (UUID(), adminToken)] {
+            for (name, vmID, caller) in [("deleted", deletedVMID, token), ("unknown", UUID(), adminToken)] {
                 try await app.test(.GET, "/api/vms/\(vmID)") { req in
                     req.headers.bearerAuthorization = BearerAuthorization(token: caller)
                 } afterResponse: { res in
-                    #expect(res.status == .notFound)
+                    #expect(res.status == .notFound, "\(name) VM")
                 }
 
                 await app.iamDecisionRecorder.flush()
                 let objectDecisions = try await IAMDecisionLog.query(on: app.db)
                     .filter(\.$nodeID == vmID)
                     .count()
-                #expect(objectDecisions == 0)
+                #expect(objectDecisions == 0, "\(name) VM")
             }
         }
     }
