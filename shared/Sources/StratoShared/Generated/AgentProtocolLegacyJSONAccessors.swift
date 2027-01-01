@@ -4243,6 +4243,16 @@ extension Strato_Agent_V1_MetadataNIC {
             self.resolverAddresses = Strato_Agent_V1_MetadataNICResolverAddressesSection.with { $0.values = value }
         }
     }
+    var _jsonExternalAccess: Bool? {
+        get { hasExternalAccess ? (externalAccess) : nil }
+        set {
+            if let value = newValue {
+                self.externalAccess = value
+            } else {
+                clearExternalAccess()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_NetworkSpec {
@@ -4438,6 +4448,16 @@ extension Strato_Agent_V1_NetworkSpec {
                 self.resolverAddresses = Strato_Agent_V1_NetworkSpecResolverAddressesSection.with { $0.values = value }
             } else {
                 clearResolverAddresses()
+            }
+        }
+    }
+    var _jsonExternalAccess: Bool? {
+        get { hasExternalAccess ? (externalAccess) : nil }
+        set {
+            if let value = newValue {
+                self.externalAccess = value
+            } else {
+                clearExternalAccess()
             }
         }
     }

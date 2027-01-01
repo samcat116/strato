@@ -4598,6 +4598,11 @@ message MetadataNIC {
   // static guest configuration, exactly as in the seed ISO renderer.
   // Required:
   MetadataNICResolverAddressesSection resolver_addresses = 16;
+  // Whether this NIC's network leads outside (`DesiredNetworkState.external_access`).
+  // Decides which of several NICs the guest sends its default route through.
+  // Absence means the sender predates the field.
+  // Optional:
+  optional bool external_access = 17;
 }
 
 // Where a VM reads its first-boot guest configuration.
@@ -4745,6 +4750,12 @@ message NetworkSpec {
   // when `resolver_enabled` is true.
   // Optional:
   NetworkSpecResolverAddressesSection resolver_addresses = 21;
+  // Whether this NIC's network leads outside (`DesiredNetworkState.external_access`).
+  // Carried per NIC because only the site's network controller receives the
+  // networks. Decides which of several NICs the guest sends its default route
+  // through. Absence means the sender predates the field.
+  // Optional:
+  optional bool external_access = 22;
 }
 
 // Feature-scoped placement and serving promises a dependency can withdraw.

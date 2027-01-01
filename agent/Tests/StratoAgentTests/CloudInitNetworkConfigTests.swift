@@ -752,6 +752,83 @@ struct CloudInitNetworkConfigTests {
         #expect(yaml?.contains("gateway4: 10.10.0.1") == false)
         #expect(yaml?.contains("gateway6: fd00:2::1") == false)
     }
+
+    // MARK: - Default routes of a VM on two networks (#2232)
+
+    private static func nic(_ number: Int, dhcp: Bool, external: Bool?, ipv6: Bool = true) -> ResolvedNetworkAttachment
+    {
+        ResolvedNetworkAttachment(
+            network: "net\(number)", attachment: .tap(interface: "tap\(number)"),
+            macAddress: "52:54:00:00:00:0\(number)",
+            ipAddress: "10.\(number).0.5", netmask: "255.255.255.0", gateway: "10.\(number).0.1",
+            ip6Address: ipv6 ? "fd00:\(number)::5" : nil, prefixLength6: ipv6 ? 64 : nil,
+            gateway6: ipv6 ? "fd00:\(number)::1" : nil,
+            dhcpEnabled: dhcp, externalAccess: external)
+    }
+
+    /// The lines of each NIC, without the header.
+    private static func sections(_ attachments: [ResolvedNetworkAttachment]) throws -> [String] {
+        let yaml = try #require(CloudInitProvisioner.networkConfigYAML(for: attachments))
+        return yaml.components(separatedBy: "match:").dropFirst().map { $0 }
+    }
+
+    @Test(
+        "With DHCP, the NIC without external access gets the worse default route, in either order", arguments: [0, 1])
+    func dhcpDefaultRouteLeadsOutside(externalIndex: Int) throws {
+        let sections = try Self.sections((0...1).map { Self.nic($0 + 1, dhcp: true, external: $0 == externalIndex) })
+        #expect(!sections[externalIndex].contains("overrides"))
+        let other = sections[1 - externalIndex]
+        // Equal for both families, or netplan refuses the document.
+        #expect(other.contains("\n    dhcp4-overrides: {route-metric: 2001}"))
+        #expect(other.contains("\n    dhcp6-overrides: {route-metric: 2001}"))
+        // Its router advertisements also start DHCPv6.
+        #expect(other.contains("accept-ra: true"))
+    }
+
+    @Test(
+        "With static addresses, the NIC with external access owns both default routes, in either order",
+        arguments: [0, 1])
+    func staticDefaultRouteLeadsOutside(externalIndex: Int) throws {
+        let sections = try Self.sections((0...1).map { Self.nic($0 + 1, dhcp: false, external: $0 == externalIndex) })
+        #expect(sections[externalIndex].contains("gateway4: 10.\(externalIndex + 1).0.1"))
+        #expect(sections[externalIndex].contains("gateway6: fd00:\(externalIndex + 1)::1"))
+        #expect(sections[externalIndex].contains("accept-ra: true"))
+        #expect(!sections[1 - externalIndex].contains("gateway"))
+        #expect(sections[1 - externalIndex].contains("accept-ra: false"))
+    }
+
+    @Test("Without external access anywhere, or from an older control plane, the first NIC is preferred")
+    func firstNICIsPreferredOtherwise() throws {
+        for external in [false, nil] as [Bool?] {
+            let dhcp = try Self.sections((1...3).map { Self.nic($0, dhcp: true, external: external) })
+            #expect(!dhcp[0].contains("overrides"))
+            #expect(dhcp[1].contains("dhcp4-overrides: {route-metric: 2001}"))
+            #expect(dhcp[2].contains("dhcp4-overrides: {route-metric: 2002}"))
+            let fixed = try Self.sections((1...2).map { Self.nic($0, dhcp: false, external: external) })
+            #expect(fixed[0].contains("gateway4: 10.1.0.1"))
+            #expect(!fixed[1].contains("gateway"))
+        }
+    }
+
+    @Test("A static NIC doesn't take the default route from a preferred DHCP NIC")
+    func mixedAddressing() throws {
+        let sections = try Self.sections([
+            Self.nic(1, dhcp: false, external: false), Self.nic(2, dhcp: true, external: true),
+        ])
+        #expect(!sections[0].contains("gateway"))
+        #expect(!sections[1].contains("overrides"))
+    }
+
+    @Test("Each family's default route goes to a NIC that has the family")
+    func defaultRoutePerFamily() throws {
+        let sections = try Self.sections([
+            Self.nic(1, dhcp: false, external: true, ipv6: false), Self.nic(2, dhcp: false, external: false),
+        ])
+        #expect(sections[0].contains("gateway4: 10.1.0.1"))
+        #expect(!sections[1].contains("gateway4"))
+        #expect(sections[1].contains("gateway6: fd00:2::1"))
+        #expect(sections[1].contains("accept-ra: true"))
+    }
 }
 
 /// The seed's half of the per-network resolver (STR-40): the route to the

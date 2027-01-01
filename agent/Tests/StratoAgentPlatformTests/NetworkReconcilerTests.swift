@@ -168,6 +168,19 @@ struct NetworkReconcilerTests {
         #expect(router.needsUplink)
     }
 
+    @Test("Guests are asked to prefer another network's router over one without external access")
+    func routerPreferenceFollowsExternalAccess() {
+        func preference(_ externalAccess: Bool) -> String? {
+            NetworkReconciler.plan(networks: [
+                network(
+                    name: "six", subnet: nil, gateway: nil, subnet6: "fd12:3456:789a::/64",
+                    gateway6: "fd12:3456:789a::1", routerKey: "p", externalAccess: externalAccess)
+            ]).routers.first?.ports.first?.ipv6RAConfigs?["router_preference"]
+        }
+        #expect(preference(false) == "LOW")
+        #expect(preference(true) == nil)
+    }
+
     @Test("Adding IPv4 to a network keeps the MAC its guests know the router by")
     func routerMACSurvivesAddedIPv4() {
         let id = UUID()

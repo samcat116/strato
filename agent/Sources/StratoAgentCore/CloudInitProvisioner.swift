@@ -708,9 +708,8 @@ public struct CloudInitProvisioner: Sendable {
     /// DHCP-managed NICs are set to DHCP for each family they have an address of
     /// (OVN's responder delivers IP/gateway/DNS/domain), and NICs with a
     /// control-plane static allocation get an explicit address/nameservers
-    /// block, including the network's search domain. The first eligible static
-    /// NIC per address family also owns its default gateway; later NICs keep
-    /// only their connected routes.
+    /// block, including the network's search domain. One NIC owns the default
+    /// route of each address family; see `defaultRouteRanks`.
     ///
     /// A NIC on a network publishing a link-local service — instance metadata,
     /// the network's DNS resolver, or both — also carries on-link routes to its
@@ -742,11 +741,12 @@ public struct CloudInitProvisioner: Sendable {
         var metadataV6RouteClaimed = false
         var claimedResolverRoutes: Set<String> = []
         // A netplan document may carry only one unqualified default route per
-        // address family. Multi-NIC creation keeps the request's stable device
-        // order, so the first eligible static NIC is the deterministic primary
-        // and later NICs retain their addresses without competing gateways.
-        var defaultV4RouteClaimed = false
-        var defaultV6RouteClaimed = false
+        // address family, so one static NIC at most writes its gateway.
+        let ranks = defaultRouteRanks(attachments)
+        let defaultV4Owner = ranks.filter { attachments[$0.key].offersDefaultIPv4Route }.min { $0.value < $1.value }?
+            .key
+        let defaultV6Owner = ranks.filter { attachments[$0.key].offersDefaultIPv6Route }.min { $0.value < $1.value }?
+            .key
 
         for (index, nic) in attachments.enumerated() {
             // User-mode NICs are addressed by SLIRP's built-in DHCP.
@@ -793,6 +793,15 @@ public struct CloudInitProvisioner: Sendable {
                     section += "\n    accept-ra: true"
                     section += "\n    ipv6-address-generation: eui64"
                 }
+                // The responder and the router offer a default route on every
+                // network. The metric covers the one from router advertisements
+                // too: netplan writes it to networkd's `[DHCP]` section, which
+                // sets both. netplan wants both families' overrides to be equal.
+                if let rank = ranks[index], rank > 0 {
+                    let metric = secondaryDefaultRouteMetric + rank
+                    if hasIPv4 { section += "\n    dhcp4-overrides: {route-metric: \(metric)}" }
+                    if hasIPv6 { section += "\n    dhcp6-overrides: {route-metric: \(metric)}" }
+                }
                 // v4 is settled without rendering anything: OVN's responder
                 // hands this guest the same routes in DHCP option 121, which
                 // reach every DHCP client rather than only the ones booting
@@ -830,18 +839,20 @@ public struct CloudInitProvisioner: Sendable {
             guard !addresses.isEmpty else { continue }
 
             section += "\n    addresses:" + addresses.map { "\n      - \($0)" }.joined()
-            if let gateway = nic.gateway, !defaultV4RouteClaimed {
+            if let gateway = nic.gateway, defaultV4Owner == index {
                 section += "\n    gateway4: \(gateway)"
-                defaultV4RouteClaimed = true
             }
-            if hasIPv6, let gateway6 = nic.gateway6, !defaultV6RouteClaimed {
+            if let gateway6 = nic.gateway6, defaultV6Owner == index {
                 section += "\n    gateway6: \(gateway6)"
-                defaultV6RouteClaimed = true
             }
             if hasIPv6 {
                 // Statically addressed, but RAs still refresh the on-link
                 // prefix/route; EUI-64 link-locals keep port_security happy.
-                section += "\n    accept-ra: true"
+                // A NIC that leaves the default route to another one has its
+                // prefix from the address, and RAs would only add a second
+                // default route.
+                let leavesDefaultRoute = defaultV6Owner.map { $0 != index } ?? false
+                section += "\n    accept-ra: \(!leavesDefaultRoute)"
                 section += "\n    ipv6-address-generation: eui64"
             }
             // Filtered to addresses that parse, matching what `OVNDHCPOptionsBuilder`
@@ -926,6 +937,28 @@ public struct CloudInitProvisioner: Sendable {
             """
     }
 
+    /// Which NIC the guest sends its default route through: 0 is the preferred
+    /// one, by index into `attachments`.
+    ///
+    /// Every network offers a default route, also one without external access,
+    /// where it leads only to the project's other networks. A guest that took
+    /// that one couldn't reach the outside or answer it. So NICs on networks
+    /// with external access come first, in the order of the request. Any
+    /// network's router reaches the project's other networks.
+    static func defaultRouteRanks(_ attachments: [ResolvedNetworkAttachment]) -> [Int: Int] {
+        let eligible = attachments.indices.filter {
+            attachments[$0].offersDefaultIPv4Route || attachments[$0].offersDefaultIPv6Route
+        }
+        let ordered =
+            eligible.filter { attachments[$0].externalAccess == true }
+            + eligible.filter { attachments[$0].externalAccess != true }
+        return Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($1, $0) })
+    }
+
+    /// Worse than every default a guest's network software gives a route it
+    /// learns: 100 for networkd's DHCP and 1024 for router advertisements.
+    static let secondaryDefaultRouteMetric = 2000
+
     /// Renders the NoCloud-net `network-config` from the metadata snapshot.
     ///
     /// The IMDS bootstrap ISO and HTTP paths deliberately converge on the
@@ -954,7 +987,8 @@ public struct CloudInitProvisioner: Sendable {
                     dnsServers: nic.dnsServers.values,
                     domainName: nic.optionalDomainName,
                     metadataEnabled: nic.metadataEnabled,
-                    resolverAddresses: nic.resolverAddresses.values)
+                    resolverAddresses: nic.resolverAddresses.values,
+                    externalAccess: nic.optionalExternalAccess)
             },
             renameInterfaces: false)
     }
@@ -1047,5 +1081,28 @@ enum CloudInitProvisionerError: LocalizedError {
         case .missingNoCloudSeedToken:
             return "an IMDS-backed NoCloud seed requires a bootstrap token"
         }
+    }
+}
+
+extension ResolvedNetworkAttachment {
+    /// Whether `networkConfigYAML` gives this NIC an IPv4 default route, or the
+    /// network's DHCP responder does.
+    fileprivate var offersDefaultIPv4Route: Bool {
+        guard rendersNetworkConfig else { return false }
+        if dhcpEnabled { return ipAddress != nil || ip6Address == nil }
+        return ipAddress != nil && gateway != nil
+    }
+
+    /// The same for IPv6, where a DHCP NIC learns it from router advertisements.
+    fileprivate var offersDefaultIPv6Route: Bool {
+        guard rendersNetworkConfig, ip6Address != nil else { return false }
+        return dhcpEnabled || gateway6 != nil
+    }
+
+    private var rendersNetworkConfig: Bool {
+        guard case .tap = attachment, macAddress != nil else { return false }
+        if dhcpEnabled { return true }
+        if ipAddress != nil { return netmask.flatMap { IPv4Address($0)?.prefixLength } != nil }
+        return ip6Address != nil
     }
 }

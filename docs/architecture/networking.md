@@ -682,6 +682,25 @@ next lease, within one `lease_time` (3600 seconds by default).
 Security groups cannot block these addresses. See
 [the implicit link-local allows](#the-implicit-link-local-allows).
 
+### The default route of a VM with several networks
+
+One NIC per address family leads out: the first on a network with external
+access, or the first NIC if no network has it. `NetworkSpec.externalAccess`
+tells the agent. The other NICs offer a default route with a lower priority:
+
+- **DHCP and DHCPv6:** the seed's `network-config` gives each of those NICs a
+  route metric of its own above 2000.
+- **Router advertisements:** a network without external access advertises its
+  router with low preference (`router_preference=LOW`). The metric of the seed
+  applies to these routes too.
+- **Static addresses:** only the leading NIC gets a gateway, and the others
+  ignore router advertisements.
+
+The advertised preference also reaches guests that are running. The rest comes
+with the seed, which cloud-init applies at the first boot only. Set the route
+metrics by hand in an older VM with several networks, in
+`/etc/netplan/50-cloud-init.yaml` for Ubuntu.
+
 ## Ports of a VM that moves
 
 A VM that live-migrates keeps its logical switch port. During the move the target

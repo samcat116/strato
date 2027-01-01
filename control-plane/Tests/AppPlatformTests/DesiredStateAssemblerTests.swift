@@ -197,7 +197,7 @@ final class DesiredStateAssemblerTests {
             let back = LogicalNetwork(
                 name: "back", subnet: "10.41.0.0/24", gateway: "10.41.0.1",
                 projectID: try project.requireID(), dnsServers: ["10.41.0.53"],
-                resolverIndex: 8, siteID: try site.requireID())
+                externalAccess: false, resolverIndex: 8, siteID: try site.requireID())
             try await back.save(on: app.db)
 
             // Attached out of order, so ordering can only come from
@@ -266,6 +266,10 @@ final class DesiredStateAssemblerTests {
             #expect(net1.dhcpEnabled)
             #expect(net1.metadataEnabled)
             #expect(net1.resolverAddresses.values == (back.resolverAddressesIfEnabled(siteCapable: true) ?? []))
+
+            // Decides which NIC owns the guest's default route (#2232).
+            #expect(metadata.nics.values.map(\.optionalExternalAccess) == [true, false])
+            #expect(entry.spec.networks.values.map(\.optionalExternalAccess) == [true, false])
 
             // The metadata NIC order is the spec's NIC order — a guest matches
             // by MAC, but an operator reading both sees one list.

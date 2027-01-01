@@ -54,7 +54,8 @@ extension NetworkSpec {
             securityGroupIds: securityGroupIds,
             metadataEnabled: network.metadataEnabled,
             resolverEnabled: siteResolverCapable.map { $0 && network.resolverEnabled },
-            resolverAddresses: network.resolverAddressesIfEnabled(siteCapable: siteResolverCapable)
+            resolverAddresses: network.resolverAddressesIfEnabled(siteCapable: siteResolverCapable),
+            externalAccess: network.externalAccess
         )
     }
 }

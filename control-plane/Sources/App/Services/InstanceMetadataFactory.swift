@@ -148,7 +148,8 @@ extension MetadataNIC {
             domainName: network.domainName,
             dhcpEnabled: network.dhcpEnabled,
             metadataEnabled: network.metadataEnabled,
-            resolverAddresses: network.resolverAddressesIfEnabled(siteCapable: siteResolverCapable) ?? []
+            resolverAddresses: network.resolverAddressesIfEnabled(siteCapable: siteResolverCapable) ?? [],
+            externalAccess: network.externalAccess
         )
     }
 }

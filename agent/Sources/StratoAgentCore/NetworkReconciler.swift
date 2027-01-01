@@ -735,7 +735,8 @@ public enum NetworkReconciler {
                             networkId: validatedProtocolUUID(network.networkID)),
                         mac: gateway.mac,
                         cidrs: gateway.cidrs,
-                        ipv6RAConfigs: gateway.subnet6 == nil ? nil : ipv6RAConfigs))
+                        ipv6RAConfigs: gateway.subnet6 == nil
+                            ? nil : Self.ipv6RAConfigs(externalAccess: network.externalAccess)))
 
                 // The v6 prefix gets its own SNAT rule beside the v4 one, so the
                 // default route the port's RAs advertise actually leads
@@ -979,12 +980,20 @@ public enum NetworkReconciler {
     /// addresses come from DHCPv6 (control-plane IPAM pins them), while the RA
     /// carries the on-link prefix and default route — the piece DHCPv6 cannot
     /// deliver. Periodic sends keep guests' routes alive without solicitation.
-    public static let ipv6RAConfigs: [String: String] = [
-        "address_mode": "dhcpv6_stateful",
-        "send_periodic": "true",
-        "max_interval": "900",
-        "min_interval": "300",
-    ]
+    ///
+    /// Every router announces itself as a default router: OVN 26.03 has no way
+    /// to announce a lifetime of 0. A network without external access asks
+    /// guests to prefer another network's router, for guests with NICs on both.
+    public static func ipv6RAConfigs(externalAccess: Bool) -> [String: String] {
+        var configs = [
+            "address_mode": "dhcpv6_stateful",
+            "send_periodic": "true",
+            "max_interval": "900",
+            "min_interval": "300",
+        ]
+        if !externalAccess { configs["router_preference"] = "LOW" }
+        return configs
+    }
 
     /// The prefix length of a CIDR string such as `192.168.1.0/24` → 24.
     static func prefixLength(ofCIDR cidr: String) -> Int? {

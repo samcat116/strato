@@ -33,9 +33,9 @@ final class OVNRouterAdvertisementTests {
             _ = try await manager.createLogicalRouter(OVNLogicalRouter(name: "lr"))
             let managed = [NetworkServiceLinux.managedKey: NetworkServiceLinux.managedValue]
             for (index, port) in [
-                ("lrp-a", NetworkReconciler.ipv6RAConfigs, managed),
-                ("lrp-b", NetworkReconciler.ipv6RAConfigs, managed),
-                ("lrp-v4", [:], managed), ("lrp-operator", NetworkReconciler.ipv6RAConfigs, [:]),
+                ("lrp-a", NetworkReconciler.ipv6RAConfigs(externalAccess: true), managed),
+                ("lrp-b", NetworkReconciler.ipv6RAConfigs(externalAccess: true), managed),
+                ("lrp-v4", [:], managed), ("lrp-operator", NetworkReconciler.ipv6RAConfigs(externalAccess: true), [:]),
             ].enumerated() {
                 _ = try await manager.createLogicalRouterPort(
                     OVNLogicalRouterPort(
