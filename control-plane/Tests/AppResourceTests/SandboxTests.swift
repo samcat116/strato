@@ -2427,8 +2427,11 @@ extension SandboxTests {
             #expect(
                 persisted.admittedReservation?.effectiveMemoryBytes
                     == WorkloadMemoryReservation.sandbox(memoryBytes: sandbox.memory).effectiveBytes)
-            let claims = await app.coordination.activeReservations(agentIds: [agentID])
-            #expect(claims[agentID]?.cpuMicroUnits == 1_000_000)
+            let admission = try #require(try await AgentResourceAdmission.find(agent.id, on: app.db))
+            #expect(admission.state.placements?.count == 1)
+            #expect(admission.state.amounts.cpuMicroUnits == 1_000_000)
+            #expect(admission.state.amounts.disk == 0)
+            #expect(admission.state.amounts.memory == persisted.admittedReservation?.effectiveMemoryBytes)
             let cached = try #require(try await Sandbox.find(sandbox.id, on: app.db))
             cached.admittedReservation = nil
             try await app.db.transaction { tx in

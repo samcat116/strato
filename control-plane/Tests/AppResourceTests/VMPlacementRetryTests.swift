@@ -59,6 +59,52 @@ struct VMPlacementRetryTests {
         return (status, accepted)
     }
 
+    private func placement(_ app: Application, host: String, id: UUID) async throws -> PlacementCommitment {
+        let state = try #require(try await AgentResourceAdmission.find(UUID(uuidString: host), on: app.db)).state
+        return try #require(state.placements?.first { $0.workloadID == id })
+    }
+
+    @Test("A retry listed mid-create consumes the last cores even before the host charges it")
+    func inventoryWithoutAccounting() async throws {
+        try await withProjectApp(prefix: "retryaccounting") { app, builder, fixture in
+            let (vm, boot, _) = try await failedVM(app, builder, fixture)
+            let host = try await agent(app, builder)
+            let id = try vm.requireID()
+            let result = try await retry(app, vmID: id, token: fixture.token)
+            #expect(result.0 == .accepted)
+            let assigned: VM = try await pollUntil {
+                guard let row = try await VM.find(id, on: app.db), row.hypervisorId != nil else { return nil }
+                return row
+            }
+            #expect(assigned.hypervisorId == host)
+            let bootID = UUID()
+            let entry = ObservedVMState(vmId: id, status: .unknown, observedGeneration: 0, convergencePhase: "creating")
+            let memory = HostMemoryAccounting(physicalBytes: 1 << 34, hostReservedBytes: 0, workloadEffectiveBytes: 0)
+            let report = ObservedStateReport(
+                agentId: host, vms: [entry],
+                resources: AgentResources(
+                    totalCPU: vm.cpu, availableCPU: vm.cpu, totalMemory: memory.physicalBytes,
+                    availableMemory: memory.remainingAllocatableBytes, totalDisk: 1 << 40, availableDisk: 1 << 40,
+                    memoryAccounting: memory, availableCPUMicroUnits: Int64(vm.cpu) * 1_000_000),
+                resourceEnforcement: .init(
+                    agentBootID: bootID, sequence: 1, sampledAt: Date(), inventoryComplete: true, acknowledgements: []))
+            await app.agentService.applyObservedStateReport(
+                try MessageEnvelope(message: report), fromAgentKey: agentKey("retry-agent"))
+            let admission = try #require(try await AgentResourceAdmission.find(UUID(uuidString: host), on: app.db))
+            #expect(admission.state.bootID == bootID)
+            #expect(admission.state.inventoryComplete == true)
+            let hosts = await app.workloadPlacement.schedulableAgentsFromDatabase(serving: vm.$project.id)
+            let candidate = try #require(hosts.first { $0.id == host })
+            #expect(candidate.availableCPUMicroUnits == 0)
+            let charge = try await placement(app, host: host, id: id)
+            #expect(charge.bootVolumeID == boot.id)
+            #expect(candidate.availableDisk == (1 << 40) - vm.disk)
+            #expect(candidate.availableMemory == memory.physicalBytes - charge.promised.memory)
+            #expect(charge.promised.memory >= vm.memory)
+            #expect(await app.coordination.activeReservations(agentIds: [host])[host] == .zero)
+        }
+    }
+
     @Test("Retry and replay reuse the existing VM, boot disk, NIC and reservation")
     func retryReusesResources() async throws {
         try await withProjectApp(prefix: "placementretry") { app, builder, fixture in
@@ -90,8 +136,8 @@ struct VMPlacementRetryTests {
             #expect(interfaces.map(\.id) == [nic.id])
             #expect(try await VolumeReplica.query(on: app.db).filter(\.$volume.$id == boot.requireID()).count() == 1)
             #expect(try await ResourceEvent.query(on: app.db).filter(\.$resourceID == id).count() == 1)
-            let reserved = await app.coordination.activeReservations(agentIds: [host])
-            #expect(reserved[host]?.cpuMicroUnits == Int64(vm.cpu) * 1_000_000)
+            let charge = try await placement(app, host: host, id: vm.requireID())
+            #expect(charge.uncovered.cpuMicroUnits == Int64(vm.cpu) * 1_000_000)
         }
     }
 
@@ -462,7 +508,8 @@ struct VMPlacementRetryTests {
                 #expect(replicas.count == 1)
                 let renewed = try #require(try await Volume.find(boot.id, on: app.db))
                 #expect(replicas.first?.generation == renewed.generation)
-                #expect(reservations[host]?.cpuMicroUnits == Int64(vm.cpu) * 1_000_000)
+                let charge = try await placement(app, host: host, id: id)
+                #expect(charge.uncovered.cpuMicroUnits == Int64(vm.cpu) * 1_000_000)
             } else {
                 #expect(current.hypervisorId == nil)
                 #expect(replicas.isEmpty)
@@ -637,8 +684,8 @@ struct VMPlacementRetryTests {
                 #expect(try await VM.find(vm.id, on: app.db)?.hypervisorId == host)
                 #expect(
                     try await VolumeReplica.query(on: app.db).filter(\.$volume.$id == boot.requireID()).count() == 1)
-                let reserved = await app.coordination.activeReservations(agentIds: [host])
-                #expect(reserved[host]?.cpuMicroUnits == Int64(vm.cpu) * 1_000_000)
+                let charge = try await placement(app, host: host, id: vm.requireID())
+                #expect(charge.uncovered.cpuMicroUnits == Int64(vm.cpu) * 1_000_000)
             } catch {
                 try? await other.asyncShutdown()
                 throw error

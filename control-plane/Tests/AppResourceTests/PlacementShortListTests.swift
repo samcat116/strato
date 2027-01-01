@@ -218,6 +218,11 @@ struct PlacementShortListTests {
             states[2].resources = resources(cpu: 20, memory: 50 * gib)
             states[3].resources = resources(cpu: 20, memory: 50 * gib, microUnits: 33_250_000)
             states[3].pending = [try claim(cpu: 1_500_000, memory: gib), try claim(cpu: 250_000, memory: 3 * gib)]
+            states[3].placements = [
+                .init(
+                    kind: .vm, workloadID: UUID(), generation: 1, bootVolumeID: UUID(),
+                    amount: .init(cpu: 1, memory: gib, disk: 5 * gib))
+            ]
             states[4].pending = [try claim(cpu: 500_000_000, memory: 2 * gib)]
             states[5].pending = [try claim(cpu: 1, memory: 500 * gib)]
             for state in states {

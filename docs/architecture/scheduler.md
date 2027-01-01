@@ -77,7 +77,7 @@ project or host changes organization.
 ### How many hosts are read
 
 Loading a host is the expensive part of a placement: its row is large, and its
-presence and reservations come from Valkey. So a placement asks PostgreSQL for
+presence and provisional keys come from Valkey. So a placement asks PostgreSQL for
 the 32 hosts that the strategy prefers, and loads only those. PostgreSQL still
 looks at every host for the order, but returns an ID and a load for each of the
 first ones.
@@ -186,17 +186,33 @@ where two concurrent creates both see the same free capacity:
    full agent drops out in the resource filter, and the create lands elsewhere
    or fails with `insufficientResources`.
 
-A reservation is released when the create fails to dispatch, or when the
-owning agent first reports the VM or volume. A 120-second TTL is the backstop
-for a crash in between.
+VM and sandbox placement rechecks capacity under the agent row lock. The
+assignment and a matching charge in `agent_resource_admissions` commit together.
+The caller releases the Valkey key after commit or rollback. A 120-second TTL
+clears a key left behind by a crash. Standalone local volumes keep their own
+keys until the volume is accounted for or creation fails.
+
+A VM can appear in inventory while its image is downloading, before the agent
+has claimed any CPU or memory. Each complete, ordered resource report gives
+the CPU micro-units and effective memory it counted for each VM and sandbox.
+Local boot disk bytes come from the volume entry. Ceph boots and sandbox
+placement request no local disk here. PostgreSQL charges only the remainder
+in each dimension. A provisional agent charge can disappear on failure, so
+the next report recomputes that remainder until the footprint has settled.
+Burstable growth still requires its separate enforcement acknowledgement.
+
+Upgrade agents first. Agents without per-entry amounts supply no credit
+against a new placement charge, so capacity can appear lower until an
+upgraded agent sends a complete report.
 
 A live migration reserves its target the same way. That reservation lasts as
 long as the move may take, because the target reports nothing for the VM until
 it arrives. The candidates are first narrowed to agents that can take the VM:
 same site, a CPU that suits the VM's type, and live-migration and Ceph support.
 
-If Valkey is unavailable, reservation calls fail open and placement proceeds
-unreserved. The agent's own admission still prevents overcommit.
+If Valkey is unavailable, selection proceeds without a key. The database
+still serializes VM and sandbox assignments. The agent checks capacity again
+before admitting local work.
 
 ## How placement failures surface
 
@@ -254,7 +270,7 @@ The agent reports `HostMemoryAccounting`: `physicalBytes`, `hostReservedBytes`,
 `max(0, physical - host reserve - workload effective)`; an unknown inventory
 reports zero remaining bytes. `AgentResources.totalMemory` remains physical and
 `availableMemory` is already net of both reservations. Placement subtracts only
-coordination claims from that available value, never the host reserve again.
+pending database and coordination charges from that available value.
 
 `WorkloadMemoryReservation` defines each workload commitment. QEMU reserves its
 architecture-aligned virtio-mem region plus the host's configured QEMU allowance

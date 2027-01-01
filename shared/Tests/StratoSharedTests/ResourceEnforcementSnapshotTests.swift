@@ -4,6 +4,21 @@ import Testing
 
 @Suite("Resource enforcement wire contract")
 struct ResourceEnforcementSnapshotTests {
+    @Test func placementAmountsRoundTripWithExplicitZero() throws {
+        var vm = ObservedVMState(vmId: UUID(), status: .unknown, observedGeneration: 0)
+        #expect(try throughProtobuf(vm).hasAccountedCpuMicroUnits == false)
+        vm.accountedCpuMicroUnits = 0
+        vm.accountedMemoryBytes = 123
+        var sandbox = ObservedSandboxState(sandboxId: UUID(), status: .running, observedGeneration: 1)
+        sandbox.accountedCpuMicroUnits = 250_000
+        sandbox.accountedMemoryBytes = 456
+        var volume = ObservedVolumeState(volumeId: UUID(), present: true, observedGeneration: 1)
+        volume.accountedDiskBytes = 789
+        #expect(try throughProtobuf(vm) == vm)
+        #expect(try throughProtobuf(sandbox) == sandbox)
+        #expect(try throughProtobuf(volume) == volume)
+    }
+
     @Test func snapshotRoundTripPreservesAppliedIdentityAndAccounting() throws {
         let snapshot = try WorkloadResourceClassSnapshot(
             classID: WorkloadResourceClassSnapshot.burstableID, siteID: UUID(), revision: 3, policy: .burstable)

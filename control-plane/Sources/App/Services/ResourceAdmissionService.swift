@@ -4,12 +4,15 @@ import SQLKit
 import StratoShared
 import Vapor
 
-/// Serializes durable growth charges and coherent report acceptance on the
+/// Serializes placement and growth charges and coherent report acceptance on the
 /// agent row. Callers use a transaction; no expiring key is a source of truth.
 enum ResourceAdmissionService {
     static func lockedState(agentID: UUID, on db: any Database) async throws -> (Agent, AgentResourceAdmission) {
         let sql = try db.requireSQL()
-        try await sql.raw("SELECT id FROM agents WHERE id = \(bind: agentID) FOR UPDATE").run()
+        // acceptsNewWork already holds KEY SHARE. NO KEY UPDATE conflicts
+        // with other admission writers without an upgrade deadlock between
+        // two placements that both passed that gate.
+        try await sql.raw("SELECT id FROM agents WHERE id = \(bind: agentID) FOR NO KEY UPDATE").run()
         guard let agent = try await Agent.find(agentID, on: db) else { throw Abort(.notFound) }
         let row = try await AgentResourceAdmission.find(agentID, on: db) ?? AgentResourceAdmission(agentID: agentID)
         return (agent, row)
@@ -39,8 +42,27 @@ enum ResourceAdmissionService {
                 : WorkloadResourceClassPolicy.guaranteed.cpuMicroUnits(cpus: Int(raw.availableCpu)))
         return .init(
             memory: pending.memory >= raw.availableMemory ? 0 : raw.availableMemory - pending.memory,
-            disk: max(0, raw.availableDisk),
+            disk: pending.disk >= raw.availableDisk ? 0 : raw.availableDisk - pending.disk,
             cpuMicroUnits: pending.cpuMicroUnits >= cpu ? 0 : cpu - pending.cpuMicroUnits)
+    }
+
+    /// Lock before the final fit check. Selection may predate both a report
+    /// and another assignment, even when coordination is available.
+    static func stagePlacement(
+        _ claim: PlacementCommitment, agentID: UUID, on db: any Database
+    ) async throws -> Bool {
+        let (agent, row) = try await lockedState(agentID: agentID, on: db)
+        let free = capacity(agent: agent, state: row.state)
+        guard agent.status == .online, !agent.cordoned,
+            claim.promised.cpuMicroUnits <= free.cpuMicroUnits, claim.promised.memory <= free.memory,
+            claim.promised.disk <= free.disk
+        else { return false }
+        var placements = row.state.placements ?? []
+        guard !placements.contains(where: { $0.workloadID == claim.workloadID }) else { return false }
+        placements.append(claim)
+        row.state.placements = placements
+        try await row.save(on: db)
+        return true
     }
 
     /// Must run in the SAME transaction as sizing/snapshot/ledger/generation.
@@ -96,6 +118,10 @@ enum ResourceAdmissionService {
         let report = normalized
         return try await db.transaction { tx in
             let (agent, row) = try await lockedState(agentID: agentID, on: tx)
+            guard UUID(uuidString: report.agentID) == agentID else { return .refused }
+            if let current = try await InventorySessionFence.current(agentID: agentID, on: tx), current != sessionID {
+                return .refused
+            }
             guard report.hasResourceEnforcement else {
                 return row.state.bootID == nil ? .legacy : .refused
             }
@@ -110,7 +136,15 @@ enum ResourceAdmissionService {
                 return .refused
             }
             var released: [String] = []
-            if snapshot.inventoryComplete, inventoryComplete, accountingConsistent(report) {
+            var complete = snapshot.inventoryComplete && inventoryComplete && accountingConsistent(report)
+            if complete, let placements = row.state.placements, !placements.isEmpty {
+                if let accounting = PlacementAccounting(report) {
+                    row.state.placements = try await accounting.reconcile(placements, agentID: agentID, on: tx)
+                } else {
+                    complete = false
+                }
+            }
+            if complete {
                 let keys = try snapshot.acknowledgements.values.map {
                     "\($0.kind.protocolValue):\(try UUID(protocolString: $0.workloadID).uuidString)"
                 }
@@ -137,8 +171,7 @@ enum ResourceAdmissionService {
             row.state.sequence = snapshot.sequence
             row.state.requestID = report.requestID
             row.state.resources = report.resources
-            row.state.inventoryComplete =
-                snapshot.inventoryComplete && inventoryComplete && accountingConsistent(report)
+            row.state.inventoryComplete = complete
             try await row.save(on: tx)
             agent.updateAvailableResources(report.resources)
             try await agent.save(on: tx)

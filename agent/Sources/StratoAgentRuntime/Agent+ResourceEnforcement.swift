@@ -93,7 +93,7 @@ extension Agent {
     /// accompanies that exact report.resources; independent pressure caches
     /// never authorize acknowledgement.
     func captureResourceEnforcement(observedVMs: [ObservedVMState], observedSandboxes: [ObservedSandboxState]) async
-        -> (resources: AgentResources, enforcement: ResourceEnforcementSnapshot?)
+        -> (resources: AgentResources, enforcement: ResourceEnforcementSnapshot?, amounts: [String: HostReservation])
     {
         let capture = resourceEnforcementProducer.capture()
         let identityBefore = resourceAccountingIdentity()
@@ -142,14 +142,17 @@ extension Agent {
             ledgerRevisionBefore: ledgerBefore, ledgerRevisionAfter: capacityAdmissionLedger.revision,
             inventoryStable: stable, evidence: evidence, sampledAt: Date(),
             pageSize: BurstableCgroupEnforcement.hostPageSizeBytes)
-        if let snapshot { return (agentResources(from: after), snapshot) }
+        if let snapshot {
+            let amounts = capacityAdmissionLedger.accountedReservations(in: after.workloadReservations)
+            return (agentResources(from: after), snapshot, amounts)
+        }
         // A legacy nil would let stale accepted capacity remain authoritative
         // after restart or a failed fence. Report explicit unknown instead.
         let unknown = HostCapacitySnapshot(
             total: after.total, reserved: after.reserved,
             inventoryKnown: false, diskInventoryKnown: false, hostReservedMemoryBytes: after.hostReservedMemoryBytes,
             qemuOverheadBytes: after.qemuOverheadBytes, workloadReservations: after.workloadReservations)
-        return (agentResources(from: unknown), resourceEnforcementProducer.incompleteSnapshot(sampledAt: Date()))
+        return (agentResources(from: unknown), resourceEnforcementProducer.incompleteSnapshot(sampledAt: Date()), [:])
     }
 
     private func resourceAccountingIdentity() -> Data? {

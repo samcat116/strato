@@ -13,7 +13,7 @@ what happens during deploys and failures.
 | Agent liveness | Valkey `agent:{key}:presence` (TTL 60s) | Refreshed on every heartbeat |
 | Desired-state doorbell | Valkey pub/sub `agent:doorbell` | One fleet-wide broadcast. Latency optimization only |
 | Policy-set change broadcast | Valkey pub/sub `policy-set:version` | Every replica refreshes its compiled Cedar policy set; backstopped by a 30s periodic re-read |
-| Placement reservations | Valkey `resv:agent:{agentId}:*` (TTL 120s) | See [scheduler](./scheduler.md) |
+| Placement reservations | PostgreSQL assignment charges and provisional Valkey `resv:agent:{agentId}:*` (TTL 120s) | See [scheduler](./scheduler.md) |
 | Sweep locks | Valkey `lock:sweep:{name}` (TTL 25s) | Make the singleton sweeps run on one replica per tick |
 | Agent socket route | Valkey `agent:{key}:replica` | Which replica holds an agent's socket; used only for one-way delivery to live sessions and recorded commands |
 | Minted exec sessions waiting for a client | Valkey `guest-session:{id}:pending` (TTL 60s) | Lets a client attach on a different replica from the one that minted. The attach is decided in PostgreSQL, so one client wins. Holds the command and its environment for that minute |
@@ -217,10 +217,9 @@ session kind; another kind of session joins by registering a receiver.
 - **Coordination-store outage.** Coordination fails open. Agents keep
   converging on their unconditional refetch. Every coordination command has a
   two-second deadline. Doorbells are unavailable until Valkey returns, so
-  convergence falls back to the agent's poll interval. Without placement
-  reservations two replicas can select the same last-reported capacity; the
-  node admits one create and refuses the other, which becomes degraded and can
-  be retried. `/health/ready` reports `coordination: degraded` and keeps
+  convergence falls back to the agent's poll interval. Two replicas can select
+  the same last-reported capacity. VM and sandbox assignments recheck it
+  under a PostgreSQL row lock before committing. `/health/ready` reports `coordination: degraded` and keeps
   serving traffic.
 - **Session-store outage.** Browser authentication has no fail-open path. Every
   signed-in user is logged out and must re-authenticate with a passkey. Agents

@@ -4970,6 +4970,26 @@ extension Strato_Agent_V1_ObservedSandboxState {
             }
         }
     }
+    var _jsonAccountedCpuMicroUnits: Int64? {
+        get { hasAccountedCpuMicroUnits ? (accountedCpuMicroUnits) : nil }
+        set {
+            if let value = newValue {
+                self.accountedCpuMicroUnits = value
+            } else {
+                clearAccountedCpuMicroUnits()
+            }
+        }
+    }
+    var _jsonAccountedMemoryBytes: Int64? {
+        get { hasAccountedMemoryBytes ? (accountedMemoryBytes) : nil }
+        set {
+            if let value = newValue {
+                self.accountedMemoryBytes = value
+            } else {
+                clearAccountedMemoryBytes()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedSecurityGroupState {
@@ -5717,6 +5737,26 @@ extension Strato_Agent_V1_ObservedVMState {
             }
         }
     }
+    var _jsonAccountedCpuMicroUnits: Int64? {
+        get { hasAccountedCpuMicroUnits ? (accountedCpuMicroUnits) : nil }
+        set {
+            if let value = newValue {
+                self.accountedCpuMicroUnits = value
+            } else {
+                clearAccountedCpuMicroUnits()
+            }
+        }
+    }
+    var _jsonAccountedMemoryBytes: Int64? {
+        get { hasAccountedMemoryBytes ? (accountedMemoryBytes) : nil }
+        set {
+            if let value = newValue {
+                self.accountedMemoryBytes = value
+            } else {
+                clearAccountedMemoryBytes()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedVolumeState {
@@ -5848,6 +5888,16 @@ extension Strato_Agent_V1_ObservedVolumeState {
                 self.restoreGeneration = value
             } else {
                 clearRestoreGeneration()
+            }
+        }
+    }
+    var _jsonAccountedDiskBytes: Int64? {
+        get { hasAccountedDiskBytes ? (accountedDiskBytes) : nil }
+        set {
+            if let value = newValue {
+                self.accountedDiskBytes = value
+            } else {
+                clearAccountedDiskBytes()
             }
         }
     }

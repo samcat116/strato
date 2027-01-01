@@ -174,10 +174,11 @@ struct BurstableWorkloadTests {
             let state = try #require(try await AgentResourceAdmission.find(f.agentID, on: f.app.db)).state
             #expect(state.pending.map(\.cpuMicroUnits) == [500_000])
 
-            // Half a CPU is left, so one more vCPU fits and two do not.
+            // The original quarter and the new half both remain charged.
+            #expect(state.amounts.cpuMicroUnits == 750_000)
             try await resize(f, vm, ["cpu": 4]) {
                 #expect($0.status == .conflict)
-                #expect($0.body.string.contains("0.50 physical CPUs"), "\($0.body.string)")
+                #expect($0.body.string.contains("0.25 physical CPUs"), "\($0.body.string)")
             }
             #expect(try await VM.find(vm.id, on: f.app.db)?.cpu == 2)
         }

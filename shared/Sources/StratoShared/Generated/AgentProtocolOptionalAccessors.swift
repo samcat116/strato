@@ -6936,6 +6936,20 @@ extension Strato_Agent_V1_ObservedSandboxState {
             if let newValue { suspensionStorageEstimateBytes = newValue } else { clearSuspensionStorageEstimateBytes() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAccountedCpuMicroUnits: Int64? {
+        get { hasAccountedCpuMicroUnits ? accountedCpuMicroUnits : nil }
+        set {
+            if let newValue { accountedCpuMicroUnits = newValue } else { clearAccountedCpuMicroUnits() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAccountedMemoryBytes: Int64? {
+        get { hasAccountedMemoryBytes ? accountedMemoryBytes : nil }
+        set {
+            if let newValue { accountedMemoryBytes = newValue } else { clearAccountedMemoryBytes() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedSecurityGroupState {
@@ -7524,6 +7538,20 @@ extension Strato_Agent_V1_ObservedVMState {
             if let newValue { guestIdentityObservation = newValue } else { clearGuestIdentityObservation() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAccountedCpuMicroUnits: Int64? {
+        get { hasAccountedCpuMicroUnits ? accountedCpuMicroUnits : nil }
+        set {
+            if let newValue { accountedCpuMicroUnits = newValue } else { clearAccountedCpuMicroUnits() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAccountedMemoryBytes: Int64? {
+        get { hasAccountedMemoryBytes ? accountedMemoryBytes : nil }
+        set {
+            if let newValue { accountedMemoryBytes = newValue } else { clearAccountedMemoryBytes() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedVolumeState {
@@ -7623,6 +7651,13 @@ extension Strato_Agent_V1_ObservedVolumeState {
         get { hasRestoreGeneration ? restoreGeneration : nil }
         set {
             if let newValue { restoreGeneration = newValue } else { clearRestoreGeneration() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAccountedDiskBytes: Int64? {
+        get { hasAccountedDiskBytes ? accountedDiskBytes : nil }
+        set {
+            if let newValue { accountedDiskBytes = newValue } else { clearAccountedDiskBytes() }
         }
     }
 }

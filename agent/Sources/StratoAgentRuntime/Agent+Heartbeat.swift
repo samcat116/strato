@@ -538,7 +538,8 @@ extension Agent {
                     }
                 }
                 volumeCommittedSizes = volumeCommittedSizes.filter { inventory[$0.key] != nil }
-                for bytes in volumeCommittedSizes.values {
+                for (id, bytes) in volumeCommittedSizes {
+                    workloadReservations["volume:\(id)"] = HostReservation(diskBytes: bytes)
                     reserved = reserved.addingSaturating(HostReservation(diskBytes: bytes))
                 }
             } catch {

@@ -17914,6 +17914,28 @@ public nonisolated struct Strato_Agent_V1_ObservedSandboxState: @unchecked Senda
   /// Clears the value of `suspensionStorageEstimateBytes`. Subsequent reads from it will return its default value.
   public mutating func clearSuspensionStorageEstimateBytes() {_uniqueStorage()._suspensionStorageEstimateBytes = nil}
 
+  /// Amount included in this report’s coherent host resource snapshot, including provisional claims.
+  /// Optional:
+  public var accountedCpuMicroUnits: Int64 {
+    get {_storage._accountedCpuMicroUnits ?? 0}
+    set {_uniqueStorage()._accountedCpuMicroUnits = newValue}
+  }
+  /// Returns true if `accountedCpuMicroUnits` has been explicitly set.
+  public var hasAccountedCpuMicroUnits: Bool {_storage._accountedCpuMicroUnits != nil}
+  /// Clears the value of `accountedCpuMicroUnits`. Subsequent reads from it will return its default value.
+  public mutating func clearAccountedCpuMicroUnits() {_uniqueStorage()._accountedCpuMicroUnits = nil}
+
+  /// Amount included in this report’s coherent host resource snapshot, including provisional claims.
+  /// Optional:
+  public var accountedMemoryBytes: Int64 {
+    get {_storage._accountedMemoryBytes ?? 0}
+    set {_uniqueStorage()._accountedMemoryBytes = newValue}
+  }
+  /// Returns true if `accountedMemoryBytes` has been explicitly set.
+  public var hasAccountedMemoryBytes: Bool {_storage._accountedMemoryBytes != nil}
+  /// Clears the value of `accountedMemoryBytes`. Subsequent reads from it will return its default value.
+  public mutating func clearAccountedMemoryBytes() {_uniqueStorage()._accountedMemoryBytes = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -19063,6 +19085,28 @@ public nonisolated struct Strato_Agent_V1_ObservedVMState: @unchecked Sendable {
   /// Clears the value of `guestIdentityObservation`. Subsequent reads from it will return its default value.
   public mutating func clearGuestIdentityObservation() {_uniqueStorage()._guestIdentityObservation = nil}
 
+  /// Amount included in this report’s coherent host resource snapshot, including provisional claims.
+  /// Optional:
+  public var accountedCpuMicroUnits: Int64 {
+    get {_storage._accountedCpuMicroUnits ?? 0}
+    set {_uniqueStorage()._accountedCpuMicroUnits = newValue}
+  }
+  /// Returns true if `accountedCpuMicroUnits` has been explicitly set.
+  public var hasAccountedCpuMicroUnits: Bool {_storage._accountedCpuMicroUnits != nil}
+  /// Clears the value of `accountedCpuMicroUnits`. Subsequent reads from it will return its default value.
+  public mutating func clearAccountedCpuMicroUnits() {_uniqueStorage()._accountedCpuMicroUnits = nil}
+
+  /// Amount included in this report’s coherent host resource snapshot, including provisional claims.
+  /// Optional:
+  public var accountedMemoryBytes: Int64 {
+    get {_storage._accountedMemoryBytes ?? 0}
+    set {_uniqueStorage()._accountedMemoryBytes = newValue}
+  }
+  /// Returns true if `accountedMemoryBytes` has been explicitly set.
+  public var hasAccountedMemoryBytes: Bool {_storage._accountedMemoryBytes != nil}
+  /// Clears the value of `accountedMemoryBytes`. Subsequent reads from it will return its default value.
+  public mutating func clearAccountedMemoryBytes() {_uniqueStorage()._accountedMemoryBytes = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -19290,6 +19334,17 @@ public nonisolated struct Strato_Agent_V1_ObservedVolumeState: @unchecked Sendab
   public var hasRestoreGeneration: Bool {_storage._restoreGeneration != nil}
   /// Clears the value of `restoreGeneration`. Subsequent reads from it will return its default value.
   public mutating func clearRestoreGeneration() {_uniqueStorage()._restoreGeneration = nil}
+
+  /// Amount included in this report’s coherent host resource snapshot, including provisional claims.
+  /// Optional:
+  public var accountedDiskBytes: Int64 {
+    get {_storage._accountedDiskBytes ?? 0}
+    set {_uniqueStorage()._accountedDiskBytes = newValue}
+  }
+  /// Returns true if `accountedDiskBytes` has been explicitly set.
+  public var hasAccountedDiskBytes: Bool {_storage._accountedDiskBytes != nil}
+  /// Clears the value of `accountedDiskBytes`. Subsequent reads from it will return its default value.
+  public mutating func clearAccountedDiskBytes() {_uniqueStorage()._accountedDiskBytes = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -36103,7 +36158,7 @@ nonisolated extension Strato_Agent_V1_ObservedPortMembershipState: SwiftProtobuf
 
 nonisolated extension Strato_Agent_V1_ObservedSandboxState: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ObservedSandboxState"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}sandbox_id\0\u{1}status\0\u{3}observed_generation\0\u{3}convergence_phase\0\u{3}last_error\0\u{3}failed_generation\0\u{3}failure_classification\0\u{3}exit_code\0\u{3}resource_telemetry\0\u{3}idle_activity\0\u{1}suspension\0\u{3}suspension_storage_reserved_bytes\0\u{3}suspension_storage_estimate_bytes\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}sandbox_id\0\u{1}status\0\u{3}observed_generation\0\u{3}convergence_phase\0\u{3}last_error\0\u{3}failed_generation\0\u{3}failure_classification\0\u{3}exit_code\0\u{3}resource_telemetry\0\u{3}idle_activity\0\u{1}suspension\0\u{3}suspension_storage_reserved_bytes\0\u{3}suspension_storage_estimate_bytes\0\u{3}accounted_cpu_micro_units\0\u{3}accounted_memory_bytes\0")
 
   fileprivate class _StorageClass {
     var _sandboxID: String? = nil
@@ -36119,6 +36174,8 @@ nonisolated extension Strato_Agent_V1_ObservedSandboxState: SwiftProtobuf.Messag
     var _suspension: Strato_Agent_V1_SandboxSuspensionEvidence? = nil
     var _suspensionStorageReservedBytes: Int64? = nil
     var _suspensionStorageEstimateBytes: Int64? = nil
+    var _accountedCpuMicroUnits: Int64? = nil
+    var _accountedMemoryBytes: Int64? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -36142,6 +36199,8 @@ nonisolated extension Strato_Agent_V1_ObservedSandboxState: SwiftProtobuf.Messag
       _suspension = source._suspension
       _suspensionStorageReservedBytes = source._suspensionStorageReservedBytes
       _suspensionStorageEstimateBytes = source._suspensionStorageEstimateBytes
+      _accountedCpuMicroUnits = source._accountedCpuMicroUnits
+      _accountedMemoryBytes = source._accountedMemoryBytes
     }
   }
 
@@ -36173,6 +36232,8 @@ nonisolated extension Strato_Agent_V1_ObservedSandboxState: SwiftProtobuf.Messag
         case 11: try { try decoder.decodeSingularMessageField(value: &_storage._suspension) }()
         case 12: try { try decoder.decodeSingularInt64Field(value: &_storage._suspensionStorageReservedBytes) }()
         case 13: try { try decoder.decodeSingularInt64Field(value: &_storage._suspensionStorageEstimateBytes) }()
+        case 14: try { try decoder.decodeSingularInt64Field(value: &_storage._accountedCpuMicroUnits) }()
+        case 15: try { try decoder.decodeSingularInt64Field(value: &_storage._accountedMemoryBytes) }()
         default: break
         }
       }
@@ -36224,6 +36285,12 @@ nonisolated extension Strato_Agent_V1_ObservedSandboxState: SwiftProtobuf.Messag
       try { if let v = _storage._suspensionStorageEstimateBytes {
         try visitor.visitSingularInt64Field(value: v, fieldNumber: 13)
       } }()
+      try { if let v = _storage._accountedCpuMicroUnits {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 14)
+      } }()
+      try { if let v = _storage._accountedMemoryBytes {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 15)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -36246,6 +36313,8 @@ nonisolated extension Strato_Agent_V1_ObservedSandboxState: SwiftProtobuf.Messag
         if _storage._suspension != rhs_storage._suspension {return false}
         if _storage._suspensionStorageReservedBytes != rhs_storage._suspensionStorageReservedBytes {return false}
         if _storage._suspensionStorageEstimateBytes != rhs_storage._suspensionStorageEstimateBytes {return false}
+        if _storage._accountedCpuMicroUnits != rhs_storage._accountedCpuMicroUnits {return false}
+        if _storage._accountedMemoryBytes != rhs_storage._accountedMemoryBytes {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -36899,7 +36968,7 @@ nonisolated extension Strato_Agent_V1_ObservedTeardownRefusal: SwiftProtobuf.Mes
 
 nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ObservedVMState"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}vm_id\0\u{1}status\0\u{3}observed_generation\0\u{3}convergence_phase\0\u{3}last_error\0\u{3}failed_generation\0\u{3}failure_classification\0\u{3}guest_info\0\u{3}guest_agent_observation\0\u{3}guest_config_observation\0\u{3}guest_config_failed_generation\0\u{3}memory_stats\0\u{3}resource_telemetry\0\u{3}applied_network_interface_ids\0\u{3}guest_identity_observation\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}vm_id\0\u{1}status\0\u{3}observed_generation\0\u{3}convergence_phase\0\u{3}last_error\0\u{3}failed_generation\0\u{3}failure_classification\0\u{3}guest_info\0\u{3}guest_agent_observation\0\u{3}guest_config_observation\0\u{3}guest_config_failed_generation\0\u{3}memory_stats\0\u{3}resource_telemetry\0\u{3}applied_network_interface_ids\0\u{3}guest_identity_observation\0\u{3}accounted_cpu_micro_units\0\u{3}accounted_memory_bytes\0")
 
   fileprivate class _StorageClass {
     var _vmID: String? = nil
@@ -36917,6 +36986,8 @@ nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, Sw
     var _resourceTelemetry: Strato_Agent_V1_WorkloadResourceTelemetry? = nil
     var _appliedNetworkInterfaceIds: Strato_Agent_V1_ObservedVMStateAppliedNetworkInterfaceIdsSection? = nil
     var _guestIdentityObservation: Strato_Agent_V1_GuestIdentityObservation? = nil
+    var _accountedCpuMicroUnits: Int64? = nil
+    var _accountedMemoryBytes: Int64? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -36942,6 +37013,8 @@ nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, Sw
       _resourceTelemetry = source._resourceTelemetry
       _appliedNetworkInterfaceIds = source._appliedNetworkInterfaceIds
       _guestIdentityObservation = source._guestIdentityObservation
+      _accountedCpuMicroUnits = source._accountedCpuMicroUnits
+      _accountedMemoryBytes = source._accountedMemoryBytes
     }
   }
 
@@ -36975,6 +37048,8 @@ nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, Sw
         case 13: try { try decoder.decodeSingularMessageField(value: &_storage._resourceTelemetry) }()
         case 14: try { try decoder.decodeSingularMessageField(value: &_storage._appliedNetworkInterfaceIds) }()
         case 15: try { try decoder.decodeSingularMessageField(value: &_storage._guestIdentityObservation) }()
+        case 16: try { try decoder.decodeSingularInt64Field(value: &_storage._accountedCpuMicroUnits) }()
+        case 17: try { try decoder.decodeSingularInt64Field(value: &_storage._accountedMemoryBytes) }()
         default: break
         }
       }
@@ -37032,6 +37107,12 @@ nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, Sw
       try { if let v = _storage._guestIdentityObservation {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 15)
       } }()
+      try { if let v = _storage._accountedCpuMicroUnits {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 16)
+      } }()
+      try { if let v = _storage._accountedMemoryBytes {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 17)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -37056,6 +37137,8 @@ nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, Sw
         if _storage._resourceTelemetry != rhs_storage._resourceTelemetry {return false}
         if _storage._appliedNetworkInterfaceIds != rhs_storage._appliedNetworkInterfaceIds {return false}
         if _storage._guestIdentityObservation != rhs_storage._guestIdentityObservation {return false}
+        if _storage._accountedCpuMicroUnits != rhs_storage._accountedCpuMicroUnits {return false}
+        if _storage._accountedMemoryBytes != rhs_storage._accountedMemoryBytes {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -37067,7 +37150,7 @@ nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, Sw
 
 nonisolated extension Strato_Agent_V1_ObservedVolumeState: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ObservedVolumeState"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}volume_id\0\u{1}present\0\u{1}attachment\0\u{3}size_bytes\0\u{3}attached_vm_id\0\u{3}observed_generation\0\u{3}convergence_phase\0\u{3}last_error\0\u{3}failed_generation\0\u{3}failure_classification\0\u{3}io_limits\0\u{3}block_policy\0\u{3}io_observed_rate\0\u{3}restore_generation\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}volume_id\0\u{1}present\0\u{1}attachment\0\u{3}size_bytes\0\u{3}attached_vm_id\0\u{3}observed_generation\0\u{3}convergence_phase\0\u{3}last_error\0\u{3}failed_generation\0\u{3}failure_classification\0\u{3}io_limits\0\u{3}block_policy\0\u{3}io_observed_rate\0\u{3}restore_generation\0\u{3}accounted_disk_bytes\0")
 
   fileprivate class _StorageClass {
     var _volumeID: String? = nil
@@ -37084,6 +37167,7 @@ nonisolated extension Strato_Agent_V1_ObservedVolumeState: SwiftProtobuf.Message
     var _blockPolicy: Strato_Agent_V1_AppliedBlockDevicePolicy? = nil
     var _ioObservedRate: Strato_Agent_V1_VolumeIOObservedRate? = nil
     var _restoreGeneration: Int64? = nil
+    var _accountedDiskBytes: Int64? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -37108,6 +37192,7 @@ nonisolated extension Strato_Agent_V1_ObservedVolumeState: SwiftProtobuf.Message
       _blockPolicy = source._blockPolicy
       _ioObservedRate = source._ioObservedRate
       _restoreGeneration = source._restoreGeneration
+      _accountedDiskBytes = source._accountedDiskBytes
     }
   }
 
@@ -37140,6 +37225,7 @@ nonisolated extension Strato_Agent_V1_ObservedVolumeState: SwiftProtobuf.Message
         case 12: try { try decoder.decodeSingularMessageField(value: &_storage._blockPolicy) }()
         case 13: try { try decoder.decodeSingularMessageField(value: &_storage._ioObservedRate) }()
         case 14: try { try decoder.decodeSingularInt64Field(value: &_storage._restoreGeneration) }()
+        case 15: try { try decoder.decodeSingularInt64Field(value: &_storage._accountedDiskBytes) }()
         default: break
         }
       }
@@ -37194,6 +37280,9 @@ nonisolated extension Strato_Agent_V1_ObservedVolumeState: SwiftProtobuf.Message
       try { if let v = _storage._restoreGeneration {
         try visitor.visitSingularInt64Field(value: v, fieldNumber: 14)
       } }()
+      try { if let v = _storage._accountedDiskBytes {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 15)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -37217,6 +37306,7 @@ nonisolated extension Strato_Agent_V1_ObservedVolumeState: SwiftProtobuf.Message
         if _storage._blockPolicy != rhs_storage._blockPolicy {return false}
         if _storage._ioObservedRate != rhs_storage._ioObservedRate {return false}
         if _storage._restoreGeneration != rhs_storage._restoreGeneration {return false}
+        if _storage._accountedDiskBytes != rhs_storage._accountedDiskBytes {return false}
         return true
       }
       if !storagesAreEqual {return false}

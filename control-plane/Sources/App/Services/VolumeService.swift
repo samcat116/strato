@@ -420,7 +420,7 @@ enum VolumeService {
         memberAgentIds: [String],
         requiresIOLimits: Bool = false,
         at instant: ClusterInstant,
-        coordination: CoordinationService
+        coordination: CoordinationService, on db: (any Database)? = nil
     ) async throws -> Agent {
         let eligible = eligibleLocalVolumeAgents(
             from: agents,
@@ -429,6 +429,23 @@ enum VolumeService {
             at: instant)
         let ids = eligible.compactMap { $0.id?.uuidString }
         let reservationId = volumeReservationID(volumeId)
+        // Local boot volume commitments outlive the selection key and
+        // compete with standalone volumes for the same disk.
+        var diskByID: [UUID: Int64] = [:]
+        if let db, !ids.isEmpty {
+            let rows = try await AgentResourceAdmission.query(on: db)
+                .filter(\.$id ~~ eligible.compactMap(\.id)).all()
+            let states = Dictionary(uniqueKeysWithValues: rows.compactMap { row in
+                row.id.map { ($0, row.state) }
+            })
+            for agent in eligible {
+                guard let id = agent.id, let state = states[id] else { continue }
+                diskByID[id] = ResourceAdmissionService.capacity(agent: agent, state: state).disk
+            }
+        }
+        func available(_ agent: Agent) -> Int64 {
+            agent.id.flatMap { diskByID[$0] } ?? agent.availableDisk
+        }
 
         for _ in 1...max(1, eligible.count + 2) {
             let active = await coordination.activeReservations(agentIds: ids)
@@ -436,7 +453,7 @@ enum VolumeService {
                 let selected = eligible.first(where: { agent in
                     guard let id = agent.id?.uuidString else { return false }
                     let reserved = max(Int64(0), active[id]?.disk ?? 0)
-                    let effective = reserved >= agent.availableDisk ? 0 : agent.availableDisk - reserved
+                    let effective = max(0, available(agent) - reserved)
                     return effective >= sizeBytes
                 }), let agentId = selected.id?.uuidString
             else {
@@ -447,7 +464,7 @@ enum VolumeService {
                         let reserved = max(Int64(0), active[id]?.disk ?? 0)
                         return (
                             agent.name,
-                            reserved >= agent.availableDisk ? 0 : agent.availableDisk - reserved
+                            max(0, available(agent) - reserved)
                         )
                     })
             }
@@ -459,7 +476,7 @@ enum VolumeService {
                 capacity: ReservationAmounts(
                     cpu: selected.availableCPU,
                     memory: selected.availableMemory,
-                    disk: selected.availableDisk))
+                    disk: available(selected)))
             {
                 return selected
             }
@@ -467,7 +484,7 @@ enum VolumeService {
 
         throw InsufficientHostDisk(
             required: sizeBytes,
-            candidates: eligible.map { ($0.name, $0.availableDisk) })
+            candidates: eligible.map { ($0.name, available($0)) })
     }
 
     static func volumeReservationID(_ volumeId: UUID) -> String {

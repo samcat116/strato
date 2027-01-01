@@ -515,8 +515,8 @@ final class SchedulerService: Sendable {
     /// re-runs with fresh reservation data — the now-full agent drops out in
     /// the resource filter — until placement succeeds or no agent fits.
     ///
-    /// The reservation is released by the caller on send failure or once the
-    /// agent starts reporting the VM; its TTL is the backstop.
+    /// Placement drops this key after committing its durable charge or
+    /// rolling back. A migration keeps its key until the move settles.
     func selectAndReserveAgent(
         requirements: VMPlacementRequirements,
         vmId: String,

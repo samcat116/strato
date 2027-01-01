@@ -66,10 +66,8 @@ A sandbox is described by `SandboxSpec`
   [Quotas, TTL, and expiry](#quotas-ttl-and-expiry)) and places onto an agent
   that advertised the sandbox runtime (see
   [Placement gating](#placement-gating)).
-  Placement rides the same `filterEligibleAgents` pipeline and Valkey
-  placement reservations as VMs; the reservation releases on the same
-  triggers (send failure, the agent's observed-state reports accounting for
-  the sandbox, deletion confirmation, TTL backstop).
+  Sandboxes use the same [placement reservations](./scheduler.md#placement-reservations)
+  as VMs. The database retains the CPU and memory charge through convergence.
 - Sandboxes reference images by OCI ref only — they do not use the
   `Image`/`ImageArtifact` model at all.
 

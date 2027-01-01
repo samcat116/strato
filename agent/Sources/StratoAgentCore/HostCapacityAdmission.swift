@@ -274,12 +274,25 @@ public struct HostCapacityAdmissionLedger: Sendable {
     /// not already represented by that workload's observed footprint.
     public func provisionalReservation(excludingObserved workloads: [String: HostReservation]) -> HostReservation {
         claims.values.reduce(HostReservation()) { total, claim in
-            let observed = claim.workloadID.flatMap { workloads[$0] } ?? HostReservation()
-            let growth = HostReservation.positiveDelta(from: claim.baseline, to: observed)
-            let unobserved = claim.reservation.subtractingSaturating(
-                HostReservation(memoryBytes: growth.memoryBytes, cpuMicroUnits: growth.cpuMicroUnits))
-            return total.addingSaturating(unobserved)
+            total.addingSaturating(unobserved(claim, in: workloads))
         }
+    }
+
+    private func unobserved(_ claim: PendingClaim, in workloads: [String: HostReservation]) -> HostReservation {
+        let observed = claim.workloadID.flatMap { workloads[$0] } ?? HostReservation()
+        let growth = HostReservation.positiveDelta(from: claim.baseline, to: observed)
+        return claim.reservation.subtractingSaturating(growth)
+    }
+
+    /// Project the very same deltas used in the host total onto their owners.
+    /// Unattributed claims consume capacity but cannot acknowledge a placement.
+    public func accountedReservations(in workloads: [String: HostReservation]) -> [String: HostReservation] {
+        var amounts = workloads
+        for claim in claims.values {
+            guard let id = claim.workloadID else { continue }
+            amounts[id] = (amounts[id] ?? HostReservation()).addingSaturating(unobserved(claim, in: workloads))
+        }
+        return amounts
     }
 
     public mutating func claim(
