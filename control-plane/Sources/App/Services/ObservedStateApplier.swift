@@ -324,31 +324,9 @@ struct ObservedStateApplier {
             .filter(\.$hypervisorId == report.agentID)
             .all()
 
-        // Only a workload no agent has ever confirmed can still own a placement
-        // reservation, and this report is that confirmation: once it appears
-        // here its resources are already reflected in the agent snapshot.
-        // `observedGeneration == 0` is what "no agent has confirmed this yet"
-        // means, and it replaces the pending-create lookup this used to do
-        // (STR-147) — same set, one fewer table. Steady-state reports have no
-        // unconfirmed workloads and therefore avoid the reservation-index
-        // SMEMBERS entirely.
-        let accountedReservationIDs =
-            dbVMs.compactMap { vm -> String? in
-                guard let id = vm.id, vm.observedGeneration == 0, reported[id] != nil else { return nil }
-                return id.uuidString
-            }
-            + dbSandboxes.compactMap { sandbox -> String? in
-                guard let id = sandbox.id, sandbox.observedGeneration == 0,
-                    reportedSandboxes[id] != nil
-                else { return nil }
-                return id.uuidString
-            }
-        if !accountedReservationIDs.isEmpty {
-            await app.coordination.releaseReservations(
-                agentId: report.agentID,
-                vmIds: accountedReservationIDs
-            )
-        }
+        // Placement charges move from coordination to PostgreSQL at
+        // assignment and are reconciled by ResourceAdmissionService.accept.
+        // In-flight and failed creates also appear in these inventory lists.
 
         // Guest NIC state is another report-level batch. Only VMs whose
         // observation can read or clear guest data participate, so agents

@@ -27,7 +27,7 @@ enum ValkeyConfigurationError: Error, CustomStringConvertible {
 
 /// Resource amounts held by a placement reservation: what a VM being scheduled
 /// will consume on its agent before the agent's own resource reports reflect it.
-struct ReservationAmounts: Sendable, Equatable {
+struct ReservationAmounts: Codable, Sendable, Equatable {
     let cpuMicroUnits: Int64
     var cpu: Int { Int(cpuMicroUnits / 1_000_000 + (cpuMicroUnits % 1_000_000 == 0 ? 0 : 1)) }
     let memory: Int64

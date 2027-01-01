@@ -448,7 +448,7 @@ extension Agent {
                 reservation,
                 desiredWorkloadReservation: reservation,
                 snapshot: raw,
-                agentName: initialAgentID)
+                agentName: initialAgentID, workloadID: "volume:\(item.id)")
         } else {
             claim = nil
         }

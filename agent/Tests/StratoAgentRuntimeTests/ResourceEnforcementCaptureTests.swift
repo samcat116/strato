@@ -45,6 +45,8 @@ struct ResourceEnforcementCaptureTests {
         #expect(enforcement.inventoryComplete && enforcement.acknowledgements.values.isEmpty)
         #expect(captured.resources.availableCpuMicroUnits == 8_000_000 - reservation.cpuMicroUnits)
         #expect(captured.resources.memoryAccounting.workloadEffectiveBytes == reservation.effectiveMemoryBytes)
+        #expect(captured.amounts[id.uuidString]?.cpuMicroUnits == reservation.cpuMicroUnits)
+        #expect(captured.amounts[id.uuidString]?.memoryBytes == reservation.effectiveMemoryBytes)
         // A failed/in-progress retry withdraws the previous binding.
         await agent.resourceEnforcementWillConverge(item)
         #expect(await agent.enforcementApplicationCount() == 0)

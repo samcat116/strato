@@ -5156,6 +5156,12 @@ message ObservedSandboxState {
   // Next capture estimate, based on actual local files; absence means unsupported/unavailable.
   // Optional:
   optional int64 suspension_storage_estimate_bytes = 13;
+  // Amount included in this report’s coherent host resource snapshot, including provisional claims.
+  // Optional:
+  optional int64 accounted_cpu_micro_units = 14;
+  // Amount included in this report’s coherent host resource snapshot, including provisional claims.
+  // Optional:
+  optional int64 accounted_memory_bytes = 15;
 }
 
 // What the site's OVN topology authority observed after reconciling one
@@ -5567,6 +5573,12 @@ message ObservedVMState {
   // in convergence.
   // Optional:
   GuestIdentityObservation guest_identity_observation = 15;
+  // Amount included in this report’s coherent host resource snapshot, including provisional claims.
+  // Optional:
+  optional int64 accounted_cpu_micro_units = 16;
+  // Amount included in this report’s coherent host resource snapshot, including provisional claims.
+  // Optional:
+  optional int64 accounted_memory_bytes = 17;
 }
 
 // One volume's state as actually observed on an agent (ADR 0001 stage 5,
@@ -5674,6 +5686,9 @@ message ObservedVolumeState {
   // look, never "no restore was done".
   // Optional:
   optional int64 restore_generation = 14;
+  // Amount included in this report’s coherent host resource snapshot, including provisional claims.
+  // Optional:
+  optional int64 accounted_disk_bytes = 15;
 }
 
 // Operating system of a hypervisor host.

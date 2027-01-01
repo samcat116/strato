@@ -787,7 +787,7 @@ extension Agent {
                 ))
         }
 
-        let sandboxes = await observedSandboxStates(reconciler: reconciler)
+        var sandboxes = await observedSandboxStates(reconciler: reconciler)
         let unrecognized = await reconciler.unrecognizedWorkloads()
         let teardownRefusal = await reconciler.lastTeardownRefusal()
         let volumeRead: VolumeReportReads.Finished?
@@ -814,6 +814,27 @@ extension Agent {
         }
         let storageDevices = await storageDeviceInventory.snapshot()
         let resourceCapture = await captureResourceEnforcement(observedVMs: observed, observedSandboxes: sandboxes)
+        // The lists also include progress and failures without any footprint.
+        // Only the fenced resource sweep can say how much was actually counted.
+        if resourceCapture.enforcement?.inventoryComplete == true {
+            for index in observed.indices {
+                let amount = resourceCapture.amounts[observed[index].vmID] ?? HostReservation()
+                observed[index].accountedCpuMicroUnits = amount.cpuMicroUnits
+                observed[index].accountedMemoryBytes = amount.memoryBytes
+            }
+            for index in sandboxes.indices {
+                let amount = resourceCapture.amounts[sandboxes[index].sandboxID] ?? HostReservation()
+                sandboxes[index].accountedCpuMicroUnits = amount.cpuMicroUnits
+                sandboxes[index].accountedMemoryBytes = amount.memoryBytes
+            }
+            if var entries = volumes {
+                for index in entries.indices {
+                    let key = "volume:\(entries[index].volumeID)"
+                    entries[index].accountedDiskBytes = resourceCapture.amounts[key]?.diskBytes ?? 0
+                }
+                volumes = entries
+            }
+        }
         var report = ObservedStateReport(
             agentId: effectiveAgentID,
             vms: observed,

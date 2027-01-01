@@ -954,8 +954,8 @@ final class DesiredStateReconciliationTests {
         }
     }
 
-    @Test("A reported pending create releases its placement reservation")
-    func reportReleasesCreateReservation() async throws {
+    @Test("Inventory alone cannot release a selection key")
+    func reportRetainsSelectionKey() async throws {
         try await withVMTestApp { app, user, vm, _ in
             let agentId = try await self.registerAgent(
                 app: app, vm: vm, protocolMajor: Int(AgentProtocolCompatibility.major))
@@ -982,7 +982,7 @@ final class DesiredStateReconciliationTests {
                 fromAgentKey: agentKey("recon-agent")
             )
 
-            #expect(await app.coordination.activeReservations(agentIds: [agentId])[agentId] == .zero)
+            #expect(await app.coordination.activeReservations(agentIds: [agentId])[agentId] == reservation)
         }
     }
 

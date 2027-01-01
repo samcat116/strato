@@ -1228,12 +1228,11 @@ struct VMController: RouteCollection {
                 agentIDString] ?? .zero
         let reservedCPU = active.cpuMicroUnits
         let reservedMemory = max(Int64(0), active.memory)
-        let availableCPU =
-            agent.availableCPUMicroUnits
-            ?? WorkloadResourceClassPolicy.guaranteed.cpuMicroUnits(cpus: agent.availableCPU)
-        let effectiveCPUMicroUnits = reservedCPU >= availableCPU ? 0 : availableCPU - reservedCPU
+        let state = try await AgentResourceAdmission.find(agentID, on: req.db)?.state ?? .init()
+        let capacity = ResourceAdmissionService.capacity(agent: agent, state: state)
+        let effectiveCPUMicroUnits = max(0, capacity.cpuMicroUnits - reservedCPU)
         let effectiveCPU = Int(effectiveCPUMicroUnits / 1_000_000)
-        let effectiveMemory = reservedMemory >= agent.availableMemory ? 0 : agent.availableMemory - reservedMemory
+        let effectiveMemory = max(0, capacity.memory - reservedMemory)
         guard WorkloadResourceClassPolicy.guaranteed.cpuMicroUnits(cpus: cpuGrowth) <= effectiveCPUMicroUnits,
             memoryGrowth <= effectiveMemory
         else {

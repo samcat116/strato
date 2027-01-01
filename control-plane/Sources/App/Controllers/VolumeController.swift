@@ -345,7 +345,7 @@ struct VolumeController: RouteCollection {
                             memberAgentIds: pool.memberAgentIds,
                             requiresIOLimits: requestsIOLimits,
                             at: instant,
-                            coordination: app.coordination)
+                            coordination: app.coordination, on: db)
                         preselectedLocalAgentID = selected.id?.uuidString
                         reservationAgentID.withLockedValue { $0 = preselectedLocalAgentID }
                     } catch let error as VolumeService.InsufficientHostDisk
@@ -449,7 +449,7 @@ struct VolumeController: RouteCollection {
                             memberAgentIds: currentPool.memberAgentIds,
                             requiresIOLimits: requestsIOLimits,
                             at: instant,
-                            coordination: app.coordination)
+                            coordination: app.coordination, on: db)
                     } catch let error as VolumeService.InsufficientHostDisk
                         where error.candidates.isEmpty
                     {
@@ -1477,7 +1477,7 @@ struct VolumeController: RouteCollection {
                             agents: localPlacementAgents,
                             memberAgentIds: [sourceAgentId],
                             at: instant,
-                            coordination: req.application.coordination)
+                            coordination: req.application.coordination, on: db)
                         reservedLocalAgentID = sourceAgentId
                         reservationAgentID.withLockedValue { $0 = sourceAgentId }
                     } catch let error as VolumeService.InsufficientHostDisk {

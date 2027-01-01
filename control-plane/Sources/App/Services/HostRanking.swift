@@ -50,12 +50,19 @@ struct HostRanking: Sendable {
                         AND (admission.state->>'inventoryComplete')::boolean IS NOT FALSE AS counted,
                     CASE WHEN jsonb_typeof(admission.state->'resources') = 'object'
                         THEN admission.state->'resources' END AS reported,
-                    COALESCE(pending.cpu, 0) AS pending_cpu, COALESCE(pending.memory, 0) AS pending_memory
+                    COALESCE(pending.cpu, 0) AS pending_cpu, COALESCE(pending.memory, 0) AS pending_memory,
+                    COALESCE(pending.disk, 0) AS pending_disk
                 FROM agents
                 LEFT JOIN agent_resource_admissions admission ON admission.id = agents.id
                 LEFT JOIN LATERAL (
-                    SELECT sum((claim->>'cpuMicroUnits')::numeric) AS cpu, sum((claim->>'memoryBytes')::numeric) AS memory
-                    FROM jsonb_array_elements(admission.state->'pending') claim
+                    SELECT sum((claim->>'cpuMicroUnits')::numeric) AS cpu,
+                        sum(COALESCE(claim->>'memoryBytes', claim->>'memory')::numeric) AS memory,
+                        sum((claim->>'disk')::numeric) AS disk
+                    FROM (
+                        SELECT value AS claim FROM jsonb_array_elements(admission.state->'pending')
+                        UNION ALL
+                        SELECT value->'uncovered' FROM jsonb_array_elements(admission.state->'placements')
+                    ) charges
                 ) pending ON true
                 WHERE \(conditions(read: read))
             ), free AS (
@@ -70,7 +77,7 @@ struct HostRanking: Sendable {
                         ELSE (reported->>'availableMemory')::bigint END - pending_memory) ELSE 0 END AS memory,
                     CASE WHEN counted THEN GREATEST(0, CASE WHEN reported IS NULL
                         THEN available_disk
-                        ELSE (reported->>'availableDisk')::bigint END) ELSE 0 END AS disk
+                        ELSE (reported->>'availableDisk')::bigint END - pending_disk) ELSE 0 END AS disk
                 FROM hosts
             )
             SELECT id,

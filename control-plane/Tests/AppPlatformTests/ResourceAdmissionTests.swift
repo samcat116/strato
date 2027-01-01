@@ -258,6 +258,16 @@ struct ResourceAdmissionTests {
         try await withTestApp { app in
             let f = try await fixture(app)
             let agentID = try f.agent.requireID()
+            let placement = PlacementCommitment(
+                kind: .vm, workloadID: try f.vm.requireID(), generation: 1,
+                amount: .init(cpu: 1, memory: 1024, disk: 0))
+            try await app.db.transaction { tx in
+                let placed = try await ResourceAdmissionService.stagePlacement(placement, agentID: agentID, on: tx)
+                #expect(placed)
+            }
+            func outstanding() async throws -> ReservationAmounts? {
+                try await AgentResourceAdmission.find(agentID, on: app.db)?.state.placements?.first?.uncovered
+            }
             if departure == "deleted" {
                 try await f.vm.delete(on: app.db)
             } else {
@@ -277,10 +287,14 @@ struct ResourceAdmissionTests {
             }
             let boot = UUID()
             let session = UUID()
-            // Still running there, or an inventory that cannot prove it is gone.
+            // An older agent supplies no per-entry amounts. Even a
+            // converged listing cannot spend the durable placement.
             #expect(try await accept(sequence: 0, reported: true, complete: true).isEmpty)
+            #expect(try await outstanding() == placement.promised)
             #expect(try await accept(sequence: 1, reported: false, complete: false).isEmpty)
+            #expect(try await outstanding() == placement.promised)
             #expect(try await accept(sequence: 2, reported: false, complete: true) == [f.key])
+            #expect(try await outstanding() == nil)
             let state = try #require(try await AgentResourceAdmission.find(agentID, on: app.db)).state
             #expect(state.pending.isEmpty)
         }

@@ -220,6 +220,19 @@ actor WorkloadPlacementService {
                     currentVM.resourceClass = admission.snapshot
                     currentVM.admittedReservation = admission.reservation
                 }
+                let charge = PlacementCommitment(
+                    kind: .vm, workloadID: currentVMID, generation: currentVM.generation,
+                    bootVolumeID: currentRequirements.disk > 0 ? bootVolume.id : nil,
+                    amount: .init(
+                        memory: currentRequirements.effectiveMemory(on: selectedAgent),
+                        disk: currentRequirements.disk, cpuMicroUnits: currentRequirements.effectiveCPU))
+                guard
+                    try await ResourceAdmissionService.stagePlacement(
+                        charge, agentID: UUID(protocolString: selectedAgentId), on: tx)
+                else {
+                    if attemptsRemaining > 1 { throw PlacementInputsChanged() }
+                    throw AgentServiceError.schedulingFailed("Host capacity changed during placement")
+                }
                 currentVM.hypervisorId = selectedAgentId
                 try await currentVM.save(on: tx)
 
@@ -271,6 +284,10 @@ actor WorkloadPlacementService {
             }
             throw error
         }
+
+        // The assignment and its full charge are durable before dropping
+        // the short-lived selection key. A crash leaves only a TTL overlap.
+        await app.coordination.releaseReservation(agentId: agentId, vmId: vmId)
 
         // Keep the caller's instance coherent for call sites that inspect it
         // after this method; persistence above deliberately used the reload.
@@ -447,6 +464,16 @@ actor WorkloadPlacementService {
                 {
                     sandbox.disk = SandboxCreationWorkflow.defaultDiskBytes
                 }
+                let policy = scheduledClass?.policy ?? .guaranteed
+                let charge = PlacementCommitment(
+                    kind: .sandbox, workloadID: try sandbox.requireID(), generation: sandbox.generation,
+                    amount: .init(
+                        memory: policy.memoryReservation(.sandbox(memoryBytes: sandbox.memory)).effectiveBytes,
+                        disk: 0, cpuMicroUnits: policy.cpuMicroUnits(cpus: sandbox.cpus)))
+                guard
+                    try await ResourceAdmissionService.stagePlacement(
+                        charge, agentID: UUID(protocolString: selected), on: tx)
+                else { throw SchedulerError.noAvailableAgents }
                 sandbox.hypervisorId = selected
                 try await sandbox.save(on: tx)
                 return selected
@@ -459,6 +486,9 @@ actor WorkloadPlacementService {
                 throw AgentServiceError.schedulingFailed(scheduling.description)
             }
             throw error
+        }
+        if let selected = reservedAgent.withLockedValue({ $0 }) {
+            await app.coordination.releaseReservation(agentId: selected, vmId: sandboxId)
         }
         outcome = agentId == nil ? "skipped" : "placed"
         guard let agentId else { return }

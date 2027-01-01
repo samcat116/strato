@@ -8,6 +8,21 @@ import Testing
 struct HostCapacityAdmissionTests {
     private let gib: Int64 = 1024 * 1024 * 1024
 
+    @Test("The provisional boot disk hands off to local inventory exactly once")
+    func localDiskAccounting() throws {
+        var ledger = HostCapacityAdmissionLedger()
+        let disk = HostReservation(diskBytes: gib)
+        let raw = HostCapacitySnapshot(total: disk, reserved: HostReservation())
+        let claim = try ledger.claim(
+            disk, desiredWorkloadReservation: disk, snapshot: raw, agentName: "host", workloadID: "volume:boot")
+        #expect(ledger.accountedReservations(in: [:])["volume:boot"] == disk)
+        let materialized = ["volume:boot": disk]
+        #expect(ledger.provisionalReservation(excludingObserved: materialized) == HostReservation())
+        #expect(ledger.accountedReservations(in: materialized) == materialized)
+        ledger.release(claim)
+        #expect(ledger.accountedReservations(in: materialized) == materialized)
+    }
+
     @Test("a materialized volume can extend its provisional create claim")
     func materializedVolumeExtendsCreateClaim() throws {
         var ledger = HostCapacityAdmissionLedger()
@@ -607,6 +622,8 @@ struct ObservedProvisionalMemoryClaimTests {
         let observed = HostCapacitySnapshot(
             total: initial.total, reserved: footprint,
             hostReservedMemoryBytes: 256, workloadReservations: ["first": footprint])
+        #expect(ledger.accountedReservations(in: [:])["first"] == footprint)
+        #expect(ledger.accountedReservations(in: observed.workloadReservations)["first"] == footprint)
         #expect(ledger.provisionalReservation.memoryBytes == 1024)
         #expect(ledger.provisionalReservation(excludingObserved: observed.workloadReservations).memoryBytes == 0)
         let second = try ledger.claim(
