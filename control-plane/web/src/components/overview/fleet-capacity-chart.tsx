@@ -1,8 +1,8 @@
-import type { Agent } from "@/types/api";
+import type { AgentOverviewHost } from "@/types/api";
 import { CHART_CPU, CHART_MEMORY, reservedPercent } from "./constants";
 
 interface FleetCapacityChartProps {
-  agents: Agent[];
+  agents: AgentOverviewHost[];
 }
 
 /**

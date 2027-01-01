@@ -98,10 +98,13 @@ struct ObservedStateApplier {
         guard resource.isTerminating else { return false }
         var outcome = try await ResourceFinalizerService.clear(
             .agentAbsent, from: resource, on: db, app: app)
-        // The agent came back before an interrupted offline delete was resumed.
-        // Its word is better than that delete's assumption, and the sweep can't
-        // be left to finish: every report makes the row too recent for it.
-        if case .held(let remaining) = outcome, remaining.contains(ResourceFinalizer.offlineReap.rawValue) {
+        // A VM absence says nothing about its boot volume. Keep the offline
+        // cleanup authorization until the volume is gone, even if the host
+        // repeatedly reports VM absence without a volume inventory.
+        if resource is VM, case .held(let remaining) = outcome,
+            remaining.contains(ResourceFinalizer.offlineReap.rawValue),
+            !remaining.contains(ResourceFinalizer.bootVolumeAbsent.rawValue)
+        {
             outcome = try await ResourceFinalizerService.clear(
                 .offlineReap, from: resource, on: db, app: app)
         }

@@ -41,6 +41,8 @@ export {
 } from "./use-volumes";
 export {
   useAgents,
+  useAgentPage,
+  useAgentOverview,
   useAgent,
   useUpdateAgent,
   useCancelAgentUpdate,

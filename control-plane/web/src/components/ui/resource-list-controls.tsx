@@ -48,6 +48,45 @@ function useListAddress(query: string, page: number) {
   }, [query, page]);
 }
 
+/** An opaque position belongs to one search. Reset it in the same event
+ * that changes the search so no request mixes old and new parameters. */
+export function useCursorResourceList() {
+  const [query, setQuery] = useState(() => initialURLState().query);
+  const [history, setHistory] = useState([""]);
+  const { bar } = useMetadataFilters([]);
+  useListAddress(query, 1);
+  return {
+    cursor: history[history.length - 1],
+    query,
+    filters: bar.filters.map(formatMetadataFilter),
+    controls: (items: Metadata[], nextCursor?: string) => ({
+      query,
+      onQueryChange: (next: string) => {
+        setHistory([""]);
+        setQuery(next);
+      },
+      metadataFilter: {
+        filters: bar.filters,
+        items,
+        onChange: (next: MetadataFilter[]) => {
+          setHistory([""]);
+          bar.onChange(next);
+        },
+      },
+      page: history.length,
+      totalPages: history.length + (nextCursor ? 1 : 0),
+      onPageChange: (page: number) => {
+        if (page < history.length) setHistory(history.slice(0, -1));
+        else if (nextCursor) setHistory([...history, nextCursor]);
+      },
+      pageSize: items.length,
+      filteredCount: items.length,
+      totalCount: items.length,
+      cursorMode: true,
+    }),
+  };
+}
+
 /** For a list that the server searches and pages: ask it for `page` of `query`. */
 export function useServerResourceList(pageSize = DEFAULT_PAGE_SIZE) {
   const { query, setQuery, page, setPage } = useListPosition();
@@ -187,6 +226,7 @@ interface ResourceListControlsProps {
   filteredCount: number;
   totalCount: number;
   pageSize: number;
+  cursorMode?: boolean;
   /** From `useLabeledResourceList`: finding by label and annotation. */
   metadataFilter?: ComponentProps<typeof MetadataFilterBar>;
   /** Another filter, beside the search box. */
@@ -203,6 +243,7 @@ export function ResourceListControls({
   filteredCount,
   totalCount,
   pageSize,
+  cursorMode,
   metadataFilter,
   children,
 }: ResourceListControlsProps) {
@@ -229,7 +270,7 @@ export function ResourceListControls({
       </div>
       <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground sm:h-9 sm:justify-end">
         <span aria-live="polite">
-          {first}–{last} of {filteredCount}
+          {cursorMode ? `Page ${page} · ${filteredCount} shown` : `${first}–${last} of ${filteredCount}`}
           {filteredCount !== totalCount ? ` (${totalCount} total)` : ""}
         </span>
         <div className="flex gap-1">

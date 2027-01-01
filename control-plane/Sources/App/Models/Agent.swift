@@ -725,6 +725,10 @@ extension Agent {
     /// Check whether the agent is considered online using the same cluster
     /// clock that stamped its heartbeat.
     func isOnline(at instant: ClusterInstant) -> Bool {
+        Self.isOnline(lastHeartbeat: lastHeartbeat, administrativelyOffline: administrativelyOffline, at: instant)
+    }
+
+    static func isOnline(lastHeartbeat: Date?, administrativelyOffline: Bool, at instant: ClusterInstant) -> Bool {
         guard !administrativelyOffline else { return false }
         guard let lastHeartbeat = lastHeartbeat else { return false }
         let heartbeatAge = instant.date.timeIntervalSince(lastHeartbeat)
@@ -906,12 +910,13 @@ extension Agent {
     /// response DTOs, while registration/heartbeat handling and the stale-agent
     /// monitor own durable status transitions.
     func statusBasedOnHeartbeat(at instant: ClusterInstant) -> AgentStatus {
+        Self.heartbeatStatus(status, administrativelyOffline: administrativelyOffline, online: isOnline(at: instant))
+    }
+
+    static func heartbeatStatus(_ status: AgentStatus, administrativelyOffline: Bool, online: Bool) -> AgentStatus {
         guard !administrativelyOffline else { return .offline }
-        if isOnline(at: instant) && status == .offline {
-            return .online
-        } else if !isOnline(at: instant) && status == .online {
-            return .offline
-        }
+        if online && status == .offline { return .online }
+        if !online && status == .online { return .offline }
         return status
     }
 

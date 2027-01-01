@@ -1,8 +1,8 @@
-import type { Agent } from "@/types/api";
+import type { AgentOverviewHost } from "@/types/api";
 import { STATUS_AMBER, reservedPercent } from "./constants";
 
 interface BusiestAgentsProps {
-  agents: Agent[];
+  agents: AgentOverviewHost[];
 }
 
 export function BusiestAgents({ agents }: BusiestAgentsProps) {

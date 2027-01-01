@@ -174,6 +174,21 @@ Do **not** terminate TLS in front of `:8443`: agent mTLS is end-to-end.
 `setup.sh` writes `SPIRE_SERVER_PUBLIC_ADDRESS` to match `SPIRE_NODE_PORT`; if
 you edit one, update both.
 
+## Agent connection budgets
+
+Set positive integers in `.env` and recreate Envoy to change these per-process
+limits. Compose passes them as Envoy runtime overrides. The mounted config
+also works alone with the same defaults.
+
+| Pool | Connections | Active requests | Pending requests |
+| --- | --- | --- | --- |
+| WebSockets and desired-state polls | `ENVOY_PERSISTENT_MAX_CONNECTIONS=2048` | `ENVOY_PERSISTENT_MAX_REQUESTS=2048` | `ENVOY_PERSISTENT_MAX_PENDING_REQUESTS=512` |
+| Other control-plane traffic | `ENVOY_GENERAL_MAX_CONNECTIONS=1024` | `ENVOY_GENERAL_MAX_REQUESTS=1024` | `ENVOY_GENERAL_MAX_PENDING_REQUESTS=256` |
+
+Allow two active streams per agent plus reconnect overlap. Recreating the
+single proxy disconnects every agent. Check the [descriptor, memory and
+database budgets](./kubernetes.md#agent-connection-budgets) before raising limits.
+
 ## Secrets
 
 `setup.sh` writes `.env` with mode 0600 containing:
