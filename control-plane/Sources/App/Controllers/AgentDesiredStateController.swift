@@ -40,9 +40,8 @@ struct AgentDesiredStateController: RouteCollection {
     static let defaultHoldWindow: Duration = .seconds(45)
 
     /// Ceiling on assemblies within one parked poll. The doorbell is
-    /// contentless and deliberately over-rings — a fleet-wide ring wakes every
-    /// parked poll on every replica, including for agents the change cannot
-    /// touch — and each wake-up costs a full assembly.
+    /// contentless and may ring for a change that doesn't touch this agent
+    /// (`DesiredStateScope`), and each wake-up costs a full assembly.
     ///
     /// Past this the poll stops re-assembling and waits out the rest of its
     /// hold window before answering `304`. It deliberately does **not** answer
