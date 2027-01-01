@@ -193,7 +193,17 @@ struct FilesystemImageObjectStore: ImageObjectStore {
         }
 
         // `asyncStreamFile` handles `Range` itself, answering with a 206 and a
-        // matching Content-Range. Match the binary API contract and S3 even
+        // matching Content-Range, but takes the file size for a valid offset.
+        // Hand it only ranges already checked and clamped to the file.
+        if req.headers.contains(name: .range) {
+            if let range = try ByteRangeRequest.requested(by: req, totalSize: try await size(key: key)) {
+                req.headers.replaceOrAdd(name: .range, value: range.headerValue)
+            } else {
+                req.headers.remove(name: .range)
+            }
+        }
+
+        // Match the binary API contract and S3 even
         // for extensions such as .iso and .cpio that Vapor recognizes.
         let response = try await req.fileio.asyncStreamFile(at: fullPath, mediaType: .binary)
 

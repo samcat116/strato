@@ -29,7 +29,8 @@ protocol ImageObjectStore: Sendable {
 
     func size(key: String) async throws -> Int64
 
-    /// Builds a download response for `key`, honouring a `Range` request header.
+    /// Builds a download response for `key`, honouring a `Range` request header
+    /// as `ByteRangeRequest.requested` reads it.
     ///
     /// Implementations must NOT set `Content-Length` themselves. See
     /// `FilesystemImageObjectStore.stream` for the incident this rule comes from.
@@ -131,13 +132,23 @@ struct ByteRangeRequest: Equatable {
     /// Inclusive last byte, or nil for "to the end".
     var end: Int64?
 
+    /// The range `req` asks for, as `parse` reads it. A `Range` header means
+    /// something only on a GET, and GET routes answer HEAD requests too.
+    static func requested(by req: Request, totalSize: Int64) throws -> ByteRangeRequest? {
+        guard req.method == .GET else { return nil }
+        return try parse(req.headers.first(name: .range), totalSize: totalSize)
+    }
+
     /// Parses `bytes=start-end`, `bytes=start-`, or `bytes=-suffixLength`
-    /// against a known total size. Returns nil when the header is absent,
-    /// malformed, or unsatisfiable — callers then serve the whole object.
-    static func parse(_ header: String?, totalSize: Int64) -> ByteRangeRequest? {
+    /// against a known total size. Returns nil when the header is absent or
+    /// malformed — callers then serve the whole object. Throws a 416 carrying
+    /// the total size when the range is valid but selects no byte, as when a
+    /// client resumes an object it already has in full.
+    static func parse(_ header: String?, totalSize: Int64) throws -> ByteRangeRequest? {
         guard let header else { return nil }
         let trimmed = header.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix("bytes="), totalSize > 0 else { return nil }
+        // Range units are case-insensitive.
+        guard trimmed.lowercased().hasPrefix("bytes=") else { return nil }
 
         let spec = String(trimmed.dropFirst("bytes=".count))
         // Multi-range: not supported, fall back to the whole object.
@@ -151,18 +162,27 @@ struct ByteRangeRequest: Equatable {
 
         if firstText.isEmpty {
             // Suffix form: the last N bytes.
-            guard let suffix = Int64(lastText), suffix > 0 else { return nil }
+            guard let suffix = Int64(lastText), suffix >= 0 else { return nil }
+            guard suffix > 0, totalSize > 0 else { throw unsatisfiable(totalSize: totalSize) }
             let length = min(suffix, totalSize)
             return ByteRangeRequest(start: totalSize - length, end: totalSize - 1)
         }
 
-        guard let start = Int64(firstText), start >= 0, start < totalSize else { return nil }
-
-        if lastText.isEmpty {
-            return ByteRangeRequest(start: start, end: totalSize - 1)
+        guard let start = Int64(firstText), start >= 0 else { return nil }
+        var end = totalSize - 1
+        if !lastText.isEmpty {
+            guard let requestedEnd = Int64(lastText), requestedEnd >= start else { return nil }
+            end = min(requestedEnd, end)
         }
-        guard let requestedEnd = Int64(lastText), requestedEnd >= start else { return nil }
-        return ByteRangeRequest(start: start, end: min(requestedEnd, totalSize - 1))
+        guard start < totalSize else { throw unsatisfiable(totalSize: totalSize) }
+        return ByteRangeRequest(start: start, end: end)
+    }
+
+    private static func unsatisfiable(totalSize: Int64) -> Abort {
+        Abort(
+            .rangeNotSatisfiable,
+            headers: ["Content-Range": "bytes */\(totalSize)"],
+            reason: "The requested range is outside the \(totalSize)-byte file")
     }
 
     /// The `bytes=` value to forward to an upstream that speaks HTTP ranges.
