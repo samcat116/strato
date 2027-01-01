@@ -166,6 +166,10 @@ final class LogicalNetwork: Model, @unchecked Sendable {
     @OptionalField(key: "gateway_chassis")
     var gatewayChassis: String?
 
+    /// Only a successful current report can authorize planned retirement.
+    @OptionalField(key: "gateway_observed_generation")
+    var gatewayObservedGeneration: Int64?
+
     @OptionalField(key: "convergence_phase")
     var convergencePhase: String?
 

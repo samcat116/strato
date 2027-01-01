@@ -12228,6 +12228,14 @@ export interface components {
          */
         SiteNAT64: "off" | "gateway" | "network";
         UpdateSiteUplinkRequest: {
+            /** Format: uuid */
+            uplinkRevision?: string;
+            /** @enum {string} */
+            handoffPhase?: "prepare" | "place" | "retire";
+            /** Format: uuid */
+            handoffDestinationId?: string;
+            /** @description Confirms destination policy and tunnel checks for place, plus both OVN bindings and fresh direct and DNS64 requests for retire. */
+            handoffVerified?: boolean;
             nat64?: components["schemas"]["SiteNAT64"];
             /** @description RFC 6052 IPv6 prefix for network NAT64 only. Defaults to 64:ff9b::/96. */
             nat64Prefix?: string;
@@ -12264,6 +12272,14 @@ export interface components {
             gatewayHostIds?: string[];
         };
         SiteUplink: {
+            /** Format: uuid */
+            uplinkRevision?: string;
+            /** @enum {string} */
+            handoffPhase?: "prepare" | "place" | "retire";
+            /** Format: uuid */
+            handoffDestinationId?: string;
+            /** Format: int64 */
+            handoffDeadline?: number;
             nat64?: components["schemas"]["SiteNAT64"];
             /** @description RFC 6052 IPv6 prefix for network NAT64 only. Defaults to 64:ff9b::/96. */
             nat64Prefix?: string;
