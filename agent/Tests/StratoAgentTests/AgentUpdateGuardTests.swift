@@ -193,6 +193,70 @@ struct AgentUpdateGuardTests {
         }
     }
 
+    @Test("A guard that starts again after an identity outage still ignores the starts in it")
+    func restartAfterIdentityOutage() async throws {
+        try await withLab { lab in
+            lab.host.state.withLock { $0.controlPlane = .noIdentity }
+            for _ in 1...5 {
+                var new = lab.participant(lab.binary)
+                new.recordStart()
+            }
+            await #expect(throws: CancellationError.self) {
+                try await lab.runGuard { second in if second == 30 { throw CancellationError() } }
+            }
+
+            // The reboot that fixes the host also starts the agent once more.
+            lab.host.state.withLock { $0.controlPlane = .answers }
+            var new = lab.participant(lab.binary)
+            new.recordStart()
+            try await lab.runGuard { second in
+                var new = lab.participant(lab.binary)
+                if second == 10 { new.recordContact() }
+                if second == 20 { new.accept() }
+            }
+            try expect(lab, .kept)
+            lab.host.state.withLock { #expect($0.restarts.isEmpty) }
+        }
+    }
+
+    @Test("A guard that starts again during an identity outage still counts the starts before it")
+    func restartDuringIdentityOutage() async throws {
+        try await withLab { lab in
+            for _ in 1...4 {
+                var new = lab.participant(lab.binary)
+                new.recordStart()
+            }
+            await #expect(throws: CancellationError.self) {
+                try await lab.runGuard { second in if second == 30 { throw CancellationError() } }
+            }
+
+            lab.host.state.withLock { $0.controlPlane = .noIdentity }
+            try await lab.runGuard { second in
+                if second == 30 {
+                    lab.host.state.withLock { $0.controlPlane = .answers }
+                    var new = lab.participant(lab.binary)
+                    new.recordStart()
+                }
+            }
+            #expect(lab.participant(lab.binary).failure?.reason.contains("had to be started 5 times") == true)
+        }
+    }
+
+    @Test("What the guard of an earlier update judged doesn't count for this one")
+    func earlierGuard() async throws {
+        try await withLab { lab in
+            let trial = try lab.trial()
+            let starts = AgentUpdateJudge.JudgedStarts(count: 5, withoutIdentity: [1, 2])
+            try lab.records.save(starts, of: trial)
+            #expect(try lab.records.judgedStarts(of: trial) == starts)
+
+            let next = AgentUpdateTrial(
+                targetVersion: "v3", previousVersion: "v2", artifactSHA256: "CD", assignedAtMs: 2000,
+                binaryPath: lab.binary, previousBinaryPath: lab.previous, binarySHA256: "", unit: Lab.unit)
+            #expect(try lab.records.judgedStarts(of: next) == nil)
+        }
+    }
+
     @Test("An agent that connects and keeps ending is replaced even if the guard has no identity")
     func crashLoopWhileOnlyGuardLacksIdentity() async throws {
         try await withLab { lab in

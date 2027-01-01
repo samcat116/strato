@@ -446,6 +446,11 @@ public struct CloudInitProvisioner: Sendable {
                 filename: "strato-hotplug-online.sh",
                 content: hotplugOnlineScript
             ),
+            MIMEPart(
+                mimeType: "text/x-shellscript",
+                filename: "strato-interface-names.sh",
+                content: interfaceNamesScript
+            ),
             // Unrecognized payloads (only reachable when something bypassed the
             // control plane's validation) travel as text/plain: cloud-init
             // ignores them with a logged warning instead of misinterpreting.
@@ -513,11 +518,11 @@ public struct CloudInitProvisioner: Sendable {
     /// unavailable package repository fatal to otherwise unrelated bootstrap
     /// work (STR-305).
     static func legacyCloudConfig(authorizedKeys keys: [String]) -> String {
-        let qgaSetup =
-            qgaSetupScript
-            .split(separator: "\n", omittingEmptySubsequences: false)
-            .map { "      \($0)" }
-            .joined(separator: "\n")
+        func block(_ script: String) -> String {
+            script.split(separator: "\n", omittingEmptySubsequences: false)
+                .map { "      \($0)" }
+                .joined(separator: "\n")
+        }
         var document = """
             #cloud-config
             # Console login: set a password on the image's default user so
@@ -549,7 +554,10 @@ public struct CloudInitProvisioner: Sendable {
               # QGA is optional guest integration. A missing package repository
               # must not fail the rest of cloud-init (STR-305).
               - |
-            \(qgaSetup)
+            \(block(qgaSetupScript))
+              # Boot without waiting for a network card's old name (#2256).
+              - |
+            \(block(interfaceNamesScript))
               - '\(Self.serialGettySetupCommand)'
               # Apply the hot-plug rules now, and online anything already
               # offline (a resize that landed mid-boot) — issue #568.
@@ -704,13 +712,46 @@ public struct CloudInitProvisioner: Sendable {
         exit 0
         """
 
+    /// Writes the names that the network cards have into the guest's netplan
+    /// file (#2256). IMDS guests get no `set-name` in `network-config`, so that
+    /// guests that already exist keep their names, and netplan then waits for
+    /// whatever a card is called when systemd starts. An image that boots
+    /// without an initrd renames its cards after that, and every boot but the
+    /// first would wait two minutes for a card that no longer exists.
+    ///
+    /// cloud-init runs the script once per instance, so only new guests get it,
+    /// and with the names they use already. It changes nothing on images without
+    /// netplan, or if the file names the cards itself. It finds a card's entry by
+    /// depth below `ethernets`, because cloud-init versions indent by two or four.
+    static let interfaceNamesScript = #"""
+        #!/bin/sh
+        # Strato network setup: give netplan the names of the network cards, so
+        # that the next boot doesn't wait for a name from before udev ran.
+        plan=/etc/netplan/50-cloud-init.yaml
+        if command -v netplan >/dev/null 2>&1 && [ -f "$plan" ] && ! grep -q 'set-name:' "$plan"; then
+            for card in /sys/class/net/*/device; do
+                card="${card%/device}"
+                [ -f "$card/address" ] || continue
+                id="$(awk -v mac="$(cat "$card/address")" '
+                    { match($0, /^ */); depth = RLENGTH }
+                    $1 == "ethernets:" { inside = 1; top = depth; nic = 0; next }
+                    depth <= top { inside = 0 }
+                    !inside { next }
+                    !nic { nic = depth }
+                    depth == nic { id = $1; sub(":$", "", id) }
+                    $1 == "macaddress:" { gsub("[\"\047]", "", $2); if (tolower($2) == mac) { print id; exit } }
+                    ' "$plan")"
+                [ -z "$id" ] || netplan set "ethernets.$id.set-name=${card##*/}" || true
+            done
+        fi
+        """#
+
     /// Renders a NoCloud `network-config` (version 2), matched by MAC address:
     /// DHCP-managed NICs are set to DHCP for each family they have an address of
     /// (OVN's responder delivers IP/gateway/DNS/domain), and NICs with a
     /// control-plane static allocation get an explicit address/nameservers
-    /// block, including the network's search domain. The first eligible static
-    /// NIC per address family also owns its default gateway; later NICs keep
-    /// only their connected routes.
+    /// block, including the network's search domain. One NIC owns the default
+    /// route of each address family; see `defaultRouteRanks`.
     ///
     /// A NIC on a network publishing a link-local service — instance metadata,
     /// the network's DNS resolver, or both — also carries on-link routes to its
@@ -741,12 +782,14 @@ public struct CloudInitProvisioner: Sendable {
         var metadataV4RouteClaimed = false
         var metadataV6RouteClaimed = false
         var claimedResolverRoutes: Set<String> = []
+        var claimedSubnetRoutes: Set<String> = []
         // A netplan document may carry only one unqualified default route per
-        // address family. Multi-NIC creation keeps the request's stable device
-        // order, so the first eligible static NIC is the deterministic primary
-        // and later NICs retain their addresses without competing gateways.
-        var defaultV4RouteClaimed = false
-        var defaultV6RouteClaimed = false
+        // address family, so one static NIC at most writes its gateway.
+        let ranks = defaultRouteRanks(attachments)
+        let defaultV4Owner = ranks.filter { attachments[$0.key].offersDefaultIPv4Route }.min { $0.value < $1.value }?
+            .key
+        let defaultV6Owner = ranks.filter { attachments[$0.key].offersDefaultIPv6Route }.min { $0.value < $1.value }?
+            .key
 
         for (index, nic) in attachments.enumerated() {
             // User-mode NICs are addressed by SLIRP's built-in DHCP.
@@ -780,6 +823,12 @@ public struct CloudInitProvisioner: Sendable {
             let resolverV6 =
                 hasIPv6 ? nic.resolverAddresses.first(where: { IPv6Address($0) != nil }) : nil
 
+            // The default route leads to another NIC's router, which doesn't
+            // reach these. Two NICs on one router get the same list.
+            let subnetRoutes = nic.subnetRoutes(
+                v4: hasIPv4 && defaultV4Owner != index, v6: hasIPv6 && defaultV6Owner != index
+            ).filter { claimedSubnetRoutes.insert($0.destination).inserted }
+
             if nic.dhcpEnabled {
                 // OVN's DHCP responder delivers IP, gateway, and DNS; just bring
                 // the NIC up on DHCP so it sends a request. For v6, DHCPv6
@@ -792,6 +841,15 @@ public struct CloudInitProvisioner: Sendable {
                     section += "\n    dhcp6: true"
                     section += "\n    accept-ra: true"
                     section += "\n    ipv6-address-generation: eui64"
+                }
+                // The responder and the router offer a default route on every
+                // network. The metric covers the one from router advertisements
+                // too: netplan writes it to networkd's `[DHCP]` section, which
+                // sets both. netplan wants both families' overrides to be equal.
+                if let rank = ranks[index], rank > 0 {
+                    let metric = secondaryDefaultRouteMetric + rank
+                    if hasIPv4 { section += "\n    dhcp4-overrides: {route-metric: \(metric)}" }
+                    if hasIPv6 { section += "\n    dhcp6-overrides: {route-metric: \(metric)}" }
                 }
                 // v4 is settled without rendering anything: OVN's responder
                 // hands this guest the same routes in DHCP option 121, which
@@ -811,7 +869,7 @@ public struct CloudInitProvisioner: Sendable {
                 metadataV6RouteClaimed = metadataV6RouteClaimed || dhcpMetadataV6
                 section += linkLocalRoutesBlock(
                     metadataIPv4: false, metadataIPv6: dhcpMetadataV6,
-                    resolverIPv4: nil, resolverIPv6: dhcpResolverV6)
+                    resolverIPv4: nil, resolverIPv6: dhcpResolverV6, subnets: subnetRoutes)
                 sections.append(section)
                 continue
             }
@@ -830,18 +888,20 @@ public struct CloudInitProvisioner: Sendable {
             guard !addresses.isEmpty else { continue }
 
             section += "\n    addresses:" + addresses.map { "\n      - \($0)" }.joined()
-            if let gateway = nic.gateway, !defaultV4RouteClaimed {
+            if let gateway = nic.gateway, defaultV4Owner == index {
                 section += "\n    gateway4: \(gateway)"
-                defaultV4RouteClaimed = true
             }
-            if hasIPv6, let gateway6 = nic.gateway6, !defaultV6RouteClaimed {
+            if let gateway6 = nic.gateway6, defaultV6Owner == index {
                 section += "\n    gateway6: \(gateway6)"
-                defaultV6RouteClaimed = true
             }
             if hasIPv6 {
                 // Statically addressed, but RAs still refresh the on-link
                 // prefix/route; EUI-64 link-locals keep port_security happy.
-                section += "\n    accept-ra: true"
+                // A NIC that leaves the default route to another one has its
+                // prefix from the address, and RAs would only add a second
+                // default route.
+                let leavesDefaultRoute = defaultV6Owner.map { $0 != index } ?? false
+                section += "\n    accept-ra: \(!leavesDefaultRoute)"
                 section += "\n    ipv6-address-generation: eui64"
             }
             // Filtered to addresses that parse, matching what `OVNDHCPOptionsBuilder`
@@ -913,7 +973,7 @@ public struct CloudInitProvisioner: Sendable {
             }
             section += linkLocalRoutesBlock(
                 metadataIPv4: staticMetadataV4, metadataIPv6: staticMetadataV6,
-                resolverIPv4: staticResolverV4, resolverIPv6: staticResolverV6)
+                resolverIPv4: staticResolverV4, resolverIPv6: staticResolverV6, subnets: subnetRoutes)
             sections.append(section)
         }
 
@@ -925,6 +985,31 @@ public struct CloudInitProvisioner: Sendable {
             \(sections.joined(separator: "\n"))
             """
     }
+
+    /// Which NIC the guest sends its default route through: 0 is the preferred
+    /// one, by index into `attachments`.
+    ///
+    /// Every network offers a default route, also one without external access,
+    /// where it leads only to the project's other networks. A guest that took
+    /// that one couldn't reach the outside or answer it. So NICs on networks
+    /// with external access come first, in the order of the request.
+    ///
+    /// A project's networks with and without external access are on separate
+    /// routers. The NICs that don't lead get explicit routes to what only their
+    /// router reaches: `ResolvedNetworkAttachment.routedSubnets`.
+    static func defaultRouteRanks(_ attachments: [ResolvedNetworkAttachment]) -> [Int: Int] {
+        let eligible = attachments.indices.filter {
+            attachments[$0].offersDefaultIPv4Route || attachments[$0].offersDefaultIPv6Route
+        }
+        let ordered =
+            eligible.filter { attachments[$0].externalAccess == true }
+            + eligible.filter { attachments[$0].externalAccess != true }
+        return Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($1, $0) })
+    }
+
+    /// Worse than every default a guest's network software gives a route it
+    /// learns: 100 for networkd's DHCP and 1024 for router advertisements.
+    static let secondaryDefaultRouteMetric = 2000
 
     /// Renders the NoCloud-net `network-config` from the metadata snapshot.
     ///
@@ -954,7 +1039,9 @@ public struct CloudInitProvisioner: Sendable {
                     dnsServers: nic.dnsServers.values,
                     domainName: nic.optionalDomainName,
                     metadataEnabled: nic.metadataEnabled,
-                    resolverAddresses: nic.resolverAddresses.values)
+                    resolverAddresses: nic.resolverAddresses.values,
+                    externalAccess: nic.optionalExternalAccess,
+                    routedSubnets: nic.routedSubnets.values)
             },
             renameInterfaces: false)
     }
@@ -1013,8 +1100,12 @@ public struct CloudInitProvisioner: Sendable {
     /// both renderers (above) and a self-referential next hop needs an `onlink`
     /// flag that cloud-init's v2 conversion drops, so a no-op on those guests
     /// is the best available outcome.
+    ///
+    /// `subnets` are routes of another kind that share the block, since a NIC
+    /// can have only one.
     static func linkLocalRoutesBlock(
-        metadataIPv4: Bool, metadataIPv6: Bool, resolverIPv4: String?, resolverIPv6: String?
+        metadataIPv4: Bool, metadataIPv6: Bool, resolverIPv4: String?, resolverIPv6: String?,
+        subnets: [SubnetRoute] = []
     ) -> String {
         var block = ""
         // Metadata first, so a NIC that carries both renders the same bytes it
@@ -1024,6 +1115,12 @@ public struct CloudInitProvisioner: Sendable {
         if metadataIPv6 { block += ipv6Route(to: InstanceMetadataEndpoint.cidrV6) }
         if let resolverIPv4 { block += ipv4Route(to: "\(resolverIPv4)/32") }
         if let resolverIPv6 { block += ipv6Route(to: "\(resolverIPv6)/128") }
+        for route in subnets {
+            block += "\n      - to: \"\(route.destination)\"\n        via: \"\(route.gateway)\""
+            // The address may arrive after the route, and older versions of
+            // networkd give up on a gateway they can't reach yet.
+            if route.onLink { block += "\n        on-link: true" }
+        }
         return block.isEmpty ? "" : "\n    routes:" + block
     }
 
@@ -1039,6 +1136,13 @@ public struct CloudInitProvisioner: Sendable {
     }
 }
 
+/// A route to one of the project's other subnets through a NIC's own router.
+struct SubnetRoute: Equatable {
+    let destination: String
+    let gateway: String
+    let onLink: Bool
+}
+
 enum CloudInitProvisionerError: LocalizedError {
     case missingNoCloudSeedToken
 
@@ -1047,5 +1151,46 @@ enum CloudInitProvisionerError: LocalizedError {
         case .missingNoCloudSeedToken:
             return "an IMDS-backed NoCloud seed requires a bootstrap token"
         }
+    }
+}
+
+extension ResolvedNetworkAttachment {
+    /// Whether `networkConfigYAML` gives this NIC an IPv4 default route, or the
+    /// network's DHCP responder does.
+    fileprivate var offersDefaultIPv4Route: Bool {
+        guard rendersNetworkConfig else { return false }
+        if dhcpEnabled { return ipAddress != nil || ip6Address == nil }
+        return ipAddress != nil && gateway != nil
+    }
+
+    /// The same for IPv6, where a DHCP NIC learns it from router advertisements.
+    fileprivate var offersDefaultIPv6Route: Bool {
+        guard rendersNetworkConfig, ip6Address != nil else { return false }
+        return dhcpEnabled || gateway6 != nil
+    }
+
+    /// Routes to `routedSubnets`, for the wanted families that have a gateway.
+    fileprivate func subnetRoutes(v4: Bool, v6: Bool) -> [SubnetRoute] {
+        routedSubnets.compactMap { subnet in
+            // Only what parses may go into the YAML document.
+            let parts = subnet.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 2, let prefix = Int(parts[1]), prefix >= 0 else { return nil }
+            let gateway: String?
+            if IPv4Address(parts[0]) != nil, prefix <= 32 {
+                gateway = v4 ? self.gateway : nil
+            } else if IPv6Address(parts[0]) != nil, prefix <= 128 {
+                gateway = v6 ? gateway6 : nil
+            } else {
+                return nil
+            }
+            return gateway.map { SubnetRoute(destination: "\(parts[0])/\(prefix)", gateway: $0, onLink: dhcpEnabled) }
+        }
+    }
+
+    private var rendersNetworkConfig: Bool {
+        guard case .tap = attachment, macAddress != nil else { return false }
+        if dhcpEnabled { return true }
+        if ipAddress != nil { return netmask.flatMap { IPv4Address($0)?.prefixLength } != nil }
+        return ip6Address != nil
     }
 }

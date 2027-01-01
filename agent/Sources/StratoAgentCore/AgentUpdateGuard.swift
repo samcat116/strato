@@ -95,7 +95,8 @@ public struct AgentUpdateGuard {
     }
 
     private func watch(_ trial: AgentUpdateTrial) async throws -> AgentUpdateJudge.Verdict {
-        var judge = AgentUpdateJudge(limits: limits, at: now())
+        var saved = (try? records.judgedStarts(of: trial)) ?? AgentUpdateJudge.JudgedStarts()
+        var judge = AgentUpdateJudge(limits: limits, starts: saved, at: now())
         var binary = InstalledBinary()
         let access = try? records.controlPlane()
         while true {
@@ -110,6 +111,16 @@ public struct AgentUpdateGuard {
                 isInstalled: isInstalled, progress: progress, service: await host.service(trial.unit),
                 controlPlane: controlPlane, at: now())
             guard verdict == .wait else { return verdict }
+            if judge.starts != saved {
+                // The guard of a host that loses power in an outage would
+                // otherwise blame the new agent for all starts before it (#2351).
+                do {
+                    try records.save(judge.starts, of: trial)
+                    saved = judge.starts
+                } catch {
+                    logger.warning("Could not save which starts were judged", metadata: ["error": "\(error)"])
+                }
+            }
             try await sleep(interval)
         }
     }

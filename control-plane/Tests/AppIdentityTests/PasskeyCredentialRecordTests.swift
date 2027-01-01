@@ -109,4 +109,20 @@ struct PasskeyCredentialRecordTests {
         let excluded = try #require(options["excludeCredentials"] as? [[String: Any]])
         #expect(excluded.isEmpty)
     }
+
+    /// Without this, browsers make a passkey that "Sign in with Passkey" can't
+    /// find (#2335).
+    @Test("Registration asks for a passkey that works without a username")
+    func registrationPrefersDiscoverableCredential() async throws {
+        let service = WebAuthnService(
+            relyingPartyID: "localhost", relyingPartyName: "Strato", relyingPartyOrigin: "http://localhost")
+        let user = User(username: "ada", email: "ada@example.com", displayName: "Ada")
+        user.id = UUID()
+        let response = RegistrationBeginResponse(options: try await service.beginRegistration(for: user))
+
+        let selection = try #require(try encodedOptions(response)["authenticatorSelection"] as? [String: Any])
+        #expect(selection["residentKey"] as? String == "preferred")
+        // A key that can't store it may still register.
+        #expect(selection["requireResidentKey"] as? Bool == false)
+    }
 }

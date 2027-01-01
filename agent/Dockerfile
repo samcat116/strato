@@ -85,12 +85,30 @@ RUN chmod +x ./StratoAgent && \
     (chmod +x ./swift-backtrace-static 2>/dev/null || true)
 
 # ================================
+# Libraries of the build's Ubuntu release
+# ================================
+# Swift's FoundationXML links noble's libxml2.so.2. Newer Ubuntu releases ship
+# libxml2 under another library name, so the run image can't install it. This
+# stage installs the current packages, security updates included, and the run
+# image copies the libraries. Keep the release in step with the build image.
+FROM ubuntu:24.04 AS noble-libraries
+RUN export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true \
+    && apt-get -q update \
+    && apt-get -q install -y --no-install-recommends libxml2 \
+    && mkdir /noble-libraries \
+    && cp -a /usr/lib/*-linux-gnu/libxml2.so.2* \
+        /usr/lib/*-linux-gnu/libicuuc.so.* \
+        /usr/lib/*-linux-gnu/libicudata.so.* \
+        /noble-libraries/
+
+# ================================
 # Run image
 # ================================
 # 26.04 LTS rather than noble: hosts of a BGP site announce their addresses
 # through OVN's dynamic routing (STR-443), which needs OVN 26.03, and noble ships
 # 24.03. Resolute ships OVN 26.03. The Swift runtime .so files copied from the
-# noble build stage run unchanged on the newer glibc.
+# noble build stage run unchanged on the newer glibc, with the libraries from
+# noble-libraries that resolute no longer has.
 FROM ubuntu:26.04
 
 # OCI image labels. `image.source` links the GHCR package to this repo (and
@@ -138,13 +156,12 @@ RUN export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true \
     # The agent imports FoundationNetworking (AgentUpdater, ImageCacheService,
     # OCI transport), whose Swift runtime library links libcurl at load time.
     libcurl4 \
-    # If your app or its dependencies import FoundationXML, also install `libxml2`.
-    # libxml2 \
     && rm -r /var/lib/apt/lists/*
 
 # The binary links the Swift runtime dynamically (same as the control-plane
 # image), so copy the runtime libraries from the build stage.
 COPY --from=build /usr/lib/swift/linux/*.so /usr/lib/
+COPY --from=noble-libraries /noble-libraries/ /usr/lib/
 
 # Create a strato user and group with /app as its home directory
 RUN useradd --user-group --create-home --system --skel /dev/null --home-dir /app strato
@@ -174,6 +191,10 @@ ENV STRATO_INSTALL_MODE=container
 
 # Ensure all further commands run as the strato user
 USER strato:strato
+
+# Run the agent once: a library that is missing here fails the build, before
+# anything is published (#2251).
+RUN ./StratoAgent --version
 
 # Start the Strato Agent when the image is run
 ENTRYPOINT ["./StratoAgent"]

@@ -197,8 +197,19 @@ final class DesiredStateAssemblerTests {
             let back = LogicalNetwork(
                 name: "back", subnet: "10.41.0.0/24", gateway: "10.41.0.1",
                 projectID: try project.requireID(), dnsServers: ["10.41.0.53"],
-                resolverIndex: 8, siteID: try site.requireID())
+                externalAccess: false, resolverIndex: 8, siteID: try site.requireID())
             try await back.save(on: app.db)
+            // Not attached. Only the router of `back` reaches the first one, and
+            // only the router of `front` the second one (#2232).
+            try await LogicalNetwork(
+                name: "store", subnet: "10.42.0.0/24", gateway: "10.42.0.1",
+                subnet6: "fd42::/64", gateway6: "fd42::1", projectID: try project.requireID(),
+                externalAccess: false, siteID: try site.requireID()
+            ).save(on: app.db)
+            try await LogicalNetwork(
+                name: "other-front", subnet: "10.43.0.0/24", gateway: "10.43.0.1",
+                projectID: try project.requireID(), siteID: try site.requireID()
+            ).save(on: app.db)
 
             // Attached out of order, so ordering can only come from
             // `orderIndex` — the order the spec's NICs are sent in.
@@ -263,9 +274,17 @@ final class DesiredStateAssemblerTests {
             #expect(!net1.hasMtu)
             #expect(net1.dnsServers.values == ["10.41.0.53"])
             #expect(!net1.hasDomainName)
+
+            // The default route leads through `front`.
+            #expect(metadata.nics.values.map(\.routedSubnets.values) == [[], ["10.42.0.0/24", "fd42::/64"]])
+            #expect(entry.spec.networks.values.map(\.routedSubnets.values) == [[], ["10.42.0.0/24", "fd42::/64"]])
             #expect(net1.dhcpEnabled)
             #expect(net1.metadataEnabled)
             #expect(net1.resolverAddresses.values == (back.resolverAddressesIfEnabled(siteCapable: true) ?? []))
+
+            // Decides which NIC owns the guest's default route (#2232).
+            #expect(metadata.nics.values.map(\.optionalExternalAccess) == [true, false])
+            #expect(entry.spec.networks.values.map(\.optionalExternalAccess) == [true, false])
 
             // The metadata NIC order is the spec's NIC order — a guest matches
             // by MAC, but an operator reading both sees one list.

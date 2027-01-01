@@ -78,6 +78,12 @@ public struct ResolvedNetworkAttachment: Sendable {
     /// it would have no working DNS at all — strictly worse than the missing
     /// metadata route, which is why the fallback hands it `dnsServers` instead.
     public let resolverAddresses: [String]
+    /// Whether this NIC's network leads outside. Nil from a control plane that
+    /// predates the field. See `CloudInitProvisioner.defaultRouteRanks`.
+    public let externalAccess: Bool?
+    /// The project's other subnets that only this NIC's router reaches, as
+    /// CIDRs. Empty unless another NIC of the VM leads outside.
+    public let routedSubnets: [String]
 
     public init(
         network: String,
@@ -94,7 +100,9 @@ public struct ResolvedNetworkAttachment: Sendable {
         dnsServers: [String] = [],
         domainName: String? = nil,
         metadataEnabled: Bool = false,
-        resolverAddresses: [String] = []
+        resolverAddresses: [String] = [],
+        externalAccess: Bool? = nil,
+        routedSubnets: [String] = []
     ) {
         self.network = network
         self.attachment = attachment
@@ -111,6 +119,8 @@ public struct ResolvedNetworkAttachment: Sendable {
         self.domainName = domainName
         self.metadataEnabled = metadataEnabled
         self.resolverAddresses = resolverAddresses
+        self.externalAccess = externalAccess
+        self.routedSubnets = routedSubnets
     }
 }
 

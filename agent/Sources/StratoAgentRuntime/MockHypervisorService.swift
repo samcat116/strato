@@ -142,14 +142,24 @@ actor MockHypervisorService: HypervisorService {
         guard var vm = vms[vmId] else {
             throw HypervisorServiceError.vmNotFound(vmId)
         }
-        let volumes = vm.spec.volumes.values.map { volume in
-            guard volume.volumeID == volumeId else { return volume }
-            var updated = volume
-            updated.attachment = attachment
-            updated.readonly = readonly
-            if let ioLimits { updated.ioLimits = ioLimits } else { updated.clearIoLimits() }
-            if let blockPolicy { updated.appliedBlockPolicy = blockPolicy } else { updated.clearAppliedBlockPolicy() }
-            return updated
+        // A volume the VM was not created with joins its spec, so that later
+        // limit changes and observations find it (#2252).
+        var volumes = vm.spec.volumes.values
+        if !volumes.contains(where: { $0.volumeID == volumeId }) {
+            volumes.append(
+                VolumeSpec(
+                    volumeId: try UUID(protocolString: volumeId),
+                    deviceName: try VolumeDeviceName(validating: deviceName)))
+        }
+        for index in volumes.indices where volumes[index].volumeID == volumeId {
+            volumes[index].attachment = attachment
+            volumes[index].readonly = readonly
+            if let ioLimits { volumes[index].ioLimits = ioLimits } else { volumes[index].clearIoLimits() }
+            if let blockPolicy {
+                volumes[index].appliedBlockPolicy = blockPolicy
+            } else {
+                volumes[index].clearAppliedBlockPolicy()
+            }
         }
         vm.spec = vm.spec.withVolumes(volumes)
         vms[vmId] = vm
@@ -202,6 +212,10 @@ actor MockHypervisorService: HypervisorService {
     }
 
     func detachDisk(vmId: String, volumeId: String, deviceName: String) async throws {
+        if var vm = vms[vmId] {
+            vm.spec = vm.spec.withVolumes(vm.spec.volumes.values.filter { $0.volumeID != volumeId })
+            vms[vmId] = vm
+        }
         logger.info(
             "Mock: detaching disk from VM (mock mode)",
             metadata: [

@@ -29,7 +29,10 @@ public func parseGuestExecEnvironment(_ values: [String]) throws -> [String: Str
 /// blocking `read(2)` that would outlive the remote process.
 public func fileHandleDataStream(_ handle: FileHandle) -> AsyncStream<Data> {
     #if canImport(Darwin)
-    AsyncStream { continuation in
+    // The dispatch source under `readabilityHandler` never fires at the end of
+    // a regular file, so input redirected from one would never end.
+    if isRegularFile(handle) { return pollingDataStream(handle) }
+    return AsyncStream { continuation in
         handle.readabilityHandler = { readable in
             let data = readable.availableData
             if data.isEmpty {
@@ -48,6 +51,18 @@ public func fileHandleDataStream(_ handle: FileHandle) -> AsyncStream<Data> {
     // Linux: they never report end of file for a pipe whose writer has already
     // closed it, and never fire at all for /dev/null. The remote command would
     // then wait for its input to end forever.
+    return pollingDataStream(handle)
+    #endif
+}
+
+#if canImport(Darwin)
+private func isRegularFile(_ handle: FileHandle) -> Bool {
+    var status = stat()
+    return fstat(handle.fileDescriptor, &status) == 0 && status.st_mode & S_IFMT == S_IFREG
+}
+#endif
+
+private func pollingDataStream(_ handle: FileHandle) -> AsyncStream<Data> {
     AsyncStream { continuation in
         let stop = PollingReaderStop()
         continuation.onTermination = { _ in stop.request() }
@@ -56,10 +71,8 @@ public func fileHandleDataStream(_ handle: FileHandle) -> AsyncStream<Data> {
             continuation.finish()
         }
     }
-    #endif
 }
 
-#if !canImport(Darwin)
 private final class PollingReaderStop: Sendable {
     private let requested = Mutex(false)
 
@@ -88,7 +101,6 @@ private func readUntilEnd(of handle: FileHandle, stop: PollingReaderStop, onData
         }
     }
 }
-#endif
 
 public func standardOutputIsTerminal() -> Bool {
     isatty(STDOUT_FILENO) == 1

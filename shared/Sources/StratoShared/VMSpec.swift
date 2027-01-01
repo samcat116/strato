@@ -360,7 +360,9 @@ extension Strato_Agent_V1_NetworkSpec: Codable {
         securityGroupIds: [UUID]? = nil,
         metadataEnabled: Bool = false,
         resolverEnabled: Bool? = nil,
-        resolverAddresses: [String]? = nil
+        resolverAddresses: [String]? = nil,
+        externalAccess: Bool? = nil,
+        routedSubnets: [String]? = nil
     ) {
         self.init()
         self._jsonInterfaceId = interfaceId
@@ -384,13 +386,15 @@ extension Strato_Agent_V1_NetworkSpec: Codable {
         self._jsonMetadataEnabled = metadataEnabled
         self._jsonResolverEnabled = resolverEnabled
         self._jsonResolverAddresses = resolverAddresses
+        self.optionalExternalAccess = externalAccess
+        self._jsonRoutedSubnets = routedSubnets
     }
 
     private enum CodingKeys: String, CodingKey {
         case interfaceId; case deviceName; case orderIndex; case network; case networkId; case macAddress;
         case ipAddress; case netmask; case gateway; case ipv6Address; case ipv6PrefixLength; case gateway6; case mtu;
         case dhcpEnabled; case dnsServers; case domainName; case leaseTime; case securityGroupIds; case metadataEnabled;
-        case resolverEnabled; case resolverAddresses
+        case resolverEnabled; case resolverAddresses; case externalAccess; case routedSubnets
     }
 
     public init(from decoder: any Swift.Decoder) throws {
@@ -417,6 +421,8 @@ extension Strato_Agent_V1_NetworkSpec: Codable {
         self._jsonMetadataEnabled = try container.decode(Bool.self, forKey: .metadataEnabled)
         self._jsonResolverEnabled = try container.decodeIfPresent(Bool.self, forKey: .resolverEnabled)
         self._jsonResolverAddresses = try container.decodeIfPresent([String].self, forKey: .resolverAddresses)
+        self.optionalExternalAccess = try container.decodeIfPresent(Bool.self, forKey: .externalAccess)
+        self._jsonRoutedSubnets = try container.decodeIfPresent([String].self, forKey: .routedSubnets)
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -443,6 +449,8 @@ extension Strato_Agent_V1_NetworkSpec: Codable {
         try container.encode(_jsonMetadataEnabled, forKey: .metadataEnabled)
         try container.encodeIfPresent(_jsonResolverEnabled, forKey: .resolverEnabled)
         try container.encodeIfPresent(_jsonResolverAddresses, forKey: .resolverAddresses)
+        try container.encodeIfPresent(optionalExternalAccess, forKey: .externalAccess)
+        try container.encodeIfPresent(_jsonRoutedSubnets, forKey: .routedSubnets)
     }
 
 }

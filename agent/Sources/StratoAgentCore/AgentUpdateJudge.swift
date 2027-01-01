@@ -37,6 +37,14 @@ struct AgentUpdateJudge {
         case superseded
     }
 
+    /// The starts of the new agent that were judged already, which a guard that
+    /// starts again can't tell from looking at the host.
+    struct JudgedStarts: Codable, Equatable {
+        var count = 0
+        /// Those that don't count against the new agent.
+        var withoutIdentity: Set<Int> = []
+    }
+
     let limits: Limits
     private let begin: Duration
     private var wasInstalled = false
@@ -46,18 +54,18 @@ struct AgentUpdateJudge {
     private var connectedSince: Duration?
     private var lastContact: Duration?
     private var contacts = 0
-    private var starts = 0
-    private var startsWithoutIdentity: Set<Int> = []
+    private(set) var starts: JudgedStarts
 
-    init(limits: Limits = Limits(), at now: Duration) {
+    init(limits: Limits = Limits(), starts: JudgedStarts = JudgedStarts(), at now: Duration) {
         self.limits = limits
+        self.starts = starts
         begin = now
     }
 
     /// Recent contact by a previous process says nothing about whether the
     /// host had an identity when the new process started.
     func needsProbe(for progress: AgentUpdateProgress, at now: Duration) -> Bool {
-        progress.accepted == nil && (progress.starts != starts || !isConnected(at: now))
+        progress.accepted == nil && (progress.starts != starts.count || !isConnected(at: now))
     }
 
     private func isConnected(at now: Duration) -> Bool {
@@ -93,23 +101,20 @@ struct AgentUpdateJudge {
         // The agent records a start before asking for its identity. Exclude
         // those attempts even on later polls, once the host has recovered. One
         // that made contact had an identity, even if the guard has none.
-        if progress.starts < starts {
-            starts = 0
-            startsWithoutIdentity = []
+        if progress.starts < starts.count { starts = JudgedStarts() }
+        if controlPlane == .noIdentity, progress.starts > starts.count {
+            starts.withoutIdentity.formUnion(starts.count + 1...progress.starts)
         }
-        if controlPlane == .noIdentity, progress.starts > starts {
-            startsWithoutIdentity.formUnion(starts + 1...progress.starts)
-        }
-        if let connected = progress.connectedStart { startsWithoutIdentity.remove(connected) }
-        let countedStarts = progress.starts - startsWithoutIdentity.count
+        if let connected = progress.connectedStart { starts.withoutIdentity.remove(connected) }
+        let countedStarts = progress.starts - starts.withoutIdentity.count
         if countedStarts >= limits.starts {
             return .goBack(reason: reason("had to be started \(countedStarts) times", service))
         }
 
         if progress.contacts > contacts { lastContact = now }
         contacts = progress.contacts
-        if progress.starts != starts { connectedSince = nil }
-        starts = progress.starts
+        if progress.starts != starts.count { connectedSince = nil }
+        starts.count = progress.starts
 
         if isConnected(at: now) {
             unreachableSince = nil

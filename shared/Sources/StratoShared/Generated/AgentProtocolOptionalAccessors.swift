@@ -6308,6 +6308,20 @@ extension Strato_Agent_V1_MetadataNIC {
             if let newValue { resolverAddresses = newValue } else { clearResolverAddresses() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalExternalAccess: Bool? {
+        get { hasExternalAccess ? externalAccess : nil }
+        set {
+            if let newValue { externalAccess = newValue } else { clearExternalAccess() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRoutedSubnets: Strato_Agent_V1_MetadataNICRoutedSubnetsSection? {
+        get { hasRoutedSubnets ? routedSubnets : nil }
+        set {
+            if let newValue { routedSubnets = newValue } else { clearRoutedSubnets() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_NetworkSpec {
@@ -6456,6 +6470,20 @@ extension Strato_Agent_V1_NetworkSpec {
         get { hasResolverAddresses ? resolverAddresses : nil }
         set {
             if let newValue { resolverAddresses = newValue } else { clearResolverAddresses() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalExternalAccess: Bool? {
+        get { hasExternalAccess ? externalAccess : nil }
+        set {
+            if let newValue { externalAccess = newValue } else { clearExternalAccess() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRoutedSubnets: Strato_Agent_V1_NetworkSpecRoutedSubnetsSection? {
+        get { hasRoutedSubnets ? routedSubnets : nil }
+        set {
+            if let newValue { routedSubnets = newValue } else { clearRoutedSubnets() }
         }
     }
 }

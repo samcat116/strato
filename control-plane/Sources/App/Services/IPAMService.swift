@@ -8,9 +8,11 @@ import Vapor
 /// `LogicalNetwork`'s subnet. The control plane is the IPAM owner (issue #212) —
 /// agents receive allocations through the VM spec and never invent addresses.
 ///
-/// Allocation strategy: lowest free host address, skipping the network address,
-/// broadcast address, and gateway, with existing `VMNetworkInterface` rows on
-/// the same network as the used set. Callers should run inside the same
+/// Allocation strategy: a host address that was never used, or else the one that
+/// has been free the longest, skipping the network address, broadcast address,
+/// and gateway. Neighbors remember the MAC address of whoever had an address
+/// last and lose about 8 seconds of replies to its next owner (#2222), so an
+/// address that was just given back comes last. Callers should run inside the same
 /// transaction that saves the interface row; a per-network advisory lock
 /// serializes concurrent allocations (VM and sandbox rows live in different
 /// tables, so no unique index can span them), and each table's unique
@@ -129,8 +131,23 @@ enum IPAMService {
         return try row?.decode(column: "addresses", as: [String]?.self) ?? []
     }
 
-    /// Allocates the lowest free host address in `network`'s IPv4 subnet, or nil
-    /// when the network has only IPv6.
+    /// The highest address between `first` and `last` that was given back on the
+    /// network and not handed out again since. See `RecordReleasedAddresses`.
+    private static func highestReleasedAddress(
+        networkID: UUID, from first: String, through last: String, on db: any Database
+    ) async throws -> String? {
+        try await db.requireSQL().raw(
+            """
+            SELECT host(address) AS address FROM released_addresses
+            WHERE logical_network_id = \(bind: networkID)
+              AND address BETWEEN \(bind: first)::inet AND \(bind: last)::inet
+            ORDER BY address DESC LIMIT 1
+            """
+        ).first()?.decode(column: "address", as: String.self)
+    }
+
+    /// Allocates a host address in `network`'s IPv4 subnet, or nil when the
+    /// network has only IPv6.
     static func allocateIP(for network: LogicalNetwork, on db: Database) async throws -> Allocation? {
         // The used set is the union of VM and sandbox addresses on the network
         // (issue #416): both draw from the same subnet, so an allocation must
@@ -160,12 +177,37 @@ enum IPAMService {
             ).compactMap(parseIPv4))
 
         do {
-            let allocation = try allocateIP(
-                networkName: network.name,
-                subnet: subnet,
-                gateway: network.gateway,
-                used: used
-            )
+            let hosts = try HostRange(subnet: subnet, gateway: network.gateway)
+            let first = formatIPv4(hosts.addresses.lowerBound)
+            let last = formatIPv4(hosts.addresses.upperBound)
+            let highestReleased = try await highestReleasedAddress(
+                networkID: networkID, from: first, through: last, on: db
+            ).flatMap(parseIPv4)
+            // While the subnet has a part that was never used, one index lookup
+            // is enough. The releases, which can be as many as the subnet has
+            // addresses, are only read after that.
+            var address = hosts.first(above: Swift.max(used.max() ?? 0, highestReleased ?? 0)) { _ in true }
+            if address == nil {
+                let released = try await usedAddresses(
+                    """
+                    SELECT host(address) FROM released_addresses
+                    WHERE logical_network_id = \(bind: networkID)
+                      AND address BETWEEN \(bind: first)::inet AND \(bind: last)::inet
+                    ORDER BY released_at
+                    """, on: db
+                ).compactMap(parseIPv4)
+                address = hosts.longestFree(used: used, released: released)
+            }
+            guard let address else { throw IPAMError.poolExhausted(network: network.name, subnet: subnet) }
+            if highestReleased != nil {
+                try await db.requireSQL().raw(
+                    """
+                    DELETE FROM released_addresses
+                    WHERE logical_network_id = \(bind: networkID) AND address = \(bind: formatIPv4(address))::inet
+                    """
+                ).run()
+            }
+            let allocation = hosts.allocation(of: address, gateway: network.gateway)
             Telemetry.ipamAllocated(family: "ipv4")
             return allocation
         } catch let error as IPAMError {
@@ -174,37 +216,59 @@ enum IPAMService {
         }
     }
 
-    /// Pure allocation core, separated for testability.
+    /// The addresses of a subnet that can be handed out.
+    struct HostRange {
+        private let cidr: IPv4CIDR
+        private let gateway: UInt32?
+        let addresses: ClosedRange<UInt32>
+
+        init(subnet: String, gateway: String?) throws {
+            guard let cidr = IPv4CIDR(subnet), allocatablePrefixRange.contains(cidr.prefix) else {
+                throw IPAMError.invalidSubnet(subnet)
+            }
+            self.cidr = cidr
+            let broadcastAddress = cidr.networkAddress.raw | ~cidr.mask
+            addresses = cidr.firstHost.raw...(broadcastAddress - 1)
+            // A malformed gateway must fail loudly: silently treating it as absent
+            // would hand the gateway's real address out to a VM.
+            self.gateway = try gateway.map {
+                guard let parsed = parseIPv4($0) else { throw IPAMError.invalidGateway($0) }
+                return parsed
+            }
+        }
+
+        /// The lowest address above `floor` that `isFree` accepts.
+        func first(above floor: UInt32 = 0, where isFree: (UInt32) -> Bool) -> UInt32? {
+            guard floor < addresses.upperBound else { return nil }
+            return (Swift.max(addresses.lowerBound, floor + 1)...addresses.upperBound).first {
+                $0 != gateway && isFree($0)
+            }
+        }
+
+        /// The lowest address that nobody had, or else the first of `released`,
+        /// which starts with the one given back the longest ago.
+        func longestFree(used: Set<UInt32>, released: [UInt32]) -> UInt32? {
+            let known = used.union(released)
+            return first { !known.contains($0) }
+                ?? released.first { addresses.contains($0) && $0 != gateway && !used.contains($0) }
+        }
+
+        func allocation(of address: UInt32, gateway: String?) -> Allocation {
+            Allocation(
+                ipAddress: formatIPv4(address), netmask: cidr.netmask.description, prefixLength: cidr.prefix,
+                gateway: gateway)
+        }
+    }
+
+    /// The lowest free address of a subnet, separated for testability.
     static func allocateIP(
         networkName: String, subnet: String, gateway: String?, used: Set<UInt32>
     ) throws -> Allocation {
-        guard let cidr = IPv4CIDR(subnet), allocatablePrefixRange.contains(cidr.prefix) else {
-            throw IPAMError.invalidSubnet(subnet)
+        let hosts = try HostRange(subnet: subnet, gateway: gateway)
+        guard let address = hosts.first(where: { !used.contains($0) }) else {
+            throw IPAMError.poolExhausted(network: networkName, subnet: subnet)
         }
-
-        let broadcastAddress = cidr.networkAddress.raw | ~cidr.mask
-
-        // A malformed gateway must fail loudly: silently treating it as absent
-        // would hand the gateway's real address out to a VM.
-        let gatewayValue: UInt32?
-        if let gateway {
-            guard let parsed = parseIPv4(gateway) else {
-                throw IPAMError.invalidGateway(gateway)
-            }
-            gatewayValue = parsed
-        } else {
-            gatewayValue = nil
-        }
-
-        for candidate in cidr.firstHost.raw..<broadcastAddress {
-            if candidate == gatewayValue { continue }
-            if used.contains(candidate) { continue }
-            return Allocation(
-                ipAddress: formatIPv4(candidate), netmask: cidr.netmask.description, prefixLength: cidr.prefix,
-                gateway: gateway)
-        }
-
-        throw IPAMError.poolExhausted(network: networkName, subnet: subnet)
+        return hosts.allocation(of: address, gateway: gateway)
     }
 
     /// Allocates the next IPv6 address in `network`'s /64, or nil when the
@@ -219,7 +283,7 @@ enum IPAMService {
         guard let subnet6 = network.subnet6 else { return nil }
         if let mtu, mtu < 1_280 { throw IPAMError.mtuTooSmall(network: network.name) }
         let networkID = try network.requireID()
-        let used = Set(
+        var used = Set(
             try await usedAddresses(
                 """
                 SELECT address FROM vm_interface_addresses
@@ -229,6 +293,22 @@ enum IPAMService {
                 WHERE logical_network_id = \(bind: networkID) AND family = \(bind: IPFamily.ipv6.protocolValue)
                 """, on: db
             ).compactMap { IPv6Address($0)?.lo })
+        // Interface IDs only ever go up, so the highest one given back is all
+        // that has to be remembered.
+        if let base = IPv6CIDR(subnet6)?.networkAddress,
+            let highest = try await highestReleasedAddress(
+                networkID: networkID, from: base.description,
+                through: base.replacingInterfaceID(.max).description, on: db)
+        {
+            if let released = IPv6Address(highest) { used.insert(released.lo) }
+            try await db.requireSQL().raw(
+                """
+                DELETE FROM released_addresses
+                WHERE logical_network_id = \(bind: networkID)
+                  AND address >= '::'::inet AND address < \(bind: highest)::inet
+                """
+            ).run()
+        }
 
         do {
             let allocation = try allocateIPv6(

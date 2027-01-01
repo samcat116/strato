@@ -38,15 +38,22 @@ public struct ConfigStore: Sendable {
     }
 
     /// Default location: `$XDG_CONFIG_HOME/strato`, falling back to
-    /// `~/.config/strato` (also on macOS — a CLI belongs with dotfiles, not
-    /// Application Support).
+    /// `$HOME/.config/strato` (also on macOS — a CLI belongs with dotfiles, not
+    /// Application Support). `HOME` is read here because Foundation takes the
+    /// home folder from the user database on Linux, which ignores a job that
+    /// sets `HOME` to keep its login apart. Without either variable it is the
+    /// account's home folder.
     public static func defaultDirectory(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
         if let xdg = environment["XDG_CONFIG_HOME"], !xdg.isEmpty {
             return URL(fileURLWithPath: xdg).appendingPathComponent("strato")
         }
-        return FileManager.default.homeDirectoryForCurrentUser
+        let home =
+            environment["HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+            ?? FileManager.default.homeDirectoryForCurrentUser
+        return
+            home
             .appendingPathComponent(".config")
             .appendingPathComponent("strato")
     }

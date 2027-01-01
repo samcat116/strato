@@ -39,6 +39,8 @@ Use the numeric IDs from your repository. Removing a trust immediately revokes S
 | API key (`sk_`) | Direct API calls, as the bearer token. The CLI doesn't take one | The key's creating user |
 | JWT-SVID | Direct API calls, as the bearer token | A registered workload or service account |
 
+The CLI keeps its contexts and logins in `$XDG_CONFIG_HOME/strato`, or in `$HOME/.config/strato` without that variable. Give each job its own `HOME` or `XDG_CONFIG_HOME` to keep their logins apart.
+
 ## Find resources and follow changes
 
 ```bash

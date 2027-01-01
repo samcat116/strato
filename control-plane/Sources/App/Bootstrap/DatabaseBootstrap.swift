@@ -416,5 +416,7 @@ extension Application {
         migrations.add(IndexAgentListOrder())
         // #2249: why a VM has no credentials for its buckets.
         migrations.add(AddBucketCredentialsProblem())
+        // #2222: when each address of a network was given back.
+        migrations.add(RecordReleasedAddresses())
     }
 }

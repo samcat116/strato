@@ -3455,12 +3455,14 @@ extension Strato_Agent_V1_MetadataNIC {
         try requireProtocolField(hasMetadataEnabled)
         try requireProtocolField(hasResolverAddresses)
         try resolverAddresses.validateProtocol()
+        if hasRoutedSubnets { try routedSubnets.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
         if hasNetworkID { networkID = try UUID(protocolString: networkID).uuidString }
         if hasDnsServers { try dnsServers.normalizeProtocolValues() }
         if hasResolverAddresses { try resolverAddresses.normalizeProtocolValues() }
+        if hasRoutedSubnets { try routedSubnets.normalizeProtocolValues() }
     }
 }
 
@@ -3476,6 +3478,7 @@ extension Strato_Agent_V1_NetworkSpec {
         if hasSecurityGroupIds { try securityGroupIds.validateProtocol(); for item in securityGroupIds.values { try requireProtocolField(UUID(uuidString: item) != nil) } }
         try requireProtocolField(hasMetadataEnabled)
         if hasResolverAddresses { try resolverAddresses.validateProtocol() }
+        if hasRoutedSubnets { try routedSubnets.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -3485,6 +3488,7 @@ extension Strato_Agent_V1_NetworkSpec {
         if hasSecurityGroupIds { try securityGroupIds.normalizeProtocolValues() }
         if hasSecurityGroupIds { securityGroupIds.values = try securityGroupIds.values.map { try UUID(protocolString: $0).uuidString } }
         if hasResolverAddresses { try resolverAddresses.normalizeProtocolValues() }
+        if hasRoutedSubnets { try routedSubnets.normalizeProtocolValues() }
     }
 }
 
@@ -4918,6 +4922,14 @@ extension Strato_Agent_V1_MetadataNICResolverAddressesSection {
     }
 }
 
+extension Strato_Agent_V1_MetadataNICRoutedSubnetsSection {
+    public func validateProtocol() throws {
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+    }
+}
+
 extension Strato_Agent_V1_NetworkSpecDnsServersSection {
     public func validateProtocol() throws {
     }
@@ -4935,6 +4947,14 @@ extension Strato_Agent_V1_NetworkSpecSecurityGroupIdsSection {
 }
 
 extension Strato_Agent_V1_NetworkSpecResolverAddressesSection {
+    public func validateProtocol() throws {
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+    }
+}
+
+extension Strato_Agent_V1_NetworkSpecRoutedSubnetsSection {
     public func validateProtocol() throws {
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.

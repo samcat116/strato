@@ -177,7 +177,9 @@ struct NetworkOrchestrator: Sendable {
             resolverAddresses: resolverRealized
                 ? ResolverSupervisionPolicy.bindable(
                     spec.resolverAddresses.values, ipv6Available: hostSupportsIPv6)
-                : []
+                : [],
+            externalAccess: spec.optionalExternalAccess,
+            routedSubnets: spec.routedSubnets.values
         )
     }
 
@@ -292,7 +294,9 @@ struct NetworkOrchestrator: Sendable {
             dnsServers: spec.dnsServers.values,
             domainName: spec.optionalDomainName,
             metadataEnabled: false,
-            resolverAddresses: []
+            resolverAddresses: [],
+            externalAccess: spec.optionalExternalAccess,
+            routedSubnets: spec.routedSubnets.values
         )
     }
 

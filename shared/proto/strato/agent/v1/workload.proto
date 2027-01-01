@@ -4598,6 +4598,14 @@ message MetadataNIC {
   // static guest configuration, exactly as in the seed ISO renderer.
   // Required:
   MetadataNICResolverAddressesSection resolver_addresses = 16;
+  // Whether this NIC's network leads outside (`DesiredNetworkState.external_access`).
+  // Decides which of several NICs the guest sends its default route through.
+  // Absence means the sender predates the field.
+  // Optional:
+  optional bool external_access = 17;
+  // See `NetworkSpec.routed_subnets`.
+  // Optional:
+  MetadataNICRoutedSubnetsSection routed_subnets = 18;
 }
 
 // Where a VM reads its first-boot guest configuration.
@@ -4745,6 +4753,18 @@ message NetworkSpec {
   // when `resolver_enabled` is true.
   // Optional:
   NetworkSpecResolverAddressesSection resolver_addresses = 21;
+  // Whether this NIC's network leads outside (`DesiredNetworkState.external_access`).
+  // Carried per NIC because only the site's network controller receives the
+  // networks. Decides which of several NICs the guest sends its default route
+  // through. Absence means the sender predates the field.
+  // Optional:
+  optional bool external_access = 22;
+  // The project's other subnets that only this NIC's router reaches, as CIDRs of
+  // either family. Sent for a NIC without external access in a VM that also has
+  // one with it: the default route goes to the other NIC, whose router doesn't
+  // reach them, so the guest needs routes of their own.
+  // Optional:
+  NetworkSpecRoutedSubnetsSection routed_subnets = 23;
 }
 
 // Feature-scoped placement and serving promises a dependency can withdraw.
@@ -7196,6 +7216,13 @@ message MetadataNICResolverAddressesSection {
 
 // Collection presence is separate from its contents; the enclosing field
 // defines whether absence is permitted.
+message MetadataNICRoutedSubnetsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated string values = 1;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
 message NetworkSpecDnsServersSection {
   // Collection contents; the enclosing field carries presence.
   repeated string values = 1;
@@ -7211,6 +7238,13 @@ message NetworkSpecSecurityGroupIdsSection {
 // Collection presence is separate from its contents; the enclosing field
 // defines whether absence is permitted.
 message NetworkSpecResolverAddressesSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated string values = 1;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message NetworkSpecRoutedSubnetsSection {
   // Collection contents; the enclosing field carries presence.
   repeated string values = 1;
 }

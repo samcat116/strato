@@ -16537,7 +16537,7 @@ public nonisolated struct Strato_Agent_V1_MachineProfile: Sendable {
 /// netmask, because that is the form both renderer targets want — cloud-init's
 /// network-config v2 (`addresses: [10.0.0.5/24]`) and EC2's CIDR-block keys.
 /// The dotted form is derivable; the reverse needs a validity check.
-public nonisolated struct Strato_Agent_V1_MetadataNIC: Sendable {
+public nonisolated struct Strato_Agent_V1_MetadataNIC: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
@@ -16547,129 +16547,129 @@ public nonisolated struct Strato_Agent_V1_MetadataNIC: Sendable {
   /// re-realization, which the guest-visible kernel name is not.
   /// Required:
   public var deviceName: String {
-    get {_deviceName ?? String()}
-    set {_deviceName = newValue}
+    get {_storage._deviceName ?? String()}
+    set {_uniqueStorage()._deviceName = newValue}
   }
   /// Returns true if `deviceName` has been explicitly set.
-  public var hasDeviceName: Bool {self._deviceName != nil}
+  public var hasDeviceName: Bool {_storage._deviceName != nil}
   /// Clears the value of `deviceName`. Subsequent reads from it will return its default value.
-  public mutating func clearDeviceName() {self._deviceName = nil}
+  public mutating func clearDeviceName() {_uniqueStorage()._deviceName = nil}
 
   /// The NIC's MAC address. The EC2 renderer keys its whole interface tree on
   /// this (`network/interfaces/macs/<mac>/`), and it is how a guest matches an
   /// entry here to one of its own links.
   /// Required:
   public var macAddress: String {
-    get {_macAddress ?? String()}
-    set {_macAddress = newValue}
+    get {_storage._macAddress ?? String()}
+    set {_uniqueStorage()._macAddress = newValue}
   }
   /// Returns true if `macAddress` has been explicitly set.
-  public var hasMacAddress: Bool {self._macAddress != nil}
+  public var hasMacAddress: Bool {_storage._macAddress != nil}
   /// Clears the value of `macAddress`. Subsequent reads from it will return its default value.
-  public mutating func clearMacAddress() {self._macAddress = nil}
+  public mutating func clearMacAddress() {_uniqueStorage()._macAddress = nil}
 
   /// The logical network the NIC attaches to.
   /// Required:
   /// Format: uuid.
   public var networkID: String {
-    get {_networkID ?? String()}
-    set {_networkID = newValue}
+    get {_storage._networkID ?? String()}
+    set {_uniqueStorage()._networkID = newValue}
   }
   /// Returns true if `networkID` has been explicitly set.
-  public var hasNetworkID: Bool {self._networkID != nil}
+  public var hasNetworkID: Bool {_storage._networkID != nil}
   /// Clears the value of `networkID`. Subsequent reads from it will return its default value.
-  public mutating func clearNetworkID() {self._networkID = nil}
+  public mutating func clearNetworkID() {_uniqueStorage()._networkID = nil}
 
   /// The network's name — a human label for the guest, exactly as on
   /// `NetworkSpec.network`. Names are unique only within a project, so
   /// nothing may key on it.
   /// Required:
   public var networkName: String {
-    get {_networkName ?? String()}
-    set {_networkName = newValue}
+    get {_storage._networkName ?? String()}
+    set {_uniqueStorage()._networkName = newValue}
   }
   /// Returns true if `networkName` has been explicitly set.
-  public var hasNetworkName: Bool {self._networkName != nil}
+  public var hasNetworkName: Bool {_storage._networkName != nil}
   /// Clears the value of `networkName`. Subsequent reads from it will return its default value.
-  public mutating func clearNetworkName() {self._networkName = nil}
+  public mutating func clearNetworkName() {_uniqueStorage()._networkName = nil}
 
   /// The allocated IPv4 address, or absence on a NIC with no v4 assignment.
   /// Optional:
   public var ipAddress: String {
-    get {_ipAddress ?? String()}
-    set {_ipAddress = newValue}
+    get {_storage._ipAddress ?? String()}
+    set {_uniqueStorage()._ipAddress = newValue}
   }
   /// Returns true if `ipAddress` has been explicitly set.
-  public var hasIpAddress: Bool {self._ipAddress != nil}
+  public var hasIpAddress: Bool {_storage._ipAddress != nil}
   /// Clears the value of `ipAddress`. Subsequent reads from it will return its default value.
-  public mutating func clearIpAddress() {self._ipAddress = nil}
+  public mutating func clearIpAddress() {_uniqueStorage()._ipAddress = nil}
 
   /// Prefix length of `ip_address` within its subnet (24 for a /24).
   /// Optional:
   public var prefixLength: Int64 {
-    get {_prefixLength ?? 0}
-    set {_prefixLength = newValue}
+    get {_storage._prefixLength ?? 0}
+    set {_uniqueStorage()._prefixLength = newValue}
   }
   /// Returns true if `prefixLength` has been explicitly set.
-  public var hasPrefixLength: Bool {self._prefixLength != nil}
+  public var hasPrefixLength: Bool {_storage._prefixLength != nil}
   /// Clears the value of `prefixLength`. Subsequent reads from it will return its default value.
-  public mutating func clearPrefixLength() {self._prefixLength = nil}
+  public mutating func clearPrefixLength() {_uniqueStorage()._prefixLength = nil}
 
   /// The network's IPv4 gateway, when it has L3.
   /// Optional:
   public var gateway: String {
-    get {_gateway ?? String()}
-    set {_gateway = newValue}
+    get {_storage._gateway ?? String()}
+    set {_uniqueStorage()._gateway = newValue}
   }
   /// Returns true if `gateway` has been explicitly set.
-  public var hasGateway: Bool {self._gateway != nil}
+  public var hasGateway: Bool {_storage._gateway != nil}
   /// Clears the value of `gateway`. Subsequent reads from it will return its default value.
-  public mutating func clearGateway() {self._gateway = nil}
+  public mutating func clearGateway() {_uniqueStorage()._gateway = nil}
 
   /// The allocated IPv6 address in canonical RFC 5952 form, on a dual-stack
   /// network.
   /// Optional:
   public var ipv6Address: String {
-    get {_ipv6Address ?? String()}
-    set {_ipv6Address = newValue}
+    get {_storage._ipv6Address ?? String()}
+    set {_uniqueStorage()._ipv6Address = newValue}
   }
   /// Returns true if `ipv6Address` has been explicitly set.
-  public var hasIpv6Address: Bool {self._ipv6Address != nil}
+  public var hasIpv6Address: Bool {_storage._ipv6Address != nil}
   /// Clears the value of `ipv6Address`. Subsequent reads from it will return its default value.
-  public mutating func clearIpv6Address() {self._ipv6Address = nil}
+  public mutating func clearIpv6Address() {_uniqueStorage()._ipv6Address = nil}
 
   /// Prefix length of `ipv6_address` (64 for tenant networks).
   /// Optional:
   public var ipv6PrefixLength: Int64 {
-    get {_ipv6PrefixLength ?? 0}
-    set {_ipv6PrefixLength = newValue}
+    get {_storage._ipv6PrefixLength ?? 0}
+    set {_uniqueStorage()._ipv6PrefixLength = newValue}
   }
   /// Returns true if `ipv6PrefixLength` has been explicitly set.
-  public var hasIpv6PrefixLength: Bool {self._ipv6PrefixLength != nil}
+  public var hasIpv6PrefixLength: Bool {_storage._ipv6PrefixLength != nil}
   /// Clears the value of `ipv6PrefixLength`. Subsequent reads from it will return its default value.
-  public mutating func clearIpv6PrefixLength() {self._ipv6PrefixLength = nil}
+  public mutating func clearIpv6PrefixLength() {_uniqueStorage()._ipv6PrefixLength = nil}
 
   /// The network's IPv6 gateway, when dual-stack.
   /// Optional:
   public var gateway6: String {
-    get {_gateway6 ?? String()}
-    set {_gateway6 = newValue}
+    get {_storage._gateway6 ?? String()}
+    set {_uniqueStorage()._gateway6 = newValue}
   }
   /// Returns true if `gateway6` has been explicitly set.
-  public var hasGateway6: Bool {self._gateway6 != nil}
+  public var hasGateway6: Bool {_storage._gateway6 != nil}
   /// Clears the value of `gateway6`. Subsequent reads from it will return its default value.
-  public mutating func clearGateway6() {self._gateway6 = nil}
+  public mutating func clearGateway6() {_uniqueStorage()._gateway6 = nil}
 
   /// Link MTU, when the network sets one.
   /// Optional:
   public var mtu: Int64 {
-    get {_mtu ?? 0}
-    set {_mtu = newValue}
+    get {_storage._mtu ?? 0}
+    set {_uniqueStorage()._mtu = newValue}
   }
   /// Returns true if `mtu` has been explicitly set.
-  public var hasMtu: Bool {self._mtu != nil}
+  public var hasMtu: Bool {_storage._mtu != nil}
   /// Clears the value of `mtu`. Subsequent reads from it will return its default value.
-  public mutating func clearMtu() {self._mtu = nil}
+  public mutating func clearMtu() {_uniqueStorage()._mtu = nil}
 
   /// Resolvers for this NIC's network; may be mixed-family, like
   /// `DesiredNetworkState.dns_servers`. Carried because the IMDS has to be
@@ -16677,24 +16677,24 @@ public nonisolated struct Strato_Agent_V1_MetadataNIC: Sendable {
   /// used to, on networks where DHCP is off.
   /// Required:
   public var dnsServers: Strato_Agent_V1_MetadataNICDnsServersSection {
-    get {_dnsServers ?? Strato_Agent_V1_MetadataNICDnsServersSection()}
-    set {_dnsServers = newValue}
+    get {_storage._dnsServers ?? Strato_Agent_V1_MetadataNICDnsServersSection()}
+    set {_uniqueStorage()._dnsServers = newValue}
   }
   /// Returns true if `dnsServers` has been explicitly set.
-  public var hasDnsServers: Bool {self._dnsServers != nil}
+  public var hasDnsServers: Bool {_storage._dnsServers != nil}
   /// Clears the value of `dnsServers`. Subsequent reads from it will return its default value.
-  public mutating func clearDnsServers() {self._dnsServers = nil}
+  public mutating func clearDnsServers() {_uniqueStorage()._dnsServers = nil}
 
   /// DNS search domain for this NIC's network, when set.
   /// Optional:
   public var domainName: String {
-    get {_domainName ?? String()}
-    set {_domainName = newValue}
+    get {_storage._domainName ?? String()}
+    set {_uniqueStorage()._domainName = newValue}
   }
   /// Returns true if `domainName` has been explicitly set.
-  public var hasDomainName: Bool {self._domainName != nil}
+  public var hasDomainName: Bool {_storage._domainName != nil}
   /// Clears the value of `domainName`. Subsequent reads from it will return its default value.
-  public mutating func clearDomainName() {self._domainName = nil}
+  public mutating func clearDomainName() {_uniqueStorage()._domainName = nil}
 
   /// Whether this NIC should ask the network's DHCP responder for its guest
   /// configuration. The NoCloud-net renderer needs the same decision the
@@ -16702,59 +16702,68 @@ public nonisolated struct Strato_Agent_V1_MetadataNIC: Sendable {
   /// cannot distinguish DHCP from static configuration.
   /// Required:
   public var dhcpEnabled: Bool {
-    get {_dhcpEnabled ?? false}
-    set {_dhcpEnabled = newValue}
+    get {_storage._dhcpEnabled ?? false}
+    set {_uniqueStorage()._dhcpEnabled = newValue}
   }
   /// Returns true if `dhcpEnabled` has been explicitly set.
-  public var hasDhcpEnabled: Bool {self._dhcpEnabled != nil}
+  public var hasDhcpEnabled: Bool {_storage._dhcpEnabled != nil}
   /// Clears the value of `dhcpEnabled`. Subsequent reads from it will return its default value.
-  public mutating func clearDhcpEnabled() {self._dhcpEnabled = nil}
+  public mutating func clearDhcpEnabled() {_uniqueStorage()._dhcpEnabled = nil}
 
   /// Whether this NIC's network publishes the link-local metadata endpoint.
   /// Used only to render the on-link routes the existing seed ISO carries.
   /// Required:
   public var metadataEnabled: Bool {
-    get {_metadataEnabled ?? false}
-    set {_metadataEnabled = newValue}
+    get {_storage._metadataEnabled ?? false}
+    set {_uniqueStorage()._metadataEnabled = newValue}
   }
   /// Returns true if `metadataEnabled` has been explicitly set.
-  public var hasMetadataEnabled: Bool {self._metadataEnabled != nil}
+  public var hasMetadataEnabled: Bool {_storage._metadataEnabled != nil}
   /// Clears the value of `metadataEnabled`. Subsequent reads from it will return its default value.
-  public mutating func clearMetadataEnabled() {self._metadataEnabled = nil}
+  public mutating func clearMetadataEnabled() {_uniqueStorage()._metadataEnabled = nil}
 
   /// This network's link-local resolver addresses, or an empty list when the
   /// resolver is unavailable. When present these replace `dns_servers` in
   /// static guest configuration, exactly as in the seed ISO renderer.
   /// Required:
   public var resolverAddresses: Strato_Agent_V1_MetadataNICResolverAddressesSection {
-    get {_resolverAddresses ?? Strato_Agent_V1_MetadataNICResolverAddressesSection()}
-    set {_resolverAddresses = newValue}
+    get {_storage._resolverAddresses ?? Strato_Agent_V1_MetadataNICResolverAddressesSection()}
+    set {_uniqueStorage()._resolverAddresses = newValue}
   }
   /// Returns true if `resolverAddresses` has been explicitly set.
-  public var hasResolverAddresses: Bool {self._resolverAddresses != nil}
+  public var hasResolverAddresses: Bool {_storage._resolverAddresses != nil}
   /// Clears the value of `resolverAddresses`. Subsequent reads from it will return its default value.
-  public mutating func clearResolverAddresses() {self._resolverAddresses = nil}
+  public mutating func clearResolverAddresses() {_uniqueStorage()._resolverAddresses = nil}
+
+  /// Whether this NIC's network leads outside (`DesiredNetworkState.external_access`).
+  /// Decides which of several NICs the guest sends its default route through.
+  /// Absence means the sender predates the field.
+  /// Optional:
+  public var externalAccess: Bool {
+    get {_storage._externalAccess ?? false}
+    set {_uniqueStorage()._externalAccess = newValue}
+  }
+  /// Returns true if `externalAccess` has been explicitly set.
+  public var hasExternalAccess: Bool {_storage._externalAccess != nil}
+  /// Clears the value of `externalAccess`. Subsequent reads from it will return its default value.
+  public mutating func clearExternalAccess() {_uniqueStorage()._externalAccess = nil}
+
+  /// See `NetworkSpec.routed_subnets`.
+  /// Optional:
+  public var routedSubnets: Strato_Agent_V1_MetadataNICRoutedSubnetsSection {
+    get {_storage._routedSubnets ?? Strato_Agent_V1_MetadataNICRoutedSubnetsSection()}
+    set {_uniqueStorage()._routedSubnets = newValue}
+  }
+  /// Returns true if `routedSubnets` has been explicitly set.
+  public var hasRoutedSubnets: Bool {_storage._routedSubnets != nil}
+  /// Clears the value of `routedSubnets`. Subsequent reads from it will return its default value.
+  public mutating func clearRoutedSubnets() {_uniqueStorage()._routedSubnets = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
-  fileprivate var _deviceName: String? = nil
-  fileprivate var _macAddress: String? = nil
-  fileprivate var _networkID: String? = nil
-  fileprivate var _networkName: String? = nil
-  fileprivate var _ipAddress: String? = nil
-  fileprivate var _prefixLength: Int64? = nil
-  fileprivate var _gateway: String? = nil
-  fileprivate var _ipv6Address: String? = nil
-  fileprivate var _ipv6PrefixLength: Int64? = nil
-  fileprivate var _gateway6: String? = nil
-  fileprivate var _mtu: Int64? = nil
-  fileprivate var _dnsServers: Strato_Agent_V1_MetadataNICDnsServersSection? = nil
-  fileprivate var _domainName: String? = nil
-  fileprivate var _dhcpEnabled: Bool? = nil
-  fileprivate var _metadataEnabled: Bool? = nil
-  fileprivate var _resolverAddresses: Strato_Agent_V1_MetadataNICResolverAddressesSection? = nil
+  fileprivate var _storage = _StorageClass.defaultInstance
 }
 
 /// A NIC attached to a logical network, referenced by id. The agent realizes
@@ -17051,6 +17060,34 @@ public nonisolated struct Strato_Agent_V1_NetworkSpec: @unchecked Sendable {
   public var hasResolverAddresses: Bool {_storage._resolverAddresses != nil}
   /// Clears the value of `resolverAddresses`. Subsequent reads from it will return its default value.
   public mutating func clearResolverAddresses() {_uniqueStorage()._resolverAddresses = nil}
+
+  /// Whether this NIC's network leads outside (`DesiredNetworkState.external_access`).
+  /// Carried per NIC because only the site's network controller receives the
+  /// networks. Decides which of several NICs the guest sends its default route
+  /// through. Absence means the sender predates the field.
+  /// Optional:
+  public var externalAccess: Bool {
+    get {_storage._externalAccess ?? false}
+    set {_uniqueStorage()._externalAccess = newValue}
+  }
+  /// Returns true if `externalAccess` has been explicitly set.
+  public var hasExternalAccess: Bool {_storage._externalAccess != nil}
+  /// Clears the value of `externalAccess`. Subsequent reads from it will return its default value.
+  public mutating func clearExternalAccess() {_uniqueStorage()._externalAccess = nil}
+
+  /// The project's other subnets that only this NIC's router reaches, as CIDRs of
+  /// either family. Sent for a NIC without external access in a VM that also has
+  /// one with it: the default route goes to the other NIC, whose router doesn't
+  /// reach them, so the guest needs routes of their own.
+  /// Optional:
+  public var routedSubnets: Strato_Agent_V1_NetworkSpecRoutedSubnetsSection {
+    get {_storage._routedSubnets ?? Strato_Agent_V1_NetworkSpecRoutedSubnetsSection()}
+    set {_uniqueStorage()._routedSubnets = newValue}
+  }
+  /// Returns true if `routedSubnets` has been explicitly set.
+  public var hasRoutedSubnets: Bool {_storage._routedSubnets != nil}
+  /// Clears the value of `routedSubnets`. Subsequent reads from it will return its default value.
+  public mutating func clearRoutedSubnets() {_uniqueStorage()._routedSubnets = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -23181,6 +23218,21 @@ public nonisolated struct Strato_Agent_V1_MetadataNICResolverAddressesSection: S
 
 /// Collection presence is separate from its contents; the enclosing field
 /// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_MetadataNICRoutedSubnetsSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [String] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
 public nonisolated struct Strato_Agent_V1_NetworkSpecDnsServersSection: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -23212,6 +23264,21 @@ public nonisolated struct Strato_Agent_V1_NetworkSpecSecurityGroupIdsSection: Se
 /// Collection presence is separate from its contents; the enclosing field
 /// defines whether absence is permitted.
 public nonisolated struct Strato_Agent_V1_NetworkSpecResolverAddressesSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [String] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_NetworkSpecRoutedSubnetsSection: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
@@ -35267,108 +35334,188 @@ nonisolated extension Strato_Agent_V1_MachineProfile: SwiftProtobuf.Message, Swi
 
 nonisolated extension Strato_Agent_V1_MetadataNIC: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".MetadataNIC"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}device_name\0\u{3}mac_address\0\u{3}network_id\0\u{3}network_name\0\u{3}ip_address\0\u{3}prefix_length\0\u{1}gateway\0\u{3}ipv6_address\0\u{3}ipv6_prefix_length\0\u{1}gateway6\0\u{1}mtu\0\u{3}dns_servers\0\u{3}domain_name\0\u{3}dhcp_enabled\0\u{3}metadata_enabled\0\u{3}resolver_addresses\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}device_name\0\u{3}mac_address\0\u{3}network_id\0\u{3}network_name\0\u{3}ip_address\0\u{3}prefix_length\0\u{1}gateway\0\u{3}ipv6_address\0\u{3}ipv6_prefix_length\0\u{1}gateway6\0\u{1}mtu\0\u{3}dns_servers\0\u{3}domain_name\0\u{3}dhcp_enabled\0\u{3}metadata_enabled\0\u{3}resolver_addresses\0\u{3}external_access\0\u{3}routed_subnets\0")
+
+  fileprivate class _StorageClass {
+    var _deviceName: String? = nil
+    var _macAddress: String? = nil
+    var _networkID: String? = nil
+    var _networkName: String? = nil
+    var _ipAddress: String? = nil
+    var _prefixLength: Int64? = nil
+    var _gateway: String? = nil
+    var _ipv6Address: String? = nil
+    var _ipv6PrefixLength: Int64? = nil
+    var _gateway6: String? = nil
+    var _mtu: Int64? = nil
+    var _dnsServers: Strato_Agent_V1_MetadataNICDnsServersSection? = nil
+    var _domainName: String? = nil
+    var _dhcpEnabled: Bool? = nil
+    var _metadataEnabled: Bool? = nil
+    var _resolverAddresses: Strato_Agent_V1_MetadataNICResolverAddressesSection? = nil
+    var _externalAccess: Bool? = nil
+    var _routedSubnets: Strato_Agent_V1_MetadataNICRoutedSubnetsSection? = nil
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _deviceName = source._deviceName
+      _macAddress = source._macAddress
+      _networkID = source._networkID
+      _networkName = source._networkName
+      _ipAddress = source._ipAddress
+      _prefixLength = source._prefixLength
+      _gateway = source._gateway
+      _ipv6Address = source._ipv6Address
+      _ipv6PrefixLength = source._ipv6PrefixLength
+      _gateway6 = source._gateway6
+      _mtu = source._mtu
+      _dnsServers = source._dnsServers
+      _domainName = source._domainName
+      _dhcpEnabled = source._dhcpEnabled
+      _metadataEnabled = source._metadataEnabled
+      _resolverAddresses = source._resolverAddresses
+      _externalAccess = source._externalAccess
+      _routedSubnets = source._routedSubnets
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    while let fieldNumber = try decoder.nextFieldNumber() {
-      // The use of inline closures is to circumvent an issue where the compiler
-      // allocates stack space for every case branch when no optimizations are
-      // enabled. https://github.com/apple/swift-protobuf/issues/1034
-      switch fieldNumber {
-      case 1: try { try decoder.decodeSingularStringField(value: &self._deviceName) }()
-      case 2: try { try decoder.decodeSingularStringField(value: &self._macAddress) }()
-      case 3: try { try decoder.decodeSingularStringField(value: &self._networkID) }()
-      case 4: try { try decoder.decodeSingularStringField(value: &self._networkName) }()
-      case 5: try { try decoder.decodeSingularStringField(value: &self._ipAddress) }()
-      case 6: try { try decoder.decodeSingularInt64Field(value: &self._prefixLength) }()
-      case 7: try { try decoder.decodeSingularStringField(value: &self._gateway) }()
-      case 8: try { try decoder.decodeSingularStringField(value: &self._ipv6Address) }()
-      case 9: try { try decoder.decodeSingularInt64Field(value: &self._ipv6PrefixLength) }()
-      case 10: try { try decoder.decodeSingularStringField(value: &self._gateway6) }()
-      case 11: try { try decoder.decodeSingularInt64Field(value: &self._mtu) }()
-      case 12: try { try decoder.decodeSingularMessageField(value: &self._dnsServers) }()
-      case 13: try { try decoder.decodeSingularStringField(value: &self._domainName) }()
-      case 14: try { try decoder.decodeSingularBoolField(value: &self._dhcpEnabled) }()
-      case 15: try { try decoder.decodeSingularBoolField(value: &self._metadataEnabled) }()
-      case 16: try { try decoder.decodeSingularMessageField(value: &self._resolverAddresses) }()
-      default: break
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularStringField(value: &_storage._deviceName) }()
+        case 2: try { try decoder.decodeSingularStringField(value: &_storage._macAddress) }()
+        case 3: try { try decoder.decodeSingularStringField(value: &_storage._networkID) }()
+        case 4: try { try decoder.decodeSingularStringField(value: &_storage._networkName) }()
+        case 5: try { try decoder.decodeSingularStringField(value: &_storage._ipAddress) }()
+        case 6: try { try decoder.decodeSingularInt64Field(value: &_storage._prefixLength) }()
+        case 7: try { try decoder.decodeSingularStringField(value: &_storage._gateway) }()
+        case 8: try { try decoder.decodeSingularStringField(value: &_storage._ipv6Address) }()
+        case 9: try { try decoder.decodeSingularInt64Field(value: &_storage._ipv6PrefixLength) }()
+        case 10: try { try decoder.decodeSingularStringField(value: &_storage._gateway6) }()
+        case 11: try { try decoder.decodeSingularInt64Field(value: &_storage._mtu) }()
+        case 12: try { try decoder.decodeSingularMessageField(value: &_storage._dnsServers) }()
+        case 13: try { try decoder.decodeSingularStringField(value: &_storage._domainName) }()
+        case 14: try { try decoder.decodeSingularBoolField(value: &_storage._dhcpEnabled) }()
+        case 15: try { try decoder.decodeSingularBoolField(value: &_storage._metadataEnabled) }()
+        case 16: try { try decoder.decodeSingularMessageField(value: &_storage._resolverAddresses) }()
+        case 17: try { try decoder.decodeSingularBoolField(value: &_storage._externalAccess) }()
+        case 18: try { try decoder.decodeSingularMessageField(value: &_storage._routedSubnets) }()
+        default: break
+        }
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    // The use of inline closures is to circumvent an issue where the compiler
-    // allocates stack space for every if/case branch local when no optimizations
-    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
-    // https://github.com/apple/swift-protobuf/issues/1182
-    try { if let v = self._deviceName {
-      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
-    } }()
-    try { if let v = self._macAddress {
-      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
-    } }()
-    try { if let v = self._networkID {
-      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
-    } }()
-    try { if let v = self._networkName {
-      try visitor.visitSingularStringField(value: v, fieldNumber: 4)
-    } }()
-    try { if let v = self._ipAddress {
-      try visitor.visitSingularStringField(value: v, fieldNumber: 5)
-    } }()
-    try { if let v = self._prefixLength {
-      try visitor.visitSingularInt64Field(value: v, fieldNumber: 6)
-    } }()
-    try { if let v = self._gateway {
-      try visitor.visitSingularStringField(value: v, fieldNumber: 7)
-    } }()
-    try { if let v = self._ipv6Address {
-      try visitor.visitSingularStringField(value: v, fieldNumber: 8)
-    } }()
-    try { if let v = self._ipv6PrefixLength {
-      try visitor.visitSingularInt64Field(value: v, fieldNumber: 9)
-    } }()
-    try { if let v = self._gateway6 {
-      try visitor.visitSingularStringField(value: v, fieldNumber: 10)
-    } }()
-    try { if let v = self._mtu {
-      try visitor.visitSingularInt64Field(value: v, fieldNumber: 11)
-    } }()
-    try { if let v = self._dnsServers {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 12)
-    } }()
-    try { if let v = self._domainName {
-      try visitor.visitSingularStringField(value: v, fieldNumber: 13)
-    } }()
-    try { if let v = self._dhcpEnabled {
-      try visitor.visitSingularBoolField(value: v, fieldNumber: 14)
-    } }()
-    try { if let v = self._metadataEnabled {
-      try visitor.visitSingularBoolField(value: v, fieldNumber: 15)
-    } }()
-    try { if let v = self._resolverAddresses {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 16)
-    } }()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      try { if let v = _storage._deviceName {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+      } }()
+      try { if let v = _storage._macAddress {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+      } }()
+      try { if let v = _storage._networkID {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+      } }()
+      try { if let v = _storage._networkName {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 4)
+      } }()
+      try { if let v = _storage._ipAddress {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 5)
+      } }()
+      try { if let v = _storage._prefixLength {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 6)
+      } }()
+      try { if let v = _storage._gateway {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 7)
+      } }()
+      try { if let v = _storage._ipv6Address {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 8)
+      } }()
+      try { if let v = _storage._ipv6PrefixLength {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 9)
+      } }()
+      try { if let v = _storage._gateway6 {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 10)
+      } }()
+      try { if let v = _storage._mtu {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 11)
+      } }()
+      try { if let v = _storage._dnsServers {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 12)
+      } }()
+      try { if let v = _storage._domainName {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 13)
+      } }()
+      try { if let v = _storage._dhcpEnabled {
+        try visitor.visitSingularBoolField(value: v, fieldNumber: 14)
+      } }()
+      try { if let v = _storage._metadataEnabled {
+        try visitor.visitSingularBoolField(value: v, fieldNumber: 15)
+      } }()
+      try { if let v = _storage._resolverAddresses {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 16)
+      } }()
+      try { if let v = _storage._externalAccess {
+        try visitor.visitSingularBoolField(value: v, fieldNumber: 17)
+      } }()
+      try { if let v = _storage._routedSubnets {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 18)
+      } }()
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Strato_Agent_V1_MetadataNIC, rhs: Strato_Agent_V1_MetadataNIC) -> Bool {
-    if lhs._deviceName != rhs._deviceName {return false}
-    if lhs._macAddress != rhs._macAddress {return false}
-    if lhs._networkID != rhs._networkID {return false}
-    if lhs._networkName != rhs._networkName {return false}
-    if lhs._ipAddress != rhs._ipAddress {return false}
-    if lhs._prefixLength != rhs._prefixLength {return false}
-    if lhs._gateway != rhs._gateway {return false}
-    if lhs._ipv6Address != rhs._ipv6Address {return false}
-    if lhs._ipv6PrefixLength != rhs._ipv6PrefixLength {return false}
-    if lhs._gateway6 != rhs._gateway6 {return false}
-    if lhs._mtu != rhs._mtu {return false}
-    if lhs._dnsServers != rhs._dnsServers {return false}
-    if lhs._domainName != rhs._domainName {return false}
-    if lhs._dhcpEnabled != rhs._dhcpEnabled {return false}
-    if lhs._metadataEnabled != rhs._metadataEnabled {return false}
-    if lhs._resolverAddresses != rhs._resolverAddresses {return false}
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._deviceName != rhs_storage._deviceName {return false}
+        if _storage._macAddress != rhs_storage._macAddress {return false}
+        if _storage._networkID != rhs_storage._networkID {return false}
+        if _storage._networkName != rhs_storage._networkName {return false}
+        if _storage._ipAddress != rhs_storage._ipAddress {return false}
+        if _storage._prefixLength != rhs_storage._prefixLength {return false}
+        if _storage._gateway != rhs_storage._gateway {return false}
+        if _storage._ipv6Address != rhs_storage._ipv6Address {return false}
+        if _storage._ipv6PrefixLength != rhs_storage._ipv6PrefixLength {return false}
+        if _storage._gateway6 != rhs_storage._gateway6 {return false}
+        if _storage._mtu != rhs_storage._mtu {return false}
+        if _storage._dnsServers != rhs_storage._dnsServers {return false}
+        if _storage._domainName != rhs_storage._domainName {return false}
+        if _storage._dhcpEnabled != rhs_storage._dhcpEnabled {return false}
+        if _storage._metadataEnabled != rhs_storage._metadataEnabled {return false}
+        if _storage._resolverAddresses != rhs_storage._resolverAddresses {return false}
+        if _storage._externalAccess != rhs_storage._externalAccess {return false}
+        if _storage._routedSubnets != rhs_storage._routedSubnets {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -35376,7 +35523,7 @@ nonisolated extension Strato_Agent_V1_MetadataNIC: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Strato_Agent_V1_NetworkSpec: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".NetworkSpec"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}interface_id\0\u{3}device_name\0\u{3}order_index\0\u{1}network\0\u{3}network_id\0\u{3}mac_address\0\u{3}ip_address\0\u{1}netmask\0\u{1}gateway\0\u{3}ipv6_address\0\u{3}ipv6_prefix_length\0\u{1}gateway6\0\u{1}mtu\0\u{3}dhcp_enabled\0\u{3}dns_servers\0\u{3}domain_name\0\u{3}lease_time\0\u{3}security_group_ids\0\u{3}metadata_enabled\0\u{3}resolver_enabled\0\u{3}resolver_addresses\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}interface_id\0\u{3}device_name\0\u{3}order_index\0\u{1}network\0\u{3}network_id\0\u{3}mac_address\0\u{3}ip_address\0\u{1}netmask\0\u{1}gateway\0\u{3}ipv6_address\0\u{3}ipv6_prefix_length\0\u{1}gateway6\0\u{1}mtu\0\u{3}dhcp_enabled\0\u{3}dns_servers\0\u{3}domain_name\0\u{3}lease_time\0\u{3}security_group_ids\0\u{3}metadata_enabled\0\u{3}resolver_enabled\0\u{3}resolver_addresses\0\u{3}external_access\0\u{3}routed_subnets\0")
 
   fileprivate class _StorageClass {
     var _interfaceID: String? = nil
@@ -35400,6 +35547,8 @@ nonisolated extension Strato_Agent_V1_NetworkSpec: SwiftProtobuf.Message, SwiftP
     var _metadataEnabled: Bool? = nil
     var _resolverEnabled: Bool? = nil
     var _resolverAddresses: Strato_Agent_V1_NetworkSpecResolverAddressesSection? = nil
+    var _externalAccess: Bool? = nil
+    var _routedSubnets: Strato_Agent_V1_NetworkSpecRoutedSubnetsSection? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -35431,6 +35580,8 @@ nonisolated extension Strato_Agent_V1_NetworkSpec: SwiftProtobuf.Message, SwiftP
       _metadataEnabled = source._metadataEnabled
       _resolverEnabled = source._resolverEnabled
       _resolverAddresses = source._resolverAddresses
+      _externalAccess = source._externalAccess
+      _routedSubnets = source._routedSubnets
     }
   }
 
@@ -35470,6 +35621,8 @@ nonisolated extension Strato_Agent_V1_NetworkSpec: SwiftProtobuf.Message, SwiftP
         case 19: try { try decoder.decodeSingularBoolField(value: &_storage._metadataEnabled) }()
         case 20: try { try decoder.decodeSingularBoolField(value: &_storage._resolverEnabled) }()
         case 21: try { try decoder.decodeSingularMessageField(value: &_storage._resolverAddresses) }()
+        case 22: try { try decoder.decodeSingularBoolField(value: &_storage._externalAccess) }()
+        case 23: try { try decoder.decodeSingularMessageField(value: &_storage._routedSubnets) }()
         default: break
         }
       }
@@ -35545,6 +35698,12 @@ nonisolated extension Strato_Agent_V1_NetworkSpec: SwiftProtobuf.Message, SwiftP
       try { if let v = _storage._resolverAddresses {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 21)
       } }()
+      try { if let v = _storage._externalAccess {
+        try visitor.visitSingularBoolField(value: v, fieldNumber: 22)
+      } }()
+      try { if let v = _storage._routedSubnets {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 23)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -35575,6 +35734,8 @@ nonisolated extension Strato_Agent_V1_NetworkSpec: SwiftProtobuf.Message, SwiftP
         if _storage._metadataEnabled != rhs_storage._metadataEnabled {return false}
         if _storage._resolverEnabled != rhs_storage._resolverEnabled {return false}
         if _storage._resolverAddresses != rhs_storage._resolverAddresses {return false}
+        if _storage._externalAccess != rhs_storage._externalAccess {return false}
+        if _storage._routedSubnets != rhs_storage._routedSubnets {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -41425,6 +41586,36 @@ nonisolated extension Strato_Agent_V1_MetadataNICResolverAddressesSection: Swift
   }
 }
 
+nonisolated extension Strato_Agent_V1_MetadataNICRoutedSubnetsSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".MetadataNICRoutedSubnetsSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_MetadataNICRoutedSubnetsSection, rhs: Strato_Agent_V1_MetadataNICRoutedSubnetsSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
 nonisolated extension Strato_Agent_V1_NetworkSpecDnsServersSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".NetworkSpecDnsServersSection"
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
@@ -41509,6 +41700,36 @@ nonisolated extension Strato_Agent_V1_NetworkSpecResolverAddressesSection: Swift
   }
 
   public static func ==(lhs: Strato_Agent_V1_NetworkSpecResolverAddressesSection, rhs: Strato_Agent_V1_NetworkSpecResolverAddressesSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_NetworkSpecRoutedSubnetsSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".NetworkSpecRoutedSubnetsSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_NetworkSpecRoutedSubnetsSection, rhs: Strato_Agent_V1_NetworkSpecRoutedSubnetsSection) -> Bool {
     if lhs.values != rhs.values {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true

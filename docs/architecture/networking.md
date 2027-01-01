@@ -435,6 +435,14 @@ unique `mac_address` constraint. A database trigger releases the ledger row when
 an interface is deleted, including by cascade. A startup audit reports duplicate
 groups through a gauge.
 
+`IPAMService` gives a new interface the address above the highest one that was in
+use on its network, and starts again from the gaps when the range is used up. It
+then takes the address that has been free the longest. Neighbors, including the
+network's resolver, remember the MAC address of a deleted VM for minutes and send
+it the replies for its address, so an address that was just given back would lose
+its first seconds of traffic. Database triggers record each released address in
+`released_addresses`, and the row goes when the address is used again.
+
 IPAM's allocation (`vm_interface_addresses`) is what the control plane assigned.
 What the guest actually configured is reported by the QEMU guest agent per MAC
 and stored separately (`vm_interface_observed_addresses`), so the API and UI show
@@ -681,6 +689,30 @@ next lease, within one `lease_time` (3600 seconds by default).
 
 Security groups cannot block these addresses. See
 [the implicit link-local allows](#the-implicit-link-local-allows).
+
+### The default route of a VM with several networks
+
+One NIC per address family leads out: the first on a network with external
+access, or the first NIC if no network has it. `NetworkSpec.externalAccess`
+tells the agent. The other NICs offer a default route with a lower priority:
+
+- **DHCP and DHCPv6:** the seed's `network-config` gives each of those NICs a
+  route metric of its own above 2000.
+- **Router advertisements:** a network without external access advertises its
+  router with low preference (`router_preference=LOW`). The metric of the seed
+  applies to these routes too.
+- **Static addresses:** only the leading NIC gets a gateway, and the others
+  ignore router advertisements.
+
+A project's networks with and without external access are on separate routers.
+So a NIC without external access also gets routes to the project's other networks
+without it (`routed_subnets`). They are written once, when the VM first boots. To
+reach a network that is created later, add a route by hand in the guest.
+
+The advertised preference also reaches guests that are running. The rest comes
+with the seed, which cloud-init applies at the first boot only. Set the route
+metrics by hand in an older VM with several networks, in
+`/etc/netplan/50-cloud-init.yaml` for Ubuntu.
 
 ## Ports of a VM that moves
 
