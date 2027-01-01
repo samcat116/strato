@@ -15,17 +15,22 @@ struct ProcFileReadTests {
         let argument = String((0..<30_000).map { Character(Unicode.Scalar(UInt8(97 + $0 % 23))) })
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", "read line", "sh", argument]
+        process.arguments = ["-c", "echo ready; read line", "sh", argument]
         let input = Pipe()
+        let output = Pipe()
         process.standardInput = input
+        process.standardOutput = output
         try process.run()
         defer {
             try? input.fileHandleForWriting.close()
             process.waitUntilExit()
         }
 
+        // The new process has the command line of this one until it runs `sh`.
+        #expect(output.fileHandleForReading.availableData == Data("ready\n".utf8))
+
         let path = "/proc/\(process.processIdentifier)/cmdline"
-        let expected = ["/bin/sh", "-c", "read line", "sh", argument].map { $0 + "\0" }.joined()
+        let expected = ["/bin/sh", "-c", "echo ready; read line", "sh", argument].map { $0 + "\0" }.joined()
         #expect(try String(contentsOfFile: path, encoding: .utf8) == expected)
         #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Data(expected.utf8))
     }
