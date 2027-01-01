@@ -312,9 +312,11 @@ enter the VM can then use the bucket. `access` is `read` or `readWrite`.
 
 The answer, and `GET /api/vms/{id}/buckets`, show how far it is:
 
-- `status` is `ready` once the gateway knows of it. If it is `error`, `lastError` says why.
-- `issue` says why the VM can't get credentials all the same, for example because its instance
-  metadata is off.
+- `status` is `ready` once the gateway knows of it. If it is `error`, `lastError` says why. The VM has
+  its credentials a few seconds after that.
+- `issue` says why the VM can't get credentials all the same. Its instance metadata may be off, or the
+  gateway may refuse the VM's identity token. What the VM's host finds out shows here with its next
+  report, and goes away the same way.
 
 In the VM, set the endpoint and use any AWS SDK or the AWS CLI, version 2.13 or later:
 
@@ -352,7 +354,13 @@ must sign its tokens with RSA keys. See
 [Let other services take a VM's token](./guest-identity.md#let-other-services-take-a-vm-s-token). You
 don't need to change `GUEST_IDENTITY_AUDIENCES`.
 
-Without this, the VM's access gets the `status` `error`. The rest of object storage doesn't need it.
+**After an update from a version that signed with `ES256`**, first
+[change the installation to RSA keys](./guest-identity.md#change-an-existing-installation-to-rsa-keys).
+Until then the gateway refuses the tokens.
+
+If the gateway gives out no temporary credentials, the VM's access gets the `status` `error`. If it can't
+check the token, the `status` is `ready`, and `issue` says what is wrong. The rest of object storage needs
+none of this.
 
 ## Reach it from networks without external access
 

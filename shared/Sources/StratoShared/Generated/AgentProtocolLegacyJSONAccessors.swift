@@ -5777,6 +5777,16 @@ extension Strato_Agent_V1_ObservedVMState {
             }
         }
     }
+    var _jsonBucketCredentialsProblem: String? {
+        get { hasBucketCredentialsProblem ? (bucketCredentialsProblem) : nil }
+        set {
+            if let value = newValue {
+                self.bucketCredentialsProblem = value
+            } else {
+                clearBucketCredentialsProblem()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedVolumeState {

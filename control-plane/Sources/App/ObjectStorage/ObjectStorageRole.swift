@@ -36,6 +36,10 @@ final class ObjectStorageRole: Model, @unchecked Sendable {
     @OptionalField(key: "last_error")
     var lastError: String?
 
+    /// Why the VM's host can't get credentials for the role, as of its last report.
+    @OptionalField(key: "credentials_problem")
+    var credentialsProblem: String?
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 

@@ -57,12 +57,13 @@ enum ObjectStorageSync {
             }, identityIssuer: issuer)
     }
 
-    /// Returns whether the agent has to hear at once that the gateway's cluster is
-    /// known now. It makes no accounts before that.
+    /// Returns the agents that have to hear of it at once. `agent` makes no accounts
+    /// before the gateway's cluster is known, and a VM's host gets no credentials
+    /// for the VM before the gateway has its role (#2248).
     static func record(
         _ report: ObservedObjectStorage, from agent: Agent, at instant: ClusterInstant, on db: any Database
-    ) async throws -> Bool {
-        guard let id = UUID(uuidString: report.gatewayID) else { return false }
+    ) async throws -> Set<String> {
+        guard let id = UUID(uuidString: report.gatewayID) else { return [] }
         let (settled, isNewCluster): (Settled, Bool) = try await db.transaction { db in
             guard let gateway = try await ObjectStorageAuthority.locked(id, on: db),
                 gateway.$managingAgent.id == agent.id, gateway.generation == report.generation
@@ -87,7 +88,13 @@ enum ObjectStorageSync {
                     account.requireID(), projectID: account.$project.id, in: db)
             }
         }
-        return isNewCluster
+        var agents = Set<String>()
+        if isNewCluster { agents.insert(try agent.requireID().uuidString) }
+        if !settled.newRoles.isEmpty {
+            agents.formUnion(
+                try await VM.query(on: db).filter(\.$id ~~ settled.newRoles).all(\.$hypervisorId).compactMap { $0 })
+        }
+        return agents
     }
 
     private struct Settled {
@@ -95,6 +102,8 @@ enum ObjectStorageSync {
         var gone: [ObjectStorageAccount] = []
         /// Those that the gateway now holds to less than before.
         var shrunk: [ObjectStorageAccount] = []
+        /// The VMs whose role the gateway didn't have before.
+        var newRoles: [UUID] = []
     }
 
     private static func record(
@@ -111,7 +120,8 @@ enum ObjectStorageSync {
             guard let report = reports[account.accountID] else { continue }
             try await ObjectStorageBuckets.record(report.buckets.values, of: account.requireID(), in: db)
             try await ObjectStorageKeys.record(report.keys.values, of: account.requireID(), in: db)
-            try await ObjectStorageRoles.record(report.roles.values, of: account.requireID(), in: db)
+            settled.newRoles += try await ObjectStorageRoles.record(
+                report.roles.values, of: account.requireID(), in: db)
             try await ObjectStorageUsage.record(report, of: account, at: instant, in: db)
             // One about an earlier wish says nothing about this one.
             guard report.generation == account.generation else { continue }

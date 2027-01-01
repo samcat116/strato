@@ -787,6 +787,13 @@ extension Agent {
                 ))
         }
 
+        if let problems = await bucketCredentials?.problems(), !problems.isEmpty {
+            for index in observed.indices {
+                observed[index].optionalBucketCredentialsProblem = UUID(uuidString: observed[index].vmID)
+                    .flatMap { problems[$0] }
+            }
+        }
+
         var sandboxes = await observedSandboxStates(reconciler: reconciler)
         let unrecognized = await reconciler.unrecognizedWorkloads()
         let teardownRefusal = await reconciler.lastTeardownRefusal()

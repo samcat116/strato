@@ -63,4 +63,20 @@ public enum QEMUBlockDevicePolicy {
             queueCount: min(max(vCPUCount, 1), maximumQueueCount),
             fallbackReason: reasons.isEmpty ? nil : reasons.joined(separator: "; "))
     }
+
+    /// `installed`, which was read from a domain document, with the reasons of
+    /// `selected`, which knows what the storage backend supports (#2338). Reasons
+    /// for other attributes than the installed ones would explain nothing.
+    public static func explaining(
+        _ installed: AppliedBlockDevicePolicy, with selected: AppliedBlockDevicePolicy
+    ) -> AppliedBlockDevicePolicy {
+        guard installed.requestedMode == selected.requestedMode,
+            installed.optionalCacheMode == selected.optionalCacheMode,
+            installed.optionalIoMode == selected.optionalIoMode,
+            installed.discard == selected.discard, selected.hasFallbackReason
+        else { return installed }
+        var explained = installed
+        explained.fallbackReason = selected.fallbackReason
+        return explained
+    }
 }

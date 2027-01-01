@@ -5590,6 +5590,10 @@ message ObservedVMState {
   // Amount included in this report’s coherent host resource snapshot, including provisional claims.
   // Optional:
   optional int64 accounted_memory_bytes = 17;
+  // Why this host can't get the VM's temporary S3 credentials from the object storage gateway.
+  // Informational: absence means no problem is known, also on agents that predate the field.
+  // Optional:
+  optional string bucket_credentials_problem = 18;
 }
 
 // One volume's state as actually observed on an agent (ADR 0001 stage 5,

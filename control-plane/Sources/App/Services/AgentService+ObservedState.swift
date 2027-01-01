@@ -401,8 +401,8 @@ extension AgentService {
         }
         if let storage = report.optionalObjectStorage {
             do {
-                if try await ObjectStorageSync.record(storage, from: agent, at: instant, on: db) {
-                    doorbells.add(agentID: report.agentID)
+                for agentID in try await ObjectStorageSync.record(storage, from: agent, at: instant, on: db) {
+                    doorbells.add(agentID: agentID)
                 }
             } catch {
                 app.logger.error(

@@ -16,6 +16,7 @@ extension NetworkServiceLinux: LoadBalancerActuator {
     static var loadBalancerGenerationKey: String { "strato-generation" }
     static var loadBalancerDisplayNameKey: String { "strato-display-name" }
     static var loadBalancerListenerIDKey: String { "strato-listener-id" }
+    static var waitingBackendsKey: String { "strato-waiting-backends" }
 
     func observeManagedLoadBalancers() async throws -> [ManagedLoadBalancerObservation] {
         guard let ovnManager else {
@@ -59,33 +60,19 @@ extension NetworkServiceLinux: LoadBalancerActuator {
             throw NetworkError.notConnected("OVN manager not connected")
         }
 
-        let externalIDs = Self.loadBalancerExternalIDs(desired, networkID: networkID)
-        let initialRow = Self.makeLoadBalancerRow(
-            desired, outsideAddresses: outsideAddresses, healthChecks: [], externalIDs: externalIDs)
-        let rowUUID: String
         var current: OVNLoadBalancer?
         if let existing {
-            current = try await ovnManager.getLoadBalancers().first {
-                $0.uuid == existing.rowUUID
-            }
-            if current != nil {
-                rowUUID = existing.rowUUID
-            } else {
-                rowUUID = try await ovnManager.createLoadBalancer(initialRow)
-            }
+            current = try await ovnManager.getLoadBalancers().first { $0.uuid == existing.rowUUID }
+        }
+        let admission = await backendAdmission(for: desired, current: current)
+        let rowUUID: String
+        if let uuid = current?.uuid {
+            rowUUID = uuid
         } else {
-            rowUUID = try await ovnManager.createLoadBalancer(initialRow)
-        }
-
-        let healthCheckUUIDs = try await reconcileHealthChecks(
-            for: desired, outsideAddresses: outsideAddresses, loadBalancerUUID: rowUUID, manager: ovnManager)
-        let wanted = Self.makeLoadBalancerRow(
-            desired, outsideAddresses: outsideAddresses, healthChecks: healthCheckUUIDs, externalIDs: externalIDs)
-        if current == nil {
-            current = try await ovnManager.getLoadBalancers().first { $0.uuid == rowUUID }
-        }
-        if let current, !Self.loadBalancerRow(current, matches: wanted) {
-            try await ovnManager.updateLoadBalancer(uuid: rowUUID, wanted)
+            rowUUID = try await ovnManager.createLoadBalancer(
+                Self.makeLoadBalancerRow(
+                    desired, outsideAddresses: outsideAddresses, admission: admission, healthChecks: [],
+                    externalIDs: Self.loadBalancerExternalIDs(desired, networkID: networkID)))
         }
 
         let currentSwitches = existing?.switchNames ?? []
@@ -96,6 +83,17 @@ extension NetworkServiceLinux: LoadBalancerActuator {
         if !currentRouters.contains(routerName) {
             try await ovnManager.attachLoadBalancer(uuid: rowUUID, toRouter: routerName)
         }
+
+        // Only now, because a load balancer with health checks must be on the router.
+        // Otherwise OVN checks from a MAC address of its own and answers ARP requests
+        // for the gateway's address with it, and the backends lose their gateway.
+        let placement = WatchedLoadBalancer(
+            desired: desired, outsideAddresses: outsideAddresses, networkID: networkID, rowUUID: rowUUID,
+            admission: admission)
+        try await writeLoadBalancer(placement, over: current, manager: ovnManager)
+        loadBalancersWithWaitingBackends[validatedProtocolUUID(desired.id)] =
+            admission.waiting.isEmpty ? nil : placement
+
         for name in currentSwitches.subtracting(switchNames).sorted() {
             try await ovnManager.detachLoadBalancer(uuid: rowUUID, fromSwitch: name)
         }
@@ -103,6 +101,20 @@ extension NetworkServiceLinux: LoadBalancerActuator {
             try await ovnManager.detachLoadBalancer(uuid: rowUUID, fromRouter: name)
         }
         return rowUUID
+    }
+
+    /// Writes the health checks and then the row, which drops the checks that are no
+    /// longer wanted. In that order, a backend that moves to the listeners keeps its
+    /// check all the time. Without one OVN would forget the result.
+    func writeLoadBalancer(
+        _ placement: WatchedLoadBalancer, over current: OVNLoadBalancer?, manager: OVNManager
+    ) async throws {
+        let wanted = Self.makeLoadBalancerRow(
+            placement.desired, outsideAddresses: placement.outsideAddresses, admission: placement.admission,
+            healthChecks: try await ensureHealthChecks(for: placement, manager: manager),
+            externalIDs: Self.loadBalancerExternalIDs(placement.desired, networkID: placement.networkID))
+        if let current, Self.loadBalancerRow(current, matches: wanted) { return }
+        try await manager.updateLoadBalancer(uuid: placement.rowUUID, wanted)
     }
 
     func observeBackendHealth(
@@ -114,109 +126,86 @@ extension NetworkServiceLinux: LoadBalancerActuator {
                 ObservedLoadBalancerBackend(id: validatedProtocolUUID($0.id), healthStatus: .unknown)
             }
         }
+        return LoadBalancerBackendHealthMapper.map(
+            desired: desired, monitors: try await serviceMonitors(), observedAt: Date())
+    }
+
+    func serviceMonitors() async throws -> [LoadBalancerServiceMonitorObservation] {
         try await ensureSouthboundConnection()
         guard let ovnSouthboundManager else {
             throw NetworkError.notConnected(
                 "OVN Southbound manager is not connected; cannot read Service_Monitor")
         }
-        let monitors = try await ovnSouthboundManager.getServiceMonitors()
-        return LoadBalancerBackendHealthMapper.map(
-            desired: desired,
-            monitors: monitors.map {
-                LoadBalancerServiceMonitorObservation(
-                    monitorType: $0.monitorType,
-                    ipAddress: $0.ip,
-                    port: $0.port,
-                    protocolName: $0.protocolType,
-                    logicalPort: $0.logical_port,
-                    sourceIP: $0.src_ip,
-                    status: $0.status)
-            },
-            observedAt: Date())
+        return try await ovnSouthboundManager.getServiceMonitors().map {
+            LoadBalancerServiceMonitorObservation(
+                monitorType: $0.monitorType,
+                ipAddress: $0.ip,
+                port: $0.port,
+                protocolName: $0.protocolType,
+                logicalPort: $0.logical_port,
+                sourceIP: $0.src_ip,
+                status: $0.status)
+        }
     }
 
     func removeLoadBalancer(_ observed: ManagedLoadBalancerObservation) async throws {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
-        for name in observed.switchNames.sorted() {
-            if try await ovnManager.getLogicalSwitch(named: name) != nil {
-                try await ovnManager.detachLoadBalancer(
-                    uuid: observed.rowUUID, fromSwitch: name)
-            }
-        }
-        for name in observed.routerNames.sorted() {
-            if try await ovnManager.getLogicalRouter(named: name) != nil {
-                try await ovnManager.detachLoadBalancer(
-                    uuid: observed.rowUUID, fromRouter: name)
-            }
-        }
+        // Switches and routers let go of it by themselves. Detaching it first would
+        // leave its health checks without a router (see `ensureLoadBalancer`).
         try await ovnManager.deleteLoadBalancer(uuid: observed.rowUUID)
     }
 
-    func reconcileHealthChecks(
-        for desired: DesiredLoadBalancer,
-        outsideAddresses: [String],
-        loadBalancerUUID: String,
-        manager: OVNManager
+    /// Creates and updates the checks that the row needs, and returns them. OVN deletes
+    /// a check that no row names, so the write of the row takes care of the others.
+    private func ensureHealthChecks(
+        for placement: WatchedLoadBalancer, manager: OVNManager
     ) async throws -> [String] {
-        let existing = try await manager.getLoadBalancerHealthChecks().filter {
-            Self.isManaged($0.external_ids)
-                && $0.external_ids?[Self.loadBalancerIDKey] == desired.id
-        }
-        guard desired.healthCheck.enabled else {
-            for check in existing {
-                if let uuid = check.uuid {
-                    try await manager.deleteLoadBalancerHealthCheck(uuid: uuid)
-                }
-            }
-            return []
-        }
-
+        let desired = placement.desired
+        guard desired.healthCheck.enabled else { return [] }
         // OVN finds the check of an address and port by comparing `vip`.
-        let byVIP = Dictionary(grouping: existing, by: \.vip)
+        let byVIP = Dictionary(
+            grouping: try await manager.getLoadBalancerHealthChecks().filter {
+                Self.isManaged($0.external_ids)
+                    && $0.external_ids?[Self.loadBalancerIDKey] == desired.id
+            }, by: \.vip)
         let options = [
             "interval": String(desired.healthCheck.intervalSeconds),
             "timeout": String(desired.healthCheck.timeoutSeconds),
             "success_count": String(desired.healthCheck.successThreshold),
             "failure_count": String(desired.healthCheck.failureThreshold),
         ]
-        var retained: [String] = []
-        for (listener, address) in desired.listeners.values.flatMap({ listener in
-            ([desired.vip] + outsideAddresses).map { (listener, $0) }
-        }) {
-            let listenerID = listener.id
-            let externalIDs = [
-                Self.managedKey: Self.managedValue,
-                Self.loadBalancerIDKey: desired.id,
-                Self.loadBalancerListenerIDKey: listenerID,
-            ]
-            let wanted = OVNLoadBalancerHealthCheck(
-                vip: "\(address):\(listener.port)",
-                options: options,
-                external_ids: externalIDs)
-            let candidates = (byVIP[wanted.vip] ?? []).sorted {
-                ($0.uuid ?? "") < ($1.uuid ?? "")
+        var wanted: [(vip: String, externalIDs: [String: String])] = []
+        let owner = [Self.managedKey: Self.managedValue, Self.loadBalancerIDKey: desired.id]
+        for listener in desired.listeners.values {
+            for address in [desired.vip] + placement.outsideAddresses {
+                wanted.append(
+                    (
+                        "\(address):\(listener.port)",
+                        owner.merging([Self.loadBalancerListenerIDKey: listener.id]) { $1 }
+                    ))
             }
-            if let keep = candidates.first, let uuid = keep.uuid {
-                if keep.options != options || keep.external_ids != externalIDs {
-                    try await manager.updateLoadBalancerHealthCheck(uuid: uuid, wanted)
-                }
-                retained.append(uuid)
-            } else {
-                retained.append(
-                    try await manager.createLoadBalancerHealthCheck(
-                        wanted, onLoadBalancer: loadBalancerUUID))
-            }
+        }
+        for vip in placement.admission.checkVIPs(for: desired).keys.sorted() {
+            wanted.append((vip, owner))
         }
 
-        let retainedSet = Set(retained)
-        for stale in existing where stale.uuid.map({ !retainedSet.contains($0) }) ?? false {
-            if let uuid = stale.uuid {
-                try await manager.deleteLoadBalancerHealthCheck(uuid: uuid)
+        var checks: [String] = []
+        for (vip, externalIDs) in wanted {
+            let check = OVNLoadBalancerHealthCheck(vip: vip, options: options, external_ids: externalIDs)
+            let candidates = (byVIP[vip] ?? []).sorted { ($0.uuid ?? "") < ($1.uuid ?? "") }
+            if let keep = candidates.first, let uuid = keep.uuid {
+                if keep.options != options || keep.external_ids != externalIDs {
+                    try await manager.updateLoadBalancerHealthCheck(uuid: uuid, check)
+                }
+                checks.append(uuid)
+            } else {
+                checks.append(
+                    try await manager.createLoadBalancerHealthCheck(check, onLoadBalancer: placement.rowUUID))
             }
         }
-        return retained.sorted()
+        return checks.sorted()
     }
 
     static func loadBalancerExternalIDs(
@@ -235,6 +224,7 @@ extension NetworkServiceLinux: LoadBalancerActuator {
     static func makeLoadBalancerRow(
         _ desired: DesiredLoadBalancer,
         outsideAddresses: [String] = [],
+        admission: LoadBalancerBackendAdmission = .open,
         healthChecks: [String],
         externalIDs: [String: String]
     ) -> OVNLoadBalancer {
@@ -242,10 +232,14 @@ extension NetworkServiceLinux: LoadBalancerActuator {
         for listener in desired.listeners.values {
             for address in [desired.vip] + outsideAddresses {
                 vips["\(address):\(listener.port)"] = desired.backends.values
+                    .filter { !admission.waiting.contains($0.ipAddress) }
                     .map { "\($0.ipAddress):\(listener.backendPort)" }
                     .joined(separator: ",")
             }
         }
+        vips.merge(admission.checkVIPs(for: desired)) { listener, _ in listener }
+        var externalIDs = externalIDs
+        externalIDs[waitingBackendsKey] = admission.note
         var mappings: [String: String] = [:]
         for backend in desired.backends.values {
             guard backend.hasVmID, backend.hasNicIndex, backend.hasHealthCheckSourceIp

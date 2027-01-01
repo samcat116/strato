@@ -1394,6 +1394,21 @@ address, or to a load balancer.
 A floating IP that leads to a load balancer is an address of the load balancer in
 OVN, not a NAT rule.
 
+With health checks on, a new backend gets no connections until OVN has checked it
+once. OVN 26.03 would send it connections right away, and it checks only backends
+that are in the load balancer's `vips`. So the agent first puts the backend on a
+port of the load balancer's inside address that no listener uses, from 65535 down.
+It looks for the result every second (every 5 seconds after the first 30) and then
+moves the backend to the listeners, where OVN itself goes by the result. Until then
+the backend's health is `unknown`, and the row's `strato-waiting-backends` names it.
+Backends that already serve stay when health checks are turned on or a listener
+changes.
+
+A load balancer gets its health checks after it is attached to the router, and is
+removed in one step. OVN answers ARP requests for the gateway's address with a MAC
+address of its own while a load balancer has health checks but no router, and the
+backends would lose their gateway.
+
 Load-balancer convergence and backend health reports are accepted only from the
 site's network controller, for networks in the scope that desired-state assembly
 uses. Other reports are dropped, logged with the reporter and resource IDs, and

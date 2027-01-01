@@ -479,6 +479,9 @@ struct ObservedStateApplier {
             }
         }
 
+        try await ObjectStorageRoles.recordProblems(
+            reported.compactMapValues(\.optionalBucketCredentialsProblem), from: report.agentID, on: db)
+
         for sandbox in dbSandboxes {
             guard let sandboxID = sandbox.id else { continue }
             if let observed = reportedSandboxes[sandboxID] {

@@ -61,4 +61,24 @@ struct QEMUBlockDevicePolicyTests {
                 requestedMode: .conservative, vCPUCount: 1024, capabilities: capable
             ).queueCount == QEMUBlockDevicePolicy.maximumQueueCount)
     }
+
+    @Test("An installed disk gets the backend's reason only if it is what would be chosen")
+    func explaining() {
+        let selected = QEMUBlockDevicePolicy.select(
+            requestedMode: .direct, vCPUCount: 4,
+            capabilities: StorageBlockDeviceCapabilities(
+                discardSupported: true, directIOSupported: false, directIOUnavailableReason: "not on RBD"))
+        var installed = selected
+        installed.fallbackReason = "read from the domain"
+        installed.queueCount = 2
+        let explained = QEMUBlockDevicePolicy.explaining(installed, with: selected)
+        #expect(explained.fallbackReason == selected.fallbackReason)
+        #expect(explained.queueCount == 2)
+
+        installed.discard = false
+        #expect(QEMUBlockDevicePolicy.explaining(installed, with: selected) == installed)
+        installed.discard = true
+        installed.cacheMode = .writeback
+        #expect(QEMUBlockDevicePolicy.explaining(installed, with: selected) == installed)
+    }
 }

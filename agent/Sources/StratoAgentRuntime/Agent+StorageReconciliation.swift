@@ -851,7 +851,8 @@ extension Agent {
         // Read the installed attributes, since an idempotent retry may have
         // selected a different fallback than the disk already in libvirt.
         if entry.hypervisorType == .qemu {
-            await recoverBlockPolicy(vmId: vmId, volumeId: try UUID(protocolString: desired.volumeID))
+            await recoverBlockPolicy(
+                vmId: vmId, volumeId: try UUID(protocolString: desired.volumeID), selected: blockPolicy)
         }
     }
 
@@ -1061,21 +1062,36 @@ extension Agent {
 
     /// Retry unknown policy on every observation. A failed read leaves it
     /// unknown; it never substitutes desired settings for installed settings.
-    func recoverBlockPolicy(vmId: String, volumeId: UUID) async {
+    ///
+    /// `selected` is what was chosen for the attachment just made, and gives the
+    /// reasons for what is missing. Without it, only a Ceph volume's backend can
+    /// say: the probe of a local file needs one that no VM has open.
+    func recoverBlockPolicy(vmId: String, volumeId: UUID, selected: AppliedBlockDevicePolicy? = nil) async {
         guard let entry = managedVMs[vmId] ?? orphanedVMs[vmId],
             entry.hypervisorType == .qemu,
             let volume = entry.spec.volumes.values.first(where: { UUID(uuidString: $0.volumeID) == volumeId }),
-            !volume.hasAppliedBlockPolicy,
+            needsBlockPolicy(volume),
             let service = getHypervisorServiceForVM(vmId: vmId)
         else { return }
         do {
-            let policy = try await service.diskBlockPolicy(
+            var policy = try await service.diskBlockPolicy(
                 vmId: vmId, volumeId: volumeId.uuidString, requestedMode: volume.blockMode)
+            if let selected {
+                policy = QEMUBlockDevicePolicy.explaining(policy, with: selected)
+            } else if isCephVolume(volume) {
+                let backend = try await requireStorageBackend(
+                    volumeId: volume.volumeID, desired: desiredVolumeStates[volume.volumeID])
+                policy = QEMUBlockDevicePolicy.explaining(
+                    policy,
+                    with: QEMUBlockDevicePolicy.select(
+                        requestedMode: volume.blockMode, vCPUCount: Int(entry.spec.cpus),
+                        capabilities: await backend.qemuBlockCapabilities(for: volume.attachment)))
+            }
             guard let current = managedVMs[vmId] ?? orphanedVMs[vmId],
                 let currentVolume = current.spec.volumes.values.first(where: {
                     UUID(uuidString: $0.volumeID) == volumeId
                 }),
-                !currentVolume.hasAppliedBlockPolicy,
+                needsBlockPolicy(currentVolume),
                 currentVolume.blockMode == volume.blockMode
             else { return }
             _ = try await recordVolumeAttachment(currentVolume.withAppliedBlockPolicy(policy), onVM: vmId)
@@ -1087,6 +1103,19 @@ extension Agent {
                     "error": .string(error.localizedDescription),
                 ])
         }
+    }
+
+    /// Whether the policy is unknown, or one of a Ceph volume that an earlier agent
+    /// recorded without the backend's reason.
+    private func needsBlockPolicy(_ volume: VolumeSpec) -> Bool {
+        guard volume.hasAppliedBlockPolicy else { return true }
+        return isCephVolume(volume)
+            && volume.appliedBlockPolicy.fallbackReason.contains(DomainDiskInventory.directModeNotInstalled)
+    }
+
+    private func isCephVolume(_ volume: VolumeSpec) -> Bool {
+        if volume.hasAttachment, case .rbd = volume.attachment.value { return true }
+        return false
     }
 
     func prepareQEMUStorageAttachments(_ spec: VMSpec) async throws {

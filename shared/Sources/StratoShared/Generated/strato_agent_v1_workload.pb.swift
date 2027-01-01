@@ -19119,6 +19119,18 @@ public nonisolated struct Strato_Agent_V1_ObservedVMState: @unchecked Sendable {
   /// Clears the value of `accountedMemoryBytes`. Subsequent reads from it will return its default value.
   public mutating func clearAccountedMemoryBytes() {_uniqueStorage()._accountedMemoryBytes = nil}
 
+  /// Why this host can't get the VM's temporary S3 credentials from the object storage gateway.
+  /// Informational: absence means no problem is known, also on agents that predate the field.
+  /// Optional:
+  public var bucketCredentialsProblem: String {
+    get {_storage._bucketCredentialsProblem ?? String()}
+    set {_uniqueStorage()._bucketCredentialsProblem = newValue}
+  }
+  /// Returns true if `bucketCredentialsProblem` has been explicitly set.
+  public var hasBucketCredentialsProblem: Bool {_storage._bucketCredentialsProblem != nil}
+  /// Clears the value of `bucketCredentialsProblem`. Subsequent reads from it will return its default value.
+  public mutating func clearBucketCredentialsProblem() {_uniqueStorage()._bucketCredentialsProblem = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -37060,7 +37072,7 @@ nonisolated extension Strato_Agent_V1_ObservedTeardownRefusal: SwiftProtobuf.Mes
 
 nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ObservedVMState"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}vm_id\0\u{1}status\0\u{3}observed_generation\0\u{3}convergence_phase\0\u{3}last_error\0\u{3}failed_generation\0\u{3}failure_classification\0\u{3}guest_info\0\u{3}guest_agent_observation\0\u{3}guest_config_observation\0\u{3}guest_config_failed_generation\0\u{3}memory_stats\0\u{3}resource_telemetry\0\u{3}applied_network_interface_ids\0\u{3}guest_identity_observation\0\u{3}accounted_cpu_micro_units\0\u{3}accounted_memory_bytes\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}vm_id\0\u{1}status\0\u{3}observed_generation\0\u{3}convergence_phase\0\u{3}last_error\0\u{3}failed_generation\0\u{3}failure_classification\0\u{3}guest_info\0\u{3}guest_agent_observation\0\u{3}guest_config_observation\0\u{3}guest_config_failed_generation\0\u{3}memory_stats\0\u{3}resource_telemetry\0\u{3}applied_network_interface_ids\0\u{3}guest_identity_observation\0\u{3}accounted_cpu_micro_units\0\u{3}accounted_memory_bytes\0\u{3}bucket_credentials_problem\0")
 
   fileprivate class _StorageClass {
     var _vmID: String? = nil
@@ -37080,6 +37092,7 @@ nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, Sw
     var _guestIdentityObservation: Strato_Agent_V1_GuestIdentityObservation? = nil
     var _accountedCpuMicroUnits: Int64? = nil
     var _accountedMemoryBytes: Int64? = nil
+    var _bucketCredentialsProblem: String? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -37107,6 +37120,7 @@ nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, Sw
       _guestIdentityObservation = source._guestIdentityObservation
       _accountedCpuMicroUnits = source._accountedCpuMicroUnits
       _accountedMemoryBytes = source._accountedMemoryBytes
+      _bucketCredentialsProblem = source._bucketCredentialsProblem
     }
   }
 
@@ -37142,6 +37156,7 @@ nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, Sw
         case 15: try { try decoder.decodeSingularMessageField(value: &_storage._guestIdentityObservation) }()
         case 16: try { try decoder.decodeSingularInt64Field(value: &_storage._accountedCpuMicroUnits) }()
         case 17: try { try decoder.decodeSingularInt64Field(value: &_storage._accountedMemoryBytes) }()
+        case 18: try { try decoder.decodeSingularStringField(value: &_storage._bucketCredentialsProblem) }()
         default: break
         }
       }
@@ -37205,6 +37220,9 @@ nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, Sw
       try { if let v = _storage._accountedMemoryBytes {
         try visitor.visitSingularInt64Field(value: v, fieldNumber: 17)
       } }()
+      try { if let v = _storage._bucketCredentialsProblem {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 18)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -37231,6 +37249,7 @@ nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, Sw
         if _storage._guestIdentityObservation != rhs_storage._guestIdentityObservation {return false}
         if _storage._accountedCpuMicroUnits != rhs_storage._accountedCpuMicroUnits {return false}
         if _storage._accountedMemoryBytes != rhs_storage._accountedMemoryBytes {return false}
+        if _storage._bucketCredentialsProblem != rhs_storage._bucketCredentialsProblem {return false}
         return true
       }
       if !storagesAreEqual {return false}
