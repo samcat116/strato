@@ -29,7 +29,6 @@ final class IAMWhoCanTests {
     private struct Tree {
         let org: Organization
         let ou: OrganizationalUnit
-        let childOU: OrganizationalUnit
         let project: Project
         let vm: VM
         var vmNode: IAMNode { IAMNode(type: .virtualMachine, id: vm.id!) }
@@ -42,7 +41,7 @@ final class IAMWhoCanTests {
             name: "\(prefix) Child OU", description: "d", organization: org, parentOU: ou)
         let project = try await builder.createProject(name: "\(prefix) Project", description: "d", ou: childOU)
         let vm = try await builder.createVM(name: "\(prefix)-vm", project: project)
-        return Tree(org: org, ou: ou, childOU: childOU, project: project, vm: vm)
+        return Tree(org: org, ou: ou, project: project, vm: vm)
     }
 
     // MARK: - Reverse lookup

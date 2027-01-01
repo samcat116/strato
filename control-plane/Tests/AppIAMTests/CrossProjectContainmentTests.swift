@@ -43,8 +43,8 @@ final class CrossProjectContainmentTests {
         let image: Image
         let adminToken: String
         /// Editor on `home` only. Clears the first authorization check and
-        /// fails the one on `other`'s VM, which is how the ordering tests below
-        /// tell "authorize, then contain" from "contain, then authorize".
+        /// fails the one on `other`'s network, which is how the ordering test below
+        /// tells "authorize, then contain" from "contain, then authorize".
         let homeEditorToken: String
     }
 
