@@ -47,7 +47,7 @@ struct ServicePortRateLimitTests {
                     touch "$4.filter" ;;
                 esac
                 """
-            try await offPool { try installScript(script, at: path) }
+            try await offPool { [path] in try installScript(script, at: path) }
         }
 
         deinit { try? FileManager.default.removeItem(at: directory) }
