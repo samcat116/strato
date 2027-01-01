@@ -206,6 +206,7 @@ struct CurrentSchemaBaselineTests {
             // #2179 adds short-lived tokens tied to one account and trust.
             // NAT64 adds two sites columns and one agents column.
             // #2264 adds one agents column with its function and a partial index.
+            // #2271 adds an agents index.
             // #2249 adds an object_storage_roles column.
             // #2222 adds one table (three columns, primary key), and four triggers
             // with two functions that fill and empty it.

@@ -106,9 +106,9 @@ actor AgentMaintenanceLoop {
                 ])
         }
 
-        await checkStaleAgents(at: instant)
+        await checkStaleAgents()
         try checkTickPreconditions()
-        await recordFleetState(at: instant, factory: metricsFactory)
+        await recordFleetState(factory: metricsFactory)
         try checkTickPreconditions()
         await app.agentService.forgetQuietAgentReports()
         try checkTickPreconditions()
@@ -197,10 +197,13 @@ actor AgentMaintenanceLoop {
     /// Every replica reads this from the database on every tick, so all of them
     /// export the same. A control plane that restarts still reports an agent that
     /// was already down, and a deleted agent or site is no longer reported.
-    func recordFleetState(at instant: ClusterInstant, factory: (any MetricsFactory)? = nil) async {
+    ///
+    /// `fixedInstant` is for tests. See `instantAfterReading`.
+    func recordFleetState(at fixedInstant: ClusterInstant? = nil, factory: (any MetricsFactory)? = nil) async {
         do {
             let agents = try await Agent.query(on: app.db).all()
             let sites = try await Site.query(on: app.db).all()
+            let instant = try await instantAfterReading(fixedInstant)
 
             // An enrollment that no host has used yet isn't an outage, and an
             // operator who forced an agent offline already knows. Names are
@@ -292,9 +295,18 @@ actor AgentMaintenanceLoop {
         }
     }
 
-    /// Internal so tests can drive one monitor pass without waiting for the timer.
+    /// The instant at which to judge heartbeats that were just read. The tick's own
+    /// instant is from before the read, so a heartbeat that arrived in between would
+    /// look like one from the future.
+    private func instantAfterReading(_ fixed: ClusterInstant?) async throws -> ClusterInstant {
+        if let fixed { return fixed }
+        return try await ClusterClock.read(on: app.db)
+    }
+
+    /// Internal so tests can drive one monitor pass without waiting for the timer,
+    /// and at an instant of their choice.
     func checkStaleAgents(
-        at instant: ClusterInstant,
+        at fixedInstant: ClusterInstant? = nil,
         dependencyMetricsFactory: (any MetricsFactory)? = nil
     ) async {
         // Shutdown sets this before cancelling the loop; a tick that already
@@ -304,13 +316,13 @@ actor AgentMaintenanceLoop {
         // core teardown is a process-killing fatal error, not a throw.
         guard !isShutDown, !app.didShutdown else { return }
 
-        let now = instant.date
         let staleThreshold = TimeInterval(Self.staleHeartbeatSeconds)
 
         do {
             let onlineAgents = try await Agent.query(on: app.db)
                 .filter(\.$status == .online)
                 .all()
+            let now = try await instantAfterReading(fixedInstant).date
 
             // Export per-agent heartbeat staleness as a gauge every cycle so
             // alerting can watch an agent go quiet before the sweep removes
@@ -348,7 +360,7 @@ actor AgentMaintenanceLoop {
 
                 // Only one replica may report the loss: subscribers get an event
                 // for it. A heartbeat that landed since the read wins, too.
-                guard try await Self.claimStale(agent, at: now, on: app.db) else { continue }
+                guard try await Self.claimStale(agent, on: app.db) else { continue }
                 agent.status = .offline
                 Telemetry.recordDependenciesUnavailable(
                     agentName: agent.name,
@@ -370,14 +382,18 @@ actor AgentMaintenanceLoop {
 
     /// Marks the agent offline, unless another replica just did or a newer
     /// heartbeat arrived. Returns whether this call did it.
-    private static func claimStale(_ agent: Agent, at now: Date, on db: any Database) async throws -> Bool {
+    ///
+    /// Compares with the clock at the time of the write. By then the sweep may
+    /// have waited for other agents, and against any earlier instant a heartbeat
+    /// that arrived meanwhile would look like one from the future.
+    private static func claimStale(_ agent: Agent, on db: any Database) async throws -> Bool {
         let sql = try db.requireSQL()
         return try await sql.raw(
             """
             UPDATE agents SET status = 'offline', updated_at = now()
             WHERE id = \(bind: agent.requireID()) AND status = 'online'
-              AND (last_heartbeat IS NULL OR last_heartbeat > \(bind: now)
-                   OR last_heartbeat < \(bind: now.addingTimeInterval(-TimeInterval(staleHeartbeatSeconds))))
+              AND (last_heartbeat IS NULL OR last_heartbeat > clock_timestamp()
+                   OR last_heartbeat < clock_timestamp() - \(bind: staleHeartbeatSeconds) * interval '1 second')
             RETURNING id
             """
         ).first() != nil

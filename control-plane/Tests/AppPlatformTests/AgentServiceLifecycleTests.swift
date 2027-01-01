@@ -68,19 +68,87 @@ final class AgentServiceLifecycleTests {
         }
     }
 
+    @Test("while Valkey is away, a heartbeat that arrives during the sweep keeps its agent online")
+    func heartbeatDuringSweepWithoutValkey() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Outage Org")
+            let organizationID = try organization.requireID()
+            try await WebhookSubscription(
+                organizationID: organizationID, projectID: nil, name: "presence", url: "https://example.com/hook",
+                eventTypes: [.agentDisconnected], signingSecret: app.secretsEncryption.encrypt("whsec_presence"),
+                createdByID: builder.createUser().requireID()
+            ).save(on: app.db)
+            func agent(_ name: String, heartbeatAge: TimeInterval) async throws -> UUID {
+                try await builder.createAgent(
+                    named: name, status: .online, lastHeartbeat: Date().addingTimeInterval(-heartbeatAge),
+                    organizationScope: .organization(organizationID)
+                ).requireID()
+            }
+            let silent = try await agent("silent", heartbeatAge: 120)
+            let late = try await agent("late", heartbeatAge: 120)
+            let prompt = try await agent("prompt", heartbeatAge: 20)
+
+            // Without Valkey, each presence lookup of the sweep ends up in this
+            // probe. Both agents are heard while the sweep waits for it.
+            let database = app.db
+            let gate = CoordinationFailureGate(
+                threshold: 1, cooldown: .zero, maxCooldown: .zero,
+                probe: {
+                    try await database.requireSQL().raw(
+                        """
+                        UPDATE agents SET status = 'online', last_heartbeat = clock_timestamp()
+                        WHERE id IN (\(bind: late), \(bind: prompt))
+                        """
+                    ).run()
+                    throw StoreUnavailableError()
+                })
+            _ = try? await gate.run(operation: "outage") { throw StoreUnavailableError() }
+            app.coordination = CoordinationService(
+                store: InMemoryCoordinationStore(), logger: app.logger, failureGate: gate)
+
+            let metrics = TestMetrics()
+            try await app.agentMaintenance.runTick(number: 1, metricsFactory: metrics)
+
+            func status(_ id: UUID) async throws -> AgentStatus? { try await Agent.find(id, on: app.db)?.status }
+            #expect(try await status(silent) == .offline)
+            #expect(try await status(late) == .online)
+            #expect(try await status(prompt) == .online)
+            #expect(try await WebhookDelivery.query(on: app.db).count() == 1)
+            let up = Dictionary(
+                uniqueKeysWithValues: metrics.recorders.filter { $0.label == "strato_agent_up" }
+                    .map { ($0.dimensions[0].1, $0.lastValue) })
+            #expect(up == ["silent": 0, "late": 1, "prompt": 1])
+        }
+    }
+
+    @Test("a heartbeat newer than the sweep's instant is no reason to mark an agent offline")
+    func heartbeatAfterSweepInstant() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Busy Org")
+            let agent = try await builder.createAgent(
+                named: "just-heard", status: .online, lastHeartbeat: Date().addingTimeInterval(-1),
+                organizationScope: .organization(try organization.requireID()))
+
+            await app.agentMaintenance.checkStaleAgents(at: .testing(Date().addingTimeInterval(-5)))
+
+            #expect(try await Agent.find(agent.id, on: app.db)?.status == .online)
+        }
+    }
+
     @Test("heartbeat monitor rejects a legacy future heartbeat")
     func heartbeatMonitorRejectsFutureHeartbeat() async throws {
         try await withTestApp { app in
-            let instant = ClusterInstant.testing(Date(timeIntervalSince1970: 1_000))
             let builder = TestDataBuilder(db: app.db)
             let organization = try await builder.createOrganization(name: "Future Heartbeat Org")
             let agent = try await builder.createAgent(
                 named: "future-heartbeat-agent",
                 status: .online,
-                lastHeartbeat: instant.date.addingTimeInterval(120),
+                lastHeartbeat: Date().addingTimeInterval(120),
                 organizationScope: .organization(try organization.requireID()))
 
-            await app.agentMaintenance.checkStaleAgents(at: instant)
+            await app.agentMaintenance.checkStaleAgents()
 
             let persisted = try #require(try await Agent.find(agent.id, on: app.db))
             #expect(persisted.status == .offline)
