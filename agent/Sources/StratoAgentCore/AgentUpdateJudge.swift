@@ -45,7 +45,7 @@ struct AgentUpdateJudge {
     private var unreachableSince: Duration?
     private var connectedSince: Duration?
     private var lastContact: Duration?
-    private var contacts = 0
+    private var contacts: Int?
     private var starts = 0
     private var startsWithoutIdentity = 0
 
@@ -92,11 +92,15 @@ struct AgentUpdateJudge {
         }
         // The agent records a start before asking for its identity. Exclude
         // those attempts even on later polls, once the host has recovered.
+        // An agent that made contact since the last poll had an identity, even
+        // if the guard has none. A guard that just started can't tell when earlier
+        // contact was made, so it ignores it. Each start goes by the answer at the
+        // poll that first sees it.
         if progress.starts < starts {
             starts = 0
             startsWithoutIdentity = 0
         }
-        if controlPlane == .noIdentity, progress.contacts == contacts {
+        if controlPlane == .noIdentity, progress.contacts == contacts ?? progress.contacts {
             startsWithoutIdentity += progress.starts - starts
         }
         let countedStarts = progress.starts - startsWithoutIdentity
@@ -104,7 +108,7 @@ struct AgentUpdateJudge {
             return .goBack(reason: reason("had to be started \(countedStarts) times", service))
         }
 
-        if progress.contacts > contacts { lastContact = now }
+        if progress.contacts > contacts ?? 0 { lastContact = now }
         contacts = progress.contacts
         if progress.starts != starts { connectedSince = nil }
         starts = progress.starts

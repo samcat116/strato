@@ -103,6 +103,12 @@ struct AgentUpdateJudgeTests {
         #expect(trial.outcome(until: 3600) == nil)
     }
 
+    @Test("A guard that restarts during an identity outage doesn't blame an agent that was connected before")
+    func guardRestartsDuringOutage() {
+        let trial = Trial(progress: Self.progress(starts: 5, contacts: 1), controlPlane: .noIdentity)
+        #expect(trial.outcome(until: 3600) == nil)
+    }
+
     @Test("Restarts after identity recovery still count toward rollback")
     func crashLoopAfterRecovery() {
         let trial = Trial(progress: Self.progress(starts: 6), controlPlane: .noIdentity)
