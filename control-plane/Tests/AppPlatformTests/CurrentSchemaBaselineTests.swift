@@ -206,10 +206,11 @@ struct CurrentSchemaBaselineTests {
             // #2179 adds short-lived tokens tied to one account and trust.
             // NAT64 adds two sites columns and one agents column.
             // #2264 adds one agents column with its function and a partial index.
+            // #2271 adds an agents index.
             #expect(upgradedCounts.tables == 108)
             #expect(upgradedCounts.columns == 1456)
             #expect(upgradedCounts.constraints == 563)
-            #expect(upgradedCounts.indexes == 390)
+            #expect(upgradedCounts.indexes == 391)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 52)
             #expect(upgradedCounts.functions == baselineCounts.functions + 11)

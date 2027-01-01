@@ -65,10 +65,14 @@ struct PlacementAccounting {
         }
         let resources = report.resources
         let cpu = WorkloadResourceClassPolicy.guaranteed.cpuMicroUnits(cpus: Int(resources.totalCpu))
-        guard total.cpuMicroUnits <= cpu - resources.availableCpuMicroUnits,
+        // The agent reports zero free CPU or disk also when more is promised
+        // than the host has. Zero then says nothing about the sum.
+        guard
+            resources.availableCpuMicroUnits == 0
+                || total.cpuMicroUnits <= cpu - resources.availableCpuMicroUnits,
             total.memory <= resources.memoryAccounting.workloadEffectiveBytes,
             resources.availableDisk >= 0, resources.totalDisk >= resources.availableDisk,
-            total.disk <= resources.totalDisk - resources.availableDisk
+            resources.availableDisk == 0 || total.disk <= resources.totalDisk - resources.availableDisk
         else { return nil }
     }
 
