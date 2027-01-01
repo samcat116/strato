@@ -19,6 +19,8 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
     case keysFirst
     case noTemporaryCredentials
     case noIssuer
+    case tokenWithoutRSA(String)
+    case tokenRefused(issuer: String)
     case holdsObjects
     case lockedObjects(Int)
     case unexpectedAnswer(String)
@@ -57,6 +59,11 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
             "The gateway gives out no temporary credentials, which VMs need. Set 'rgw_sts_key' to 16 characters of "
                 + "your own and 'rgw_s3_auth_use_sts' to true, and restart it"
         case .noIssuer: "This installation publishes no keys for identity tokens, so VMs can't use buckets"
+        case .tokenWithoutRSA(let algorithm):
+            "Strato signs identity tokens with a key for \(algorithm), and the gateway takes only RSA keys. Change the "
+                + "installation to RSA keys, as the documentation of guest certificates says"
+        case .tokenRefused(let issuer):
+            "The gateway refused the VM's identity token. It has to reach \(issuer) and trust the certificate there"
         case .holdsObjects: "The bucket still holds objects"
         case .lockedObjects(let count):
             "Object lock still protects \(count) version\(count == 1 ? "" : "s") of objects in the bucket"

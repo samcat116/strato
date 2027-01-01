@@ -256,6 +256,52 @@ struct BucketCredentialsTests {
         }
     }
 
+    @Test("A problem shows once the VM has no credentials for long, and goes when it has new ones")
+    func problems() async throws {
+        let credentials = BucketCredentials(
+            token: { "token-of-\($0.uuidString)" }, makeTransport: { [service] _ in service },
+            now: { [service] in service.clock.withLock { $0 } }, sweepsByItself: false, logger: Logger(label: "test"))
+        await credentials.update([vm: access])
+        service.fails.withLock { $0 = true }
+        await credentials.renew()
+        #expect(await credentials.problems().keys.map { $0 } == [vm])
+        service.fails.withLock { $0 = false }
+        await credentials.renew()
+        #expect(await credentials.problems().isEmpty)
+
+        // The ones it has work for another 30 minutes, then for 10.
+        service.fails.withLock { $0 = true }
+        service.clock.withLock { $0 += 1800 }
+        await credentials.renew()
+        #expect(await credentials.problems().isEmpty)
+        service.clock.withLock { $0 += 1200 }
+        await credentials.renew()
+        #expect(await credentials.problems().count == 1)
+        await credentials.update([:])
+        #expect(await credentials.problems().isEmpty)
+    }
+
+    @Test(
+        "A refused token says what the gateway needs",
+        arguments: [
+            ("ES256", "only RSA keys"), ("RS256", "reach https://strato.example.com/api/public/identity"),
+        ])
+    func refusedToken(algorithm: String, expected: String) async throws {
+        func part(_ json: String) -> String {
+            Data(json.utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
+        }
+        let token =
+            part(#"{"alg":"\#(algorithm)","kid":"1"}"#) + "."
+            + part(#"{"iss":"https://strato.example.com/api/public/identity"}"#) + ".c2ln"
+        let credentials = BucketCredentials(
+            token: { _ in token }, makeTransport: { [service] _ in service },
+            now: { [service] in service.clock.withLock { $0 } }, sweepsByItself: false, logger: Logger(label: "test"))
+        service.fails.withLock { $0 = true }
+        await credentials.update([vm: access])
+        await credentials.renew()
+        #expect(await credentials.problems()[vm]?.contains(expected) == true)
+    }
+
     @Test("A guest that keeps asking doesn't reach the gateway each time")
     func pause() async throws {
         let credentials = credentials()

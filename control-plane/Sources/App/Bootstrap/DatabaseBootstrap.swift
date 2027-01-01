@@ -414,5 +414,7 @@ extension Application {
         // #2264: whether a host can run the DNS resolver, kept with the host.
         migrations.add(AddAgentResolverReadiness())
         migrations.add(IndexAgentListOrder())
+        // #2249: why a VM has no credentials for its buckets.
+        migrations.add(AddBucketCredentialsProblem())
     }
 }

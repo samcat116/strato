@@ -2,6 +2,7 @@ import Fluent
 import Foundation
 import SQLKit
 import StratoShared
+import Synchronization
 import Testing
 import Vapor
 import VaporTesting
@@ -56,8 +57,11 @@ struct ObjectStorageRoleTests {
     }
 
     /// What the VM's host hands out credentials for.
-    private func published(_ vm: VM, _ space: ObjectStorageSpace) async throws -> InstanceBucketAccess? {
-        let message = try await DesiredStateAssembler(app: space.fixture.app).assemble(agentId: space.agent.uuidString)
+    private func published(
+        _ vm: VM, _ space: ObjectStorageSpace, on host: UUID? = nil
+    ) async throws -> InstanceBucketAccess? {
+        let message = try await DesiredStateAssembler(app: space.fixture.app)
+            .assemble(agentId: (host ?? space.agent).uuidString)
         let metadata = try #require(message.vms.values.first { $0.vmID == vm.id?.uuidString }?.metadata)
         return metadata.hasBucketAccess ? metadata.bucketAccess : nil
     }
@@ -116,6 +120,83 @@ struct ObjectStorageRoleTests {
                 .sort(\.$createdAt).all()
             #expect(events.map { $0.eventType.hasSuffix("granted") } == [true, true, false, false])
             #expect(events[1].metadata?["bucket"] == "two-bucket" && events[1].metadata?["access"] == "readWrite")
+        }
+    }
+
+    @Test("The VM's host is told when the gateway has the role, and only then")
+    func hostIsTold() async throws {
+        try await withVM { space, vm in
+            let app = space.fixture.app
+            let store = InMemoryCoordinationStore()
+            app.coordination = CoordinationService(store: store, logger: app.logger)
+            let host = try await space.fixture.addAgent(
+                "host", capabilities: [AgentProtocolCompatibility.objectStorage])
+            let hostKey = try #require(try await Agent.find(host, on: app.db)).identity.key
+            vm.hypervisorId = host.uuidString
+            try await vm.save(on: app.db)
+            _ = try decoded(try await grant(to: try await space.made().id, for: vm, space))
+
+            let rung = Mutex<[String]>([])
+            await store.subscribe(channel: CoordinationService.doorbellChannel) { message in
+                guard let key = CoordinationService.parseDoorbell(message)?.agentKey else { return }
+                rung.withLock { $0.append(key) }
+            }
+            /// Waits for a ring, or long enough to believe that none comes.
+            func isHostTold(within attempts: Int) async throws -> Bool {
+                for _ in 0..<attempts {
+                    if rung.withLock({ $0.contains(hostKey) }) { return true }
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                return false
+            }
+            let desired = try await space.desired()
+            try await space.report(desired, role: { $0.lastError = "No STS" })
+            #expect(try await !isHostTold(within: 10))
+            try await space.report(desired)
+            #expect(try await isHostTold(within: 250))
+            #expect(try await published(vm, space, on: host) != nil)
+
+            rung.withLock { $0 = [] }
+            try await space.report(desired)
+            #expect(try await !isHostTold(within: 10))
+        }
+    }
+
+    @Test("Shows why the VM's host can't get credentials, until it can")
+    func hostProblem() async throws {
+        try await withVM { space, vm in
+            let fixture = space.fixture
+            let network = try await fixture.builder.createNetwork(
+                name: "net", project: fixture.project, site: fixture.site)
+            network.metadataEnabled = true
+            try await network.save(on: fixture.app.db)
+            try await VMNetworkInterface(
+                vmID: vm.requireID(), logicalNetworkID: network.requireID(),
+                macAddress: MACAllocator.generateCandidate().description
+            ).save(on: fixture.app.db)
+            _ = try decoded(try await grant(to: try await space.made().id, for: vm, space))
+            try await space.report(try await space.desired())
+            let other = try await fixture.addAgent("other", capabilities: [AgentProtocolCompatibility.objectStorage])
+
+            func report(_ problem: String?, from agent: UUID) async throws {
+                let row = try #require(try await Agent.find(agent, on: fixture.app.db))
+                var state = ObservedVMState(vmId: try vm.requireID(), status: .running, observedGeneration: 0)
+                state.optionalBucketCredentialsProblem = problem
+                try await fixture.app.observedStateApplier.apply(
+                    ObservedStateReport(agentId: agent.uuidString, vms: [state], resources: row.resources))
+            }
+            #expect(try await current(vm, space).issue == nil)
+            try await report("No RSA key", from: space.agent)
+            let access = try await current(vm, space)
+            #expect(access.status == .ready)
+            #expect(access.issue == "The VM's host can't get credentials: No RSA key")
+            // Only the VM's own host has a say.
+            try await report(nil, from: other)
+            #expect(try await current(vm, space).issue != nil)
+            try await report(nil, from: space.agent)
+            #expect(try await current(vm, space).issue == nil)
+            try await report("Somebody else's", from: other)
+            #expect(try await current(vm, space).issue == nil)
         }
     }
 

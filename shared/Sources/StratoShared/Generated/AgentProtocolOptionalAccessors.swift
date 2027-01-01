@@ -7552,6 +7552,13 @@ extension Strato_Agent_V1_ObservedVMState {
             if let newValue { accountedMemoryBytes = newValue } else { clearAccountedMemoryBytes() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalBucketCredentialsProblem: String? {
+        get { hasBucketCredentialsProblem ? bucketCredentialsProblem : nil }
+        set {
+            if let newValue { bucketCredentialsProblem = newValue } else { clearBucketCredentialsProblem() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedVolumeState {
