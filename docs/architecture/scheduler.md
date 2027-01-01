@@ -9,7 +9,8 @@ constraints, the scoring strategies, reservations, and how failures surface.
 | Component | File | Role |
 |---|---|---|
 | `SchedulerService` | `control-plane/Sources/App/Services/SchedulerService.swift` | Filtering, strategies and reservation. Registered at boot with `app.useScheduler`; read as `app.scheduler` |
-| `WorkloadPlacementService` | `control-plane/Sources/App/Services/WorkloadPlacementService.swift` | Builds `SchedulableAgent` candidates from the database (`schedulableAgentsFromDatabase(serving:)`), calls the scheduler, and persists the placement |
+| `WorkloadPlacementService` | `control-plane/Sources/App/Services/WorkloadPlacementService.swift` | Reads `SchedulableAgent` candidates from the database, calls the scheduler, and persists the placement |
+| `HostRanking` | `control-plane/Sources/App/Services/HostRanking.swift` | The SQL that [orders hosts](#how-many-hosts-are-read), so that a placement reads only the first ones |
 | `VMCreationWorkflow` | `control-plane/Sources/App/Workflows/VMCreationWorkflow.swift` | Calls `app.workloadPlacement.createVM()` in the background after the create request has been accepted |
 
 ```
@@ -17,9 +18,9 @@ POST /api/vms  →  202 Accepted
     ↓ (background)
 WorkloadPlacementService.createVM()
     ↓
-schedulableAgentsFromDatabase(serving: project)
-    ↓
-SchedulerService.selectAndReserveAgent()
+HostRanking.next(32) — the next hosts in the strategy's order
+    ↓                    ↑ while an unread host could be the better choice
+SchedulerService.reserveAgent()
     ↓
 VM.hypervisorId = agentId, saved
     ↓
@@ -45,8 +46,8 @@ queued are kept, and a delete prevents placement.
 
 ## Selection
 
-1. Load the online agents that [serve the workload's project](#who-an-agent-serves)
-   from the database.
+1. Read online agents that [serve the workload's project](#who-an-agent-serves)
+   from the database, [as many as needed](#how-many-hosts-are-read).
 2. Filter by the [hard constraints](#hard-constraints), in order. Each stage
    throws its own error when it eliminates every candidate.
 3. Keep the agents whose available CPU, memory and disk cover the request.
@@ -62,7 +63,9 @@ agent without an owner serves nobody.
 This is a security boundary, not a preference. A host can read everything
 placed on it, including environment variables, registry credentials and disks,
 and an organization's admins can enroll hosts of their own. So every choice of a
-host starts from `serving(projectID:on:)` (`Models/OrganizationScope.swift`): VM
+host starts from `OrganizationScope.containing(projectID:on:)`
+(`Models/OrganizationScope.swift`), through `serving(projectID:on:)` for loaded
+rows, `owned(by:)` for a query, or the condition in `HostRanking`: VM
 and sandbox placement, local volumes, the client that manages a Ceph volume or
 an image's base in a pool, and the target of a live migration.
 
@@ -70,6 +73,45 @@ Agents that serve a project but fail a constraint below are never replaced by
 agents that don't serve it. With none left, placement fails with
 `noAvailableAgents`. What is already placed stays where it is, also when its
 project or host changes organization.
+
+### How many hosts are read
+
+Loading a host is the expensive part of a placement: its row is large, and its
+presence and reservations come from Valkey. So a placement asks PostgreSQL for
+the 32 hosts that the strategy prefers, and loads only those. PostgreSQL still
+looks at every host for the order, but returns an ID and a load for each of the
+first ones.
+
+The choice is the one that loading all hosts would give:
+
+- The SQL leaves out only hosts that the scheduler would refuse too: wrong
+  owner, site, architecture, storage pool or equipment, or not enough room
+  before reservations. `filterEligibleAgents` stays the judge of the hosts it
+  gets, because not every rule is in the SQL.
+- The load in SQL is `SchedulableAgent.overallUtilization`, from the same
+  sources, without reservations. Those can only add load. So once the best host
+  read so far, with its reservations, is no more loaded than the last one read,
+  no unread host can be better. Otherwise the next 64 are read, then 128 and so
+  on. A burst of creates does this, because its reservations push the first
+  hosts down.
+- When none of the hosts fits, all hosts that serve the project are loaded. The
+  [reason of a failure](#how-placement-failures-surface) depends on all of them.
+
+| Strategy | Hosts read |
+|---|---|
+| `least_loaded` | The least loaded first |
+| `random` | In random order, until one fits |
+| `best_fit`, `round_robin` | Always all. A reservation can make any host the fullest, and round robin counts through all that fit |
+
+Restoring a sandbox from a snapshot and migrating a VM also read all hosts,
+because they compare details that only the full rows have. A new VM's default
+CPU type reads hosts 32 at a time until one offers the configured type.
+
+A new rule for hosts goes into `filterEligibleAgents`. Add it to `HostRanking`
+too when it is a plain column, or placements pass over many hosts in vain. A new
+source of capacity has to go into both `ResourceAdmissionService.capacity` and
+`HostRanking`; the test "The database ranks hosts by the same load as the
+scheduler" compares them.
 
 ### Hard constraints
 
@@ -129,8 +171,8 @@ overrides the default for one placement.
 
 ## Placement reservations
 
-VM creation uses `selectAndReserveAgent` and local-volume creation uses
-`VolumeService.selectAndReserveVolumeAgent`. Both wrap selection in a
+VM creation uses `reserveAgent`, live migration `selectAndReserveAgent`, and local-volume creation uses
+`VolumeService.selectAndReserveVolumeAgent`. All wrap selection in a
 reservation held in Valkey (`CoordinationService`), which closes the race
 where two concurrent creates both see the same free capacity:
 
@@ -200,7 +242,10 @@ The scheduler logs each decision with the strategy, the selected agent and its
 capacity. Every decision also runs inside a `scheduler.select_agent` span
 (strategy, candidate count, selected agent, outcome), and
 `Telemetry.recordPlacement` emits the same outcome and duration as metrics, so
-placement failures are alertable without traces.
+placement failures are alertable without traces. These cover one decision over
+hosts that are already loaded. The whole placement has
+[its own metrics](../deployment/observability.md#control-loop-scheduler-reconciliation):
+its duration, the hosts and reservations it read, and its retries.
 
 ## Host memory accounting
 

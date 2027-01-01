@@ -909,6 +909,36 @@ enum Telemetry {
         ).recordSeconds(durationSeconds)
     }
 
+    /// How a workload got its host, from the first read to the committed
+    /// placement, with every retry. `outcome` is `placed`, `failed`, or
+    /// `skipped` when there was nothing left to place.
+    static func recordHostPlacement(workload: String, outcome: String, duration: Duration) {
+        Timer(
+            label: "strato_placement_duration_seconds",
+            dimensions: [("workload", workload), ("outcome", outcome)]
+        ).recordSeconds(duration.asSeconds)
+    }
+
+    /// Hosts that a placement loaded. `search` is `short_list`, or `all_hosts`
+    /// when the strategy needs every host or none on the list would do.
+    static func recordPlacementHostsRead(_ count: Int, search: String, duration: Duration) {
+        Counter(label: "strato_placement_hosts_read_total", dimensions: [("search", search)])
+            .increment(by: Int64(count))
+        Timer(label: "strato_placement_host_read_duration_seconds", dimensions: [("search", search)])
+            .recordSeconds(duration.asSeconds)
+    }
+
+    /// Hosts whose reservations a placement read, one Valkey script call each.
+    static func recordPlacementReservationsRead(_ count: Int) {
+        Counter(label: "strato_placement_reservations_read_total").increment(by: Int64(count))
+    }
+
+    /// A placement started over. `reason` is `reservation_lost`, or
+    /// `inputs_changed` when the workload or the host changed meanwhile.
+    static func recordPlacementRetry(reason: String) {
+        Counter(label: "strato_placement_retries_total", dimensions: [("reason", reason)]).increment()
+    }
+
     // MARK: - Authorization (Cedar)
 
     /// A Cedar authorization decision was evaluated. `decision` is `allow` or

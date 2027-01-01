@@ -34,7 +34,6 @@ struct SchedulableAgent: Sendable {
     let qemuOverheadBytes: Int64
     let memoryAccounting: HostMemoryAccounting?
     let status: AgentStatus
-    let runningVMCount: Int
     /// Hypervisor backends this agent can actually run, from its structured registration report.
     let supportedHypervisors: [HypervisorType]
     let hypervisors: [HypervisorSupport]
@@ -83,7 +82,6 @@ struct SchedulableAgent: Sendable {
         qemuOverheadBytes: Int64 = WorkloadMemoryReservation.defaultQEMUOverheadBytes,
         memoryAccounting: HostMemoryAccounting? = nil,
         status: AgentStatus,
-        runningVMCount: Int,
         supportedHypervisors: [HypervisorType] = [.qemu],
         hypervisors: [HypervisorSupport] = [],
         architecture: CPUArchitecture? = nil,
@@ -113,7 +111,6 @@ struct SchedulableAgent: Sendable {
         self.qemuOverheadBytes = qemuOverheadBytes
         self.memoryAccounting = memoryAccounting
         self.status = status
-        self.runningVMCount = runningVMCount
         self.supportedHypervisors = supportedHypervisors
         self.hypervisors = hypervisors
         self.architecture = architecture
@@ -179,7 +176,6 @@ struct SchedulableAgent: Sendable {
             qemuOverheadBytes: qemuOverheadBytes,
             memoryAccounting: memoryAccounting,
             status: status,
-            runningVMCount: runningVMCount,
             supportedHypervisors: supportedHypervisors,
             hypervisors: hypervisors,
             architecture: architecture,
@@ -233,6 +229,16 @@ struct VMPlacementRequirements: Sendable, Equatable {
     }
 
     func effectiveMemory(on agent: SchedulableAgent) -> Int64 { effectiveReservation(on: agent).effectiveBytes }
+
+    /// What the workload takes from every host at least, without the overhead
+    /// that depends on the host.
+    var minimumMemory: Int64 {
+        if let admittedReservation { return admittedReservation.discountedGuestBytes }
+        return (resourceClass?.policy ?? .guaranteed).memoryReservation(
+            WorkloadMemoryReservation(guestBytes: memory, backendOverheadBytes: 0)
+        ).guestBytes
+    }
+
     let disk: Int64
     /// Hypervisor backend the VM must run under. Hard constraint — agents
     /// that don't support it are never eligible.
@@ -430,7 +436,7 @@ enum SchedulerError: Error, CustomStringConvertible, Sendable {
 /// Service responsible for scheduling VM placement decisions
 final class SchedulerService: Sendable {
     private let logger: Logger
-    private let defaultStrategy: SchedulingStrategy
+    let defaultStrategy: SchedulingStrategy
     private let roundRobinCounter: NIOLockedValueBox<Int>
 
     init(logger: Logger, defaultStrategy: SchedulingStrategy = .leastLoaded) {
@@ -520,11 +526,47 @@ final class SchedulerService: Sendable {
         vmName: String = "unnamed",
         reservationTTLSeconds: Int = CoordinationService.reservationTTLSeconds
     ) async throws -> String {
+        guard
+            let selected = try await reserveAgent(
+                requirements: requirements, vmId: vmId, from: agents, unread: nil, coordination: coordination,
+                strategy: strategy, vmName: vmName, reservationTTLSeconds: reservationTTLSeconds)
+        else { throw SchedulerError.noAvailableAgents }
+        return selected.id
+    }
 
+    /// Hosts that a placement has not read yet.
+    struct UnreadHosts: Sendable {
+        /// The load of the least loaded of them. Infinite when the strategy
+        /// doesn't go by load. Reservations can only add to it.
+        let leastUtilization: Double
+
+        /// Two hosts with the same load can differ in the last digit, because
+        /// PostgreSQL computes one of the numbers.
+        static let rounding = 1e-9
+    }
+
+    /// `selectAndReserveAgent` for a placement that reads its hosts step by
+    /// step. Returns nil when the right host may still be among the unread ones:
+    /// none of these fits, or one of the others could be less loaded.
+    func reserveAgent(
+        requirements: VMPlacementRequirements,
+        vmId: String,
+        from agents: [SchedulableAgent],
+        unread: UnreadHosts?,
+        coordination: CoordinationService,
+        strategy: SchedulingStrategy? = nil,
+        vmName: String = "unnamed",
+        reservationTTLSeconds: Int = CoordinationService.reservationTTLSeconds
+    ) async throws -> SchedulableAgent? {
         // Apply categorical and raw-capacity constraints before touching the
         // coordination store. Reservations can only reduce availability, so
         // an agent excluded here can never become viable during this attempt.
-        let eligibleAgents = try filterEligibleAgents(agents, for: requirements)
+        let eligibleAgents: [SchedulableAgent]
+        do {
+            eligibleAgents = try filterEligibleAgents(agents, for: requirements)
+        } catch  where unread != nil {
+            return nil
+        }
 
         // Each failed attempt means a concurrent reservation landed; with n
         // agents, capacity can be stolen out from under us at most once per
@@ -534,10 +576,18 @@ final class SchedulerService: Sendable {
         for attempt in 1...max(1, maxAttempts) {
             let reservations = await coordination.activeReservations(
                 agentIds: eligibleAgents.map(\.id))
+            Telemetry.recordPlacementReservationsRead(eligibleAgents.count)
             let adjusted = eligibleAgents.map {
                 $0.subtractingReservations(reservations[$0.id] ?? .zero)
             }
 
+            if let unread {
+                guard
+                    let best = try? filterEligibleAgents(adjusted, for: requirements)
+                        .map(\.overallUtilization).min(),
+                    best <= unread.leastUtilization + UnreadHosts.rounding
+                else { return nil }
+            }
             let selectedId = try selectAgent(
                 requirements: requirements, from: adjusted, strategy: strategy, vmName: vmName)
 
@@ -562,15 +612,17 @@ final class SchedulerService: Sendable {
                 agentId: selectedId, vmId: vmId, amounts: amounts, capacity: capacity,
                 ttlSeconds: reservationTTLSeconds)
             {
-                return selectedId
+                return selectedAgent
             }
 
+            Telemetry.recordPlacementRetry(reason: "reservation_lost")
             logger.info(
                 "Placement reservation for VM '\(vmName)' on agent '\(selectedAgent.name)' lost a concurrent race; re-running selection (attempt \(attempt))"
             )
         }
 
         // Every attempt lost its reservation race and no agent had room left.
+        guard unread == nil else { return nil }
         throw SchedulerError.insufficientResources(required: requirements, available: agents)
     }
 

@@ -624,7 +624,7 @@ final class SiteTests {
             totalCPU: 16, availableCPU: 16,
             totalMemory: 1 << 34, availableMemory: 1 << 34,
             totalDisk: 1 << 40, availableDisk: 1 << 40,
-            status: .online, runningVMCount: 0,
+            status: .online,
             supportedHypervisors: [.qemu],
             supportsInterVMNetworking: supportsInterVMNetworking,
             siteID: siteID
