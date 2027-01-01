@@ -226,8 +226,9 @@ actor WorkloadPlacementService {
                     amount: .init(
                         memory: currentRequirements.effectiveMemory(on: selectedAgent),
                         disk: currentRequirements.disk, cpuMicroUnits: currentRequirements.effectiveCPU))
-                guard try await ResourceAdmissionService.stagePlacement(
-                    charge, agentID: UUID(protocolString: selectedAgentId), on: tx)
+                guard
+                    try await ResourceAdmissionService.stagePlacement(
+                        charge, agentID: UUID(protocolString: selectedAgentId), on: tx)
                 else {
                     if attemptsRemaining > 1 { throw PlacementInputsChanged() }
                     throw AgentServiceError.schedulingFailed("Host capacity changed during placement")
@@ -469,8 +470,9 @@ actor WorkloadPlacementService {
                     amount: .init(
                         memory: policy.memoryReservation(.sandbox(memoryBytes: sandbox.memory)).effectiveBytes,
                         disk: 0, cpuMicroUnits: policy.cpuMicroUnits(cpus: sandbox.cpus)))
-                guard try await ResourceAdmissionService.stagePlacement(
-                    charge, agentID: UUID(protocolString: selected), on: tx)
+                guard
+                    try await ResourceAdmissionService.stagePlacement(
+                        charge, agentID: UUID(protocolString: selected), on: tx)
                 else { throw SchedulerError.noAvailableAgents }
                 sandbox.hypervisorId = selected
                 try await sandbox.save(on: tx)

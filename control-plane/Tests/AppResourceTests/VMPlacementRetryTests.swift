@@ -64,6 +64,38 @@ struct VMPlacementRetryTests {
         return try #require(state.placements?.first { $0.workloadID == id })
     }
 
+    @Test("A boot charge committed during volume selection cannot be spent twice")
+    func volumeRacingBootCharge() async throws {
+        try await withProjectApp(prefix: "bootrace") { app, builder, _ in
+            let host = try await agent(app, builder)
+            let id = try #require(UUID(uuidString: host))
+            let row = try #require(try await Agent.find(id, on: app.db))
+            let bytes = row.availableDisk
+            #expect(bytes > 0)
+            let store = CoordinationFixtureStore {
+                // The VM committed and dropped its selection key after the
+                // volume read available disk but before its atomic reserve.
+                try await app.db.transaction { tx in
+                    let placed = try await ResourceAdmissionService.stagePlacement(
+                        .init(
+                            kind: .vm, workloadID: UUID(), generation: 1, bootVolumeID: UUID(),
+                            amount: .init(cpu: 1, memory: 1, disk: bytes)),
+                        agentID: id, on: tx)
+                    #expect(placed)
+                }
+            }
+            let coordination = CoordinationService(store: store, logger: app.logger)
+            await #expect(throws: VolumeService.InsufficientHostDisk.self) {
+                _ = try await VolumeService.selectAndReserveVolumeAgent(
+                    sizeBytes: 1, volumeId: UUID(), agents: [row], memberAgentIds: [host],
+                    at: .testing(Date()), coordination: coordination, on: app.db)
+            }
+            let state = try #require(try await AgentResourceAdmission.find(id, on: app.db)).state
+            #expect(state.amounts.disk == bytes)
+            #expect(await coordination.activeReservations(agentIds: [host])[host] == .zero)
+        }
+    }
+
     @Test("A retry listed mid-create consumes the last cores even before the host charges it")
     func inventoryWithoutAccounting() async throws {
         try await withProjectApp(prefix: "retryaccounting") { app, builder, fixture in
@@ -754,6 +786,8 @@ struct VMPlacementRetryTests {
             #expect(try await VM.find(vm.id, on: app.db)?.hypervisorId == nil)
             #expect(try await Volume.find(boot.id, on: app.db)?.attachedAgentId == nil)
             #expect(try await VolumeReplica.query(on: app.db).filter(\.$volume.$id == boot.requireID()).count() == 1)
+            let admission = try await AgentResourceAdmission.find(UUID(uuidString: host), on: app.db)
+            #expect(admission?.state.placements?.isEmpty != false)
             let reserved = await app.coordination.activeReservations(agentIds: [host])
             #expect((reserved[host]?.cpuMicroUnits ?? 0) == 0)
         }

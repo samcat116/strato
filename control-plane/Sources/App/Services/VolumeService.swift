@@ -435,9 +435,10 @@ enum VolumeService {
         if let db, !ids.isEmpty {
             let rows = try await AgentResourceAdmission.query(on: db)
                 .filter(\.$id ~~ eligible.compactMap(\.id)).all()
-            let states = Dictionary(uniqueKeysWithValues: rows.compactMap { row in
-                row.id.map { ($0, row.state) }
-            })
+            let states = Dictionary(
+                uniqueKeysWithValues: rows.compactMap { row in
+                    row.id.map { ($0, row.state) }
+                })
             for agent in eligible {
                 guard let id = agent.id, let state = states[id] else { continue }
                 diskByID[id] = ResourceAdmissionService.capacity(agent: agent, state: state).disk
@@ -478,6 +479,23 @@ enum VolumeService {
                     memory: selected.availableMemory,
                     disk: available(selected)))
             {
+                // A VM can commit its boot charge and release its selection
+                // key between the batch read and this reserve. Retry against
+                // the lower ceiling so concurrent volume keys still count.
+                if let db, let id = selected.id {
+                    do {
+                        let state = try await AgentResourceAdmission.find(id, on: db)?.state ?? .init()
+                        let current = ResourceAdmissionService.capacity(agent: selected, state: state).disk
+                        if current < available(selected) {
+                            await coordination.releaseReservation(agentId: agentId, vmId: reservationId)
+                            diskByID[id] = current
+                            continue
+                        }
+                    } catch {
+                        await coordination.releaseReservation(agentId: agentId, vmId: reservationId)
+                        throw error
+                    }
+                }
                 return selected
             }
         }

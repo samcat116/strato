@@ -190,7 +190,10 @@ VM and sandbox placement rechecks capacity under the agent row lock. The
 assignment and a matching charge in `agent_resource_admissions` commit together.
 The caller releases the Valkey key after commit or rollback. A 120-second TTL
 clears a key left behind by a crash. Standalone local volumes keep their own
-keys until the volume is accounted for or creation fails.
+keys until the volume is accounted for or creation fails. After reserving,
+volume selection rereads the host's durable disk capacity. If it fell while
+the volume was acquiring its key, selection releases the key and retries
+with the lower limit.
 
 A VM can appear in inventory while its image is downloading, before the agent
 has claimed any CPU or memory. Each complete, ordered resource report gives
@@ -203,7 +206,15 @@ Burstable growth still requires its separate enforcement acknowledgement.
 
 Upgrade agents first. Agents without per-entry amounts supply no credit
 against a new placement charge, so capacity can appear lower until an
-upgraded agent sends a complete report.
+upgraded agent sends a complete report. Agents that lack ordered resource
+reports altogether cannot retire these charges and can lose scheduling
+eligibility on reconnect. Existing assignments are not backfilled.
+
+Replace all control-plane replicas together as described in
+[multi-replica deployment](./multi-replica.md). Before reverting to a build
+that predates placement charges, pause new assignments and verify that
+pending placements have drained. An older writer can discard the placement
+list when it rewrites the admission row.
 
 A live migration reserves its target the same way. That reservation lasts as
 long as the move may take, because the target reports nothing for the VM until

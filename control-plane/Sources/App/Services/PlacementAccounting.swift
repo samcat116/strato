@@ -52,11 +52,12 @@ struct PlacementAccounting {
             else { return nil }
         }
         for volume in report.volumes.values {
-            guard record(
-                volume.volumeID,
-                Entry(
-                    kind: .volume, amount: .init(memory: 0, disk: volume.accountedDiskBytes),
-                    settledGeneration: volume.present ? volume.observedGeneration : 0))
+            guard
+                record(
+                    volume.volumeID,
+                    Entry(
+                        kind: .volume, amount: .init(memory: 0, disk: volume.accountedDiskBytes),
+                        settledGeneration: volume.present ? volume.observedGeneration : 0))
             else { return nil }
         }
         let resources = report.resources
@@ -81,7 +82,8 @@ struct PlacementAccounting {
 
         // A provisional amount can vanish on failure. Retire only settled
         // dimensions, independently of the local boot volume's progress.
-        let settled = (compute?.settledGeneration ?? 0) >= max(1, claim.generation)
+        let settled =
+            (compute?.settledGeneration ?? 0) >= max(1, claim.generation)
             && claim.uncovered.memory == 0 && claim.uncovered.cpuMicroUnits == 0
         let materialized = (volume?.settledGeneration ?? 0) > 0 && claim.uncovered.disk == 0
         claim.promised = ReservationAmounts(
