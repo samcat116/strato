@@ -124,6 +124,37 @@ struct PlacementAccountingTests {
 
 @Suite("Placement evidence")
 struct PlacementEvidenceTests {
+    @Test("Volumes larger than the host's disk together still prove coverage")
+    func overcommittedDisk() throws {
+        let id = UUID()
+        let charge = PlacementCommitment(
+            kind: .sandbox, workloadID: id, generation: 1,
+            amount: .init(memory: 1024, disk: 0, cpuMicroUnits: 250_000))
+        var entry = ObservedSandboxState(sandboxId: id, status: .running, observedGeneration: 1)
+        entry.accountedCpuMicroUnits = 250_000
+        entry.accountedMemoryBytes = 1024
+        let volumes = (0..<2).map { _ in
+            var volume = ObservedVolumeState(volumeId: UUID(), present: true, observedGeneration: 1)
+            volume.accountedDiskBytes = 3000
+            return volume
+        }
+        // Thin volumes may promise more than the disk holds. The agent then
+        // reports no free disk, which says nothing about how far it is over.
+        func capture(availableDisk: Int64) -> PlacementAccounting? {
+            let memory = HostMemoryAccounting(physicalBytes: 4096, hostReservedBytes: 0, workloadEffectiveBytes: 1024)
+            return PlacementAccounting(
+                .init(
+                    agentId: UUID().uuidString, vms: [], sandboxes: [entry],
+                    resources: .init(
+                        totalCPU: 1, availableCPU: 0, totalMemory: 4096, availableMemory: 3072,
+                        totalDisk: 4096, availableDisk: availableDisk, memoryAccounting: memory,
+                        availableCPUMicroUnits: 750_000),
+                    volumes: volumes))
+        }
+        #expect(try #require(capture(availableDisk: 0)).remaining(charge) == nil)
+        #expect(capture(availableDisk: 1) == nil)
+    }
+
     @Test("Missing, duplicate and inconsistent entries cannot prove coverage")
     func evidence() throws {
         let id = UUID()
