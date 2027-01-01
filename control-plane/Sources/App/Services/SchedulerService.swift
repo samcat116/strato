@@ -525,13 +525,13 @@ final class SchedulerService: Sendable {
         strategy: SchedulingStrategy? = nil,
         vmName: String = "unnamed",
         reservationTTLSeconds: Int = CoordinationService.reservationTTLSeconds
-    ) async throws -> String {
+    ) async throws -> SchedulableAgent {
         guard
             let selected = try await reserveAgent(
                 requirements: requirements, vmId: vmId, from: agents, unread: nil, coordination: coordination,
                 strategy: strategy, vmName: vmName, reservationTTLSeconds: reservationTTLSeconds)
         else { throw SchedulerError.noAvailableAgents }
-        return selected.id
+        return selected
     }
 
     /// Hosts that a placement has not read yet.

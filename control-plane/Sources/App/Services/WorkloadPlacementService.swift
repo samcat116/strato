@@ -544,19 +544,12 @@ actor WorkloadPlacementService {
     private func reserveHost(
         for request: HostRequest, among candidates: [SchedulableAgent]? = nil, on db: any Database
     ) async throws -> SchedulableAgent {
-        func reserve(
-            from hosts: [SchedulableAgent], unread: SchedulerService.UnreadHosts?
-        ) async throws -> SchedulableAgent? {
-            try await app.scheduler.reserveAgent(
-                requirements: request.requirements, vmId: request.workloadID, from: hosts, unread: unread,
+        func reserve(from hosts: [SchedulableAgent]) async throws -> SchedulableAgent {
+            try await app.scheduler.selectAndReserveAgent(
+                requirements: request.requirements, vmId: request.workloadID, from: hosts,
                 coordination: app.coordination, strategy: request.strategy, vmName: request.name)
         }
-        if let candidates {
-            guard let host = try await reserve(from: candidates, unread: nil) else {
-                throw SchedulerError.noAvailableAgents
-            }
-            return host
-        }
+        if let candidates { return try await reserve(from: candidates) }
 
         if let order = HostRanking.Order(try request.strategy ?? app.scheduler.defaultStrategy) {
             let poolMembers = request.pool?.mode == .local ? request.pool?.memberAgentIds ?? [] : []
@@ -582,9 +575,12 @@ actor WorkloadPlacementService {
                 Telemetry.recordPlacementHostsRead(rows.count, search: "short_list", duration: .now - started)
                 let isLast = next.count < count
                 let leastUnread = isLast || order == .random ? .infinity : last.utilization
-                if let host = try await reserve(from: hosts, unread: .init(leastUtilization: leastUnread)) {
-                    return host
-                }
+                // Hosts read before count again, as their reservations may have changed.
+                let host = try await app.scheduler.reserveAgent(
+                    requirements: request.requirements, vmId: request.workloadID, from: hosts,
+                    unread: .init(leastUtilization: leastUnread), coordination: app.coordination,
+                    strategy: request.strategy, vmName: request.name)
+                if let host { return host }
                 if isLast { break }
                 count *= 2
             }
@@ -593,8 +589,7 @@ actor WorkloadPlacementService {
         let all = try await excludingHostsWithoutIPv6OnlyNetworks(
             reaching(request.pool, among: schedulableAgentsFromDatabase(serving: request.projectID, on: db), on: db),
             networkIDs: request.networkIDs, on: db)
-        guard let host = try await reserve(from: all, unread: nil) else { throw SchedulerError.noAvailableAgents }
-        return host
+        return try await reserve(from: all)
     }
 
     /// The hosts that can use a storage pool.

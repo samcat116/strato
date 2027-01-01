@@ -272,7 +272,7 @@ struct SchedulerReservationTests {
                             coordination: coordination,
                             vmName: vmId
                         )
-                        return .success(placed)
+                        return .success(placed.id)
                     } catch {
                         return .failure(error)
                     }
@@ -307,7 +307,7 @@ struct SchedulerReservationTests {
             requirements: vmRequirements, vmId: "vm-2", from: agents, coordination: coordination)
 
         // Each agent fits exactly one VM, so the two placements must not stack.
-        #expect(Set([first, second]) == Set(["agent-a", "agent-b"]))
+        #expect(Set([first.id, second.id]) == Set(["agent-a", "agent-b"]))
     }
 
     @Test("Placement fails cleanly when reservations exhaust the fleet")
@@ -333,11 +333,11 @@ struct SchedulerReservationTests {
 
         let placed = try await scheduler.selectAndReserveAgent(
             requirements: vmRequirements, vmId: "vm-1", from: agents, coordination: coordination)
-        await coordination.releaseReservation(agentId: placed, vmId: "vm-1")
+        await coordination.releaseReservation(agentId: placed.id, vmId: "vm-1")
 
         let second = try await scheduler.selectAndReserveAgent(
             requirements: vmRequirements, vmId: "vm-2", from: agents, coordination: coordination)
-        #expect(second == "agent-a")
+        #expect(second.id == "agent-a")
     }
 }
 

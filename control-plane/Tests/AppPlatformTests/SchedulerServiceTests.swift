@@ -1052,7 +1052,8 @@ struct EffectiveMemoryPlacementTests {
         #expect(
             try await scheduler.selectAndReserveAgent(
                 requirements: requirements, vmId: "vm",
-                from: [host], coordination: coordination) == "host")
+                from: [host], coordination: coordination
+            ).id == "host")
         let claims = await coordination.activeReservations(agentIds: ["host"])
         #expect(claims["host"]?.memory == 1792 * mib)
         // Reported availability is already net of host reserve. Coordination

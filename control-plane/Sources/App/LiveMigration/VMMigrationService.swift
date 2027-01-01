@@ -51,7 +51,8 @@ struct VMMigrationService {
                 requirements: requirements, vmId: id.uuidString, from: candidates,
                 coordination: app.coordination, vmName: vm.name,
                 // Nothing on the target accounts for the guest until it arrives.
-                reservationTTLSeconds: Int(budget + VMMigration.verdictBudget))
+                reservationTTLSeconds: Int(budget + VMMigration.verdictBudget)
+            ).id
         } catch let error as SchedulerError {
             throw VMMoveRefusal.noRoom(error)
         }
