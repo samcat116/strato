@@ -159,12 +159,38 @@ The update endpoint treats sandbox survival across an agent restart as
 unproven, and asks the operator to acknowledge it with `force`.
 :::
 
+## Observation and decision rules
+
+On a host with working managed Ceph at assignment, registration can contain
+a cached probe. The first inventory can also arrive before the agent knows
+its cluster role. A missing probe or an initially healthy, disabled probe
+leaves verification pending. A fresh, healthy required probe starts the
+60-second interval. A second distinct healthy probe and fresh inventory
+are needed to finish it. The control plane ages evidence by receipt time.
+Both receipts must fall at or after the end of the verification interval
+and at or before the 600-second health deadline. A delayed sweep can accept
+them while both remain fresh. A later heartbeat cannot replace missing or
+early inventory, and pending probes do not extend the deadline.
+
+Within each target registration the sweep records the last Ceph inspection
+sequence it evaluated. A cached heartbeat repeats the same sequence. A
+lower or missing sequence cannot advance verification once a sequence has
+been received. Older agents use increasing `checkedAt` timestamps until
+they send a sequence, so clock corrections can delay their verification.
+A new registration resets the comparison to its own cached observation.
+
+A new disabled probe after verification starts, an unhealthy required
+dependency or a lost capability fails the assignment. Host setup and
+lost-contact recovery have separate clocks. A required probe confirms that
+the host loaded a role. It carries no cluster generation, and the sweep
+cannot reconstruct transitions between snapshots.
+
 ## Operator-triggered updates
 
 `POST /api/agents/:id/actions/update` (permission: `agent:manage`) assigns the
 update and returns **202**. The assignment is durable on the agent row.
 Progress is on the agent resource: `updateDesiredVersion` clears on
-convergence, `updateBlockedReason` carries the agent's reason for waiting, and
+convergence, `updateBlockedReason` explains what the update is waiting for, and
 `updateFailureReason` a terminal failure.
 
 The endpoint:
@@ -186,9 +212,8 @@ The endpoint:
 - Lets system admins override the artifact (`artifactUrl` + `sha256`) for
   air-gapped or one-off builds. Delegated admins may not: an explicit artifact
   is arbitrary code on the host. An override is pinned to the agent row, and
-  its `targetVersion` label is load-bearing: convergence is "the agent
-  re-registered at this version", so a label the artifact's binary does not
-  report leaves the update stuck until the health budget records it failed.
+  verification starts only when the agent registers at `targetVersion`.
+  A label the binary never reports exhausts the health budget.
 
 ## Fleet auto-update
 

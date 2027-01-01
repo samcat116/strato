@@ -6590,6 +6590,13 @@ extension Strato_Agent_V1_NodeDependencyObservation {
             if let newValue { affectedCapabilities = newValue } else { clearAffectedCapabilities() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalProbeSequence: Int64? {
+        get { hasProbeSequence ? probeSequence : nil }
+        set {
+            if let newValue { probeSequence = newValue } else { clearProbeSequence() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedAgentUpdateStatus {

@@ -322,7 +322,8 @@ extension AgentMaintenanceLoop {
                 agent.updateVerificationStartedAt = nil
                 try await agent.save(on: db)
             }
-            if let found = agent.updateHealthVerificationFailure(at: instant) {
+            let cluster = agent.updateClusterEvidence(at: instant)
+            if let found = agent.updateHealthVerificationFailure(at: instant, cluster: cluster) {
                 agent.recordUpdateFailure(found.reason, cause: found.cause)
                 try await agent.save(on: db)
                 Telemetry.agentAutoUpdateFailed(reason: "post_update_health")
@@ -350,12 +351,20 @@ extension AgentMaintenanceLoop {
                 agent.updateAttemptedAt = now
                 try await agent.save(on: db)
             }
-            if !awaitsHostSetup, agent.hasFreshUpdateHealth(at: instant) {
+            let attemptedAt =
+                agent.updateAttemptedAt ?? agent.updateTargetRegisteredAt
+                ?? agent.updateHealthBaseline?.assignedAt
+            let budget = awaitsHostSetup ? hostSetupBudgetSeconds : autoUpdateHealthBudgetSeconds
+            let expired = attemptedAt.map { now.timeIntervalSince($0) > budget } ?? false
+            var startedVerification = false
+            if !awaitsHostSetup, cluster.pending == nil, agent.hasFreshUpdateHealth(at: instant) {
+                // The reports have to be in time, not this sweep, which can be late.
                 if let startedAt = agent.updateVerificationStartedAt,
                     now.timeIntervalSince(startedAt) >= autoUpdateVerificationSeconds,
                     let inventoryAt = agent.updateInventoryReceivedAt,
                     let dependenciesAt = agent.dependencyObservationsReceivedAt,
-                    min(inventoryAt, dependenciesAt).timeIntervalSince(startedAt) >= autoUpdateVerificationSeconds
+                    min(inventoryAt, dependenciesAt).timeIntervalSince(startedAt) >= autoUpdateVerificationSeconds,
+                    attemptedAt.map({ max(inventoryAt, dependenciesAt).timeIntervalSince($0) <= budget }) ?? true
                 {
                     agent.clearUpdateAssignment()
                     try await agent.save(on: db)
@@ -365,16 +374,12 @@ extension AgentMaintenanceLoop {
                         metadata: ["strato.agent.name": .string(agent.name), "version": .string(agent.version)])
                     return .cleared
                 }
-                if agent.updateVerificationStartedAt == nil {
+                if !expired, agent.updateVerificationStartedAt == nil {
                     agent.updateVerificationStartedAt = now
-                    try await agent.save(on: db)
+                    startedVerification = true
                 }
             }
-            if let attemptedAt = agent.updateAttemptedAt ?? agent.updateTargetRegisteredAt
-                ?? agent.updateHealthBaseline?.assignedAt,
-                now.timeIntervalSince(attemptedAt)
-                    > (awaitsHostSetup ? hostSetupBudgetSeconds : autoUpdateHealthBudgetSeconds)
-            {
+            if expired {
                 if awaitsHostSetup {
                     agent.recordUpdateFailure(
                         "didn't set its host up within \(Int(hostSetupBudgetSeconds / 60)) minutes; run `sudo strato-agent host setup` on the host to see why, and then cancel this assignment"
@@ -390,6 +395,11 @@ extension AgentMaintenanceLoop {
                 Telemetry.agentAutoUpdateFailed(reason: "health_budget")
                 return failure
             }
+            if let probeAt = cluster.probeAt {
+                agent.updateHealthBaseline?.cephProbeAt = probeAt
+                agent.updateHealthBaseline?.cephProbeSequence = cluster.sequence
+            }
+            if startedVerification || cluster.probeAt != nil { try await agent.save(on: db) }
             return .wait
         }
 

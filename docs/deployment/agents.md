@@ -700,13 +700,17 @@ For a release without a manifest it falls back to the
 5. shuts down cleanly and exits with code 75 so systemd
    (`Restart=on-failure`) starts the new binary.
 
-The update has converged when the agent registers again at the new version.
-Watch progress on the agent's page or with `GET /api/agents/<agent-id>`:
+After a 202, poll `GET /api/agents/<agent-id>` for the requested version,
+a cleared `updateDesiredVersion` and no `updateFailureReason`. Check for a
+withdrawn or replaced assignment separately. Registration and
+`updateAvailable: false` can precede the 60-second health check. A managed
+Ceph host can still be loading its cluster role at that point. See the
+[verification rules](../architecture/agent-updates.md#observation-and-decision-rules).
 
 | Field | Meaning |
 | --- | --- |
 | `updateDesiredVersion` | The assigned version; clears on convergence |
-| `updateBlockedReason` | Why the agent is waiting, such as a containerized install or reconcile work in flight |
+| `updateBlockedReason` | Agent blocker or pending verification evidence, including a managed Ceph probe |
 | `updateFailureReason` | A terminal failure |
 
 A failure before the final rename (download error, checksum mismatch, failed

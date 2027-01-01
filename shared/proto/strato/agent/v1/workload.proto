@@ -4891,6 +4891,8 @@ message NodeDependencyObservation {
   optional int64 restart_count = 15;
   // Required:
   NodeDependencyObservationAffectedCapabilitiesSection affected_capabilities = 16;
+  // Optional: increasing inspection number, comparable only within one registration.
+  optional int64 probe_sequence = 17;
 }
 
 // Who may change a dependency's host state.

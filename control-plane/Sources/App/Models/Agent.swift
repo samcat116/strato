@@ -655,6 +655,10 @@ extension Agent {
             let isTarget = !AgentVersionTarget.updateAvailable(agentVersion: registration.version, target: target)
             if isTarget { resumeUpdateVerification(at: receivedAt) }
             updateTargetRegisteredAt = isTarget ? receivedAt : nil
+            // Registration can carry a cached probe. Require a later check on this socket.
+            let cached = dependencyObservations.first { $0.id == .cephCluster }
+            updateHealthBaseline?.cephProbeAt = cached?.checkedAt.date
+            updateHealthBaseline?.cephProbeSequence = cached?.optionalProbeSequence
             updateVerificationStartedAt = nil
             updateInventoryReceivedAt = nil
         }
@@ -1058,7 +1062,7 @@ struct AgentResponse: Content {
     /// assignment.
     let updateAssignmentSource: String?
     let updateAttemptedAt: Date?
-    /// The agent's self-reported reason for not converging yet.
+    /// The agent's blocker or the evidence still needed for update verification.
     let updateBlockedReason: String?
     /// Terminal failure that halted the rollout at this agent, if any.
     let updateFailureReason: String?
@@ -1165,7 +1169,7 @@ struct AgentResponse: Content {
         self.updateDesiredVersion = agent.updateDesiredVersion
         self.updateAssignmentSource = agent.updateAssignmentSource?.rawValue
         self.updateAttemptedAt = agent.updateAttemptedAt
-        self.updateBlockedReason = agent.updateBlockedReason
+        self.updateBlockedReason = agent.updateBlockedReason ?? agent.updateClusterEvidence(at: instant).pending
         self.updateFailureReason = agent.updateFailureReason
         self.teardownRefusalReason = agent.teardownRefusalReason
         self.teardownRefusedAt = agent.teardownRefusedAt
@@ -1180,6 +1184,10 @@ struct AgentUpdateHealthBaseline: Codable, Sendable {
     let assignedAt: Date
     let capabilities: [String]
     let inventoryHealthy: Bool
+    /// Compare sequences only within a registration. Timestamps are the
+    /// compatibility fallback for agents that have never sent a sequence.
+    var cephProbeSequence: Int64?
+    var cephProbeAt: Date?
     /// When somebody asked for another try of the same assignment.
     var requestedAgainAt: Date?
     /// Whether the agent was changing its host when last seen. Setup has its own
@@ -1275,7 +1283,50 @@ extension Agent {
         return .unhealthy
     }
 
-    func updateHealthVerificationFailure(at instant: ClusterInstant) -> AgentUpdateFailure? {
+    private static let cephCapability = "dependency:" + NodeCapability.cephClusterHost.protocolValue
+
+    /// A disabled cluster is always reported healthy, even before the first sync.
+    /// Only a required probe establishes that this host has loaded its cluster role.
+    /// The sweep consumes each probe once, under the assignment row lock.
+    struct ClusterEvidence {
+        let probeAt: Date?
+        var sequence: Int64? = nil
+        let pending: String?
+    }
+
+    func updateClusterEvidence(at instant: ClusterInstant) -> ClusterEvidence {
+        guard let baseline = updateHealthBaseline, baseline.capabilities.contains(Self.cephCapability),
+            updateTargetRegisteredAt != nil, updateFailureReason == nil
+        else { return ClusterEvidence(probeAt: nil, pending: nil) }
+        guard hasFreshUpdateHealth(at: instant) else {
+            return ClusterEvidence(probeAt: nil, pending: "Waiting for fresh target inventory and dependency reports")
+        }
+        guard let probe = dependencyObservations.first(where: { $0.id == .cephCluster }) else {
+            return ClusterEvidence(probeAt: nil, pending: "Waiting for the managed Ceph cluster probe")
+        }
+        let checkedAt = probe.checkedAt.date
+        let sequence = probe.optionalProbeSequence
+        let newer: Bool
+        if let previous = baseline.cephProbeSequence {
+            // A legacy or replayed heartbeat cannot downgrade the ordering
+            // guarantee once this session has provided a sequence.
+            newer = sequence.map { $0 > previous } ?? false
+        } else {
+            newer = sequence != nil || baseline.cephProbeAt.map { checkedAt > $0 } ?? true
+        }
+        if !newer {
+            return ClusterEvidence(probeAt: nil, pending: "Waiting for a newer managed Ceph cluster probe")
+        }
+        if updateVerificationStartedAt == nil, probe.desiredState == .disabled, probe.functionalState == .healthy {
+            return ClusterEvidence(
+                probeAt: checkedAt, sequence: sequence, pending: "Waiting for the agent to apply its managed Ceph role")
+        }
+        return ClusterEvidence(probeAt: checkedAt, sequence: sequence, pending: nil)
+    }
+
+    func updateHealthVerificationFailure(
+        at instant: ClusterInstant, cluster: ClusterEvidence
+    ) -> AgentUpdateFailure? {
         guard let baseline = updateHealthBaseline else {
             return AgentUpdateFailure(
                 reason:
@@ -1294,16 +1345,22 @@ extension Agent {
                     "agent disappeared or target-version health became stale during verification; check agent and inventory reports",
                 cause: missingUpdateReportCause(at: instant))
         }
-        return regression(from: baseline, at: instant).map { AgentUpdateFailure(reason: $0, cause: .unhealthy) }
+        return regression(from: baseline, at: instant, cluster: cluster).map {
+            AgentUpdateFailure(reason: $0, cause: .unhealthy)
+        }
     }
 
-    private func regression(from baseline: AgentUpdateHealthBaseline, at instant: ClusterInstant) -> String? {
+    private func regression(
+        from baseline: AgentUpdateHealthBaseline, at instant: ClusterInstant, cluster: ClusterEvidence
+    ) -> String? {
         guard hasFreshUpdateHealth(at: instant) else { return nil }
         if manifestInventoryComplete == false || manifestStatusReason != nil {
             return "target-version inventory is incomplete or degraded: "
                 + (manifestStatusReason ?? "inventory enumeration failed")
         }
-        let required = Set(baseline.capabilities)
+        // Unresolved Ceph evidence must neither pass verification nor mask unrelated losses.
+        var required = Set(baseline.capabilities)
+        if cluster.pending != nil { required.remove(Self.cephCapability) }
         for observation in dependencyObservations where observation.desiredState == .required {
             let requiredFeature = observation.affectedCapabilities.values.contains {
                 required.contains("dependency:" + $0.protocolValue)

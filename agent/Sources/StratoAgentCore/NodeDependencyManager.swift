@@ -91,6 +91,7 @@ public actor NodeDependencyManager {
     private let modules: [NodeDependencyID: any NodeDependencyModule]
     private let now: @Sendable () -> Date
     private let logger: Logger
+    private var inspectionSequence: Int64 = 0
     private var states: [NodeDependencyID: ModuleState] = [:]
 
     public init(
@@ -112,6 +113,10 @@ public actor NodeDependencyManager {
     /// Inspect independent modules concurrently, preserving per-module health policy.
     @discardableResult
     public func refresh() async -> [NodeDependencyObservation] {
+        // Allocate before suspending. A slow earlier refresh cannot replace
+        // a later inspection, even if the host clock moves backwards.
+        inspectionSequence += 1
+        let sequence = inspectionSequence
         let inspectionTimeoutSeconds = Self.inspectionTimeoutSeconds
         let results = await withTaskGroup(
             of: (NodeDependencyID, NodeDependencyInspection).self,
@@ -150,7 +155,9 @@ public actor NodeDependencyManager {
 
         for (id, inspection) in results.sorted(by: { $0.0.protocolValue < $1.0.protocolValue }) {
             guard let module = modules[id] else { continue }
-            let observation = stabilize(inspection, for: module)
+            if let previous = states[id]?.observation, previous.probeSequence >= sequence { continue }
+            var observation = stabilize(inspection, for: module)
+            observation.probeSequence = sequence
             logTransition(from: states[id]?.observation, to: observation)
             var state = states[id] ?? ModuleState()
             state.observation = observation

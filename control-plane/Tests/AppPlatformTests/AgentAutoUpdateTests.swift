@@ -1191,6 +1191,134 @@ final class AgentAutoUpdateTests {
         }
     }
 
+    private func clusterProbe(
+        _ desired: NodeDependencyDesiredState, at date: Date, health: NodeDependencyFunctionalState = .healthy
+    ) -> NodeDependencyObservation {
+        NodeDependencyObservation(
+            id: .cephCluster, role: .storage, desiredState: desired, ownership: .observeOnly,
+            supervisorState: .notApplicable, compatibility: .compatible, functionalState: health,
+            checkedAt: date, affectedCapabilities: [.cephClusterHost])
+    }
+
+    @Test(
+        "A manual update waits for the managed Ceph role and distinct current-session probes",
+        arguments: [false, true])
+    func managedClusterStartup(sequenced: Bool) async throws {
+        try await withAutoUpdateApp { app, _, org, token in
+            let host = try await self.makeAgent(app: app, org: org, name: "ceph-host", autoUpdate: false)
+            let id = try host.requireID().uuidString
+            let key = host.identity.key
+            let before = Date().addingTimeInterval(-1)
+            host.dependencyObservations = [self.clusterProbe(.required, at: before)]
+            host.dependencyObservationsReceivedAt = before
+            try await host.save(on: app.db)
+            try await app.test(.POST, "/api/agents/\(id)/actions/update") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try req.content.encode([
+                    "artifactUrl": Self.stubArtifact.url, "sha256": Self.validDigest, "targetVersion": Self.target,
+                ])
+            } afterResponse: { res in
+                #expect(res.status == .accepted)
+            }
+
+            let row = try await self.reload(host, on: app)
+            #expect(row.updateHealthBaseline?.capabilities.contains("dependency:ceph_cluster_host") == true)
+            let now = try await ClusterClock.read(on: app.db).date
+            let old = UUID()
+            try await app.agentService.beginObservedInventorySession(for: key, sessionID: old)
+            let session = UUID()
+            try await app.agentService.beginObservedInventorySession(for: key, sessionID: session)
+            try self.register(row, version: Self.target, at: now)
+            var disabled = self.clusterProbe(.disabled, at: now)
+            if sequenced { disabled.probeSequence = 1 }
+            row.dependencyObservations = [disabled]
+            self.targetHealth(row, at: now)
+            try await row.save(on: app.db)
+            let start = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.up) + 20)
+            var healthy = self.clusterProbe(.required, at: start)
+            if sequenced { healthy.probeSequence = 2 }
+            try await app.agentService.updateAgentHeartbeat(
+                AgentHeartbeatMessage(agentId: id, resources: row.resources, dependencyObservations: [healthy]),
+                fromAgentKey: key, inventorySession: old)
+            await self.sweep(app, at: .testing(now.addingTimeInterval(10)))
+            #expect(try await self.reload(host, on: app).updateVerificationStartedAt == nil)
+            #expect(try await self.review(of: host, on: app)?.verdict == .pending)
+            try await app.test(.GET, "/api/agents/\(id)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+                let status = try res.content.decode(AgentResponse.self)
+                #expect(status.updateDesiredVersion == Self.target)
+                #expect(status.updateBlockedReason?.contains("Ceph") == true)
+                #expect(status.updateFailureReason == nil)
+            }
+
+            func report(_ probe: NodeDependencyObservation, after seconds: TimeInterval) async throws -> Agent {
+                let heartbeat = AgentHeartbeatMessage(
+                    agentId: id, resources: row.resources, dependencyObservations: [probe])
+                let envelope = try MessageEnvelope(message: heartbeat)
+                try await app.agentService.updateAgentHeartbeat(
+                    envelope.decode(as: AgentHeartbeatMessage.self), fromAgentKey: key, inventorySession: session)
+                let current = try await self.reload(host, on: app)
+                #expect(current.dependencyObservations.first?.optionalProbeSequence == probe.optionalProbeSequence)
+                let received = start.addingTimeInterval(seconds)
+                self.targetHealth(current, at: received)
+                try await current.save(on: app.db)
+                await self.sweep(app, at: .testing(received))
+                return try await self.reload(host, on: app)
+            }
+            #expect(try await report(healthy, after: 0).updateVerificationStartedAt == start)
+            #expect(try await report(disabled, after: 30).updateFailureReason == nil)
+            #expect(try await report(healthy, after: 60).updateDesiredVersion == Self.target)
+            if sequenced {
+                // Neither a missing sequence nor an old one with a newer
+                // wall clock can finish the interval.
+                var replay = self.clusterProbe(.required, at: start.addingTimeInterval(3600))
+                #expect(try await report(replay, after: 60).updateDesiredVersion == Self.target)
+                replay.probeSequence = 1
+                #expect(try await report(replay, after: 60).updateDesiredVersion == Self.target)
+            }
+            var later = self.clusterProbe(.required, at: start.addingTimeInterval(sequenced ? -3600 : 61))
+            if sequenced { later.probeSequence = 3 }
+            #expect(try await report(later, after: 61).updateDesiredVersion == nil)
+            #expect(try await self.review(of: host, on: app)?.verdict == .keep)
+        }
+    }
+
+    @Test(
+        "Ceph startup neither hides regressions nor extends the health budget",
+        arguments: ["missing", "disabled", "unhealthy", "lostRole", "tpm"])
+    func managedClusterFailure(signal: String) async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let host = try await self.makeAgent(app: app, org: org, name: "ceph-host")
+            let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+            host.dependencyObservations = [self.clusterProbe(.required, at: now)]
+            host.dependencyObservationsReceivedAt = now
+            host.tpmCapable = signal == "tpm"
+            host.assignUpdate(version: Self.target, source: .manual, at: .testing(now))
+            host.version = Self.target
+            host.tpmCapable = false
+            let startup = signal == "missing" || signal == "disabled"
+            let offset = startup ? AgentMaintenanceLoop.autoUpdateHealthBudgetSeconds + 1 : 20
+            let received = now.addingTimeInterval(offset)
+            self.targetHealth(host, at: received)
+            host.updateTargetRegisteredAt = now
+            if signal == "lostRole" { host.updateVerificationStartedAt = now }
+            switch signal {
+            case "missing": host.dependencyObservations = []
+            case "unhealthy":
+                host.dependencyObservations = [self.clusterProbe(.required, at: received, health: .unhealthy)]
+            default: host.dependencyObservations = [self.clusterProbe(.disabled, at: received)]
+            }
+            try await host.save(on: app.db)
+            await self.sweep(app, at: .testing(received))
+            let failed = try await self.reload(host, on: app)
+            let reason = try #require(failed.updateFailureReason)
+            #expect(reason.contains(startup ? "verification" : (signal == "tpm" ? "tpm" : "ceph_cluster")))
+            #expect(failed.updateReview.verdict == .goBack)
+        }
+    }
+
     @Test("fresh later evidence and the full interval are required; capability gain passes")
     func verificationInterval() async throws {
         try await withAutoUpdateApp { app, _, org, _ in
@@ -1227,6 +1355,37 @@ final class AgentAutoUpdateTests {
             #expect(row.updateHealthBaseline == nil)
             #expect(row.updateTargetRegisteredAt == nil)
             #expect(row.updateVerificationStartedAt == nil)
+        }
+    }
+
+    @Test(
+        "A late sweep requires both receipts within the completed verification window",
+        arguments: [
+            (inventory: -1.0, dependencies: -1.0, passes: true),
+            (0, 0, true), (-1, 0, true), (0, -1, true),
+            (-1, 1, false), (1, -1, false), (1, 1, false),
+            (-2, 0, false), (0, -2, false),
+        ])
+    func lateSweep(inventory: TimeInterval, dependencies: TimeInterval, passes: Bool) async throws {
+        try await withAutoUpdateApp { app, _, org, _ in
+            let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+            let host = try await self.makeAgent(app: app, org: org, name: "late-agent")
+            host.assignUpdate(version: Self.target, source: .rollout, at: .testing(now))
+            host.version = Self.target
+            let deadline = now.addingTimeInterval(AgentMaintenanceLoop.autoUpdateHealthBudgetSeconds)
+            host.updateTargetRegisteredAt = now
+            host.updateVerificationStartedAt = deadline.addingTimeInterval(
+                -AgentMaintenanceLoop.autoUpdateVerificationSeconds - 1)
+            // Verification finishes one second before the deadline. A newer
+            // heartbeat alone cannot make an early inventory count, or vice versa.
+            host.lastHeartbeat = deadline.addingTimeInterval(10)
+            host.updateInventoryReceivedAt = deadline.addingTimeInterval(inventory)
+            host.dependencyObservationsReceivedAt = deadline.addingTimeInterval(dependencies)
+            try await host.save(on: app.db)
+            await self.sweep(app, at: .testing(deadline.addingTimeInterval(20)))
+            let row = try await self.reload(host, on: app)
+            #expect((row.updateFailureReason == nil) == passes)
+            #expect((row.updateDesiredVersion == nil) == passes)
         }
     }
 

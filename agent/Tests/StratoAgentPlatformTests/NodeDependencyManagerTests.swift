@@ -71,6 +71,21 @@ struct NodeDependencyManagerTests {
         }
     }
 
+    @Test("Refresh advances the probe sequence while cached samples retain it")
+    func probeSequence() async throws {
+        let module = CephClientNodeDependencyModule(version: { "ceph version 19.2.1" })
+        let manager = try NodeDependencyManager(
+            modules: [module], now: { Date(timeIntervalSince1970: 1) }, logger: Logger(label: "test"))
+        let first = try #require(await manager.refresh().first)
+        #expect(first.optionalProbeSequence == 1)
+        #expect(await manager.observations().first?.optionalProbeSequence == 1)
+        let second = try #require(await manager.refresh().first)
+        #expect(second.checkedAt == first.checkedAt)
+        #expect(second.optionalProbeSequence == 2)
+        let data = try JSONEncoder().encode(second)
+        #expect(try JSONDecoder().decode(NodeDependencyObservation.self, from: data).optionalProbeSequence == 2)
+    }
+
     @Test("Functional hysteresis delays failure and confirms recovery")
     func hysteresis() async throws {
         let sequence = InspectionSequence([healthy, failed, failed, healthy, healthy])
