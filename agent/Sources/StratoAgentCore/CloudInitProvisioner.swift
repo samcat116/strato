@@ -446,6 +446,11 @@ public struct CloudInitProvisioner: Sendable {
                 filename: "strato-hotplug-online.sh",
                 content: hotplugOnlineScript
             ),
+            MIMEPart(
+                mimeType: "text/x-shellscript",
+                filename: "strato-interface-names.sh",
+                content: interfaceNamesScript
+            ),
             // Unrecognized payloads (only reachable when something bypassed the
             // control plane's validation) travel as text/plain: cloud-init
             // ignores them with a logged warning instead of misinterpreting.
@@ -513,11 +518,11 @@ public struct CloudInitProvisioner: Sendable {
     /// unavailable package repository fatal to otherwise unrelated bootstrap
     /// work (STR-305).
     static func legacyCloudConfig(authorizedKeys keys: [String]) -> String {
-        let qgaSetup =
-            qgaSetupScript
-            .split(separator: "\n", omittingEmptySubsequences: false)
-            .map { "      \($0)" }
-            .joined(separator: "\n")
+        func block(_ script: String) -> String {
+            script.split(separator: "\n", omittingEmptySubsequences: false)
+                .map { "      \($0)" }
+                .joined(separator: "\n")
+        }
         var document = """
             #cloud-config
             # Console login: set a password on the image's default user so
@@ -549,7 +554,10 @@ public struct CloudInitProvisioner: Sendable {
               # QGA is optional guest integration. A missing package repository
               # must not fail the rest of cloud-init (STR-305).
               - |
-            \(qgaSetup)
+            \(block(qgaSetupScript))
+              # Boot without waiting for a network card's old name (#2256).
+              - |
+            \(block(interfaceNamesScript))
               - '\(Self.serialGettySetupCommand)'
               # Apply the hot-plug rules now, and online anything already
               # offline (a resize that landed mid-boot) — issue #568.
@@ -703,6 +711,34 @@ public struct CloudInitProvisioner: Sendable {
             && echo online_movable > /sys/devices/system/memory/auto_online_blocks 2>/dev/null || true
         exit 0
         """
+
+    /// Writes the names that the network cards have into the guest's netplan
+    /// file (#2256). IMDS guests get no `set-name` in `network-config`, so that
+    /// guests that already exist keep their names, and netplan then waits for
+    /// whatever a card is called when systemd starts. An image that boots
+    /// without an initrd renames its cards after that, and every boot but the
+    /// first would wait two minutes for a card that no longer exists.
+    ///
+    /// cloud-init runs the script once per instance, so only new guests get it,
+    /// and with the names they use already. It changes nothing on images without
+    /// netplan, or if the file names the cards itself.
+    static let interfaceNamesScript = #"""
+        #!/bin/sh
+        # Strato network setup: give netplan the names of the network cards, so
+        # that the next boot doesn't wait for a name from before udev ran.
+        plan=/etc/netplan/50-cloud-init.yaml
+        if command -v netplan >/dev/null 2>&1 && [ -f "$plan" ] && ! grep -q 'set-name:' "$plan"; then
+            for card in /sys/class/net/*/device; do
+                card="${card%/device}"
+                [ -f "$card/address" ] || continue
+                id="$(awk -v mac="$(cat "$card/address")" '
+                    /^    [^ ].*:$/ { id = $1; sub(":$", "", id) }
+                    $1 == "macaddress:" { gsub("[\"\047]", "", $2); if (tolower($2) == mac) { print id; exit } }
+                    ' "$plan")"
+                [ -z "$id" ] || netplan set "ethernets.$id.set-name=${card##*/}" || true
+            done
+        fi
+        """#
 
     /// Renders a NoCloud `network-config` (version 2), matched by MAC address:
     /// DHCP-managed NICs are set to DHCP for each family they have an address of

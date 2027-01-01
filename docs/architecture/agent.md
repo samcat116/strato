@@ -758,6 +758,14 @@ no-caller path embeds it in `runcmd`; the multipart path carries it as a
 cloud-init's `dict(replace)+list()` policy (the same reason console setup
 travels as a script part).
 
+Both also run `interfaceNamesScript`, which writes the names of the network cards
+into netplan's file (`set-name`) at the first boot. The seed matches cards by MAC
+address, and netplan makes the boot wait for the name that a card has when systemd
+starts. Images that boot without an initrd, like Ubuntu's minimal ones, rename
+their cards after that, so every boot but the first would wait two minutes. The
+names can't be in the seed, which doesn't know them. A guest with a caller's MIME
+document has to do this itself, and existing guests aren't changed.
+
 ### Strato guest-agent opt-in
 
 New Linux/QEMU VMs may explicitly request `guestAgentEnabled` (default false).

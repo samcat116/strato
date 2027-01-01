@@ -158,6 +158,77 @@ struct CloudInitUserDataDocumentTests {
         #expect(result.log.contains("systemctl enable --now qemu-guest-agent"))
     }
 
+    @Test("Interface names reach netplan's file by MAC address")
+    func interfaceNamesAreSet() async throws {
+        let fileManager = FileManager.default
+        let directory = fileManager.temporaryDirectory
+            .appendingPathComponent("strato-interface-names-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fileManager.removeItem(at: directory) }
+        // `lo` has no device, and the third card isn't in the file.
+        let cards = [
+            "enp1s0": "52:54:00:00:00:0a", "enp2s0": "52:54:00:00:00:0b", "enp3s0": "52:54:00:00:00:0c",
+            "lo": "00:00:00:00:00:00",
+        ]
+        for (name, address) in cards {
+            let card = directory.appendingPathComponent("net/\(name)")
+            try fileManager.createDirectory(at: card, withIntermediateDirectories: true)
+            try "\(address)\n".write(to: card.appendingPathComponent("address"), atomically: true, encoding: .utf8)
+            guard name != "lo" else { continue }
+            try fileManager.createDirectory(
+                at: card.appendingPathComponent("device"), withIntermediateDirectories: true)
+        }
+        try installScript(
+            "#!/bin/sh\necho \"$*\" >> \(directory.path)/netplan.log\n",
+            at: directory.appendingPathComponent("netplan").path)
+
+        /// Runs the script against the fake host and returns what it told netplan.
+        func run(plan: String) async throws -> [String] {
+            let log = directory.appendingPathComponent("netplan.log")
+            try? fileManager.removeItem(at: log)
+            let planURL = directory.appendingPathComponent("plan.yaml")
+            try plan.write(to: planURL, atomically: true, encoding: .utf8)
+            var environment = ProcessInfo.processInfo.environment
+            environment["PATH"] = "\(directory.path):/usr/bin:/bin"
+            let script = CloudInitProvisioner.interfaceNamesScript
+                .replacingOccurrences(of: "/etc/netplan/50-cloud-init.yaml", with: planURL.path)
+                .replacingOccurrences(of: "/sys/class/net", with: directory.path + "/net")
+            let result = try await ProcessRunner.run(
+                executableURL: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script], environment: environment)
+            #expect(result.terminationStatus == 0)
+            return ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+
+        // How cloud-init writes the seed: quoted, and in the order of its keys.
+        let plan = """
+            network:
+              version: 2
+              ethernets:
+                nic0:
+                  match:
+                    macaddress: "52:54:00:00:00:0B"
+                  dhcp4: true
+                nic1:
+                  dhcp4: true
+                  match:
+                    macaddress: 52:54:00:00:00:0a
+            """
+        #expect(
+            try await run(plan: plan) == [
+                "set ethernets.nic1.set-name=enp1s0", "set ethernets.nic0.set-name=enp2s0",
+            ])
+        // Full ISO seeds name the cards themselves.
+        #expect(try await run(plan: plan + "\n      set-name: nic1\n").isEmpty)
+    }
+
+    @Test("Both documents carry the interface names script")
+    func interfaceNamesAreInBothDocuments() {
+        let legacy = CloudInitProvisioner.userDataDocument(sshAuthorizedKeys: [], userData: nil)
+        let multipart = CloudInitProvisioner.userDataDocument(sshAuthorizedKeys: [], userData: "#cloud-config\n{}\n")
+        #expect(legacy.contains("netplan set"))
+        #expect(multipart.contains("filename=\"strato-interface-names.sh\""))
+        #expect(multipart.contains(CloudInitProvisioner.interfaceNamesScript))
+    }
+
     @Test("legacy document installs the hot-plug onlining udev rules")
     func legacyInstallsHotplugRules() {
         let doc = CloudInitProvisioner.userDataDocument(sshAuthorizedKeys: [], userData: nil)
@@ -317,10 +388,10 @@ struct CloudInitUserDataDocumentTests {
         let boundary = String(declared[start..<end])
         #expect(boundary != "strato-cloud-init-boundary")
         #expect(!hostile.contains(boundary))
-        // Every part opener is framed with the extended boundary: five parts
+        // Every part opener is framed with the extended boundary: six parts
         // (provisioning cfg, console setup, qga setup, hot-plug onlining,
-        // caller payload) give five openers → six segments.
-        #expect(doc.components(separatedBy: "\n--\(boundary)\n").count == 6)
+        // interface names, caller payload) give six openers → seven segments.
+        #expect(doc.components(separatedBy: "\n--\(boundary)\n").count == 7)
         #expect(doc.hasSuffix("\n--\(boundary)--\n"))
     }
 
