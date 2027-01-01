@@ -91,6 +91,7 @@ export type AgentResources = OpenAPISchemas["AgentResources"];
 export type HypervisorType = OpenAPISchemas["HypervisorType"];
 export type CPUArchitecture = OpenAPISchemas["CPUArchitecture"];
 
+export type AgentOverviewHost = OpenAPISchemas["AgentOverviewHost"];
 export type Agent = OpenAPISchemas["AgentDetail"];
 export type AgentDrain = OpenAPISchemas["AgentDrain"];
 export type AgentDrainWorkload = OpenAPISchemas["AgentDrainWorkload"];

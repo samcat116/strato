@@ -4734,6 +4734,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agents/reports/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Summarize visible agents */
+        get: operations["agentOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/storage-devices": {
         parameters: {
             query?: never;
@@ -13510,10 +13527,34 @@ export interface components {
         };
         AgentListPage: {
             items: components["schemas"]["AgentDetail"][];
-            /** @description Total visible items, ignoring `limit`/`offset`. */
-            total: number;
+            /** @description Offset mode only: total visible items, ignoring `limit`/`offset`. */
+            total?: number;
             limit: number;
-            offset: number;
+            /** @description Offset mode only. */
+            offset?: number;
+            /** @description Cursor mode only: pass as `cursor` to continue. Absent once the walk is done. */
+            nextCursor?: string;
+        };
+        AgentOverviewHost: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            isOnline: boolean;
+            resources: components["schemas"]["AgentResources"];
+        };
+        AgentOverview: {
+            total: number;
+            online: number;
+            firstOffline?: string;
+            statusCounts: {
+                [key: string]: number;
+            };
+            capacity: components["schemas"]["AgentResources"];
+            sample: components["schemas"]["AgentOverviewHost"][];
+            busiest: components["schemas"]["AgentOverviewHost"][];
+            names: {
+                [key: string]: string;
+            };
         };
         StorageDeviceListPage: {
             items: components["schemas"]["StorageDevice"][];
@@ -23069,6 +23110,10 @@ export interface operations {
                 limit?: components["parameters"]["ListLimitQuery"];
                 /** @description Number of items to skip before the page starts. */
                 offset?: components["parameters"]["ListOffsetQuery"];
+                /** @description Start empty or pass nextCursor. Pages can be empty until nextCursor is absent. Omits total and offset. */
+                cursor?: string;
+                /** @description Case-insensitive substring of name, hostname and heartbeat status. */
+                q?: string;
             };
             header?: never;
             path?: never;
@@ -23083,6 +23128,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentListPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    agentOverview: {
+        parameters: {
+            query?: {
+                /** @description Keeps only what matches, by the resource's own labels or annotations: `label:<key>=<value>`, `label:<key>` for any value, or `!label:<key>` for what lacks the key, and the same with `annotation:`. The first `=` ends the key; write one that belongs to the key as `\=`, and a backslash as `\\`. Repeat the parameter to combine up to 20 of them; all of them have to match. Nothing is inherited, so a project's labels don't match what is in it. */
+                filter?: components["parameters"]["MetadataFilterQuery"];
+                /** @description Scope results to one organization. */
+                organization_id?: components["parameters"]["OrganizationIdQuery"];
+                /** @description Up to six pipe-separated agent IDs to resolve to names. */
+                hosts?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Visible fleet health, online capacity, newest 25 hosts and three busiest online hosts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentOverview"];
                 };
             };
             400: components["responses"]["BadRequest"];

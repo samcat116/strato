@@ -4,20 +4,27 @@ import { useState } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
-import { ResourceListControls, useLabeledResourceList } from "@/components/ui/resource-list-controls";
+import { ResourceListControls, useCursorResourceList } from "@/components/ui/resource-list-controls";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import {
   AgentEnrollments,
   AgentTable,
   CreateEnrollmentDialog,
 } from "@/components/agents";
-import { useAgents, useInvalidateAgents, usePermissions } from "@/lib/hooks";
+import { useAgentPage, useInvalidateAgents, usePermissions } from "@/lib/hooks";
 import { useOrganization } from "@/providers";
 
 export default function AgentsPage() {
+  const { currentOrg } = useOrganization();
+  return <AgentsList key={currentOrg?.id ?? "all"} />;
+}
+
+function AgentsList() {
   const [createEnrollmentOpen, setCreateEnrollmentOpen] = useState(false);
-  const agentsQuery = useAgents();
-  const { data: agents = [], isLoading } = agentsQuery;
+  const list = useCursorResourceList();
+  const agentsQuery = useAgentPage(list.cursor, list.query, list.filters);
+  const { data, isLoading } = agentsQuery;
+  const agents = data?.items ?? [];
   const invalidateAgents = useInvalidateAgents();
   const { currentOrg } = useOrganization();
   const { permissions } = usePermissions(
@@ -27,7 +34,6 @@ export default function AgentsPage() {
   );
 
   const onlineCount = agents.filter((a) => a.isOnline).length;
-  const list = useLabeledResourceList(agents, (agent) => `${agent.name} ${agent.hostname} ${agent.status}`);
 
   return (
     <PageShell>
@@ -35,7 +41,7 @@ export default function AgentsPage() {
         title="Agents"
         description={
           agents.length > 0
-            ? `${onlineCount} of ${agents.length} hypervisor nodes online`
+            ? `${onlineCount} of ${agents.length} hypervisor nodes online on this page`
             : "Manage your hypervisor nodes"
         }
         actions={
@@ -56,8 +62,12 @@ export default function AgentsPage() {
       />
 
       <div>
-        <ResourceListControls label="agents" {...list.controls} />
-        <AgentTable agents={list.pageItems} allItems={list.filteredItems} isLoading={isLoading} />
+        <ResourceListControls label="agents" {...list.controls(agents, data?.nextCursor)} />
+        {data?.nextCursor && !agents.length ? (
+          <p>No matches on this page. Check the next page for more results.</p>
+        ) : (
+          <AgentTable agents={agents} isLoading={isLoading} />
+        )}
       </div>
 
       {/* Not gated on `create`: a folder's manager sees that folder's rows. */}

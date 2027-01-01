@@ -28,11 +28,25 @@ struct AgentCommand: AsyncParsableCommand {
             try await runHandlingCLIErrors {
                 let environment = try CLIEnvironment.resolve(global)
                 let client = environment.makeClient()
-                let agents = try await paging.collect(id: { $0.id }) { limit, offset in
-                    let page = try await client.listAgents(
-                        query: .init(filter: filters.query, organizationId: org, limit: limit, offset: offset)
-                    ).ok.body.json
-                    return (page.items, page.total, page.offset)
+                let agents: [Components.Schemas.AgentDetail]
+                if paging.offset == 0 && paging.limit == nil {
+                    agents = try await collectCursorItems { cursor in
+                        let page = try await client.listAgents(
+                            query: .init(
+                                filter: filters.query, organizationId: org, limit: listPageLimit, cursor: cursor)
+                        ).ok.body.json
+                        guard page.total == nil && page.offset == nil else {
+                            throw CLIError.unexpectedResponse("Expected cursor-based agent pagination.")
+                        }
+                        return (page.items, page.nextCursor)
+                    }
+                } else {
+                    agents = try await paging.collect(id: { $0.id }) { limit, offset in
+                        let page = try await client.listAgents(
+                            query: .init(filter: filters.query, organizationId: org, limit: limit, offset: offset)
+                        ).ok.body.json
+                        return (page.items, page.total, page.offset)
+                    }
                 }
                 try printResult(agents, format: global.output) {
                     var table = TextTable(

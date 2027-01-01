@@ -413,5 +413,6 @@ extension Application {
         migrations.add(AddSiteNAT64())
         // #2264: whether a host can run the DNS resolver, kept with the host.
         migrations.add(AddAgentResolverReadiness())
+        migrations.add(IndexAgentListOrder())
     }
 }

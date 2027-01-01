@@ -7348,6 +7348,14 @@ paths:
         - $ref: "#/components/parameters/OrganizationIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
+        - name: cursor
+          in: query
+          description: Start empty or pass nextCursor. Pages can be empty until nextCursor is absent. Omits total and offset.
+          schema: { type: string }
+        - name: q
+          in: query
+          description: Case-insensitive substring of name, hostname and heartbeat status.
+          schema: { type: string }
       responses:
         "200":
           description: A page of the visible agents, newest first.
@@ -7355,6 +7363,28 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AgentListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/agents/reports/overview:
+    get:
+      operationId: agentOverview
+      summary: Summarize visible agents
+      tags: [Agents]
+      parameters:
+        - $ref: "#/components/parameters/MetadataFilterQuery"
+        - $ref: "#/components/parameters/OrganizationIdQuery"
+        - name: hosts
+          in: query
+          description: Up to six pipe-separated agent IDs to resolve to names.
+          schema: { type: string }
+      responses:
+        "200":
+          description: Visible fleet health, online capacity, newest 25 hosts and three busiest online hosts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentOverview"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -24983,7 +25013,7 @@ components:
           type: integer
     AgentListPage:
       type: object
-      required: [items, total, limit, offset]
+      required: [items, limit]
       properties:
         items:
           type: array
@@ -24991,11 +25021,46 @@ components:
             $ref: "#/components/schemas/AgentDetail"
         total:
           type: integer
-          description: Total visible items, ignoring `limit`/`offset`.
+          description: >-
+            Offset mode only: total visible items, ignoring `limit`/`offset`.
         limit:
           type: integer
         offset:
           type: integer
+          description: Offset mode only.
+        nextCursor:
+          type: string
+          description: >-
+            Cursor mode only: pass as `cursor` to continue. Absent once the
+            walk is done.
+    AgentOverviewHost:
+      type: object
+      required: [id, name, isOnline, resources]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        isOnline: { type: boolean }
+        resources: { $ref: "#/components/schemas/AgentResources" }
+    AgentOverview:
+      type: object
+      required: [total, online, statusCounts, capacity, sample, busiest, names]
+      properties:
+        total: { type: integer }
+        online: { type: integer }
+        firstOffline: { type: string }
+        statusCounts:
+          type: object
+          additionalProperties: { type: integer }
+        capacity: { $ref: "#/components/schemas/AgentResources" }
+        sample:
+          type: array
+          items: { $ref: "#/components/schemas/AgentOverviewHost" }
+        busiest:
+          type: array
+          items: { $ref: "#/components/schemas/AgentOverviewHost" }
+        names:
+          type: object
+          additionalProperties: { type: string }
     StorageDeviceListPage:
       type: object
       required: [items, total, limit, offset]

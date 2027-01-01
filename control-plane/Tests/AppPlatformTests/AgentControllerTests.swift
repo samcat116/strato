@@ -88,6 +88,119 @@ struct AgentControllerTests {
         #expect(agent.statusBasedOnHeartbeat(at: instant) == derived)
     }
 
+    @Test("Agent cursor crosses a hidden batch, and counts, capacity and names exclude hidden hosts")
+    func agentCursorAndOverview() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let user = try await builder.createUser(
+                username: "agent-pages", email: "agent-pages@example.com", isSystemAdmin: false)
+            let org = try await builder.createOrganization(name: "Readable")
+            let other = try await builder.createOrganization(name: "Hidden")
+            try await builder.addUserToOrganization(user: user, organization: org, role: "admin")
+            let token = try await user.generateAPIKey(on: app.db)
+            let visible = try await makeAgent(
+                name: "survivor", status: .online, lastHeartbeat: Date(), organization: org, on: app.db)
+            let visibleID = try visible.requireID()
+            let hiddenScope = OrganizationScope.organization(try other.requireID())
+            let site = try await builder.createSite(name: "Other site", organizationScope: hiddenScope)
+            let siteID = try site.requireID()
+            let hidden = (0..<ListPaging.cursorScanBudget(limit: 25)).map { index in
+                let agent = Agent(
+                    name: "hidden-\(index)", hostname: "secret", version: "1", siteID: siteID,
+                    status: .online, resources: visible.resources, lastHeartbeat: Date())
+                agent.organizationScope = hiddenScope
+                return agent
+            }
+            try await hidden.create(on: app.db)
+            let hiddenID = try hidden[0].requireID()
+            try await Agent.query(on: app.db).filter(\.$id == visibleID)
+                .set(\.$createdAt, to: Date(timeIntervalSince1970: 100)).update()
+
+            let request = Request(
+                application: app, method: .GET, url: "/api/agents?cursor=&limit=25", on: app.eventLoopGroup.next())
+            request.auth.login(user)
+            let first = try await AgentController().listAgents(req: request)
+            #expect(first.items.isEmpty)
+            #expect(first.total == nil)
+            #expect(first.offset == nil)
+            let cursor = try #require(first.nextCursor)
+            #expect(!cursor.contains(hiddenID.uuidString.lowercased()))
+            try await app.test(.GET, "/api/agents?cursor=\(cursor)&limit=25") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+                let page = try res.content.decode(AgentListPage.self)
+                #expect(page.items.map(\.id) == [visibleID])
+                #expect(page.nextCursor == nil)
+            }
+            try await app.test(.GET, "/api/agents?offset=1&limit=1") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                let page = try res.content.decode(PagedResponse<AgentResponse>.self)
+                #expect(page.total == 1)
+                #expect(page.items.isEmpty)
+            }
+            try await app.test(.GET, "/api/agents/reports/overview?hosts=\(hiddenID)%7C\(visibleID)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .ok)
+                let overview = try res.content.decode(AgentOverview.self)
+                #expect(overview.total == 1)
+                #expect(overview.online == 1)
+                #expect(overview.capacity.totalCpu == 8)
+                #expect(overview.statusCounts == ["online": 1])
+                #expect(overview.sample.map(\.id) == [visibleID])
+                #expect(overview.busiest.map(\.id) == [visibleID])
+                #expect(overview.names == [visibleID.uuidString.lowercased(): "survivor"])
+            }
+        }
+    }
+
+    @Test("Agent cursor orders timestamp ties, preserves filters and stops at the last match")
+    func agentPageBoundaries() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let admin = try await builder.createUser(
+                username: "agent-boundary", email: "agent-boundary@example.com", isSystemAdmin: true)
+            let token = try await admin.generateAPIKey(on: app.db)
+            let org = try await builder.createOrganization(name: "East")
+            let other = try await builder.createOrganization(name: "West")
+            var expected: [UUID] = []
+            for index in 0..<4 {
+                let agent = try await makeAgent(
+                    name: "edge-\(index)", status: .offline, lastHeartbeat: .distantPast,
+                    organization: index == 3 ? other : org, on: app.db)
+                let id = try agent.requireID()
+                if index < 2 { expected.append(id) }
+                try await Agent.query(on: app.db).filter(\.$id == id)
+                    .set(\.$createdAt, to: Date(timeIntervalSince1970: 100))
+                    .set(\.$labels, to: ["zone": index == 2 ? "b" : "a"]).update()
+            }
+            expected.sort { $0.uuidString > $1.uuidString }
+            let orgID = try org.requireID()
+            let query = "organization_id=\(orgID)&filter=label:zone=a&q=EDGE&limit=1&cursor="
+            var cursor = ""
+            for index in 0...1 {
+                let request = Request(
+                    application: app, method: .GET, url: URI(string: "/api/agents?\(query)\(cursor)"),
+                    on: app.eventLoopGroup.next())
+                request.auth.login(admin)
+                let page = try await AgentController().listAgents(req: request)
+                #expect(page.items.map(\.id) == [expected[index]])
+                if index == 0 {
+                    cursor = try #require(page.nextCursor)
+                } else {
+                    #expect(page.nextCursor == nil)
+                }
+            }
+            try await app.test(.GET, "/api/agents?cursor=broken") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .badRequest)
+            }
+        }
+    }
+
     private func makeAgent(
         name: String,
         status: AgentStatus,

@@ -2,7 +2,7 @@
 
 import type { components } from "@/types/openapi";
 import { api } from "./client";
-import { listAllPages } from "./pagination";
+import { listAllCursorPages, listAllPages } from "./pagination";
 import type {
   AdoptWorkloadsResult,
   Agent,
@@ -18,10 +18,25 @@ export type AgentUpdateRequest = components["schemas"]["AgentUpdateRequest"];
 
 export const agentsApi = {
   list(organizationId?: string, signal?: AbortSignal): Promise<Agent[]> {
-    return listAllPages<Agent>(
+    return listAllCursorPages<Agent>(
       "/api/agents",
       organizationId ? { organization_id: organizationId } : {}, signal
     );
+  },
+
+  page(organizationId: string | undefined, cursor: string, query: string, filters: string[], signal?: AbortSignal) {
+    const params = new URLSearchParams({ limit: "25", cursor });
+    if (organizationId) params.set("organization_id", organizationId);
+    if (query.trim()) params.set("q", query.trim());
+    for (const filter of filters) params.append("filter", filter);
+    return api.get<components["schemas"]["AgentListPage"]>(`/api/agents?${params}`, undefined, signal);
+  },
+
+  overview(organizationId: string | undefined, hosts: string[], signal?: AbortSignal) {
+    const params: Record<string, string> = {};
+    if (organizationId) params.organization_id = organizationId;
+    if (hosts.length) params.hosts = hosts.join("|");
+    return api.get<components["schemas"]["AgentOverview"]>("/api/agents/reports/overview", params, signal);
   },
 
   get(id: string, signal?: AbortSignal): Promise<Agent> {

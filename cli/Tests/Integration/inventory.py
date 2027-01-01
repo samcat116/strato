@@ -52,6 +52,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         params = dict(urllib.parse.parse_qsl(query, keep_blank_values=True))
         self.server.reads.append((path, params))
         limit, offset = int(params["limit"]), int(params.get("offset", params.get("cursor") or 0))
+        if path == "/api/agents" and "cursor" in params:
+            return self.reply(dict(items=[], limit=limit, **({"nextCursor": "200"} if offset == 0 else {})))
         if path != "/api/vms":
             return self.reply(dict(items=[], limit=limit, offset=offset, total=0))
         if self.server.fail_second_page and offset == 500:
@@ -96,6 +98,10 @@ def check(binary, server, directory):
     run("resource-class", "configure", "--site", SITE, "--cpu-weight", "300", succeeds=False)
     assert len(server.updates) == 2 and server.updates[-1]["expectedRevision"] == 2
     print("PASS: partial resource class edits preserve other fields and do not retry conflicts")
+
+    assert run("agent", "list", "--org", SITE) == []
+    assert server.reads == [("/api/agents", dict(organization_id=SITE, limit="500", cursor=i)) for i in ["", "200"]]
+    print("PASS: agent list follows a sparse continuation with the same scope")
 
     rows = run("vm", "list", "--org", SITE)
     assert [row["name"] for row in rows] == [f"vm-{i}" for i in range(501)]

@@ -17,9 +17,10 @@ import {
   createdWithinLastDay,
   reservedPercent,
 } from "@/components/overview";
+import { recentInstances } from "@/components/overview/recent-instances";
 import { errorMessage } from "@/lib/errors";
 import { formatCapacity } from "@/lib/format-bytes";
-import { isAgentsForbidden, useAgents, useVMs } from "@/lib/hooks";
+import { isAgentsForbidden, useAgentOverview, useVMs } from "@/lib/hooks";
 import { useOrganization, useProjectContext } from "@/providers";
 import type { AgentStatus } from "@/types/api";
 
@@ -38,15 +39,16 @@ export default function OverviewPage() {
     isLoading: agentsLoading,
     error: agentsError,
     refetch: refetchAgents,
-  } = useAgents();
+  } = useAgentOverview(
+    recentInstances(vms).flatMap((vm) => vm.hypervisorId ? [vm.hypervisorId] : []),
+    !vmsLoading
+  );
   const { currentOrg } = useOrganization();
   const { projects } = useProjectContext();
 
-  const agents = useMemo(() => agentsData ?? [], [agentsData]);
+  const total = agentsData?.total ?? 0;
+  const offline = total - (agentsData?.online ?? 0);
 
-  // Listing agents is system-admin-only. For everyone else the fleet-capacity
-  // panels have no backing data, so show VM-allocation stats instead of
-  // rendering a forbidden fleet as empty.
   const agentsForbidden = isAgentsForbidden(agentsError);
   // A non-403 failure with no cached data (e.g. a 500 on first load) means
   // fleet health is unknown, not zero. Background refetch failures keep the
@@ -61,37 +63,12 @@ export default function OverviewPage() {
     const stopped = vms.filter((vm) => vm.status === "Shutdown").length;
     const newToday = vms.filter((vm) => createdWithinLastDay(vm.createdAt)).length;
 
-    const online = agents.filter((a) => a.isOnline);
-    const capacity = online.reduce(
-      (acc, a) => ({
-        totalCPU: acc.totalCPU + a.resources.totalCPU,
-        availableCPU: acc.availableCPU + a.resources.availableCPU,
-        totalMemory: acc.totalMemory + a.resources.totalMemory,
-        availableMemory: acc.availableMemory + a.resources.availableMemory,
-        totalDisk: acc.totalDisk + a.resources.totalDisk,
-        availableDisk: acc.availableDisk + a.resources.availableDisk,
-        physicalFreeDisk:
-          acc.physicalFreeDisk + a.resources.physicalFreeDisk,
-      }),
-      {
-        totalCPU: 0,
-        availableCPU: 0,
-        totalMemory: 0,
-        availableMemory: 0,
-        totalDisk: 0,
-        availableDisk: 0,
-        physicalFreeDisk: 0,
-      }
-    );
-
-    const statusCounts = agents.reduce(
-      (acc, a) => {
-        acc[a.status] = (acc[a.status] ?? 0) + 1;
-        return acc;
-      },
-      {} as Record<AgentStatus, number>
-    );
-    const offlineAgents = agents.filter((a) => !a.isOnline);
+    const online = agentsData?.online ?? 0;
+    const capacity = agentsData?.capacity ?? {
+      totalCPU: 0, availableCPU: 0, totalMemory: 0, availableMemory: 0,
+      totalDisk: 0, availableDisk: 0, physicalFreeDisk: 0,
+    };
+    const statusCounts: Record<string, number> = agentsData?.statusCounts ?? {};
 
     // Per-VM allocation totals: the non-admin fallback for fleet capacity.
     const allocVcpu = vms.reduce((sum, vm) => sum + vm.cpu, 0);
@@ -109,14 +86,13 @@ export default function OverviewPage() {
       online,
       capacity,
       statusCounts,
-      offlineAgents,
       cpuPct: reservedPercent(capacity.totalCPU, capacity.availableCPU),
       memPct: reservedPercent(capacity.totalMemory, capacity.availableMemory),
       diskPct: reservedPercent(capacity.totalDisk, capacity.physicalFreeDisk),
     };
-  }, [vms, agents]);
+  }, [vms, agentsData]);
 
-  const loading = (vmsLoading && vms.length === 0) || (agentsLoading && agents.length === 0);
+  const loading = (vmsLoading && vms.length === 0) || (agentsLoading && !agentsData);
 
   const runningSub =
     stats.errored > 0
@@ -126,12 +102,12 @@ export default function OverviewPage() {
         : { text: `${stats.stopped} stopped`, tone: "neutral" as const };
 
   const agentsSub =
-    stats.offlineAgents.length > 0
+    offline > 0
       ? {
-          text: `${stats.offlineAgents.length} offline · ${stats.offlineAgents[0].name}`,
+          text: `${offline} offline · ${agentsData?.firstOffline}`,
           tone: "negative" as const,
         }
-      : agents.length > 0
+      : total > 0
         ? { text: "all online", tone: "positive" as const }
         : { text: "none registered", tone: "neutral" as const };
 
@@ -144,7 +120,7 @@ export default function OverviewPage() {
         description={[
           currentOrg?.name ?? "—",
           ...(agentsUsable
-            ? [`${agents.length} ${agents.length === 1 ? "agent" : "agents"}`]
+            ? [`${total} ${total === 1 ? "agent" : "agents"}`]
             : []),
           vmCount,
         ].join(" · ")}
@@ -212,8 +188,8 @@ export default function OverviewPage() {
               />
               <KpiCard
                 label="Agents"
-                value={String(stats.online.length)}
-                unit={`/${agents.length}`}
+                value={String(stats.online)}
+                unit={`/${total}`}
                 sub={agentsSub.text}
                 tone={agentsSub.tone}
               />
@@ -274,14 +250,15 @@ export default function OverviewPage() {
               </span>
             </div>
           </div>
-          <FleetCapacityChart agents={agents} />
+          {total > 25 && <p className="mb-2 text-xs text-muted-foreground">Showing the 25 newest agents</p>}
+          <FleetCapacityChart agents={agentsData?.sample ?? []} />
         </div>
 
         <div className="rounded-[11px] border border-border bg-card px-[18px] py-4">
           <div className="mb-3 text-[13.5px] font-semibold">Agent health</div>
           <div className="flex items-center gap-[18px]">
             <AgentHealthDonut
-              total={agents.length}
+              total={total}
               segments={AGENT_STATUS_ROWS.map(({ status }) => ({
                 value: stats.statusCounts[status] ?? 0,
                 color: agentStatusColors[status],
@@ -304,14 +281,14 @@ export default function OverviewPage() {
             <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.4px] text-muted-foreground">
               Busiest agents
             </div>
-            <BusiestAgents agents={agents} />
+            <BusiestAgents agents={agentsData?.busiest ?? []} />
           </div>
         </div>
       </div>
       )}
 
       {/* Recent VMs */}
-      <RecentInstances vms={vms} agents={agents} showAgent={agentsUsable} />
+      <RecentInstances vms={vms} agentNames={agentsData?.names ?? {}} showAgent={agentsUsable} />
     </PageShell>
   );
 }
