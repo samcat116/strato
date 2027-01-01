@@ -51,6 +51,15 @@ struct FileHandleDataStreamTests {
         #expect(await collect(handle) == contents)
     }
 
+    @Test("An empty regular file ends at once")
+    func emptyRegularFile() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data().write(to: url)
+
+        #expect(await collect(try FileHandle(forReadingFrom: url)).isEmpty)
+    }
+
     @Test("Cancelling the consumer leaves later input unread")
     func cancellation() async throws {
         let pipe = Pipe()
