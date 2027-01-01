@@ -130,6 +130,118 @@ final class VMOperationTests {
         }
     }
 
+    @Test("Hot attach keeps membership pending until policy readback without changing desired state")
+    func hotAttachMembership() async throws {
+        try await withVMTestApp { app, _, vm, token in
+            let agent = try await placeOnAgent(app: app, vm: vm)
+            let vmID = try vm.requireID()
+            let project = try #require(try await Project.find(vm.$project.id, on: app.db))
+            let network = try await TestDataBuilder(db: app.db).createNetwork(
+                name: "policy-net", project: project, subnet: "10.240.0.0/24", gateway: "10.240.0.1")
+            let group = try await SecurityGroupService.ensureDefaultGroup(projectID: project.id!, on: app.db)
+            let groupID = try group.requireID()
+            let primary = VMNetworkInterface(
+                vmID: vmID, logicalNetworkID: network.id!, macAddress: "52:54:00:00:00:01")
+            try await primary.save(on: app.db)
+            let path = "/api/vms/\(vmID)"
+            func attach() async throws -> VMNetworkInterface {
+                try await app.test(.POST, path + "/interfaces") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(AttachInterfaceBody(networkId: network.id!, securityGroupIds: [groupID]))
+                } afterResponse: { res in
+                    #expect(res.status == .accepted)
+                }
+                return try #require(
+                    try await VMNetworkInterface.query(on: app.db)
+                        .filter(\.$vm.$id == vmID).filter(\.$orderIndex == 1).first())
+            }
+            let nic = try await attach()
+            let id = try nic.requireID()
+            let generation = try #require(nic.attachGeneration)
+            let port = "vm-\(vmID)-1"
+            let applied = [try primary.requireID(), id]
+
+            func check(_ status: String, error: String? = nil) async throws {
+                try await app.test(.GET, path) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == .ok)
+                    let detail = try res.content.decode(VMDetailResponse.self)
+                    let row = try #require(detail.networkInterfaces.first { $0.id == id })
+                    #expect(row.attachmentState == .attached)
+                    #expect(row.securityGroupStatus == status)
+                    #expect(row.securityGroupLastError == error)
+                    #expect((row.securityGroupLastErrorAt != nil) == (error != nil))
+                }
+            }
+
+            @discardableResult
+            func apply(
+                _ observation: ObservedPortMembershipState, at revision: Int64, ids: [UUID]
+            ) async throws -> Bool {
+                let report = ObservedStateReport(
+                    agentId: agent,
+                    vms: [
+                        ObservedVMState(
+                            vmId: vmID, status: .running, observedGeneration: revision,
+                            appliedNetworkInterfaceIds: ids)
+                    ],
+                    resources: AgentResources(
+                        totalCPU: 16, availableCPU: 12, totalMemory: 1 << 34, availableMemory: 1 << 33,
+                        totalDisk: 1 << 40, availableDisk: 1 << 39),
+                    portMemberships: [observation])
+                let outcome = try await app.observedStateApplier.apply(report, at: .testing(Date()))
+                return outcome.desiredStateChanged
+            }
+
+            let waiting = ObservedPortMembershipState(
+                interfaceId: id, portName: port, securityGroupIds: [groupID], status: .error,
+                lastError: "logical switch port \(port) does not exist yet", failureClassification: .blocked)
+            let active = ObservedPortMembershipState(
+                interfaceId: id, portName: port, securityGroupIds: [groupID], status: .active)
+            try await apply(active, at: generation - 1, ids: applied)
+            #expect(try await VMNetworkInterface.find(id, on: app.db)?.securityGroupStatus == nil)
+            let refresh = try await apply(waiting, at: generation, ids: applied)
+            #expect(!refresh)
+            let readbackPending = ObservedPortMembershipState(
+                interfaceId: id, portName: port, securityGroupIds: [groupID], status: .error,
+                failureClassification: .blocked)
+            let duplicate = try await apply(readbackPending, at: generation, ids: applied)
+            #expect(!duplicate)
+            try await check("pending")
+
+            try await apply(active, at: generation, ids: [UUID()])
+            var wrongGroup = active
+            wrongGroup.securityGroupIds.values = [UUID().uuidString]
+            try await apply(wrongGroup, at: generation, ids: applied)
+            try await check("pending")
+            let failed = ObservedPortMembershipState(
+                interfaceId: id, portName: port, securityGroupIds: [groupID], status: .error,
+                lastError: "drop join failed", failureClassification: .transient)
+            try await apply(failed, at: generation, ids: applied)
+            try await check("error", error: "drop join failed")
+            try await apply(active, at: generation, ids: applied)
+            try await apply(waiting, at: generation - 1, ids: applied)
+            try await check("active")
+
+            try await app.test(.DELETE, path + "/interfaces/\(id)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .accepted)
+            }
+            let detached = try #require(try await VMNetworkInterface.find(id, on: app.db)?.detachGeneration)
+            try await apply(waiting, at: detached, ids: [try primary.requireID()])
+            #expect(try await VMNetworkInterface.find(id, on: app.db) == nil)
+            let replacement = try await attach()
+            let newID = try replacement.requireID()
+            #expect(newID != id)
+            // Same slot, name and group, but a delayed verdict for the removed NIC.
+            let next = try #require(replacement.attachGeneration)
+            try await apply(active, at: next, ids: [try primary.requireID(), newID])
+            #expect(try await VMNetworkInterface.find(newID, on: app.db)?.securityGroupStatus == nil)
+        }
+    }
+
     @Test("VM interface attach rejects networks that need static guest configuration")
     func networkInterfaceAttachRejectsStaticNetwork() async throws {
         try await withVMTestApp { app, user, vm, token in

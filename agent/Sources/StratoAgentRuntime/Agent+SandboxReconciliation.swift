@@ -874,7 +874,8 @@ extension Agent {
             snapshots: snapshots,
             networks: networks,
             securityGroups: observedNetworkFabric.securityGroups,
-            portMemberships: observedNetworkFabric.portMemberships,
+            portMemberships: membershipRegistration == registrationGeneration
+                ? observedNetworkFabric.portMemberships : nil,
             storageDevices: storageDevices,
             // Finished deletions, said out loud (STR-386). An omission alone
             // is refused as unproven right after a restart, and an agent with
@@ -927,6 +928,11 @@ extension Agent {
         } catch {
             logger.error("Failed to send observed-state report: \(error)")
         }
+        guard epoch == observedReportEpoch, membershipRegistration == registrationGeneration,
+            protocolAgreement?.inventorySessionID == agreement.inventorySessionID,
+            manifestStatus?.inventoryComplete != false
+        else { return }
+        await desiredStatePoller?.refreshAppliedMemberships(observed)
     }
 
     /// Reads this host's volumes for a report, but waits only a few seconds.

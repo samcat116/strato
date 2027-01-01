@@ -134,6 +134,8 @@ actor Agent {
     /// each desired-state message and included in every later observed report,
     /// so a persistent failure remains visible between syncs.
     var observedNetworkFabric = NetworkReconcileOutcome.noOpinion
+    /// Re-registration sends a baseline before the first fresh fabric pass.
+    var membershipRegistration: UInt64?
     /// What OVN calls this host, whether its uplink works, whose OVN database it
     /// is configured with, and its addresses, for the heartbeat. The dependency
     /// observation loop refreshes them.

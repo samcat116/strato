@@ -7927,10 +7927,10 @@ export interface components {
             /** @description The current generation's convergence error for this interface, when failed. */
             attachmentError?: string;
             /**
-             * @description The reporting host's observed result for this port's security-group membership. Absent until a current membership has been attempted.
+             * @description The host's security-group membership result. Pending means the current port and policy membership have not yet been confirmed.
              * @enum {string}
              */
-            securityGroupStatus?: "active" | "error";
+            securityGroupStatus?: "pending" | "active" | "error";
             /** @description Why the reporting host could not realize the current membership. */
             securityGroupLastError?: string;
             /** Format: date-time */

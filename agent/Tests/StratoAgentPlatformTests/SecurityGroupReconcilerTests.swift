@@ -637,9 +637,127 @@ struct SecurityGroupReconcilerTests {
         #expect(await actuator.removed == [Membership(port: sandboxPort, group: peerPG)])
     }
 
+    @Test("Hot attach waits for port, deny ACLs and exact membership readback")
+    func hotAttachReadback() async throws {
+        let actuator = RecordingSecurityGroupActuator()
+        let port = "vm-\(UUID())-1"
+        let desired = DesiredPortMembership(interfaceId: UUID(), portName: port, securityGroupIds: [groupId])
+        func run() async throws -> ObservedPortMembershipState {
+            let rows = await SecurityGroupReconciler.reconcileMembership(
+                memberships: [desired], actuator: actuator, logger: Logger(label: "test"))
+            return try #require(rows.first)
+        }
+
+        let absent = try await run()
+        #expect(absent.status == .error)
+        #expect(absent.optionalFailureClassification == .blocked)
+        #expect(!absent.hasLastError)
+        #expect(await actuator.added.isEmpty)
+
+        let drop = OVNNaming.dropPortGroupName
+        await actuator.seedMembership(port: port, groups: [drop], unstamped: [drop])
+        let unstamped = try await run()
+        #expect(unstamped.status != .active)
+        #expect(await actuator.added.isEmpty)
+
+        // Writes acknowledge but the readback still lacks the allow group.
+        await actuator.seedMembership(port: port, groups: [drop])
+        let joining = try await run()
+        #expect(joining.status != .active)
+        #expect(await actuator.added == [Membership(port: port, group: pg)])
+
+        await actuator.seedMembership(port: port, groups: [drop, pg, peerPG])
+        let extra = try await run()
+        #expect(extra.status != .active)
+        await actuator.seedMembership(port: port, groups: [drop, pg])
+        let ready = try await run()
+        #expect(ready.status == .active)
+        #expect(!ready.hasLastError)
+    }
+
+    @Test("Applied NIC interrupts an unchanged conditional poll and re-runs membership once", arguments: [true, false])
+    func hotAttachConditionalPoll(realized: Bool) async throws {
+        let vmID = UUID()
+        let id = UUID()
+        let nic = NetworkSpec(
+            interfaceId: id, deviceName: "net1", orderIndex: 1, network: "secondary",
+            networkId: UUID(), securityGroupIds: [groupId])
+        let vm = DesiredVMState(
+            vmId: vmID, hypervisorType: .qemu,
+            spec: VMSpec(cpus: 1, memoryBytes: 1 << 30, boot: .disk(firmware: nil), networks: [nic]),
+            desiredStatus: .running, generation: 2)
+        let payload = try WireProtocol.encodeEnvelope(DesiredStateMessage(vms: [vm]))
+        let etag = "\"unchanged\""
+        let actuator = RecordingSecurityGroupActuator()
+        let (parked, didPark) = AsyncStream<Void>.makeStream()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let poller = DesiredStatePoller<ContinuousClock>(
+            fetch: { validator in
+                if let validator {
+                    #expect(validator == etag)
+                    didPark.yield(())
+                    // Cancellation can race with a 304 already on its way.
+                    for await _ in gate { break }
+                    await actuator.recordConditionalCancellation(Task.isCancelled)
+                    return DesiredStatePollResponse(status: 304, etag: etag, body: Data())
+                }
+                return DesiredStatePollResponse(status: 200, etag: etag, body: payload)
+            },
+            deliver: { envelope in
+                do {
+                    let message = try envelope.decode(as: DesiredStateMessage.self)
+                    let targets = try DesiredStateDerivations(message: message).portMemberships
+                    let rows = await SecurityGroupReconciler.reconcileMembership(
+                        memberships: targets, actuator: actuator, logger: Logger(label: "test"))
+                    await actuator.recordPass(rows)
+                } catch {
+                    Issue.record("Failed to deliver desired state: \(error)")
+                }
+            }, logger: Logger(label: "test"))
+
+        await poller.runOnce()
+        let first = await actuator.lastPass
+        #expect(first.first?.optionalFailureClassification == .blocked)
+        await poller.noteMembershipPass(vms: [vm], observations: first)
+        func applied(_ generation: Int64, _ interface: UUID) -> ObservedVMState {
+            ObservedVMState(
+                vmId: vmID, status: .running, observedGeneration: generation,
+                appliedNetworkInterfaceIds: [interface])
+        }
+        // Neither an old generation nor a replacement slot occupant may
+        // consume the trigger. The next request must still be conditional.
+        await poller.refreshAppliedMemberships([applied(1, id), applied(2, UUID())])
+        let request = Task {
+            await poller.runOnce()
+            didPark.finish()
+        }
+        var iterator = parked.makeAsyncIterator()
+        let started: Void? = await iterator.next()
+        #expect(started != nil)
+        let port = OVNNaming.vmPortName(vmId: vmID.uuidString, nicIndex: 1)
+        if realized {
+            await actuator.seedMembership(port: port, groups: [OVNNaming.dropPortGroupName, pg])
+        }
+        await poller.refreshAppliedMemberships([applied(2, id)])
+        release.finish()
+        await request.value
+        #expect(await actuator.cancelledWait == true)
+
+        await poller.runOnce()
+        let second = await actuator.lastPass
+        #expect(await actuator.observedPorts == [port, port])
+        #expect(second.first?.status == (realized ? .active : .error))
+        await poller.noteMembershipPass(vms: [vm], observations: second)
+        await poller.refreshAppliedMemberships([applied(2, id)])
+        await poller.runOnce()
+        #expect(await poller.notModifiedResponses == 1)
+        #expect(await poller.deliveredSyncs == 2)
+        #expect(await actuator.observedPorts == [port, port])
+    }
+
     @Test("A port joins the drop group before any allow group")
     func membershipDropGroupFirst() async {
-        let actuator = RecordingSecurityGroupActuator()
+        let actuator = RecordingSecurityGroupActuator(membership: ["vm-A": []])
         let memberships = [
             DesiredPortMembership(portName: "vm-A", securityGroupIds: [groupId, peerId])
         ]
@@ -655,7 +773,7 @@ struct SecurityGroupReconcilerTests {
     func membershipDropGroupFailureSkipsAllows() async {
         let interfaceID = UUID()
         let actuator = RecordingSecurityGroupActuator(
-            failingGroups: [OVNNaming.dropPortGroupName])
+            membership: ["vm-A": []], failingGroups: [OVNNaming.dropPortGroupName])
         let memberships = [
             DesiredPortMembership(
                 interfaceId: interfaceID, portName: "vm-A", securityGroupIds: [groupId]),
@@ -740,6 +858,11 @@ private actor RecordingSecurityGroupActuator: SecurityGroupActuator {
     private(set) var added: [Membership] = []
     private(set) var removed: [Membership] = []
     private(set) var observedPorts: [String] = []
+    private(set) var lastPass: [ObservedPortMembershipState] = []
+    private(set) var cancelledWait = false
+
+    func recordPass(_ rows: [ObservedPortMembershipState]) { lastPass = rows }
+    func recordConditionalCancellation(_ cancelled: Bool) { cancelledWait = cancelled }
 
     private var observed: [ObservedPortGroup]
     private var membership: [String: Set<String>]
@@ -756,8 +879,11 @@ private actor RecordingSecurityGroupActuator: SecurityGroupActuator {
         self.unreadyEnsureGroups = unreadyEnsureGroups
     }
 
-    func seedMembership(port: String, groups: Set<String>) {
+    private var unstamped: Set<String> = []
+
+    func seedMembership(port: String, groups: Set<String>, unstamped: Set<String> = []) {
         membership[port] = groups
+        self.unstamped = unstamped
     }
 
     func observeSecurityGroups() async throws -> [ObservedPortGroup] { observed }
@@ -781,9 +907,14 @@ private actor RecordingSecurityGroupActuator: SecurityGroupActuator {
         observed.removeAll { $0.name == name }
     }
 
-    func observeMembership(ofPorts portNames: [String]) async throws -> [String: Set<String>] {
+    func observeMembership(ofPorts portNames: [String]) async throws -> [String: PortMembershipSnapshot] {
         observedPorts.append(contentsOf: portNames)
-        return membership.filter { portNames.contains($0.key) }
+        return membership.filter { portNames.contains($0.key) }.mapValues { groups in
+            var row = PortMembershipSnapshot()
+            row.groups = groups
+            row.enforcing = groups.subtracting(unstamped)
+            return row
+        }
     }
 
     func addPort(named portName: String, toGroup group: String) async throws {
