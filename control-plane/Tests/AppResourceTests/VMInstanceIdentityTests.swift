@@ -319,6 +319,56 @@ final class VMInstanceIdentityTests {
         }
     }
 
+    @Test("A legacy create claim rebuilds its body once and still checks current VM access")
+    func legacyCreateReplay() async throws {
+        try await withIdentityTestApp { app, user, _, project, token in
+            let builder = TestDataBuilder(db: app.db)
+            let image = try await builder.createImage(project: project, uploadedBy: user)
+            let network = try await builder.createNetwork(name: "legacy-net", project: project)
+            let gib = Int64(1) << 30
+            let request = CreateVMBody(
+                name: "legacy-create", imageId: image.id, projectId: project.id,
+                cpu: 1, memory: gib, disk: 10 * gib, networkId: try network.requireID())
+            let key = UUID().uuidString
+            let sql = try #require(app.db as? any SQLDatabase)
+
+            try await app.test(.POST, "/api/vms") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                req.headers.replaceOrAdd(name: "Idempotency-Key", value: key)
+                try req.content.encode(request)
+            } afterResponse: { res in
+                #expect(res.status == .accepted)
+            }
+            let claim = try #require(try await IdempotencyKey.query(on: app.db).filter(\.$key == key).first())
+            let vmID = try #require(claim.resourceID)
+            // Older replicas could commit a mutation and lose the first response before caching it.
+            try await sql.raw("UPDATE idempotency_keys SET response_body = NULL WHERE id = \(bind: claim.requireID())")
+                .run()
+            try await sql.raw("UPDATE vms SET name = 'reconstructed' WHERE id = \(bind: vmID)").run()
+            try await app.test(.POST, "/api/vms") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                req.headers.replaceOrAdd(name: "Idempotency-Key", value: key)
+                try req.content.encode(request)
+            } afterResponse: { res in
+                #expect(res.status == .accepted)
+                let body = try res.content.decode(AcceptedMutationBody.self)
+                #expect(body.resource.name == "reconstructed")
+                #expect(body.mutationId == claim.mutationID)
+            }
+            let stored = try #require(try await IdempotencyKey.find(claim.id, on: app.db)?.responseBody)
+            try await RoleBindingService.revokeAll(
+                principalType: .user, principalID: user.requireID(), on: app.db)
+            try await app.test(.POST, "/api/vms") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                req.headers.replaceOrAdd(name: "Idempotency-Key", value: key)
+                try req.content.encode(request)
+            } afterResponse: { res in
+                #expect(res.status == .forbidden)
+            }
+            #expect(try await IdempotencyKey.find(claim.id, on: app.db)?.responseBody == stored)
+        }
+    }
+
     /// Simulate a transport failure outside the idempotency middleware so
     /// the first client sees no acceptance, even though dispatch has begun.
     private struct LoseAcceptance: AsyncMiddleware {
@@ -419,7 +469,8 @@ final class VMInstanceIdentityTests {
             } afterResponse: { res in
                 #expect(res.status == .accepted)
                 #expect(Data(res.body.readableBytesView) == deletion.responseBody)
-                #expect(try res.content.decode(AcceptedMutationBody.self).mutationId == deletion.mutationID)
+                let replay = try res.content.decode(AcceptedMutationBody.self)
+                #expect(replay.mutationId == deletion.mutationID)
             }
             for mutation in [VMOperationKind.create, .delete] {
                 #expect(
