@@ -43,6 +43,7 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     /// router port whose gateway Strato has to move itself.
     var watchedGateways: [String: [String]] = [:]
     var gatewayWatch = GatewayHostWatch()
+    var upstreamRecovery = UpstreamRecovery.healthy
     var gatewayWatchTask: Task<Void, Never>?
     /// What the last look at the gateways went by, when it left nothing to do.
     var settledGatewayHosts: [String: GatewayHostWatch.Reachability]?

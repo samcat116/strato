@@ -697,7 +697,13 @@ struct ObservedStateApplier {
                 }
                 // Not a part of convergence: OVN moves a gateway by itself, also
                 // while the network's own state is old or failed.
-                if network.gatewayChassis != observed.optionalGatewayChassis {
+                let placementGeneration =
+                    observed.status == .active && observed.observedGeneration == network.generation
+                    ? network.generation : nil
+                if network.gatewayChassis != observed.optionalGatewayChassis
+                    || network.gatewayObservedGeneration != placementGeneration
+                {
+                    network.gatewayObservedGeneration = placementGeneration
                     network.gatewayChassis = observed.optionalGatewayChassis
                     try await network.save(on: tx)
                 }
