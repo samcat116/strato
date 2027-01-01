@@ -1058,7 +1058,8 @@ extension SecurityGroupReconciler {
                 (Self.additionRank(of: $0), $0) < (Self.additionRank(of: $1), $1)
             }
             // Even an existing deny membership needs realized ACLs.
-            var portPending = current.contains(OVNNaming.dropPortGroupName)
+            var portPending =
+                current.contains(OVNNaming.dropPortGroupName)
                 && !snapshot.enforcing.contains(OVNNaming.dropPortGroupName)
             var firstError: (any Error)?
             for group in additions {

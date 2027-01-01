@@ -834,7 +834,8 @@ struct ObservedStateApplier {
                     }
                     // A blocked readback has no actuator error. Recognize
                     // the old agent's cached pre-create diagnostic too.
-                    let waiting = observed.status == .error && observed.optionalFailureClassification == .blocked
+                    let waiting =
+                        observed.status == .error && observed.optionalFailureClassification == .blocked
                         && (!observed.hasLastError
                             || observed.lastError == "logical switch port \(observed.portName) does not exist yet")
                     if waiting {

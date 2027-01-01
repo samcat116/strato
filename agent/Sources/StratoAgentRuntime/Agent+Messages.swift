@@ -161,7 +161,8 @@ extension Agent {
                 let dnsZones = message.optionalDnsZones?.values
                 // A trace of its own (STR-463): one pass serves every network of
                 // the sync, whichever requests changed them.
-                let previousMemberships = membershipRegistration == fabricRegistration
+                let previousMemberships =
+                    membershipRegistration == fabricRegistration
                     ? observedNetworkFabric.portMemberships : nil
                 observedNetworkFabric = await withSpan("reconcile networks", context: .topLevel) { span in
                     let started = ContinuousClock.now

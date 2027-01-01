@@ -347,8 +347,21 @@ final class OVNTopologyHandoverFenceTests {
             #expect(before.portMemberships?.first?.optionalFailureClassification == .blocked)
             #expect(before.portMemberships?.first?.hasLastError == false)
 
-            _ = try await observer.createLogicalSwitchPort(
+            let portID = try await observer.createLogicalSwitchPort(
                 OVNLogicalSwitchPort(name: "vm-port"), onSwitch: OVNNaming.switchName(networkId: n1.networkUUID))
+
+            // A stamp without the mandatory deny ACLs is not sufficient.
+            await #expect(throws: ConvergenceError.self) {
+                try await a.joinSecurityGroups(
+                    portName: "vm-port", portUUID: portID, groupIds: [], metadataDenied: false)
+            }
+            let unready = await a.reconcile([n1], epoch: 1, memberships: [membership])
+            #expect(unready.portMemberships?.first?.status == .error)
+            let drop = try #require(
+                SecurityGroupReconciler.plan(securityGroups: []).plans.first { $0.name == OVNNaming.dropPortGroupName })
+            #expect(try await b.ensurePortGroup(drop))
+            let repaired = try await observer.getPortGroup(named: drop.name)
+            #expect(repaired?.acls?.count == drop.acls.count)
 
             let outcome = await a.reconcile([n1], epoch: 1, memberships: [membership])
 

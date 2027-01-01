@@ -115,12 +115,13 @@ public actor DesiredStatePoller<PollClock: Clock> where PollClock.Duration == Du
     /// Called on the desired-state lane after the network pass, before the
     /// VM lane starts. Duplicate full deliveries cannot rearm a blocked port.
     public func noteMembershipPass(vms: [DesiredVMState], observations: [ObservedPortMembershipState]) {
-        let blocked = Set(observations.compactMap { row -> String? in
-            guard row.status == .error, row.optionalFailureClassification == .blocked,
-                !row.hasLastError || row.lastError == "logical switch port \(row.portName) does not exist yet"
-            else { return nil }
-            return row.interfaceID
-        })
+        let blocked = Set(
+            observations.compactMap { row -> String? in
+                guard row.status == .error, row.optionalFailureClassification == .blocked,
+                    !row.hasLastError || row.lastError == "logical switch port \(row.portName) does not exist yet"
+                else { return nil }
+                return row.interfaceID
+            })
         awaitingAttachment.removeAll(keepingCapacity: true)
         guard !blocked.isEmpty else {
             refreshed.removeAll()
