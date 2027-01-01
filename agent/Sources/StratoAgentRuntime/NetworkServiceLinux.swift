@@ -120,6 +120,9 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     var lastObservedLoadBalancers: [ObservedLoadBalancerState]?
     /// By load balancer id. See `NetworkServiceLinux+BackendWatch.swift`.
     var loadBalancersWithWaitingBackends: [UUID: WatchedLoadBalancer] = [:]
+    var checkedLoadBalancers: [UUID: DesiredLoadBalancer] = [:]
+    var backendWatchRevision: UInt64 = 0
+    var backendHealthChanged: (@Sendable (Set<String>) async -> Void)?
     var backendWatchTask: Task<Void, Never>?
 
     #if os(Linux)

@@ -1,4 +1,5 @@
 import Fluent
+import StratoShared
 import Testing
 import Vapor
 import VaporTesting
@@ -254,6 +255,63 @@ final class LoadBalancerControllerTests {
             #expect(current.observedState == .pending)
             #expect(try await LoadBalancerListener.query(on: app.db).count() == 0)
             #expect(try await LoadBalancerBackend.query(on: app.db).count() == 0)
+        }
+    }
+
+    @Test("GET follows same-generation monitor changes and expires stale evidence")
+    func backendHealthChanges() async throws {
+        try await withLoadBalancerTestApp { app, organization, project, token in
+            let builder = TestDataBuilder(db: app.db)
+            let site = Site(name: "health-site", organizationScope: .organization(try organization.requireID()))
+            try await site.save(on: app.db)
+            let controller = try await builder.createAgent(named: "controller", siteID: site.requireID())
+            site.$networkControllerAgent.id = try controller.requireID()
+            try await site.save(on: app.db)
+            let network = LogicalNetwork(
+                name: "health-network", subnet: "10.50.0.0/24", gateway: "10.50.0.1",
+                projectID: try project.requireID(), siteID: try site.requireID())
+            try await network.save(on: app.db)
+            let lb = LoadBalancer(
+                name: "api", projectID: try project.requireID(), logicalNetworkID: try network.requireID(),
+                vip: "10.50.0.10", protocolName: .tcp,
+                healthCheck: .init(
+                    enabled: true, intervalSeconds: 2, timeoutSeconds: 1, successThreshold: 1, failureThreshold: 2))
+            try await lb.save(on: app.db)
+            let id = try lb.requireID()
+            try await LoadBalancerListener(loadBalancerID: id, port: 80, backendPort: 80).save(on: app.db)
+            let vm = try await builder.createVM(name: "http", project: project)
+            let nic = VMNetworkInterface(
+                vmID: try vm.requireID(), logicalNetworkID: try network.requireID(),
+                macAddress: MACAllocator.generateCandidate().description)
+            try await nic.save(on: app.db)
+            let backend = LoadBalancerBackend(loadBalancerID: id, interfaceID: try nic.requireID())
+            try await backend.save(on: app.db)
+            let backendID = try backend.requireID()
+
+            let checks: [(ObservedLoadBalancerBackendHealth, Date?, LoadBalancerBackendHealth)] = [
+                (.online, Date().addingTimeInterval(-120), .unknown),
+                (.online, Date(), .online), (.offline, Date(), .offline),
+                (.unknown, nil, .unknown), (.online, Date(), .online),
+            ]
+            for (health, checkedAt, expected) in checks {
+                let report = ObservedStateReport(
+                    agentId: try controller.requireID().uuidString, vms: [], resources: controller.resources,
+                    loadBalancers: [
+                        .init(
+                            id: id, observedGeneration: 1, status: .active,
+                            backends: [.init(id: backendID, healthStatus: health, lastCheckedAt: checkedAt)])
+                    ])
+                try await ObservedStateApplier(app: app).apply(report, at: ClusterClock.read(on: app.db))
+                try await app.test(.GET, "/api/load-balancers/\(id)") { request in
+                    request.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { response in
+                    #expect(response.status == .ok)
+                    let body = try response.content.decode(LoadBalancerResponse.self)
+                    #expect(body.observedGeneration == 1)
+                    #expect(body.generation == 1)
+                    #expect(body.backends.map(\.healthStatus) == [expected])
+                }
+            }
         }
     }
 

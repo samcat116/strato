@@ -345,8 +345,17 @@ struct LoadBalancerBackendResponse: Content, Sendable {
         vmId = interface?.$vm.id
         nicIndex = interface?.orderIndex
         ipAddress = interface?.ipv4Address?.address ?? backend.address
-        healthStatus = backend.healthStatus
+        // A disconnected controller cannot withdraw its last positive result.
+        // Keep the timestamp for diagnostics, but expire the verdict just as
+        // we do other agent dependency observations.
         lastHealthCheckAt = backend.lastHealthCheckAt
+        let age = lastHealthCheckAt.map { Date().timeIntervalSince($0) } ?? .infinity
+        if backend.lastHealthCheckAt == nil && backend.healthStatus == .error {
+            // A placement failure is not a timed Service_Monitor sample.
+            healthStatus = .error
+        } else {
+            healthStatus = abs(age) <= Agent.dependencyObservationStaleAfter ? backend.healthStatus : .unknown
+        }
     }
 }
 
