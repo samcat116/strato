@@ -22447,6 +22447,18 @@ components:
     UpdateSiteUplinkRequest:
       type: object
       properties:
+        uplinkRevision:
+          type: string
+          format: uuid
+        handoffPhase:
+          type: string
+          enum: [prepare, place, retire]
+        handoffDestinationId:
+          type: string
+          format: uuid
+        handoffVerified:
+          type: boolean
+          description: Confirms destination policy and tunnel checks for place, plus both OVN bindings and fresh direct and DNS64 requests for retire.
         nat64:
           $ref: "#/components/schemas/SiteNAT64"
         nat64Prefix:
@@ -22502,6 +22514,18 @@ components:
       type: object
       required: [staticRoutes, hosts, projectGateways, warnings]
       properties:
+        uplinkRevision:
+          type: string
+          format: uuid
+        handoffPhase:
+          type: string
+          enum: [prepare, place, retire]
+        handoffDestinationId:
+          type: string
+          format: uuid
+        handoffDeadline:
+          type: integer
+          format: int64
         nat64:
           $ref: "#/components/schemas/SiteNAT64"
         nat64Prefix:

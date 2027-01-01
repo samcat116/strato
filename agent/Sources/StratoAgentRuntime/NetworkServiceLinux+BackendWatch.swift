@@ -16,53 +16,125 @@ struct WatchedLoadBalancer: Sendable {
     var admission: LoadBalancerBackendAdmission
 }
 
-/// Lets new backends in soon after their first health check (see
-/// `LoadBalancerBackendAdmission`). Passes are up to a minute apart, so a pass alone
-/// would be late.
-///
-/// It runs only between two passes over the load balancers. The pass stops it first
-/// and waits for it, so the two never write the same row.
+/// One Southbound read for the entire controller per tick, shared with admission.
+/// The next pass drains the writer before changing topology or replacing rows.
 extension NetworkServiceLinux {
-    func stopBackendWatch() async {
+    func invalidateBackendWatch() {
+        backendWatchRevision &+= 1
         backendWatchTask?.cancel()
+    }
+
+    func stopBackendWatch() async {
+        invalidateBackendWatch()
         await backendWatchTask?.value
         backendWatchTask = nil
         loadBalancersWithWaitingBackends = [:]
+        checkedLoadBalancers = [:]
+    }
+
+    func onBackendHealthChange(_ handler: (@Sendable (Set<String>) async -> Void)?) {
+        backendHealthChanged = handler
+    }
+
+    func changedBackendHealth(since previous: [ObservedLoadBalancerState]) -> Set<String> {
+        let prior = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) })
+        var changed = Set<String>()
+        for state in lastObservedLoadBalancers ?? [] {
+            guard let id = UUID(uuidString: state.id), checkedLoadBalancers[id] != nil else { continue }
+            let old = prior[state.id]
+            if old?.observedGeneration != state.observedGeneration
+                || old?.backends.values.map(\.healthStatus) != state.backends.values.map(\.healthStatus)
+            {
+                changed.insert(state.id)
+            }
+        }
+        return changed
     }
 
     #if os(Linux)
     func startBackendWatch() {
-        guard !loadBalancersWithWaitingBackends.isEmpty else { return }
+        let active = Set((lastObservedLoadBalancers ?? []).filter { $0.status == .active }.map(\.id))
+        checkedLoadBalancers = checkedLoadBalancers.filter { active.contains($0.value.id) }
+        loadBalancersWithWaitingBackends = loadBalancersWithWaitingBackends.filter {
+            checkedLoadBalancers[$0.key] != nil
+        }
+        guard !checkedLoadBalancers.isEmpty else { return }
+        let revision = backendWatchRevision
         backendWatchTask = Task { [weak self] in
-            let start = ContinuousClock.now
             var failure: String?
             while !Task.isCancelled {
-                // A backend whose VM is stopped has no result until the VM starts.
-                let isRecent = ContinuousClock.now - start < .seconds(30)
-                try? await Task.sleep(for: .seconds(isRecent ? 1 : 5))
-                guard !Task.isCancelled, let self else { return }
                 do {
-                    guard try await self.admitCheckedBackends() else { return }
+                    try await Task.sleep(for: .seconds(2))
+                    guard let self, await self.watchIsCurrent(revision) else { return }
+                    try await self.pollBackendHealth(revision) { try await self.serviceMonitors() }
                     failure = nil
                 } catch {
                     guard !Task.isCancelled, failure != error.localizedDescription else { continue }
                     failure = error.localizedDescription
-                    self.logger.warning(
-                        "Could not look for health checks of new load balancer backends; retrying",
+                    self?.logger.warning(
+                        "Could not refresh load balancer health; retrying",
                         metadata: ["error": .string(error.localizedDescription)])
                 }
             }
         }
     }
 
-    /// Returns whether backends still wait.
-    func admitCheckedBackends() async throws -> Bool {
-        guard isConnected, topologyAuthority else { return false }
-        return try await admitBackends(checkedBy: try await serviceMonitors())
+    private func watchIsCurrent(_ revision: UInt64) -> Bool {
+        revision == backendWatchRevision && isConnected && topologyAuthority && !Task.isCancelled
     }
 
-    func admitBackends(checkedBy monitors: [LoadBalancerServiceMonitorObservation]) async throws -> Bool {
+    func pollBackendHealth(
+        _ revision: UInt64,
+        deadline: ContinuousClock.Instant = ContinuousClock.now.advanced(by: .seconds(4)),
+        read: @Sendable () async throws -> [LoadBalancerServiceMonitorObservation]
+    ) async throws {
+        guard watchIsCurrent(revision) else { return }
+        // Expire the old evidence even when a read stalls. Never use a late
+        // response for admission or let it undo the expiry.
+        let expiry = Task {
+            try await Task.sleep(until: deadline, clock: .continuous)
+            try Task.checkCancellation()
+            await publishBackendHealth(nil, revision: revision)
+        }
+        defer { expiry.cancel() }
+        let monitors: [LoadBalancerServiceMonitorObservation]
+        do {
+            monitors = try await read()
+        } catch {
+            await publishBackendHealth(nil, revision: revision)
+            throw error
+        }
+        guard watchIsCurrent(revision) else { return }
+        if ContinuousClock.now < deadline {
+            do {
+                _ = try await admitBackends(checkedBy: monitors, deadline: deadline)
+            } catch {
+                // A failed Northbound write must not hide an outage on a
+                // different load balancer. Health reflects OVN's probe verdict.
+                await publishBackendHealth(ContinuousClock.now < deadline ? monitors : nil, revision: revision)
+                throw error
+            }
+        }
+        expiry.cancel()
+        await publishBackendHealth(ContinuousClock.now < deadline ? monitors : nil, revision: revision)
+    }
+
+    private func publishBackendHealth(
+        _ monitors: [LoadBalancerServiceMonitorObservation]?, revision: UInt64
+    ) async {
+        guard watchIsCurrent(revision), var observations = lastObservedLoadBalancers else { return }
+        let changed = LoadBalancerBackendHealthMapper.refresh(
+            &observations, watching: checkedLoadBalancers, monitors: monitors, observedAt: Date())
+        lastObservedLoadBalancers = observations
+        if !changed.isEmpty { await backendHealthChanged?(changed) }
+    }
+
+    func admitBackends(
+        checkedBy monitors: [LoadBalancerServiceMonitorObservation], deadline: ContinuousClock.Instant? = nil
+    ) async throws -> Bool {
         for (id, watched) in loadBalancersWithWaitingBackends {
+            try Task.checkCancellation()
+            if let deadline, ContinuousClock.now >= deadline { break }
             var next = watched
             let admitted = next.admission.admit(watched.desired, checkedBy: monitors)
             guard !admitted.isEmpty, let ovnManager else { continue }

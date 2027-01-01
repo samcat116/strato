@@ -613,6 +613,9 @@ struct ObservedStateApplier {
                 loadBalancer.lastError = observed.optionalLastError
                 try await loadBalancer.save(on: tx)
 
+                // The convergence cursor can lag desired state. A health result
+                // for old listeners or port mappings cannot describe the new ones.
+                guard observed.observedGeneration == loadBalancer.generation else { return }
                 for backendObservation in observed.backends.values {
                     let health: LoadBalancerBackendHealth =
                         switch backendObservation.healthStatus {
@@ -695,7 +698,13 @@ struct ObservedStateApplier {
                 }
                 // Not a part of convergence: OVN moves a gateway by itself, also
                 // while the network's own state is old or failed.
-                if network.gatewayChassis != observed.optionalGatewayChassis {
+                let placementGeneration =
+                    observed.status == .active && observed.observedGeneration == network.generation
+                    ? network.generation : nil
+                if network.gatewayChassis != observed.optionalGatewayChassis
+                    || network.gatewayObservedGeneration != placementGeneration
+                {
+                    network.gatewayObservedGeneration = placementGeneration
                     network.gatewayChassis = observed.optionalGatewayChassis
                     try await network.save(on: tx)
                 }

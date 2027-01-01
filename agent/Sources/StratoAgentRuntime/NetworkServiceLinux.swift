@@ -43,6 +43,7 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     /// router port whose gateway Strato has to move itself.
     var watchedGateways: [String: [String]] = [:]
     var gatewayWatch = GatewayHostWatch()
+    var upstreamRecovery = UpstreamRecovery.healthy
     var gatewayWatchTask: Task<Void, Never>?
     /// What the last look at the gateways went by, when it left nothing to do.
     var settledGatewayHosts: [String: GatewayHostWatch.Reachability]?
@@ -120,6 +121,9 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     var lastObservedLoadBalancers: [ObservedLoadBalancerState]?
     /// By load balancer id. See `NetworkServiceLinux+BackendWatch.swift`.
     var loadBalancersWithWaitingBackends: [UUID: WatchedLoadBalancer] = [:]
+    var checkedLoadBalancers: [UUID: DesiredLoadBalancer] = [:]
+    var backendWatchRevision: UInt64 = 0
+    var backendHealthChanged: (@Sendable (Set<String>) async -> Void)?
     var backendWatchTask: Task<Void, Never>?
 
     #if os(Linux)

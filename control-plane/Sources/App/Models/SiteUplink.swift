@@ -43,6 +43,10 @@ struct UpdateSiteUplinkRequest: Content, ValidatedRequestBody {
     var gatewayHostIds: [UUID]?
     var nat64: SiteNAT64?
     var nat64Prefix: String?
+    var uplinkRevision: UUID?
+    var handoffPhase: GatewayHandoff.Phase?
+    var handoffDestinationId: UUID?
+    var handoffVerified: Bool?
 
     mutating func validate() throws {
         self = try SiteUplinkService.validated(self)
@@ -98,4 +102,25 @@ struct SiteUplinkResponse: Content {
     let projectGateways: [ProjectGateway]
     /// What keeps the settings from working on every host. Empty when nothing does.
     let warnings: [String]
+    let uplinkRevision: UUID?
+    let handoffPhase: GatewayHandoff.Phase?
+    let handoffDestinationId: UUID?
+    let handoffDeadline: Int64?
+}
+
+/// Both hosts are explicitly authorized throughout preparation and placement.
+/// Retirement is a separate conditional PUT, never a delayed background write.
+struct GatewayHandoff: Codable, Sendable {
+    enum Phase: String, Codable, Sendable { case prepare, place, retire }
+
+    let source: UUID
+    let destination: UUID
+    let destinationChassis: String
+    let controllerEpoch: Int64
+    let phase: Phase
+    let deadline: Int64
+
+    func isCurrent(epoch: Int64?, at now: ClusterInstant) -> Bool {
+        epoch == controllerEpoch && Int64(now.date.timeIntervalSince1970) < deadline
+    }
 }

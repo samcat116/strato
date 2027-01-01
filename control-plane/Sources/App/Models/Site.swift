@@ -168,6 +168,12 @@ final class Site: Model, Content, @unchecked Sendable {
     @OptionalField(key: "uplink_gateway_host_ids")
     var uplinkGatewayHostIDs: [UUID]?
 
+    @OptionalField(key: "uplink_revision")
+    var uplinkRevision: UUID?
+
+    @OptionalField(key: "gateway_handoff")
+    var gatewayHandoff: GatewayHandoff?
+
     /// The address that the hosts of a peered site share (STR-447). Set on every
     /// peered site and on no other.
     @OptionalField(key: "uplink_shared_address")
