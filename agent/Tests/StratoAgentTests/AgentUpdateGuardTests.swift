@@ -193,6 +193,22 @@ struct AgentUpdateGuardTests {
         }
     }
 
+    @Test("An agent that connects and keeps ending is replaced even if the guard has no identity")
+    func crashLoopWhileOnlyGuardLacksIdentity() async throws {
+        try await withLab { lab in
+            lab.host.state.withLock { $0.controlPlane = .noIdentity }
+            try await lab.runGuard { second in
+                var new = lab.participant(lab.binary)
+                if second <= 200 {
+                    new.recordStart()
+                    new.recordContact()
+                }
+                if second == 1000 { new.accept() }
+            }
+            lab.host.state.withLock { #expect(!$0.restarts.isEmpty, "never went back") }
+        }
+    }
+
     @Test("Recent contact does not hide an identity outage during subsequent starts")
     func identityLostAfterContact() async throws {
         try await withLab { lab in

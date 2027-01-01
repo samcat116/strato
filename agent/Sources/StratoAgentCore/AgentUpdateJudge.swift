@@ -96,7 +96,7 @@ struct AgentUpdateJudge {
             starts = 0
             startsWithoutIdentity = 0
         }
-        if controlPlane == .noIdentity {
+        if controlPlane == .noIdentity, progress.contacts == contacts {
             startsWithoutIdentity += progress.starts - starts
         }
         let countedStarts = progress.starts - startsWithoutIdentity
