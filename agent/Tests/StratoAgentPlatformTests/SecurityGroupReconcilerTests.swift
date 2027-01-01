@@ -637,9 +637,47 @@ struct SecurityGroupReconcilerTests {
         #expect(await actuator.removed == [Membership(port: sandboxPort, group: peerPG)])
     }
 
+    @Test("Hot attach waits for port, deny ACLs and exact membership readback")
+    func hotAttachReadback() async throws {
+        let actuator = RecordingSecurityGroupActuator()
+        let port = "vm-\(UUID())-1"
+        let desired = DesiredPortMembership(interfaceId: UUID(), portName: port, securityGroupIds: [groupId])
+        func run() async throws -> ObservedPortMembershipState {
+            let rows = await SecurityGroupReconciler.reconcileMembership(
+                memberships: [desired], actuator: actuator, logger: Logger(label: "test"))
+            return try #require(rows.first)
+        }
+
+        let absent = try await run()
+        #expect(absent.status == .error)
+        #expect(absent.optionalFailureClassification == .blocked)
+        #expect(!absent.hasLastError)
+        #expect(await actuator.added.isEmpty)
+
+        let drop = OVNNaming.dropPortGroupName
+        await actuator.seedMembership(port: port, groups: [drop], unstamped: [drop])
+        let unstamped = try await run()
+        #expect(unstamped.status != .active)
+        #expect(await actuator.added.isEmpty)
+
+        // Writes acknowledge but the readback still lacks the allow group.
+        await actuator.seedMembership(port: port, groups: [drop])
+        let joining = try await run()
+        #expect(joining.status != .active)
+        #expect(await actuator.added == [Membership(port: port, group: pg)])
+
+        await actuator.seedMembership(port: port, groups: [drop, pg, peerPG])
+        let extra = try await run()
+        #expect(extra.status != .active)
+        await actuator.seedMembership(port: port, groups: [drop, pg])
+        let ready = try await run()
+        #expect(ready.status == .active)
+        #expect(!ready.hasLastError)
+    }
+
     @Test("A port joins the drop group before any allow group")
     func membershipDropGroupFirst() async {
-        let actuator = RecordingSecurityGroupActuator()
+        let actuator = RecordingSecurityGroupActuator(membership: ["vm-A": []])
         let memberships = [
             DesiredPortMembership(portName: "vm-A", securityGroupIds: [groupId, peerId])
         ]
@@ -655,7 +693,7 @@ struct SecurityGroupReconcilerTests {
     func membershipDropGroupFailureSkipsAllows() async {
         let interfaceID = UUID()
         let actuator = RecordingSecurityGroupActuator(
-            failingGroups: [OVNNaming.dropPortGroupName])
+            membership: ["vm-A": []], failingGroups: [OVNNaming.dropPortGroupName])
         let memberships = [
             DesiredPortMembership(
                 interfaceId: interfaceID, portName: "vm-A", securityGroupIds: [groupId]),
@@ -756,8 +794,11 @@ private actor RecordingSecurityGroupActuator: SecurityGroupActuator {
         self.unreadyEnsureGroups = unreadyEnsureGroups
     }
 
-    func seedMembership(port: String, groups: Set<String>) {
+    private var unstamped: Set<String> = []
+
+    func seedMembership(port: String, groups: Set<String>, unstamped: Set<String> = []) {
         membership[port] = groups
+        self.unstamped = unstamped
     }
 
     func observeSecurityGroups() async throws -> [ObservedPortGroup] { observed }
@@ -781,9 +822,14 @@ private actor RecordingSecurityGroupActuator: SecurityGroupActuator {
         observed.removeAll { $0.name == name }
     }
 
-    func observeMembership(ofPorts portNames: [String]) async throws -> [String: Set<String>] {
+    func observeMembership(ofPorts portNames: [String]) async throws -> [String: PortMembershipSnapshot] {
         observedPorts.append(contentsOf: portNames)
-        return membership.filter { portNames.contains($0.key) }
+        return membership.filter { portNames.contains($0.key) }.mapValues { groups in
+            var row = PortMembershipSnapshot()
+            row.groups = groups
+            row.enforcing = groups.subtracting(unstamped)
+            return row
+        }
     }
 
     func addPort(named portName: String, toGroup group: String) async throws {

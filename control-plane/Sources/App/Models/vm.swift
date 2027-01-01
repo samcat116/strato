@@ -717,6 +717,7 @@ struct NetworkInterfaceResponse: Content {
             memberships.map { $0.$securityGroup.id }.sorted { $0.uuidString < $1.uuidString }
         }
         self.securityGroupStatus = nic.securityGroupStatus
+            ?? (nic.attachGeneration != nil && self.securityGroupIds?.isEmpty == false ? "pending" : nil)
         self.securityGroupLastError = nic.securityGroupLastError
         self.securityGroupLastErrorAt = nic.securityGroupLastErrorAt
         if let detachGeneration = nic.detachGeneration {

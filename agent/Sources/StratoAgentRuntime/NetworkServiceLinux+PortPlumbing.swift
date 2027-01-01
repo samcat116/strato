@@ -260,6 +260,9 @@ extension NetworkServiceLinux {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
+        guard let portUUID else {
+            throw ConvergenceError.sourceNotReady("logical switch port \(portName) does not exist yet")
+        }
         // Deny groups first, for the reason the call site gives and in the
         // order `SecurityGroupReconciler.additionRank` uses: whatever this loop
         // gets through before a `ConvergenceError` parks it must never be
@@ -273,12 +276,11 @@ extension NetworkServiceLinux {
                     "port group \(group) does not exist yet; waiting for the site's network controller to realize it"
                 )
             }
-            guard portGroup.external_ids?[Self.generationKey] != nil else {
+            guard Self.hasMembershipACLs(portGroup) else {
                 throw ConvergenceError.sourceNotReady(
                     "port group \(group) exists but its ACLs are not realized yet; waiting for the site's network controller"
                 )
             }
-            guard let portUUID else { continue }
             if !(portGroup.ports ?? []).contains(portUUID) {
                 try await ovnManager.addPorts([portUUID], toPortGroup: group)
             }

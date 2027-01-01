@@ -786,6 +786,15 @@ public enum SecurityGroupReconciler {
 
 // MARK: - Actuator
 
+/// An absent port has no entry. A present port can have zero groups, or
+/// memberships in groups whose ACLs have not finished being installed.
+public struct PortMembershipSnapshot: Sendable {
+    public var groups: Set<String> = []
+    public var enforcing: Set<String> = []
+
+    public init() {}
+}
+
 /// The live OVN side effects security-group reconciliation drives,
 /// implemented by `NetworkServiceLinux`. All methods idempotent —
 /// level-triggered syncs re-drive them.
@@ -803,7 +812,7 @@ public protocol SecurityGroupActuator: Sendable {
     /// references are weak).
     func removePortGroup(named name: String) async throws
     /// The managed port groups each of `portNames` is currently a member of.
-    func observeMembership(ofPorts portNames: [String]) async throws -> [String: Set<String>]
+    func observeMembership(ofPorts portNames: [String]) async throws -> [String: PortMembershipSnapshot]
     func addPort(named portName: String, toGroup group: String) async throws
     func removePort(named portName: String, fromGroup group: String) async throws
 }
@@ -1009,7 +1018,7 @@ extension SecurityGroupReconciler {
                 failureClassification: classification)
         }
 
-        let observed: [String: Set<String>]
+        let observed: [String: PortMembershipSnapshot]
         do {
             observed = try await actuator.observeMembership(ofPorts: managed.map(\.portName))
         } catch {
@@ -1019,10 +1028,23 @@ extension SecurityGroupReconciler {
             return managed.compactMap { observation(for: $0, status: .error, error: error) }
         }
 
+        // The wire has active/error only. Blocked without an actuator
+        // error means awaiting port or ACL evidence, including readback.
+        func pending(_ membership: DesiredPortMembership) -> ObservedPortMembershipState? {
+            guard var result = observation(for: membership, status: .error) else { return nil }
+            result.failureClassification = .blocked
+            return result
+        }
+
         var results: [ObservedPortMembershipState] = []
+        var changed: [DesiredPortMembership] = []
         for membership in managed {
             guard let desired = membership.desiredGroups else { continue }
-            let current = observed[membership.portName] ?? []
+            guard let snapshot = observed[membership.portName] else {
+                if let result = pending(membership) { results.append(result) }
+                continue
+            }
+            let current = snapshot.groups
             // The deny groups join FIRST: additions are one OVSDB round trip
             // each, and a port that lands in an allow group before the drop
             // group would spend the gap default-allow on live traffic. The
@@ -1035,7 +1057,9 @@ extension SecurityGroupReconciler {
             let additions = desired.subtracting(current).sorted {
                 (Self.additionRank(of: $0), $0) < (Self.additionRank(of: $1), $1)
             }
-            var portPending = false
+            // Even an existing deny membership needs realized ACLs.
+            var portPending = current.contains(OVNNaming.dropPortGroupName)
+                && !snapshot.enforcing.contains(OVNNaming.dropPortGroupName)
             var firstError: (any Error)?
             for group in additions {
                 if portPending { break }
@@ -1077,9 +1101,31 @@ extension SecurityGroupReconciler {
                 if let result = observation(for: membership, status: .error, error: firstError) {
                     results.append(result)
                 }
+            } else if current != desired {
+                if membership.interfaceId != nil { changed.append(membership) }
+            } else if snapshot.enforcing != desired {
+                if let result = pending(membership) { results.append(result) }
             } else if let result = observation(for: membership, status: .active) {
                 results.append(result)
             }
+        }
+
+        // A successful mutation alone cannot confirm membership. Batch one
+        // readback for changed ports, including any unwanted memberships.
+        guard !changed.isEmpty else { return results }
+        do {
+            let final = try await actuator.observeMembership(ofPorts: changed.map(\.portName))
+            for membership in changed {
+                if let row = final[membership.portName], row.groups == membership.desiredGroups,
+                    row.enforcing == row.groups
+                {
+                    if let result = observation(for: membership, status: .active) { results.append(result) }
+                } else if let result = pending(membership) {
+                    results.append(result)
+                }
+            }
+        } catch {
+            results += changed.compactMap { observation(for: $0, status: .error, error: error) }
         }
         return results
     }

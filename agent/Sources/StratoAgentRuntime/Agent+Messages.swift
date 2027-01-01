@@ -127,6 +127,7 @@ extension Agent {
             // desired entry at wire v34 (STR-151), joining capture and delete,
             // which became desired artifacts at v33 (STR-150).
             case .desiredState:
+                let fabricRegistration = registrationGeneration
                 let message = try decodeInboundMessage(
                     envelope,
                     as: DesiredStateMessage.self,
@@ -160,6 +161,8 @@ extension Agent {
                 let dnsZones = message.optionalDnsZones?.values
                 // A trace of its own (STR-463): one pass serves every network of
                 // the sync, whichever requests changed them.
+                let previousMemberships = membershipRegistration == fabricRegistration
+                    ? observedNetworkFabric.portMemberships : nil
                 observedNetworkFabric = await withSpan("reconcile networks", context: .topLevel) { span in
                     let started = ContinuousClock.now
                     let fabric =
@@ -180,6 +183,7 @@ extension Agent {
                     if fabric.hasFailure { span.setStatus(.init(code: .error)) }
                     return fabric
                 }
+                membershipRegistration = fabricRegistration
                 // One belt survives the version gates' retirement inside
                 // `apply`: a nil `volumes` field skips the volume half
                 // entirely, because misreading silence there destroys the only
@@ -190,6 +194,11 @@ extension Agent {
                 // live migration owns (STR-13).
                 await applyLiveMigrations(message)
                 await reconciler?.apply(message)
+                // A membership-only refresh need not enqueue any VM work,
+                // so there may be no convergence callback to publish it.
+                if observedNetworkFabric.portMemberships != previousMemberships {
+                    await observedStateTrigger?.signal()
+                }
                 // Revocations are durable tombstones. Apply them after this
                 // sync's ordinary storage work has been enqueued.
                 await applyCephCredentialRevocations(message)

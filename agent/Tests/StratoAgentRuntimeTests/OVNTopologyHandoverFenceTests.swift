@@ -337,11 +337,19 @@ final class OVNTopologyHandoverFenceTests {
             _ = try await observer.createPortGroup(
                 OVNPortGroup(
                     name: OVNNaming.dropPortGroupName,
-                    external_ids: ["strato-managed": "true", NetworkServiceLinux.generationKey: "1"]))
+                    external_ids: [
+                        "strato-managed": "true",
+                        NetworkServiceLinux.generationKey: String(SecurityGroupACLBuilder.dropGroupRevision),
+                        NetworkServiceLinux.builderRevisionKey: String(SecurityGroupACLBuilder.aclSchemaRevision),
+                    ]))
+            let membership = DesiredPortMembership(interfaceId: UUID(), portName: "vm-port", securityGroupIds: [])
+            let before = await a.reconcile([n1], epoch: 1, memberships: [membership])
+            #expect(before.portMemberships?.first?.optionalFailureClassification == .blocked)
+            #expect(before.portMemberships?.first?.hasLastError == false)
+
             _ = try await observer.createLogicalSwitchPort(
                 OVNLogicalSwitchPort(name: "vm-port"), onSwitch: OVNNaming.switchName(networkId: n1.networkUUID))
 
-            let membership = DesiredPortMembership(interfaceId: UUID(), portName: "vm-port", securityGroupIds: [])
             let outcome = await a.reconcile([n1], epoch: 1, memberships: [membership])
 
             #expect(outcome.networks?.first?.failureClassification == .blocked)

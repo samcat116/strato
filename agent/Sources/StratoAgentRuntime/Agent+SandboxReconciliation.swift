@@ -874,7 +874,8 @@ extension Agent {
             loadBalancers: loadBalancers,
             networks: networks,
             securityGroups: observedNetworkFabric.securityGroups,
-            portMemberships: observedNetworkFabric.portMemberships,
+            portMemberships: membershipRegistration == registrationGeneration
+                ? observedNetworkFabric.portMemberships : nil,
             storageDevices: storageDevices,
             // Finished deletions, said out loud (STR-386). An omission alone
             // is refused as unproven right after a restart, and an agent with

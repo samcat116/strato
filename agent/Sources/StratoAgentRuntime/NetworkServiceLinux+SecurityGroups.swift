@@ -140,19 +140,37 @@ extension NetworkServiceLinux: SecurityGroupActuator {
         #endif
     }
 
-    func observeMembership(ofPorts portNames: [String]) async throws -> [String: Set<String>] {
+    #if os(Linux)
+    static func hasMembershipACLs(_ group: OVNPortGroup) -> Bool {
+        guard isManaged(group.external_ids),
+            let generation = group.external_ids?[generationKey].flatMap(Int64.init),
+            group.external_ids?[builderRevisionKey].flatMap(Int64.init) == SecurityGroupACLBuilder.aclSchemaRevision
+        else { return false }
+        switch group.name {
+        case OVNNaming.dropPortGroupName: return generation >= SecurityGroupACLBuilder.dropGroupRevision
+        case OVNNaming.metadataDenyPortGroupName: return generation >= SecurityGroupACLBuilder.metadataDenyGroupRevision
+        default: return generation > 0
+        }
+    }
+    #endif
+
+    func observeMembership(ofPorts portNames: [String]) async throws -> [String: PortMembershipSnapshot] {
         #if os(Linux)
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
         let groups = try await ovnManager.getPortGroups().filter { Self.isManaged($0.external_ids) }
-        var membership: [String: Set<String>] = [:]
+        var membership: [String: PortMembershipSnapshot] = [:]
         for portName in portNames {
             guard let portUUID = try await ovnManager.getLogicalSwitchPort(named: portName)?.uuid
             else { continue }
+            var snapshot = PortMembershipSnapshot()
             for group in groups where (group.ports ?? []).contains(portUUID) {
-                membership[portName, default: []].insert(group.name)
+                snapshot.groups.insert(group.name)
+                guard Self.hasMembershipACLs(group) else { continue }
+                snapshot.enforcing.insert(group.name)
             }
+            membership[portName] = snapshot
         }
         return membership
         #else
@@ -174,7 +192,7 @@ extension NetworkServiceLinux: SecurityGroupActuator {
         // separate transactions (row, then ACLs, then the generation stamp),
         // so a stamp-less row is a group whose ACLs are not written yet —
         // joining it would put the port behind a drop group with no drops.
-        guard portGroup.external_ids?[Self.generationKey] != nil else {
+        guard Self.hasMembershipACLs(portGroup) else {
             throw ConvergenceError.sourceNotReady(
                 "port group \(group) exists but its ACLs are not realized yet; waiting for the site's network controller"
             )
