@@ -32,6 +32,10 @@ struct ResourceFinalizer: RawRepresentable, Hashable, Sendable, Codable {
     /// undeletable.
     static let agentAbsent = ResourceFinalizer(rawValue: "agent.absent")
 
+    /// DELETE authorized local cleanup without waiting for the agent. A
+    /// replica can resume this decision even after the accepting process exits.
+    static let offlineReap = ResourceFinalizer(rawValue: "vm.offline-reap")
+
     /// A VM's canonical managed boot volume has been physically removed and
     /// its logical row reaped. This keeps the parent row — and its restrictive
     /// volume foreign key — alive until boot-storage cleanup finishes.

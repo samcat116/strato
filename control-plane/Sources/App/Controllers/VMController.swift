@@ -1724,6 +1724,14 @@ struct VMController: RouteCollection {
             // is already terminating, and re-stamping a second DELETE would
             // resurrect tokens their participants have already cleared.
             try await ResourceFinalizerService.stampForDeletion(vm, on: db)
+            if !agentOnline {
+                // Transfer ownership to the direct path in the acceptance
+                // commit. A later sweep must never infer this from liveness.
+                vm.finalizers.removeAll { $0 == ResourceFinalizer.agentAbsent.rawValue }
+                if !vm.finalizers.contains(ResourceFinalizer.offlineReap.rawValue) {
+                    vm.finalizers.append(ResourceFinalizer.offlineReap.rawValue)
+                }
+            }
             let bootVolumes = try await Volume.query(on: db)
                 .filter(\.$vm.$id == vmID)
                 .filter(\.$volumeType == .boot)

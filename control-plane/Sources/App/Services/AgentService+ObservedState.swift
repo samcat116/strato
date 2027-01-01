@@ -91,32 +91,40 @@ extension AgentService {
 
     struct InventoryPool {
         var active = 0
-        var waiters = CircularBuffer<CheckedContinuation<Void, Never>>()
+        var waiters = CircularBuffer<(id: UUID, continuation: CheckedContinuation<Bool, Never>)>()
     }
 
     /// Fluent pools are per event loop. Admit only the head of each agent's
     /// ordered lane and leave at least half of each pool for other work.
     /// No waiter holds a session. Cancellation passes the slot straight on.
-    func acquireInventorySlot(for pool: ObjectIdentifier) async {
+    private func acquireInventorySlot(for pool: ObjectIdentifier) async -> Bool {
         if inventoryPools[pool, default: InventoryPool()].active < inventorySlotsPerLoop {
             inventoryPools[pool, default: InventoryPool()].active += 1
-            return
+            return true
         }
-        await withCheckedContinuation { continuation in
-            inventoryPools[pool, default: InventoryPool()].waiters.append(continuation)
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                inventoryPools[pool, default: InventoryPool()].waiters.append((id, continuation))
+            }
+        } onCancel: {
+            Task { await self.cancelInventoryWaiter(id, in: pool) }
         }
     }
 
-    func releaseInventorySlot(for pool: ObjectIdentifier) {
+    private func cancelInventoryWaiter(_ id: UUID, in pool: ObjectIdentifier) {
+        // If release already won, the resumed caller owns the slot and its
+        // defer passes it on. Otherwise no holder needs to finish for shutdown.
+        guard let index = inventoryPools[pool]?.waiters.firstIndex(where: { $0.id == id }) else { return }
+        inventoryPools[pool]?.waiters.remove(at: index).continuation.resume(returning: false)
+    }
+
+    private func releaseInventorySlot(for pool: ObjectIdentifier) {
         if let next = inventoryPools[pool]?.waiters.popFirst() {
-            next.resume()
+            next.continuation.resume(returning: true)
         } else {
             inventoryPools[pool]?.active -= 1
         }
-    }
-
-    var inventoryWaiterCount: Int {
-        inventoryPools.values.reduce(0) { $0 + $1.waiters.count }
     }
 
     /// Offline DELETE has no report lane. Charge its background reap to
@@ -125,7 +133,7 @@ extension AgentService {
         on db: any Database, operation: @Sendable () async throws -> Value
     ) async throws -> Value {
         let pool = ObjectIdentifier(db.eventLoop)
-        await acquireInventorySlot(for: pool)
+        guard await acquireInventorySlot(for: pool) else { throw CancellationError() }
         defer { releaseInventorySlot(for: pool) }
         try Task.checkCancellation()
         return try await operation()
@@ -150,14 +158,22 @@ extension AgentService {
             app.logger.warning("Ignoring observed inventory queued by a superseded registration")
             return
         }
+        var queued: CoordinationService.QueuedInventory?
+        let coordination = app.coordination
         do {
             let report = try envelope.decode(as: ObservedStateReport.self)
             guard let agentID = UUID(uuidString: report.agentID) else { return }
             let database = app.db
             let pool = ObjectIdentifier(database.eventLoop)
-            await acquireInventorySlot(for: pool)
+            if inventoryPools[pool, default: InventoryPool()].active >= inventorySlotsPerLoop,
+                let inventorySession, !report.vms.values.isEmpty
+            {
+                queued = await coordination.markQueuedInventory(
+                    report, agentID: agentID, session: inventorySession)
+            }
+            guard await acquireInventorySlot(for: pool) else { throw CancellationError() }
             defer { releaseInventorySlot(for: pool) }
-            guard !Task.isCancelled else { return }
+            try Task.checkCancellation()
 
             let doorbells = DeferredDoorbells()
             let outcome = try await InventorySessionFence.withLock(
@@ -181,9 +197,12 @@ extension AgentService {
                 }
                 for peer in outcome.peersToSync { await syncDesiredState(agentId: peer) }
             }
+        } catch is CancellationError {
+            // Shutdown cancelled the lane.
         } catch {
             app.logger.error("Observed inventory session validation failed; report refused: \(error)")
         }
+        if let queued { await coordination.clearQueuedInventory(queued) }
     }
 
     private func applyFencedObservedStateReport(

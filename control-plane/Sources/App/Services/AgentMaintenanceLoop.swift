@@ -616,6 +616,18 @@ actor AgentMaintenanceLoop {
 
         for resource in overdue {
             guard let id = resource.id else { continue }
+            // A different replica may be waiting for admission with the
+            // matching observation already in hand. Never defer an unrelated
+            // generation or allow a stale inventory session to hold it open.
+            if let vm = resource as? VM, let deadline = vm.convergenceDeadline,
+                instant.date.timeIntervalSince(deadline) < Double(CoordinationService.QueuedInventory.graceSeconds),
+                let host = vm.hypervisorId, let agentID = UUID(uuidString: host),
+                let session = try? await InventorySessionFence.current(agentID: agentID, on: db),
+                await app.coordination.hasQueuedObservation(
+                    agentID: agentID, session: session, vmID: id, generation: vm.generation)
+            {
+                continue
+            }
             // The mutation kind is read for one thing — whether a never-settled
             // `create` should escalate to `.error` — and comes from the audit
             // trail rather than a column on the resource, so overlapping

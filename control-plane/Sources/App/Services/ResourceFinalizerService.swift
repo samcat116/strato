@@ -201,7 +201,9 @@ enum ResourceFinalizerService {
             try await db.finalizingTransaction(app: app) { tx in
                 try await abandonBootVolumeForOfflineVM(vmID: vmID, on: tx, app: app)
                 guard let vm = try await VM.find(vmID, on: tx) else { return .alreadyGone }
-                return try await clear(.agentAbsent, from: vm, on: tx, app: app)
+                let token: ResourceFinalizer =
+                    vm.finalizers.contains(ResourceFinalizer.offlineReap.rawValue) ? .offlineReap : .agentAbsent
+                return try await clear(token, from: vm, on: tx, app: app)
             }
         }
     }
@@ -381,6 +383,8 @@ extension VM: FinalizableResource {
         // has nothing left to do, and its site's network controller. Any ring
         // also wakes the outside exporter. The last two answer for those names
         // until they are told.
+        // Standalone clears (e.g. the orphan sweep) have committed above.
+        // An enclosing transaction must use finalizingTransaction to defer delivery.
         let doorbells = DeferredDoorbells.current ?? DeferredDoorbells()
         if let agentId = vm.hypervisorId {
             doorbells.add(agentID: agentId)
