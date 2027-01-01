@@ -19,6 +19,19 @@ Authentication, credential-restriction and user-security middleware run before
 the idempotency check. Supported handlers reserve and complete the claim inside
 the transaction that performs the mutation.
 
+For `POST /api/vms` and `DELETE /api/vms/{id}`, generate a key before
+sending the first request. If the connection breaks or the response is
+ambiguous, repeat the same request with the same credentials and key within
+24 hours. The VM detail, mutation ID and target generation in the 202 body
+describe the original acceptance. Use `GET /api/operations/{id}` with the
+mutation ID for progress. A new key expresses a new intent.
+
+These two handlers encode their response before commit, even for unkeyed
+calls. A failed detail lookup rolls back the mutation. Only keyed requests
+retain a replayable copy. Replay checks current read access while the VM
+exists and uses the principal's stored response after removal. Older claims
+without a stored response still need a live VM to reconstruct the detail.
+
 A route opts in with `.supportsIdempotency()` at registration. Every other
 POST, PUT, PATCH and DELETE route rejects the header before principal lookup,
 replay lookup or handler execution:

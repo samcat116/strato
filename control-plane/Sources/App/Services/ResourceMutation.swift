@@ -130,15 +130,20 @@ struct ResourceMutation {
     struct Accepted: Sendable {
         let mutationID: UUID
         let targetGeneration: Int64
-        /// The canonical response captured in the mutation transaction for an
-        /// idempotent delete. Returning these exact bytes prevents background
-        /// finalizer work from changing the first response before it is encoded.
+        /// The response captured before dispatch can change or remove the resource.
         let responseBody: Data?
 
         init(mutationID: UUID, targetGeneration: Int64, responseBody: Data? = nil) {
             self.mutationID = mutationID
             self.targetGeneration = targetGeneration
             self.responseBody = responseBody
+        }
+
+        func committedResponse() throws -> Response {
+            guard let response = cachedResponse() else {
+                throw Abort(.internalServerError, reason: "Missing committed mutation response")
+            }
+            return response
         }
 
         func cachedResponse() -> Response? {
@@ -201,6 +206,7 @@ struct ResourceMutation {
         dispatch strategy: Dispatch,
         on db: any Database,
         app: Application,
+        captureResponseWithoutKey: Bool = false,
         idempotencyResponseBody:
             @escaping @Sendable (R, Accepted, any Database) async throws -> Data?,
         applying mutation: @escaping @Sendable (any Database) async throws -> Void
@@ -208,6 +214,7 @@ struct ResourceMutation {
         try await accept(
             kind, on: resource, actor: actor, dispatch: strategy, on: db, app: app,
             beforeResourceLock: { _ in },
+            captureResponseWithoutKey: captureResponseWithoutKey,
             idempotencyResponseBody: idempotencyResponseBody,
             applying: mutation)
     }
@@ -225,6 +232,7 @@ struct ResourceMutation {
         on db: any Database,
         app: Application,
         beforeResourceLock: @escaping @Sendable (any Database) async throws -> Void,
+        captureResponseWithoutKey: Bool = false,
         idempotencyResponseBody:
             @escaping @Sendable (R, Accepted, any Database) async throws -> Data?,
         applying mutation: @escaping @Sendable (any Database) async throws -> Void
@@ -304,10 +312,13 @@ struct ResourceMutation {
             let acceptedIdentity = Accepted(
                 mutationID: try event.requireID(), targetGeneration: resource.generation)
             let responseBody: Data?
-            if idempotencyContext == nil {
+            if idempotencyContext == nil && !captureResponseWithoutKey {
                 responseBody = nil
             } else {
                 responseBody = try await idempotencyResponseBody(resource, acceptedIdentity, db)
+                if captureResponseWithoutKey && responseBody == nil {
+                    throw Abort(.internalServerError, reason: "Missing mutation response before commit")
+                }
             }
             let accepted = Accepted(
                 mutationID: acceptedIdentity.mutationID,
