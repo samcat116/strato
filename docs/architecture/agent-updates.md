@@ -401,8 +401,8 @@ agent's VM storage directory:
 - `trial.json`: which update is on trial and how it ended. Written by the agent
   that installs the update, then by the guard.
 - `progress.json`: how often the new agent started, how often it was in contact
-  with the control plane, and what the control plane said about it. Written by
-  the new agent.
+  with the control plane, which start was in contact last, and what the control
+  plane said about it. Written by the new agent.
 
 Agents of different versions read these files, so fields can be added but not
 renamed or removed.

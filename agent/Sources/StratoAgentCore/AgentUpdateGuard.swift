@@ -103,7 +103,7 @@ public struct AgentUpdateGuard {
             // A record that is being replaced or can't be read says nothing yet.
             let progress = try? records.progress(of: trial)
             let controlPlane: ControlPlane =
-                if isInstalled, progress != nil, !judge.isConnected(at: now()) {
+                if isInstalled, let progress, judge.needsProbe(for: progress, at: now()) {
                     if let access { await host.ask(access) } else { .noIdentity }
                 } else { .silent }
             let verdict = judge.judge(

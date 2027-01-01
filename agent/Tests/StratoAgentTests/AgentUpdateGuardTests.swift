@@ -170,6 +170,71 @@ struct AgentUpdateGuardTests {
         }
     }
 
+    @Test("Starts during an identity outage do not trigger rollback when the host recovers")
+    func identityRecovers() async throws {
+        try await withLab { lab in
+            lab.host.state.withLock { $0.controlPlane = .noIdentity }
+            for _ in 1...5 {
+                var new = lab.participant(lab.binary)
+                new.recordStart()
+            }
+            try await lab.runGuard { second in
+                var new = lab.participant(lab.binary)
+                if second == 10 {
+                    lab.host.state.withLock { $0.controlPlane = .answers }
+                    new.recordStart()
+                    new.recordContact()
+                }
+                if second == 20 { new.accept() }
+            }
+            try expect(lab, runs: "new agent")
+            try expect(lab, .kept)
+            lab.host.state.withLock { #expect($0.restarts.isEmpty) }
+        }
+    }
+
+    @Test("An agent that connects and keeps ending is replaced even if the guard has no identity")
+    func crashLoopWhileOnlyGuardLacksIdentity() async throws {
+        try await withLab { lab in
+            lab.host.state.withLock { $0.controlPlane = .noIdentity }
+            try await lab.runGuard { second in
+                var new = lab.participant(lab.binary)
+                if second <= 200 {
+                    new.recordStart()
+                    new.recordContact()
+                }
+                if second == 1000 { new.accept() }
+            }
+            lab.host.state.withLock { #expect(!$0.restarts.isEmpty, "never went back") }
+        }
+    }
+
+    @Test("Recent contact does not hide an identity outage during subsequent starts")
+    func identityLostAfterContact() async throws {
+        try await withLab { lab in
+            var first = lab.participant(lab.binary)
+            first.recordStart()
+            first.recordContact()
+            try await lab.runGuard { second in
+                if second == 10 {
+                    lab.host.state.withLock { $0.controlPlane = .noIdentity }
+                    for _ in 1...4 {
+                        var new = lab.participant(lab.binary)
+                        new.recordStart()
+                    }
+                }
+                if second == 30 {
+                    lab.host.state.withLock { $0.controlPlane = .answers }
+                    var recovered = lab.participant(lab.binary)
+                    recovered.recordStart()
+                    recovered.accept()
+                }
+            }
+            try expect(lab, .kept)
+            lab.host.state.withLock { #expect($0.restarts.isEmpty) }
+        }
+    }
+
     @Test("An agent that the control plane refuses is replaced")
     func refused() async throws {
         try await withLab { lab in

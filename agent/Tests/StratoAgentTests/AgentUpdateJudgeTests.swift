@@ -103,6 +103,39 @@ struct AgentUpdateJudgeTests {
         #expect(trial.outcome(until: 3600) == nil)
     }
 
+    @Test("A guard that restarts during an identity outage doesn't blame an agent that was connected before")
+    func guardRestartsDuringOutage() {
+        let trial = Trial(progress: Self.progress(starts: 5, contacts: 1), controlPlane: .noIdentity)
+        trial.progress?.connectedStart = 1
+        #expect(trial.outcome(until: 3600) == nil)
+    }
+
+    @Test("Contact by one process doesn't count against the next, which has no identity")
+    func contactBeforeOutageStart() {
+        let trial = Trial(progress: Self.progress(starts: 4))
+        #expect(trial.verdict(at: 0) == .wait)
+        trial.controlPlane = .noIdentity
+        trial.progress?.starts = 5
+        trial.progress?.contacts = 1
+        trial.progress?.connectedStart = 4
+        #expect(trial.verdict(at: 10) == .wait)
+        // The process that is running now made contact, so it had an identity.
+        trial.progress?.connectedStart = 5
+        #expect(trial.verdict(at: 20) == .goBack(reason: "had to be started 5 times"))
+    }
+
+    @Test("Restarts after identity recovery still count toward rollback")
+    func crashLoopAfterRecovery() {
+        let trial = Trial(progress: Self.progress(starts: 6), controlPlane: .noIdentity)
+        #expect(trial.verdict(at: 0) == .wait)
+        #expect(trial.verdict(at: 10) == .wait)
+        trial.controlPlane = .answers
+        trial.progress?.starts = 10
+        #expect(trial.verdict(at: 20) == .wait)
+        trial.progress?.starts = 11
+        #expect(trial.verdict(at: 30) == .goBack(reason: "had to be started 5 times"))
+    }
+
     @Test("The control plane's word counts at once", arguments: [true, false])
     func answered(accepted: Bool) {
         let trial = Trial(progress: Self.progress(contacts: 1))

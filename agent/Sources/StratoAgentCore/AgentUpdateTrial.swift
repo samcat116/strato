@@ -102,6 +102,9 @@ struct AgentUpdateProgress: Codable, Sendable, Equatable {
     var starts = 0
     /// Grows each time that the control plane heard from the new agent.
     var contacts = 0
+    /// The last of `starts` whose process the control plane heard from. Nil in
+    /// the records of a version that doesn't know this.
+    var connectedStart: Int?
     /// Whether the control plane said that the new agent may stay. Nil until then.
     var accepted: Bool?
     /// Why it may not.
