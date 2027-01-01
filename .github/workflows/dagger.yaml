@@ -38,7 +38,7 @@ jobs:
       #
       # These two have time limits that they miss while Swift compiles beside them.
       - name: Run Web Tests
-        run: dagger check webTest webBrowser
+        run: dagger check StratoCi.webTest StratoCi.webBrowser
 
       # Runs everything, also what is new in the module. What passed above is cached.
       - name: Run All Checks
