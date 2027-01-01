@@ -67,7 +67,12 @@ public struct AgentUpdateParticipant: Sendable {
     public mutating func recordStart() { update { $0.starts += 1 } }
 
     /// The control plane heard from this process.
-    public mutating func recordContact() { update { $0.contacts += 1 } }
+    public mutating func recordContact() {
+        update {
+            $0.contacts += 1
+            $0.connectedStart = $0.starts
+        }
+    }
 
     /// This version may stay: the control plane said so, or wants another one.
     public mutating func accept() {

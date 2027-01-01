@@ -45,9 +45,9 @@ struct AgentUpdateJudge {
     private var unreachableSince: Duration?
     private var connectedSince: Duration?
     private var lastContact: Duration?
-    private var contacts: Int?
+    private var contacts = 0
     private var starts = 0
-    private var startsWithoutIdentity = 0
+    private var startsWithoutIdentity: Set<Int> = []
 
     init(limits: Limits = Limits(), at now: Duration) {
         self.limits = limits
@@ -91,24 +91,22 @@ struct AgentUpdateJudge {
             return .goBack(reason: reason("didn't start within \(minutes(limits.start))", service))
         }
         // The agent records a start before asking for its identity. Exclude
-        // those attempts even on later polls, once the host has recovered.
-        // An agent that made contact since the last poll had an identity, even
-        // if the guard has none. A guard that just started can't tell when earlier
-        // contact was made, so it ignores it. Each start goes by the answer at the
-        // poll that first sees it.
+        // those attempts even on later polls, once the host has recovered. One
+        // that made contact had an identity, even if the guard has none.
         if progress.starts < starts {
             starts = 0
-            startsWithoutIdentity = 0
+            startsWithoutIdentity = []
         }
-        if controlPlane == .noIdentity, progress.contacts == contacts ?? progress.contacts {
-            startsWithoutIdentity += progress.starts - starts
+        if controlPlane == .noIdentity, progress.starts > starts {
+            startsWithoutIdentity.formUnion(starts + 1...progress.starts)
         }
-        let countedStarts = progress.starts - startsWithoutIdentity
+        if let connected = progress.connectedStart { startsWithoutIdentity.remove(connected) }
+        let countedStarts = progress.starts - startsWithoutIdentity.count
         if countedStarts >= limits.starts {
             return .goBack(reason: reason("had to be started \(countedStarts) times", service))
         }
 
-        if progress.contacts > contacts ?? 0 { lastContact = now }
+        if progress.contacts > contacts { lastContact = now }
         contacts = progress.contacts
         if progress.starts != starts { connectedSince = nil }
         starts = progress.starts
