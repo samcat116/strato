@@ -40,13 +40,18 @@ struct WebAuthnService {
         }
         let userIDBytes = Array(userID.uuidString.utf8)
 
-        let options = webAuthnManager.beginRegistration(
+        var options = webAuthnManager.beginRegistration(
             user: PublicKeyCredentialUserEntity(
                 id: userIDBytes,
                 name: user.username,
                 displayName: user.displayName
             )
         )
+        // "Sign in with Passkey" names no account, so it finds only passkeys
+        // that are stored with their account (#2335). Browsers that aren't
+        // asked for one make a passkey that needs the username. Not `.required`:
+        // a security key without room for it still works with the username.
+        options.authenticatorSelection = AuthenticatorSelection(residentKey: .preferred)
 
         return options
     }

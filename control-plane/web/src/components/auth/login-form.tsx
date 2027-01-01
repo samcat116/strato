@@ -39,6 +39,9 @@ const ssoErrors: Record<string, string | undefined> = {
 export function LoginForm() {
   const [username, setUsername] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  // Why signing in without a username didn't work.
+  const [passkeyError, setPasskeyError] = useState<string | null>(null);
+  const usernameInput = useRef<HTMLInputElement>(null);
   const { login, isWebAuthnSupported } = useAuth();
   const searchParams = useSearchParams();
   const ssoError = ssoErrors[searchParams.get("error") ?? ""];
@@ -71,6 +74,7 @@ export function LoginForm() {
       return;
     }
 
+    setPasskeyError(null);
     setIsLoading(true);
     try {
       await login(username || null);
@@ -88,16 +92,28 @@ export function LoginForm() {
       return;
     }
 
+    setPasskeyError(null);
     setIsLoading(true);
     try {
       await login(null); // Discoverable credentials - no username needed
       toast.success("Login successful");
     } catch (error) {
-      toast.error(errorMessage(error, "Login failed"));
+      // Not every passkey can be found without the username. The browser gives
+      // the same error for that as for a cancelled request.
+      setPasskeyError(
+        error instanceof DOMException && error.name === "NotAllowedError"
+          ? "No passkey was used."
+          : errorMessage(error, "Login failed")
+      );
     } finally {
       setIsLoading(false);
     }
   };
+
+  // The field is disabled until the attempt is over.
+  useEffect(() => {
+    if (passkeyError && !isLoading) usernameInput.current?.focus();
+  }, [passkeyError, isLoading]);
 
   /** Returns whether the browser is on its way to the identity provider. */
   const startSso = async (
@@ -227,6 +243,19 @@ export function LoginForm() {
           Sign in with Passkey
         </Button>
 
+        {passkeyError && (
+          <div
+            role="alert"
+            className="p-3 bg-destructive/10 border border-destructive/40 rounded-md text-sm text-destructive"
+          >
+            <p>{passkeyError}</p>
+            <p className="mt-1">
+              Some passkeys only work together with your username. Enter it below
+              to try again.
+            </p>
+          </div>
+        )}
+
         <div className="relative">
           <div className="absolute inset-0 flex items-center">
             <span className="w-full border-t border-border" />
@@ -245,6 +274,7 @@ export function LoginForm() {
               Username
             </Label>
             <Input
+              ref={usernameInput}
               id="username"
               type="text"
               placeholder="Enter your username"
