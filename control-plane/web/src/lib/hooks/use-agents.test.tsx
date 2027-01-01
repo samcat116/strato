@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { agentsApi } from "@/lib/api/agents";
 import { ApiError } from "@/lib/api/client";
 import type { AgentDisconnectUnconfirmed } from "@/types/api";
-import { useForceAgentOffline, useRemoveAgent } from "./use-agents";
+import { useOrganization } from "@/providers";
+import { useAgentPage, useForceAgentOffline, useRemoveAgent } from "./use-agents";
 
 vi.mock("@/providers", () => ({ useOrganization: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { warning: vi.fn() } }));
@@ -73,4 +74,40 @@ describe("agent changes whose disconnect was not confirmed", () => {
     ).rejects.toBe(unavailable);
     expect(toast.warning).not.toHaveBeenCalled();
   });
+});
+
+it("polls only the active agent page and waits for the organization", async () => {
+  vi.useFakeTimers();
+  const client = new QueryClient();
+  const page = vi.spyOn(agentsApi, "page").mockResolvedValue({
+    items: [], limit: 25, nextCursor: "more",
+  });
+  const all = vi.spyOn(agentsApi, "list").mockResolvedValue([]);
+  const org = vi.mocked(useOrganization);
+  const context = { currentOrg: { id: "east" }, isLoading: true };
+  org.mockImplementation(() => context as ReturnType<typeof useOrganization>);
+  const view = renderHook(
+    (cursor) => useAgentPage(cursor, "edge", ["label:zone=a"]),
+    {
+      initialProps: "",
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    }
+  );
+  try {
+    expect(page).not.toHaveBeenCalled();
+    context.isLoading = false;
+    view.rerender("");
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    view.rerender("more");
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(page.mock.calls.map(([id, cursor]) => [id, cursor])).toEqual([
+      ["east", ""], ["east", ""], ["east", "more"], ["east", "more"],
+    ]);
+    expect(all).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    client.clear();
+    org.mockReset();
+    vi.useRealTimers();
+  }
 });

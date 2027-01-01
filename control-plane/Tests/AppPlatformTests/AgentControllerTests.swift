@@ -116,10 +116,11 @@ struct AgentControllerTests {
             try await Agent.query(on: app.db).filter(\.$id == visibleID)
                 .set(\.$createdAt, to: Date(timeIntervalSince1970: 100)).update()
 
-            let request = Request(
-                application: app, method: .GET, url: "/api/agents?cursor=&limit=25", on: app.eventLoopGroup.next())
-            request.auth.login(user)
-            let first = try await AgentController().listAgents(req: request)
+            let response = try await app.sendRequest(.GET, "/api/agents?cursor=&limit=25") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            }
+            #expect(response.status == .ok)
+            let first = try response.content.decode(AgentListPage.self)
             #expect(first.items.isEmpty)
             #expect(first.total == nil)
             #expect(first.offset == nil)
@@ -181,11 +182,11 @@ struct AgentControllerTests {
             let query = "organization_id=\(orgID)&filter=label:zone=a&q=EDGE&limit=1&cursor="
             var cursor = ""
             for index in 0...1 {
-                let request = Request(
-                    application: app, method: .GET, url: URI(string: "/api/agents?\(query)\(cursor)"),
-                    on: app.eventLoopGroup.next())
-                request.auth.login(admin)
-                let page = try await AgentController().listAgents(req: request)
+                let response = try await app.sendRequest(.GET, "/api/agents?\(query)\(cursor)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                }
+                #expect(response.status == .ok)
+                let page = try response.content.decode(AgentListPage.self)
                 #expect(page.items.map(\.id) == [expected[index]])
                 if index == 0 {
                     cursor = try #require(page.nextCursor)
@@ -193,11 +194,35 @@ struct AgentControllerTests {
                     #expect(page.nextCursor == nil)
                 }
             }
+            let denied = try await app.sendRequest(.GET, "/api/agents/reports/overview")
+            #expect(denied.status == .unauthorized)
             try await app.test(.GET, "/api/agents?cursor=broken") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token)
             } afterResponse: { res in
                 #expect(res.status == .badRequest)
             }
+        }
+    }
+
+    @Test("An unrepresentable online capacity sum fails the overview without trapping")
+    func overviewCapacityRange() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let admin = try await builder.createUser(
+                username: "capacity", email: "capacity@example.com", isSystemAdmin: true)
+            let token = try await admin.generateAPIKey(on: app.db)
+            let org = try await builder.createOrganization(name: "Large fleet")
+            for index in 0..<2 {
+                let agent = try await makeAgent(
+                    name: "storage-\(index)", status: .online, lastHeartbeat: Date(), organization: org, on: app.db)
+                agent.totalDisk = Int64.max / 2 + 1
+                try await agent.save(on: app.db)
+            }
+            let response = try await app.sendRequest(.GET, "/api/agents/reports/overview") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            }
+            #expect(response.status == .internalServerError)
+            #expect(response.body.string.contains("Fleet capacity exceeds the supported range"))
         }
     }
 

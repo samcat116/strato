@@ -103,6 +103,10 @@ def check(binary, server, directory):
     assert server.reads == [("/api/agents", dict(organization_id=SITE, limit="500", cursor=i)) for i in ["", "200"]]
     print("PASS: agent list follows a sparse continuation with the same scope")
 
+    assert run("agent", "list", "--org", SITE, "--limit", "2", "--offset", "3") == []
+    assert server.reads == [("/api/agents", dict(organization_id=SITE, limit="2", offset="3"))]
+    print("PASS: bounded agent list preserves the offset contract")
+
     rows = run("vm", "list", "--org", SITE)
     assert [row["name"] for row in rows] == [f"vm-{i}" for i in range(501)]
     assert server.reads == [("/api/vms", dict(organization_id=SITE, limit="500", cursor=i)) for i in ["", "500"]]

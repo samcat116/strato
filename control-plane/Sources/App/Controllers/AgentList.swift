@@ -158,7 +158,7 @@ extension AgentController {
 
     private func scanAgents(
         _ req: Request, filters: [MetadataFilter], after start: ListCursor? = nil, pageSize: Int? = nil,
-        visit: (AgentCandidate) -> Bool
+        visit: (AgentCandidate) throws -> Bool
     ) async throws -> ListCursor? {
         let scope = try await OrganizationAccessService.organizationListFilter(on: req)
         let sql = try req.db.requireSQL()
@@ -181,7 +181,8 @@ extension AgentController {
             for (index, row) in batch.enumerated() {
                 cursor = ListCursor(createdMicros: row.created_us, id: row.id)
                 let allowed = row.scoped ? readable.contains(IAMNode(type: .agent, id: row.id)) : platform == true
-                if allowed && !visit(row) { return index + 1 < rows.count ? cursor : nil }
+                guard allowed else { continue }
+                if try !visit(row) { return index + 1 < rows.count ? cursor : nil }
             }
             if rows.count <= size { return nil }
             remaining -= size
@@ -214,7 +215,8 @@ struct AgentOverview: Content {
     var busiest: [Host] = []
     var names: [String: String] = [:]
 
-    fileprivate mutating func include(_ row: AgentCandidate, namesFor ids: Set<UUID>, at instant: ClusterInstant) {
+    fileprivate mutating func include(_ row: AgentCandidate, namesFor ids: Set<UUID>, at instant: ClusterInstant) throws
+    {
         total += 1
         statusCounts[row.health(at: instant).rawValue, default: 0] += 1
         if ids.contains(row.id) { names[row.id.uuidString.lowercased()] = row.name }
@@ -230,13 +232,21 @@ struct AgentOverview: Content {
             return
         }
         online += 1
-        capacity.totalCpu += Int64(row.total_cpu)
-        capacity.availableCpu += Int64(row.available_cpu)
-        capacity.totalMemory += row.total_memory
-        capacity.availableMemory += row.available_memory
-        capacity.totalDisk += row.total_disk
-        capacity.availableDisk += row.available_disk
-        capacity.physicalFreeDisk += row.physical_free_disk
+        // Individual host values fit the wire type even when their sum does not.
+        func sum(_ current: Int64, _ amount: Int64) throws -> Int64 {
+            let (value, overflow) = current.addingReportingOverflow(amount)
+            guard !overflow else {
+                throw Abort(.internalServerError, reason: "Fleet capacity exceeds the supported range")
+            }
+            return value
+        }
+        capacity.totalCpu = try sum(capacity.totalCpu, host.resources.totalCpu)
+        capacity.availableCpu = try sum(capacity.availableCpu, host.resources.availableCpu)
+        capacity.totalMemory = try sum(capacity.totalMemory, host.resources.totalMemory)
+        capacity.availableMemory = try sum(capacity.availableMemory, host.resources.availableMemory)
+        capacity.totalDisk = try sum(capacity.totalDisk, host.resources.totalDisk)
+        capacity.availableDisk = try sum(capacity.availableDisk, host.resources.availableDisk)
+        capacity.physicalFreeDisk = try sum(capacity.physicalFreeDisk, host.resources.physicalFreeDisk)
         if row.total_cpu > 0 {
             let index = busiest.firstIndex { $0.reserved < host.reserved } ?? busiest.count
             busiest.insert(host, at: index)
@@ -254,7 +264,7 @@ extension AgentController {
         let instant = try await ClusterClock.read(on: req.db)
         var overview = AgentOverview()
         _ = try await scanAgents(req, filters: req.metadataFilters()) { row in
-            overview.include(row, namesFor: ids, at: instant)
+            try overview.include(row, namesFor: ids, at: instant)
             return true
         }
         return overview
