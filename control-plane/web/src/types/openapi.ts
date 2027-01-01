@@ -5084,7 +5084,7 @@ export interface paths {
          * Update an agent's binary
          * @description Assigns the target version to the agent as desired state and nudges a sync, which carries it as `desiredAgentUpdate`. The agent downloads and verifies the artifact, restarts, and proves the update by re-registering with its new version. Returns 202 immediately: the assignment is durable on the agent row, so it survives disconnects and control-plane restarts.
          *
-         *     Poll the agent (`GET /api/agents/{agentId}`) for progress — `updateDesiredVersion` clears on convergence, `updateBlockedReason` carries the agent's reason for waiting, and `updateFailureReason` a terminal failure. This is the same machinery as the fleet auto-update rollout, and an in-flight update from either source holds the other: only one agent restarts at a time.
+         *     Poll the agent (`GET /api/agents/{agentId}`) for progress — `updateDesiredVersion` clears on convergence, `updateBlockedReason` explains what the update is waiting for, and `updateFailureReason` a terminal failure. This is the same machinery as the fleet auto-update rollout, and an in-flight update from either source holds the other: only one agent restarts at a time.
          *
          *     The request body is optional. Supplying `artifactUrl`/`sha256` overrides the release path and is system-admin only, since it installs an arbitrary binary on the host. Requires `manage` on the agent, and system admin while the agent hosts foreign-organization workloads.
          */
@@ -11049,7 +11049,7 @@ export interface components {
             updateAssignmentSource?: "rollout" | "manual" | null;
             /** Format: date-time */
             updateAttemptedAt?: string | null;
-            /** @description The agent's self-reported reason for not converging yet. */
+            /** @description The agent's blocker or the evidence still needed for update verification. */
             updateBlockedReason?: string | null;
             /** @description Terminal failure that halted the rollout at this agent. */
             updateFailureReason?: string | null;

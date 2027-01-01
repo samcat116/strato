@@ -7909,7 +7909,7 @@ paths:
 
         Poll the agent (`GET /api/agents/{agentId}`) for progress —
         `updateDesiredVersion` clears on convergence, `updateBlockedReason`
-        carries the agent's reason for waiting, and `updateFailureReason` a
+        explains what the update is waiting for, and `updateFailureReason` a
         terminal failure. This is the same machinery as the fleet auto-update
         rollout, and an in-flight update from either source holds the other:
         only one agent restarts at a time.
@@ -20197,7 +20197,7 @@ components:
         updateBlockedReason:
           type: string
           nullable: true
-          description: The agent's self-reported reason for not converging yet.
+          description: The agent's blocker or the evidence still needed for update verification.
         updateFailureReason:
           type: string
           nullable: true
