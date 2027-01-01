@@ -360,6 +360,37 @@ struct VMPlacementRetryTests {
             .filter(\.$resourceID == vmID).filter(\.$phase == .requested).count()
     }
 
+    @Test("Retry accepts an unplaced VM and exposes the limiting resource through VM detail")
+    func retryWithoutCPU() async throws {
+        try await withProjectApp(prefix: "retrycpu") { app, builder, fixture in
+            let (vm, _, _) = try await failedVM(app, builder, fixture)
+            let id = try vm.requireID()
+            let host = try await agent(app, builder)
+            let row = try #require(try await Agent.find(UUID(uuidString: host), on: app.db))
+            row.availableCPU = 0
+            row.availableCPUMicroUnits = 0
+            try await row.save(on: app.db)
+
+            let result = try await retry(app, vmID: id, token: fixture.token)
+            #expect(result.0 == .accepted)
+            let _: Int64 = try await pollUntil {
+                guard let vm = try await VM.find(id, on: app.db), vm.failedGeneration == 2 else { return nil }
+                return vm.failedGeneration
+            }
+            try await app.test(.GET, "/api/vms/\(id)") { request in
+                request.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+            } afterResponse: { response in
+                #expect(response.status == .ok)
+                let detail = try response.content.decode(VMDetailResponse.self)
+                #expect(detail.hypervisorId == nil)
+                let reason = try #require(detail.conditions.degraded?.reason)
+                #expect(reason.contains("retry-agent: CPU 0 vCPU free, needs \(vm.cpu) vCPU"))
+                #expect(!reason.contains("memory"))
+                #expect(!reason.contains("disk"))
+            }
+        }
+    }
+
     @Test("A failed retry can retry again without replacing its resources")
     func schedulingFailureCanRetry() async throws {
         try await withProjectApp(prefix: "failedretry") { app, builder, fixture in

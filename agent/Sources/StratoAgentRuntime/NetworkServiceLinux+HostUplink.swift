@@ -36,7 +36,11 @@ extension NetworkServiceLinux {
     /// way to it, whatever its links and tunnels do (STR-446).
     func isCutOffFromUpstream() async -> Bool {
         guard siteUplink?.uplinkType == .bgp else { return false }
-        return await hasUpstreamSession() == false
+        let settings = siteUplink
+        guard await hasUpstreamSession() == false, settings == siteUplink else { return false }
+        // The heartbeat may see the reset before BFD drops.
+        upstreamRecovery = .isolated
+        return true
     }
 
     func uplinkReady() async -> Bool? {
