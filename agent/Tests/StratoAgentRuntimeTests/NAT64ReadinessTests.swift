@@ -60,6 +60,20 @@ struct NAT64ReadinessTests {
         #expect(ready == nil)
     }
 
+    @Test("A failed read after revocation must not probe or restart Tayga")
+    func revokedDuringFailedRead() async {
+        let network = NetworkServiceLinux(logger: .init(label: "test"))
+        await network.prepareTranslator(lan: true)
+        let ready = await network.translatorReady(
+            readDefaults: { network in
+                network.siteUplink = nil
+                throw CancellationError()
+            },
+            checkLocal: { _ in Issue.record("Unexpected local repair") },
+            apply: { _ in Issue.record("Unexpected reconfiguration") })
+        #expect(ready == nil)
+    }
+
     @Test("An unknown route does not hide local failure")
     func failedProbe() async {
         let network = NetworkServiceLinux(logger: .init(label: "test"))

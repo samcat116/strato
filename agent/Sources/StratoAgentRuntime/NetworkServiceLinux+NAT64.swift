@@ -68,7 +68,7 @@ extension NetworkServiceLinux {
             }
         } catch {
             // A failed read is neither a withdrawal nor a recovery.
-            guard !isTranslatorWaitingForRoute else { return }
+            guard site == siteUplink, !isTranslatorWaitingForRoute else { return }
             logger.debug("Cannot inspect NAT64 default routes: \(error)")
         }
         await checkLocal(self)
