@@ -444,7 +444,7 @@ enum VMCreationWorkflow {
         // Reserve quota and persist the VM and its create record in one
         // transaction: enforcement checks, both inserts, and
         // attribution events all commit together or roll back together.
-        let committed: (accepted: ResourceMutation.Accepted, certified: GuestIdentityAudit.Subject?)
+        let committed: (vmID: UUID, accepted: ResourceMutation.Accepted, certified: GuestIdentityAudit.Subject?)
         do {
             // IPAM's unique (network, address) index is the backstop against
             // concurrent creates racing to the same address. A violation
@@ -783,16 +783,25 @@ enum VMCreationWorkflow {
                             .init(vm), spiffeID: registration.certificateSPIFFEID, on: db)
                     }
 
-                    let accepted = ResourceMutation.Accepted(
+                    // Freeze the unplaced VM before dispatch. A failed detail read
+                    // or encoding rolls back quota, identity and the key together.
+                    let identity = ResourceMutation.Accepted(
                         mutationID: try event.requireID(), targetGeneration: vm.generation)
+                    let body = try await AcceptedMutation(
+                        VMController.detail(for: vm, on: req, database: db), identity
+                    ).encodedBody()
+                    let accepted = ResourceMutation.Accepted(
+                        mutationID: identity.mutationID, targetGeneration: identity.targetGeneration,
+                        responseBody: body)
                     try await IdempotencyService.complete(
                         req.idempotencyContext,
                         actor: actor,
                         resourceKind: .virtualMachine,
                         resourceID: vmID,
                         accepted: accepted,
+                        responseBody: body,
                         on: db)
-                    return (accepted, certified)
+                    return (vmID, accepted, certified)
                 }
             }
         } catch let error as IPAMService.IPAMError {
@@ -825,7 +834,7 @@ enum VMCreationWorkflow {
                     """)
         }
 
-        let vmID = try vm.requireID()
+        let vmID = committed.vmID
         let accepted = committed.accepted
         if let certified = committed.certified {
             await GuestIdentityAudit.issuanceChanged(to: true, for: certified, req: req)
@@ -850,6 +859,6 @@ enum VMCreationWorkflow {
                 "created_from": .string("image"),
             ])
 
-        return try await VMController.acceptedResponse(for: vm, accepted, on: req)
+        return try accepted.committedResponse()
     }
 }
