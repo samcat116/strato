@@ -54,13 +54,16 @@ private let accountEnabledType = "https://schemas.openid.net/secevent/risc/event
 
 // MARK: - Shared fixtures
 
-/// Lets tests deliver unsigned SETs without standing up a JWKS-serving mock
-/// transmitter; honored only under .testing.
-private func withSSFApp(_ test: (Application) async throws -> Void) async throws {
+/// - Parameter allowUnverifiedTokens: lets tests deliver unsigned SETs without
+///   standing up a JWKS-serving mock transmitter; honored only under .testing.
+private func withSSFApp(
+    allowUnverifiedTokens: Bool = true, _ test: (Application) async throws -> Void
+) async throws {
     try await withTestApp(
         configureApp: { app in
             let settings = [
-                "SSF_ALLOW_UNVERIFIED_TOKENS": "true", "SSF_TRANSMITTER_ALLOWED_SUFFIXES": ".example.com",
+                "SSF_ALLOW_UNVERIFIED_TOKENS": "\(allowUnverifiedTokens)",
+                "SSF_TRANSMITTER_ALLOWED_SUFFIXES": ".example.com",
             ]
             try await configure(
                 app, environmentVariables: ProcessInfo.processInfo.environment.merging(settings) { $1 })
@@ -567,7 +570,7 @@ final class SSFPushDeliveryTests {
 final class SSFStreamAPITests {
     @Test("Stream CRUD via the organization-scoped API")
     func streamCRUD() async throws {
-        try await withSSFApp { app in
+        try await withSSFApp(allowUnverifiedTokens: false) { app in
             let builder = TestDataBuilder(db: app.db)
             let user = try await builder.createUser(username: "ssfadmin", email: "admin@example.com")
             let org = try await builder.createOrganization(name: "CRUD Org")
@@ -641,7 +644,7 @@ final class SSFStreamAPITests {
 
     @Test("Management auth tokens are stored encrypted at rest and re-encrypted on update")
     func authTokenEncryptedAtRest() async throws {
-        try await withSSFApp { app in
+        try await withSSFApp(allowUnverifiedTokens: false) { app in
             let key = try SecretsEncryptionService.parseKey(String(repeating: "ef", count: 32))
             app.secretsEncryption = SecretsEncryptionService(key: key)
 
@@ -706,7 +709,7 @@ final class SSFStreamAPITests {
 
     @Test("Receiver construction decrypts the stored management auth token")
     func receiverDecryptsStoredAuthToken() async throws {
-        try await withSSFApp { app in
+        try await withSSFApp(allowUnverifiedTokens: false) { app in
             let builder = TestDataBuilder(db: app.db)
             let user = try await builder.createUser(username: "ssfrecv", email: "recv@example.com")
             let org = try await builder.createOrganization(name: "Recv Org")
@@ -740,7 +743,7 @@ final class SSFStreamAPITests {
 
     @Test("Stream creation validates the transmitter URL")
     func createRejectsInvalidTransmitterURL() async throws {
-        try await withSSFApp { app in
+        try await withSSFApp(allowUnverifiedTokens: false) { app in
             let builder = TestDataBuilder(db: app.db)
             let user = try await builder.createUser(username: "ssfadmin2", email: "a2@example.com")
             let org = try await builder.createOrganization(name: "URL Org")
@@ -773,7 +776,7 @@ final class SSFStreamAPITests {
 
     @Test("Stream mutations require organization admin")
     func mutationsRequireAdmin() async throws {
-        try await withSSFApp { app in
+        try await withSSFApp(allowUnverifiedTokens: false) { app in
             let builder = TestDataBuilder(db: app.db)
             let user = try await builder.createUser(username: "member", email: "m@example.com")
             let org = try await builder.createOrganization(name: "Denied Org")
@@ -834,7 +837,7 @@ final class UserSecurityMiddlewareTests {
 
     @Test("Requests pass when the session epoch matches")
     func matchingEpochPasses() async throws {
-        try await withSSFApp { app in
+        try await withTestApp { app in
             let user = try await TestDataBuilder(db: app.db)
                 .createUser(username: "epoch0", email: "e0@example.com")
             let res = try await self.respond(app) { req in
@@ -847,7 +850,7 @@ final class UserSecurityMiddlewareTests {
 
     @Test("A bumped session epoch revokes existing sessions")
     func bumpedEpochRevokesSession() async throws {
-        try await withSSFApp { app in
+        try await withTestApp { app in
             let user = try await TestDataBuilder(db: app.db)
                 .createUser(username: "epoch1", email: "e1@example.com")
             let res = try await self.respond(app) { req in
@@ -863,7 +866,7 @@ final class UserSecurityMiddlewareTests {
 
     @Test("Sessions with no epoch stamp count as epoch zero")
     func missingStampCountsAsZero() async throws {
-        try await withSSFApp { app in
+        try await withTestApp { app in
             let user = try await TestDataBuilder(db: app.db)
                 .createUser(username: "legacy", email: "legacy@example.com")
 
@@ -886,7 +889,7 @@ final class UserSecurityMiddlewareTests {
 
     @Test("Disabled accounts are rejected on any authenticated request")
     func disabledAccountRejected() async throws {
-        try await withSSFApp { app in
+        try await withTestApp { app in
             let user = try await TestDataBuilder(db: app.db)
                 .createUser(username: "disabled", email: "d@example.com")
             user.disabledAt = Date()
@@ -902,7 +905,7 @@ final class UserSecurityMiddlewareTests {
 
     @Test("API-key requests survive an epoch mismatch without reviving the revoked session")
     func apiKeyRequestsLeaveStaleSessionsRevoked() async throws {
-        try await withSSFApp { app in
+        try await withTestApp { app in
             let user = try await TestDataBuilder(db: app.db)
                 .createUser(username: "keyed", email: "k@example.com")
             let res = try await self.respond(app) { req in
