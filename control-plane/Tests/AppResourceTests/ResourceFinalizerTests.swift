@@ -236,6 +236,83 @@ final class ResourceFinalizerTests {
         }
     }
 
+    @Test("Inventory waits before checkout and resumes a pending DELETE after admission")
+    func inventoryAdmission() async throws {
+        try await withFinalizerApp { app, _, _, vm, token in
+            let agentID = try await self.placeOnAgent(app: app, vm: vm)
+            let vmID = try vm.requireID()
+            let report = try self.emptyReport(agentId: agentID)
+            let service = app.agentService
+            let pools = app.eventLoopGroup.makeIterator().map { ObjectIdentifier($0) }
+            let slots = await service.inventorySlotsPerLoop
+            #expect(slots > 0)
+            for pool in pools {
+                for _ in 0..<slots { await service.acquireInventorySlot(for: pool) }
+            }
+
+            try await app.test(
+                .DELETE, "/api/vms/\(vmID)", headers: ["Authorization": "Bearer \(token)"]
+            ) { res in
+                #expect(res.status == .accepted)
+            }
+            let task = await service.enqueueObservedStateReport(report, fromAgentKey: agentKey("finalizer-agent"))
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while await service.inventoryWaiterCount == 0, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            let waiting = await service.inventoryWaiterCount
+            let before = try? await VM.find(vmID, on: app.db)
+            for pool in pools {
+                for _ in 0..<slots { await service.releaseInventorySlot(for: pool) }
+            }
+            await task.value
+
+            #expect(waiting == 1)
+            #expect(before?.desiredStatus == .absent)
+            #expect(try await VM.find(vmID, on: app.db) == nil)
+            #expect(try await self.deletionCompleted(for: vmID, on: app.db) != nil)
+        }
+    }
+
+    @Test("A VM reap forwards its doorbell to the report only after commit")
+    func deferredReapDoorbell() async throws {
+        struct Rollback: Error {}
+        try await withFinalizerApp { app, _, _, vm, _ in
+            let vmID = try vm.requireID()
+            let agentID = UUID().uuidString
+            vm.hypervisorId = agentID
+            vm.finalizers = [ResourceFinalizer.agentAbsent.rawValue]
+            vm.setFixtureDesiredStatus(.absent)
+            try await vm.save(on: app.db)
+
+            let report = DeferredDoorbells()
+            try await DeferredDoorbells.$current.withValue(report) {
+                await #expect(throws: Rollback.self) {
+                    try await app.db.finalizingTransaction(app: app) { tx -> Void in
+                        let result = try await ResourceFinalizerService.clear(
+                            .agentAbsent, from: vm, on: tx, app: app)
+                        #expect(result == .reaped)
+                        #expect(report.take().agents.isEmpty)
+                        throw Rollback()
+                    }
+                }
+                #expect(report.take().agents.isEmpty)
+                let retry = try #require(try await VM.find(vmID, on: app.db))
+                _ = try await app.observedStateApplier.withLockedCurrent(
+                    retry, reportedBy: agentID, on: app.db
+                ) { locked, tx in
+                    let result = try await ResourceFinalizerService.clear(
+                        .agentAbsent, from: locked, on: tx, app: app)
+                    #expect(result == .reaped)
+                    #expect(report.take().agents.isEmpty)
+                }
+            }
+            #expect(report.take().agents == [agentID])
+            #expect(report.take().agents.isEmpty)
+            #expect(try await VM.find(vmID, on: app.db) == nil)
+        }
+    }
+
     @Test("DELETE removes a VM with no boot volume when its agent is offline")
     func offlineDeleteWithoutBootVolume() async throws {
         try await withFinalizerApp { app, _, _, vm, token in

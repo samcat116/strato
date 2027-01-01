@@ -89,6 +89,48 @@ extension AgentService {
         }
     }
 
+    struct InventoryPool {
+        var active = 0
+        var waiters = CircularBuffer<CheckedContinuation<Void, Never>>()
+    }
+
+    /// Fluent pools are per event loop. Admit only the head of each agent's
+    /// ordered lane and leave at least half of each pool for other work.
+    /// No waiter holds a session. Cancellation passes the slot straight on.
+    func acquireInventorySlot(for pool: ObjectIdentifier) async {
+        if inventoryPools[pool, default: InventoryPool()].active < inventorySlotsPerLoop {
+            inventoryPools[pool, default: InventoryPool()].active += 1
+            return
+        }
+        await withCheckedContinuation { continuation in
+            inventoryPools[pool, default: InventoryPool()].waiters.append(continuation)
+        }
+    }
+
+    func releaseInventorySlot(for pool: ObjectIdentifier) {
+        if let next = inventoryPools[pool]?.waiters.popFirst() {
+            next.resume()
+        } else {
+            inventoryPools[pool]?.active -= 1
+        }
+    }
+
+    var inventoryWaiterCount: Int {
+        inventoryPools.values.reduce(0) { $0 + $1.waiters.count }
+    }
+
+    /// Offline DELETE has no report lane. Charge its background reap to
+    /// the same pool before opening the outer transaction.
+    func withFinalizerSlot<Value: Sendable>(
+        on db: any Database, operation: @Sendable () async throws -> Value
+    ) async throws -> Value {
+        let pool = ObjectIdentifier(db.eventLoop)
+        await acquireInventorySlot(for: pool)
+        defer { releaseInventorySlot(for: pool) }
+        try Task.checkCancellation()
+        return try await operation()
+    }
+
     /// Handle an agent's full observed-state report: verify the authenticated
     /// connection owns the claimed agent, refresh the agent row's resources and
     /// liveness (mirroring the heartbeat path), then hand the workload contents
@@ -111,16 +153,27 @@ extension AgentService {
         do {
             let report = try envelope.decode(as: ObservedStateReport.self)
             guard let agentID = UUID(uuidString: report.agentID) else { return }
+            let database = app.db
+            let pool = ObjectIdentifier(database.eventLoop)
+            await acquireInventorySlot(for: pool)
+            defer { releaseInventorySlot(for: pool) }
+            guard !Task.isCancelled else { return }
+
+            let doorbells = DeferredDoorbells()
             let outcome = try await InventorySessionFence.withLock(
-                agentID: agentID, on: app.db, logger: app.logger
+                agentID: agentID, on: database, logger: app.logger
             ) { db -> ObservedStateApplier.UnrecognizedOutcome? in
                 guard try await InventorySessionFence.current(agentID: agentID, on: db) == inventorySession else {
                     self.app.logger.warning("Ignoring observed inventory from a superseded replica session")
                     return nil
                 }
-                return await self.applyFencedObservedStateReport(
-                    envelope, fromAgentKey: agentKey, inventorySession: inventorySession, on: db)
+                return await DeferredDoorbells.$current.withValue(doorbells) {
+                    await self.applyFencedObservedStateReport(
+                        envelope, fromAgentKey: agentKey, inventorySession: inventorySession,
+                        doorbells: doorbells, on: db)
+                }
             }
+            await doorbells.deliver(on: app)
             if let outcome {
                 await recordVolumeIOTelemetry(report: report, agentName: Self.displayName(forKey: agentKey))
                 if outcome.authorizedTeardown || outcome.desiredStateChanged {
@@ -134,7 +187,8 @@ extension AgentService {
     }
 
     private func applyFencedObservedStateReport(
-        _ envelope: MessageEnvelope, fromAgentKey agentKey: String, inventorySession: UUID?, on db: any Database
+        _ envelope: MessageEnvelope, fromAgentKey agentKey: String, inventorySession: UUID?,
+        doorbells: DeferredDoorbells, on db: any Database
     ) async -> ObservedStateApplier.UnrecognizedOutcome? {
         let report: ObservedStateReport
         do {
@@ -294,7 +348,7 @@ extension AgentService {
         if let ceph = report.optionalCephCluster {
             do {
                 if try await ManagedCephCluster.record(ceph, from: agent, at: instant, on: db) {
-                    await syncDesiredState(of: .sites([agent.$site.id]))
+                    doorbells.add(scope: .sites([agent.$site.id]))
                 }
             } catch {
                 app.logger.error(
@@ -314,7 +368,7 @@ extension AgentService {
         if let storage = report.optionalObjectStorage {
             do {
                 if try await ObjectStorageSync.record(storage, from: agent, at: instant, on: db) {
-                    await syncDesiredState(agentId: report.agentID)
+                    doorbells.add(agentID: report.agentID)
                 }
             } catch {
                 app.logger.error(

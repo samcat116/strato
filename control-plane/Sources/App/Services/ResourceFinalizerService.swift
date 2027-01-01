@@ -197,10 +197,12 @@ enum ResourceFinalizerService {
     static func abandonOfflineVM(
         vmID: UUID, on db: any Database, app: Application
     ) async throws -> ClearOutcome {
-        try await db.measuredTransaction { tx in
-            try await abandonBootVolumeForOfflineVM(vmID: vmID, on: tx, app: app)
-            guard let vm = try await VM.find(vmID, on: tx) else { return .alreadyGone }
-            return try await clear(.agentAbsent, from: vm, on: tx, app: app)
+        try await app.agentService.withFinalizerSlot(on: db) {
+            try await db.finalizingTransaction(app: app) { tx in
+                try await abandonBootVolumeForOfflineVM(vmID: vmID, on: tx, app: app)
+                guard let vm = try await VM.find(vmID, on: tx) else { return .alreadyGone }
+                return try await clear(.agentAbsent, from: vm, on: tx, app: app)
+            }
         }
     }
 
@@ -379,11 +381,13 @@ extension VM: FinalizableResource {
         // has nothing left to do, and its site's network controller. Any ring
         // also wakes the outside exporter. The last two answer for those names
         // until they are told.
+        let doorbells = DeferredDoorbells.current ?? DeferredDoorbells()
         if let agentId = vm.hypervisorId {
-            await app.agentService.syncDesiredState(agentId: agentId)
+            doorbells.add(agentID: agentId)
         } else {
-            await app.agentService.syncDesiredState(of: .names(zones: [], networks: networkIDs))
+            doorbells.add(scope: .names(zones: [], networks: networkIDs))
         }
+        if DeferredDoorbells.current == nil { await doorbells.deliver(on: app) }
         return true
     }
 }
