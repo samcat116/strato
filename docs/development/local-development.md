@@ -88,7 +88,7 @@ validation.
 
 [Dagger CI](./dagger-ci.md) compiles the Swift production targets, runs the
 focused agent protocol compatibility tests, and checks the frontend, OpenAPI and
-docs on every trail. Broad Swift package suites remain opt-in; the manual
+docs on every push. Broad Swift package suites remain opt-in; the manual
 `.github/workflows/main-tests.yaml` runs all of them. For the remaining GitHub
 Actions checks, see `.github/workflows/README.md`. Report the actual package,
 platform, and test scope; a build or a macOS run cannot prove Linux VM behavior.

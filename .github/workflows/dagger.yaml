@@ -1,0 +1,46 @@
+name: Dagger Checks
+
+# Runs the checks in .dagger/modules/strato-ci on a Dagger engine at home. The
+# engine keeps its caches between runs, so an unchanged check finishes at once and
+# a Swift build only compiles what changed. See docs/development/dagger-ci.md.
+#
+# It runs on pushes and never on pull requests. Only people who may push to this
+# repository start it, so a pull request from a fork can't run its code at home.
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dagger-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: dagger check
+    if: github.repository == 'samcat116/strato'
+    runs-on: dagger-runners-strato
+    timeout-minutes: 90
+    env:
+      DAGGER_NO_NAG: "1"
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          # agent-protocol compares with the commit where the branch left main.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The runner has the program and DAGGER_ENGINE set for the engine.
+      #
+      # These two have time limits that they miss while Swift compiles beside them.
+      - name: Run Web Tests
+        run: dagger check webTest webBrowser
+
+      # Runs everything, also what is new in the module. What passed above is cached.
+      - name: Run All Checks
+        if: ${{ !cancelled() }}
+        run: dagger check

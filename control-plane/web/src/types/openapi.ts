@@ -9609,7 +9609,7 @@ export interface components {
              */
             organizationId?: string;
             /** @description What the new account may do in `organizationId`. Omit or use null to create bare organization membership. */
-            role?: components["schemas"]["IAMRole"] | null;
+            role?: (string & components["schemas"]["IAMRole"]) | null;
         };
         /** @description The created account plus its one-time claim invitation. The token is shown exactly once so the admin can hand the link to the invitee. */
         AdminCreateUserResponse: {
@@ -13625,7 +13625,7 @@ export interface components {
             /** @description Admin-only. Claim values mapped to org-scoped roles bound on login. */
             roleMappings?: components["schemas"]["OIDCRoleMapping"][];
             /** @description Admin-only. What newly provisioned users get when no claim matches. Null or omission creates bare membership. */
-            defaultRole?: components["schemas"]["IAMRole"] | null;
+            defaultRole?: (string & components["schemas"]["IAMRole"]) | null;
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -13655,7 +13655,7 @@ export interface components {
             adminClaimValues?: string[];
             roleMappings?: components["schemas"]["OIDCRoleMapping"][];
             /** @description What newly provisioned users get when no claim matches. Null or omission creates bare membership. */
-            defaultRole?: components["schemas"]["IAMRole"] | null;
+            defaultRole?: (string & components["schemas"]["IAMRole"]) | null;
         };
         /** @description Every field is optional. Omitted URL fields keep their stored value; an empty string clears them. */
         UpdateOIDCProviderRequest: {
@@ -13676,7 +13676,7 @@ export interface components {
             adminClaimValues?: string[];
             roleMappings?: components["schemas"]["OIDCRoleMapping"][];
             /** @description What newly provisioned users get when no claim matches. Null selects bare membership. */
-            defaultRole?: components["schemas"]["IAMRole"] | null;
+            defaultRole?: (string & components["schemas"]["IAMRole"]) | null;
         };
         /** @description The outcome of a provider configuration test. */
         OIDCProviderTestResult: {

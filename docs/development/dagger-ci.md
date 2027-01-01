@@ -2,11 +2,12 @@
 
 Dagger runs the checks every change needs: Swift compilation and formatting,
 the agent protocol contract, the frontend, OpenAPI, and docs. The module is
-`.dagger/modules/strato-ci/main.dang`. The checks run on Dagger Cloud for
-Entire Trails (see [Dagger Cloud and Entire](#dagger-cloud-and-entire)) and
-locally with Docker; GitHub Actions does not repeat them.
-Use Dagger **1.0.0**, matching the API version in the module's `dang.toml`.
-Local runs need no Dagger Cloud account.
+`.dagger/modules/strato-ci/main.dang`. The checks run on a Dagger engine in the
+maintainer's homelab for every push (see [Runs on every push](#runs-on-every-push))
+and locally with Docker; no other workflow repeats them.
+Use Dagger **1.0.1**. The module's `dang.toml` names the oldest API version that
+works, so a newer engine is fine and an older one is not.
+Nothing here needs a Dagger Cloud account.
 
 ## Run checks
 
@@ -14,7 +15,7 @@ Start Docker, then select the local engine from the repository root. This
 explicit selection overrides any inherited remote engine setting:
 
 ```bash
-export DAGGER_ENGINE=image://registry.dagger.io/engine:v1.0.0
+export DAGGER_ENGINE=image://registry.dagger.io/engine:v1.0.1
 dagger check -l                         # list available checks
 dagger check                            # run every check
 dagger check --check web-test            # frontend unit/component tests
@@ -101,43 +102,37 @@ build, and macOS package resolution. See the
 [workflow reference](https://github.com/samcat116/strato/blob/main/.github/workflows/README.md).
 Do not add a check to both.
 
-Dagger Cloud runs for branches in this repository, including Dependabot's. A pull
-request from a fork gets no Dagger run, so push its branch here, or run
-`dagger check` locally, before merging it.
+## Runs on every push
 
-## Dagger Cloud and Entire
+`.github/workflows/dagger.yaml` runs `dagger check` on each push to a branch of
+this repository, `main` and Dependabot's branches included. The result is the
+**dagger check** status on the commit, so it shows on the pull request and on the
+Trail. A newer push to the same branch cancels the run before it. The log ends
+with the output of each failed check and the command that repeats it locally.
 
-The repository is connected to the `sam-personal` Dagger Cloud organization
-through Entire's Dagger plugin. Pushing a Trail or merging to `main` runs
-`dagger check` on Dagger Cloud, and the results appear as Entire **Gates** on
-the Trail. Gate settings in Entire decide which checks must pass before a Trail
-can merge.
+The job runs `webTest` and `webBrowser` first and then everything. Both have time
+limits that they miss while four Swift builds use the same CPUs. One job runs at a
+time, and others wait.
 
-The connection is configured in the web UIs, not in this repository:
+The job runs on `dagger-runners-strato`, a set of short-lived runners in the
+maintainer's homelab. They connect to one long-lived Dagger engine on the same
+machine, which keeps the caches described below. The runners, the engine and its
+version are configured in the private homelab repository
+(`nix/hosts/github-runner-2.nix` and `nix/modules/github-runner.nix`). To use a
+newer Dagger API version in the module, update the engine there first.
 
-1. On entire.com, open the project's **Plugins**, install **Dagger**, and grant
-   it access to `samcat116/strato` on the Dagger integrations page.
-2. On Dagger's **Sources** page, enable the plugin for the Entire repository and
-   turn on **Head** and **Trails** checks.
+A job has no Docker, and the engine refuses privileged containers. A job and
+everything it runs in the engine reach the internet but not the home network.
 
-`dagger cloud integration list` lists only GitHub integrations, so it does not
-show the Entire connection. Look for runs on the Dagger dashboard and Gates on
-the Trail instead.
+The workflow must never run on `pull_request`: that would run a stranger's code
+at home. A pull request from a fork therefore gets no Dagger run. Review it, then
+push its branch here, or run `dagger check` locally, before merging it.
 
-### Local traces
+If the homelab is down, the job waits for up to a day and then fails. It starts by
+itself when a runner is back. Until then, run `dagger check` locally.
 
-Log in to upload traces from local runs:
-
-```bash
-dagger cloud login
-dagger cloud org use sam-personal   # if you belong to more than one org
-```
-
-Each run then prints a `cloud url=https://dagger.cloud/...` trace link.
-`DAGGER_NO_NAG=1` hides that link along with the signup prompts. Run
-`dagger cloud logout` (and unset `DAGGER_CLOUD_TOKEN`) to go back to local-only
-runs; the local cache stays reusable. Local execution still downloads container
-images and package dependencies when needed; it is not an offline build.
+Local execution downloads container images and package dependencies when needed;
+it is not an offline build.
 
 Dagger reads git metadata with go-git, which refuses a repository that sets
 `extensions.worktreeConfig`. Dagger then logs `failed to open git repository`
@@ -162,8 +157,7 @@ dependency, change that check's list in `main.dang` to match. The opt-in
 `swift-test` call keeps the wider set because it serves several packages.
 
 The build checks run `swift build --quiet`, which prints errors and warnings but
-not one line per compile step. Those lines count toward the Dagger Cloud
-telemetry limit, and past the limit a trace loses its call tree.
+not one line per compile step, so a failure is easy to find in the log.
 
 `agent-build` and `control-plane-build` also pass `-debug-info-format none`,
 which cuts a clean build by about 40%. Nothing runs or ships the binaries these
