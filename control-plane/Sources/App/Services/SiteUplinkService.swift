@@ -24,7 +24,23 @@ enum SiteUplinkService {
         let reflectors = hosts.filter { !$0.administrativelyOffline && $0.address(near: shared) != nil }
             .sorted { $0.createdAt < $1.createdAt }.prefix(SiteUplinkPeering.maxRouteReflectors).map(\.id)
         let complete = hosts.allSatisfy { $0.hostAddresses != nil }
-        let gateways = hosts.filter { isGatewayHost($0.id, at: site) && $0.canCarryTraffic(at: site) }
+        var gateways = hosts.filter { isGatewayHost($0.id, at: site) && $0.canCarryTraffic(at: site) }
+        if let plan = site.gatewayHandoff {
+            // Preparing a translator must not add it to OVN's watch or affect DNS64.
+            // A confirmed health failure still permits the other working host.
+            let preferred = plan.phase == .prepare ? plan.source : plan.destination
+            let ready = gateways.filter { $0.nat64Ready == true }
+            let carrying = ready.filter(\.hasGateway)
+            let now = try await ClusterClock.read(on: db)
+            if !plan.isCurrent(epoch: site.networkControllerEpoch, at: now), carrying.count == 1 {
+                // Do not initiate a late move away from the last healthy placement.
+                gateways = carrying
+            } else if let host = ready.first(where: { $0.id == preferred }) {
+                gateways = [host]
+            } else {
+                gateways = ready
+            }
+        }
         var desired = DesiredSiteUplink(
             type: kind.wireType, gatewayCIDR: gateway, gatewayCIDR6: site.uplinkGateway6,
             asNumber: kind == .peered
@@ -48,7 +64,10 @@ enum SiteUplinkService {
             translation.prefix = site.nat64Prefix ?? SiteNAT64.standardPrefix
             translation.managed = mode == .gateway
             translation.runTranslator =
-                mode == .gateway && complete && agentID.map { isGatewayHost($0, at: site) } == true
+                mode == .gateway && complete && agentID.map { id in
+                    isGatewayHost(id, at: site)
+                        && (site.gatewayHandoff == nil || hosts.contains { $0.id == id && !$0.administrativelyOffline })
+                } == true
             translation.translateAll = site.hasIPv6Uplink == false
             // Not while a host that hasn't answered yet can have a project's gateway.
             translation.synthesize =
@@ -90,6 +109,13 @@ enum SiteUplinkService {
         let supportsNAT64: Bool?
         let hasGateway: Bool
         let isOnline: Bool
+        let lastHeartbeat: Date?
+
+        func isFresh(at now: ClusterInstant) -> Bool {
+            isOnline && Agent.isOnline(
+                lastHeartbeat: lastHeartbeat, administrativelyOffline: administrativelyOffline, at: now)
+        }
+
         let administrativelyOffline: Bool
         let hostAddresses: [String]?
         let createdAt: Date
@@ -137,7 +163,7 @@ enum SiteUplinkService {
                     SELECT 1 FROM logical_networks
                     WHERE site_id = agents.site_id AND external_access AND gateway_chassis = ovn_chassis_name
                 ) AS "hasGateway", status::text = \(bind: AgentStatus.online.rawValue) AS "isOnline",
-                ovn_chassis_name AS "chassisName", uplink_ready AS "uplinkReady",
+                last_heartbeat AS "lastHeartbeat", ovn_chassis_name AS "chassisName", uplink_ready AS "uplinkReady",
                 administratively_offline AS "administrativelyOffline",
                 host_addresses AS "hostAddresses", COALESCE(created_at, 'epoch') AS "createdAt"
             FROM agents WHERE site_id = \(bind: siteID) ORDER BY name, id
@@ -288,6 +314,74 @@ enum SiteUplinkService {
         return (shared.description, shared6.description)
     }
 
+    /// Runs under the uplink admission lock with the external network generations
+    /// already advanced in this transaction. A failed check rolls those bumps back.
+    private static func transition(
+        _ request: UpdateSiteUplinkRequest, site: Site, hosts: [Host], networks: Set<UUID>, on db: any Database
+    ) async throws -> GatewayHandoff? {
+        if let revision = request.uplinkRevision, revision != site.uplinkRevision {
+            throw Abort(.conflict, reason: "The uplink changed. Read the current revision before retrying.")
+        }
+        guard let phase = request.handoffPhase else {
+            guard request.handoffDestinationId == nil, request.handoffVerified == nil else {
+                throw Abort(.badRequest, reason: "Specify a handoff phase.")
+            }
+            return nil
+        }
+        guard request.uplinkRevision != nil, let destination = request.handoffDestinationId,
+            let ids = request.gatewayHostIds, request.type == .lan, site.uplinkType == .lan,
+            request.nat64 == .gateway, site.nat64 == .gateway, request.gateway == site.uplinkGateway,
+            request.gateway6 == site.uplinkGateway6
+        else { throw Abort(.badRequest, reason: "A handoff needs the current revision and unchanged LAN NAT64.") }
+
+        let now = try await ClusterClock.read(on: db)
+        let seconds = Int64(now.date.timeIntervalSince1970)
+        guard let epoch = site.networkControllerEpoch,
+            let controller = hosts.first(where: { $0.id == site.$networkControllerAgent.id }),
+            controller.isFresh(at: now), hosts.allSatisfy({ $0.hostAddresses != nil }),
+            let target = hosts.first(where: { $0.id == destination }), target.isFresh(at: now),
+            let chassis = target.chassisName, target.uplinkReady == true, target.supportsNAT64 == true
+        else { throw Abort(.conflict, reason: "Waiting for the controller, host addresses and destination uplink.") }
+
+        if phase == .prepare {
+            guard site.gatewayHandoff == nil, let current = site.uplinkGatewayHostIDs, current.count == 1,
+                let source = current.first, source != destination, Set(ids) == [source, destination],
+                let old = hosts.first(where: { $0.id == source }), old.canCarryTraffic(at: site),
+                old.nat64Ready == true, old.isFresh(at: now), old.chassisName != chassis
+            else { throw Abort(.conflict, reason: "Authorize the working source and one new destination together.") }
+            return GatewayHandoff(
+                source: source, destination: destination, destinationChassis: chassis,
+                controllerEpoch: epoch, phase: phase, deadline: seconds + 300)
+        }
+
+        guard let plan = site.gatewayHandoff, plan.isCurrent(epoch: epoch, at: now), plan.destination == destination,
+            plan.destinationChassis == chassis, Set(site.uplinkGatewayHostIDs ?? []) == [plan.source, destination]
+        else { throw Abort(.conflict, reason: "Handoff expired or changed. Review placement and replace the uplink.") }
+        guard target.nat64Ready == true, target.canCarryTraffic(at: site), request.handoffVerified == true else {
+            throw Abort(.conflict, reason: "Waiting for destination NAT64 readiness and operator verification.")
+        }
+        if phase == .place {
+            guard plan.phase == .prepare, Set(ids) == [plan.source, destination] else {
+                throw Abort(.conflict, reason: "Keep both hosts authorized during placement.")
+            }
+            return GatewayHandoff(
+                source: plan.source, destination: destination, destinationChassis: chassis,
+                controllerEpoch: epoch, phase: phase, deadline: seconds + 300)
+        }
+        guard plan.phase == .place, ids == [destination], !networks.isEmpty else {
+            throw Abort(.conflict, reason: "Retirement requires placement and only the verified destination.")
+        }
+        let external = try await LogicalNetwork.query(on: db)
+            .filter(\.$site.$id == site.requireID()).filter(\.$externalAccess == true).all()
+        guard Set(external.compactMap(\.id)) == networks,
+            external.allSatisfy({
+                $0.gatewayChassis == chassis && $0.gatewayObservedGeneration == $0.generation - 1
+                    && $0.observedGeneration == $0.generation - 1 && $0.failedGeneration != $0.generation - 1
+            })
+        else { throw Abort(.conflict, reason: "Waiting for current OVN placement on every external network.") }
+        return nil
+    }
+
     /// Set or remove the site's settings, from a validated request.
     static func update(
         _ request: UpdateSiteUplinkRequest, siteID: UUID, secrets: SecretsEncryptionService, on db: any Database
@@ -296,6 +390,7 @@ enum SiteUplinkService {
         let advanced = try await SiteUplinkAddressService.advanceExternalNetworks(
             siteID: siteID, except: [], on: db)
         try await AdvisoryLock.acquireTransactionLock(.object(.floatingIPSiteAdmission, id: siteID), on: db)
+        _ = try await db.requireSQL().raw("SELECT id FROM sites WHERE id = \(bind: siteID) FOR UPDATE").first()
         guard let site = try await Site.find(siteID, on: db) else {
             throw Abort(.notFound, reason: "Site no longer exists")
         }
@@ -312,6 +407,8 @@ enum SiteUplinkService {
                 throw Abort(.conflict, reason: "Update these agents for NAT64: \(outdated.joined(separator: ", "))")
             }
         }
+        site.gatewayHandoff = try await transition(request, site: site, hosts: hosts, networks: advanced, on: db)
+        site.uplinkRevision = UUID()
         if request.nat64 == .gateway {
             // Hosts that weren't asked to translate until now have yet to answer.
             let asked = hosts.filter { site.nat64 != .gateway || !isGatewayHost($0.id, at: site) }.map(\.id)
@@ -386,6 +483,12 @@ enum SiteUplinkService {
         guard let site = try await Site.find(siteID, on: db) else { throw Abort(.notFound) }
         let hosts = try await hosts(of: siteID, type: site.uplinkType, on: db)
         var warnings: [String] = []
+        if let plan = site.gatewayHandoff {
+            let now = try await ClusterClock.read(on: db)
+            if !plan.isCurrent(epoch: site.networkControllerEpoch, at: now) {
+                warnings.append("Handoff stopped. Both hosts remain authorized. Review placement and update settings.")
+            }
+        }
         if let type = site.uplinkType {
             let outdated = hosts.filter { $0.supported == false }.map(\.name)
             if !outdated.isEmpty {
@@ -461,7 +564,9 @@ enum SiteUplinkService {
                     canCarryTraffic: $0.canCarryTraffic(at: site),
                     address: $0.address(near: shared))
             },
-            projectGateways: gateways, warnings: warnings)
+            projectGateways: gateways, warnings: warnings, uplinkRevision: site.uplinkRevision,
+            handoffPhase: site.gatewayHandoff?.phase, handoffDestinationId: site.gatewayHandoff?.destination,
+            handoffDeadline: site.gatewayHandoff?.deadline)
     }
 
     /// The projects at the site whose networks reach the outside, by name.

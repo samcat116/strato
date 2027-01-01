@@ -349,6 +349,52 @@ Measure from route removal to the unhealthy report and separately record the
 longest gap in fresh translated HTTP requests. Repeat with an agent restart
 while the route is absent and check that the Tayga process survives.
 
+#### Moving the only LAN gateway with NAT64 enabled
+
+For planned maintenance, explicitly authorize both hosts until you verify the
+move. An ordinary replacement of `gatewayHostIds` immediately withdraws the old
+host's translator from desired state and can interrupt new requests while OVN
+catches up. Use that path for a revocation or a dead source.
+
+Use `GET /api/sites/{siteId}/uplink` to read the current `uplinkRevision`.
+Use the same endpoint with PUT for each step. Send the complete unchanged LAN
+settings, including `type`, `gateway`, `gateway6` if present, and `nat64: "gateway"`.
+Include the latest `uplinkRevision` and set `handoffDestinationId` to B's agent
+UUID throughout. A and B below stand for their UUIDs.
+
+1. Begin with A as the sole eligible host. Send `handoffPhase: "prepare"`
+   and `gatewayHostIds: [A, B]`. Both hosts now have permission to translate.
+   A stays preferred while B installs its policy and starts Tayga. Check B's
+   host address exclusions, firewall, IPv4 default route, Tayga tunnel and
+   overlay forwarding. Wait for B's NAT64 warning to clear and confirm that
+   the existing gateway still works.
+2. With the revision returned by step 1, send `handoffPhase: "place"`,
+   `gatewayHostIds: [A, B]` and `handoffVerified: true` to confirm those checks.
+   The controller now targets B while A keeps translating. If the selected
+   host reports failed readiness, a healthy authorized alternative can take over.
+3. Verify that OVN southbound binds **both** external and translation
+   `chassisredirect` ports of every affected router to B. From a guest,
+   establish fresh connections to a known IPv4 origin using its synthesized
+   IPv6 address and separately its DNS name. Confirm the expected egress at
+   the origin. Only then send `handoffPhase: "retire"`, `gatewayHostIds: [B]`,
+   `handoffVerified: true` and the revision returned by step 2. The server
+   also waits for current successful external gateway reports for all networks.
+   It cannot check the translation mirror or guest traffic independently.
+
+A restart preserves the phase. Read it back after a lost response. Each phase
+has a five-minute deadline (`handoffDeadline`, Unix seconds). A controller
+change, stale revision or expired plan blocks advancement. A conflict returns
+409. Check placement and current settings before retrying. Expiry leaves the
+explicit two-host authorization in force and performs no automatic retirement.
+To cancel, issue an ordinary PUT with the current revision and the permitted
+hosts, omitting all handoff fields. If both are healthy, verify the chosen
+placement first. For immediate removal, do not wait for the handoff.
+
+Open translated connections can reset on a move. Measure fresh requests every
+200 ms in both directions alongside native IPv6 and peer controls. Correlate
+responses with both bindings, the translator state and the origin address.
+The one-second goal for fresh connections still needs lab validation.
+
 #### Measured gaps
 
 Measured on 2026-12-31 with Tayga 0.9.7 on two KVM hosts that were VMs on one

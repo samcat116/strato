@@ -924,6 +924,13 @@ extension NetworkServiceLinux {
             let accepted = networkGenerationLedger.acceptedGeneration(for: validatedProtocolUUID(network.networkID))
             return accepted.map { $0 > network.generation } ?? false
         }
+        // Prepare and place can have identical translator policy. A delayed
+        // prepare must not restore the old gateway order on the controller.
+        if usesTranslationBridge, stale.contains(where: { $0.externalAccess }),
+            site?.gatewayChassisNames != siteUplink?.gatewayChassisNames
+        {
+            return siteUplink
+        }
         if !stale.isEmpty, site?.optionalTranslation != siteUplink?.optionalTranslation {
             return siteUplink
         }
