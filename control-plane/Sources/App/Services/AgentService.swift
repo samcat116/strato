@@ -61,12 +61,18 @@ actor AgentService {
     /// actor itself because extensions cannot add state; report ingestion lives
     /// in `AgentService+ObservedState.swift`.
     var reportTails: [String: (id: UInt64, task: Task<Void, Never>)] = [:]
+    let inventorySlotsPerLoop: Int
+    var inventoryPools: [ObjectIdentifier: InventoryPool] = [:]
     var nextReportTailId: UInt64 = 0
     var observedInventorySessions: [String: UUID] = [:]
     var acceptedInventorySections: [String: Set<ObservedInventoryGuard.Section>] = [:]
 
     init(app: Application, heartbeatInterval: Duration = .seconds(30)) {
         self.app = app
+        let sizing = DatabasePoolSizing(
+            poolSize: app.loadedControlPlaneConfiguration?.int(.databasePoolSize) ?? DatabasePoolSizing.defaultPoolSize,
+            eventLoopCount: app.eventLoopGroup.makeIterator().reduce(into: 0) { count, _ in count += 1 })
+        self.inventorySlotsPerLoop = sizing.connectionsPerEventLoop / 2
         self.backgroundTasks = app.backgroundTasksIfConfigured ?? BackgroundTaskRegistry()
         self.maintenance = AgentMaintenanceLoop(app: app, interval: heartbeatInterval)
         self.placement = WorkloadPlacementService(app: app)

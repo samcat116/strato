@@ -236,6 +236,237 @@ final class ResourceFinalizerTests {
         }
     }
 
+    /// Occupy the real admission path without checking out a connection.
+    private func holdInventorySlots(_ app: Application) async throws -> @Sendable () -> Void {
+        let service = app.agentService
+        let databases = try app.eventLoopGroup.makeIterator().map { loop in
+            try #require(app.databases.database(logger: app.logger, on: loop))
+        }
+        let slots = await service.inventorySlotsPerLoop
+        try #require(slots > 0)
+        var releases: [AsyncStream<Void>.Continuation] = []
+        for db in databases {
+            for _ in 0..<slots {
+                let (gate, release) = AsyncStream<Void>.makeStream()
+                releases.append(release)
+                try await withCheckedThrowingContinuation { (ready: CheckedContinuation<Void, any Error>) in
+                    Task {
+                        do {
+                            try await service.withFinalizerSlot(on: db) {
+                                ready.resume()
+                                for await _ in gate {}
+                            }
+                        } catch {
+                            ready.resume(throwing: error)
+                        }
+                    }
+                }
+            }
+        }
+        return { [releases] in releases.forEach { $0.finish() } }
+    }
+
+    @Test("A matching queued boot defers timeout only within the grace period", arguments: [false, true])
+    func queuedBoot(pastGrace: Bool) async throws {
+        try await withFinalizerApp { app, _, _, vm, _ in
+            let agentID = try await self.placeOnAgent(app: app, vm: vm)
+            let vmID = try vm.requireID()
+            vm.setFixtureDesiredStatus(.running)
+            vm.generation = 2
+            let deadline = Date().addingTimeInterval(30)
+            vm.convergenceDeadline = deadline
+            try await vm.save(on: app.db)
+            let envelope = try MessageEnvelope(
+                message: ObservedStateReport(
+                    agentId: agentID,
+                    vms: [ObservedVMState(vmId: vmID, status: .running, observedGeneration: 2)],
+                    resources: AgentResources(
+                        totalCPU: 16, availableCPU: 16, totalMemory: 1 << 34, availableMemory: 1 << 34,
+                        totalDisk: 1 << 40, availableDisk: 1 << 40)))
+            let service = app.agentService
+            let release = try await self.holdInventorySlots(app)
+            defer { release() }
+            let task = await service.enqueueObservedStateReport(envelope, fromAgentKey: agentKey("finalizer-agent"))
+            try await service.waitForInventoryWaiter()
+            let host = try #require(UUID(uuidString: agentID))
+            let session = try #require(try await InventorySessionFence.current(agentID: host, on: app.db))
+            #expect(
+                await app.coordination.hasQueuedObservation(
+                    agentID: host, session: session, vmID: vmID, generation: 2))
+            #expect(
+                !(await app.coordination.hasQueuedObservation(
+                    agentID: host, session: session, vmID: vmID, generation: 3)))
+            #expect(
+                !(await app.coordination.hasQueuedObservation(
+                    agentID: host, session: UUID(), vmID: vmID, generation: 2)))
+            let sweepDate = deadline.addingTimeInterval(pastGrace ? 301 : 1)
+            await app.agentMaintenance.sweepStuckConvergence(at: .testing(sweepDate))
+            if pastGrace {
+                let expired = try #require(try await VM.find(vmID, on: app.db))
+                #expect(expired.convergenceDeadline == nil)
+                task.cancel()
+                release()
+                await task.value
+                return
+            }
+            #expect(try await VM.find(vmID, on: app.db)?.convergenceDeadline != nil)
+            release()
+            await task.value
+            let settled = try #require(try await VM.find(vmID, on: app.db))
+            #expect(settled.status == .running)
+            #expect(settled.generation == 2)
+            #expect(settled.observedGeneration == 2)
+            #expect(settled.convergenceDeadline == nil)
+            #expect(
+                !(await app.coordination.hasQueuedObservation(
+                    agentID: host, session: session, vmID: vmID, generation: 2)))
+        }
+    }
+
+    @Test("Shutdown cancels a queued offline DELETE and the sweep resumes it", arguments: [false, true])
+    func resumeOfflineDelete(bootVolume: Bool) async throws {
+        try await withFinalizerApp { app, _, _, vm, token in
+            let vmID = try vm.requireID()
+            vm.hypervisorId = UUID().uuidString
+            try await vm.save(on: app.db)
+            if bootVolume { try await attachBootVolume(to: vm, on: nil, using: app.db) }
+            let service = app.agentService
+            let release = try await self.holdInventorySlots(app)
+            defer { release() }
+            try await app.test(
+                .DELETE, "/api/vms/\(vmID)", headers: ["Authorization": "Bearer \(token)"]
+            ) { res in #expect(res.status == .accepted) }
+            try await service.waitForInventoryWaiter()
+            await app.backgroundTasks.drain(timeout: .zero, cancellationGrace: .seconds(2))
+            #expect(await service.inventoryWaiterCount == 0)
+            release()
+            let pending = try #require(try await VM.find(vmID, on: app.db))
+            #expect(pending.finalizers.contains(ResourceFinalizer.offlineReap.rawValue))
+            try await service.waitForFreeInventorySlots()
+            try await self.backdate(VM.self, id: vmID, bySeconds: 600, on: app.db)
+            await app.agentMaintenance.sweepOrphanedTerminatingResources()
+            #expect(try await VM.find(vmID, on: app.db) == nil)
+            #expect(try await self.deletionCompleted(for: vmID, on: app.db) != nil)
+        }
+    }
+
+    @Test("An agent that returns finishes an interrupted offline DELETE", arguments: [1, 3])
+    func returningAgentFinishesOfflineDelete(reports: Int) async throws {
+        try await withFinalizerApp { app, _, _, vm, _ in
+            let agentID = try await self.placeOnAgent(app: app, vm: vm)
+            let vmID = try vm.requireID()
+            // What an offline DELETE leaves behind when its replica stops.
+            vm.finalizers = [ResourceFinalizer.offlineReap.rawValue]
+            vm.setFixtureDesiredStatus(.absent)
+            try await vm.save(on: app.db)
+            for _ in 0..<reports {
+                // Each report comes sooner than the sweep's minimum age.
+                try await self.backdate(VM.self, id: vmID, bySeconds: 600, on: app.db)
+                await app.agentService.applyObservedStateReport(
+                    try self.emptyReport(agentId: agentID), fromAgentKey: agentKey("finalizer-agent"))
+                await app.agentMaintenance.sweepOrphanedTerminatingResources()
+            }
+            #expect(try await VM.find(vmID, on: app.db) == nil)
+            #expect(try await self.deletionCompleted(for: vmID, on: app.db) != nil)
+        }
+    }
+
+    @Test("The orphan sweep leaves an offline DELETE for later while every slot is taken", .timeLimit(.minutes(1)))
+    func sweepDoesNotQueue() async throws {
+        try await withFinalizerApp { app, _, _, vm, _ in
+            let vmID = try vm.requireID()
+            vm.hypervisorId = UUID().uuidString
+            vm.finalizers = [ResourceFinalizer.offlineReap.rawValue]
+            vm.setFixtureDesiredStatus(.absent)
+            try await vm.save(on: app.db)
+            try await self.backdate(VM.self, id: vmID, bySeconds: 600, on: app.db)
+            let release = try await self.holdInventorySlots(app)
+            defer { release() }
+            let sweep = Task { await app.agentMaintenance.sweepOrphanedTerminatingResources() }
+            let finished = await withTaskGroup(of: Bool.self) { group in
+                group.addTask {
+                    await sweep.value; return true
+                }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(5)); sweep.cancel(); return false
+                }
+                let first = await group.next() ?? false
+                group.cancelAll()
+                return first
+            }
+            #expect(finished)
+            #expect(try await VM.find(vmID, on: app.db) != nil)
+        }
+    }
+
+    @Test("Inventory waits before checkout and resumes a pending DELETE after admission")
+    func inventoryAdmission() async throws {
+        try await withFinalizerApp { app, _, _, vm, token in
+            let agentID = try await self.placeOnAgent(app: app, vm: vm)
+            let vmID = try vm.requireID()
+            let report = try self.emptyReport(agentId: agentID)
+            let service = app.agentService
+            let release = try await self.holdInventorySlots(app)
+            defer { release() }
+
+            try await app.test(
+                .DELETE, "/api/vms/\(vmID)", headers: ["Authorization": "Bearer \(token)"]
+            ) { res in
+                #expect(res.status == .accepted)
+            }
+            let task = await service.enqueueObservedStateReport(report, fromAgentKey: agentKey("finalizer-agent"))
+            try await service.waitForInventoryWaiter()
+            let waiting = await service.inventoryWaiterCount
+            let before = try? await VM.find(vmID, on: app.db)
+            release()
+            await task.value
+
+            #expect(waiting == 1)
+            #expect(before?.desiredStatus == .absent)
+            #expect(try await VM.find(vmID, on: app.db) == nil)
+            #expect(try await self.deletionCompleted(for: vmID, on: app.db) != nil)
+        }
+    }
+
+    @Test("A VM reap forwards its doorbell to the report only after commit")
+    func deferredReapDoorbell() async throws {
+        struct Rollback: Error {}
+        try await withFinalizerApp { app, _, _, vm, _ in
+            let vmID = try vm.requireID()
+            let agentID = UUID().uuidString
+            vm.hypervisorId = agentID
+            vm.finalizers = [ResourceFinalizer.agentAbsent.rawValue]
+            vm.setFixtureDesiredStatus(.absent)
+            try await vm.save(on: app.db)
+
+            let report = DeferredDoorbells()
+            try await DeferredDoorbells.$current.withValue(report) {
+                await #expect(throws: Rollback.self) {
+                    try await app.db.finalizingTransaction(app: app) { tx -> Void in
+                        let result = try await ResourceFinalizerService.clear(
+                            .agentAbsent, from: vm, on: tx, app: app)
+                        #expect(result == .reaped)
+                        #expect(report.take().agents.isEmpty)
+                        throw Rollback()
+                    }
+                }
+                #expect(report.take().agents.isEmpty)
+                let retry = try #require(try await VM.find(vmID, on: app.db))
+                _ = try await app.observedStateApplier.withLockedCurrent(
+                    retry, reportedBy: agentID, on: app.db
+                ) { locked, tx in
+                    let result = try await ResourceFinalizerService.clear(
+                        .agentAbsent, from: locked, on: tx, app: app)
+                    #expect(result == .reaped)
+                    #expect(report.take().agents.isEmpty)
+                }
+            }
+            #expect(report.take().agents == [agentID])
+            #expect(report.take().agents.isEmpty)
+            #expect(try await VM.find(vmID, on: app.db) == nil)
+        }
+    }
+
     @Test("DELETE removes a VM with no boot volume when its agent is offline")
     func offlineDeleteWithoutBootVolume() async throws {
         try await withFinalizerApp { app, _, _, vm, token in
@@ -579,5 +810,27 @@ final class ResourceFinalizerTests {
             WHERE id = \(bind: id)
             """
         ).run()
+    }
+}
+
+private extension AgentService {
+    var inventoryWaiterCount: Int {
+        inventoryPools.values.reduce(0) { $0 + $1.waiters.count }
+    }
+
+    func waitForInventoryWaiter() async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while inventoryWaiterCount == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(inventoryWaiterCount > 0)
+    }
+
+    func waitForFreeInventorySlots() async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while inventoryPools.values.contains(where: { $0.active > 0 }), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(inventoryPools.values.allSatisfy { $0.active == 0 })
     }
 }

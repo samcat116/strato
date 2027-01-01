@@ -197,10 +197,30 @@ enum ResourceFinalizerService {
     static func abandonOfflineVM(
         vmID: UUID, on db: any Database, app: Application
     ) async throws -> ClearOutcome {
-        try await db.measuredTransaction { tx in
+        try await app.agentService.withFinalizerSlot(on: db) {
+            try await reapOfflineVM(vmID: vmID, on: db, app: app)
+        }
+    }
+
+    /// The sweep's try at an interrupted `abandonOfflineVM`. Nil when every slot
+    /// is taken; the next sweep tries again.
+    static func retryAbandonedOfflineVM(
+        vmID: UUID, on db: any Database, app: Application
+    ) async throws -> ClearOutcome? {
+        try await app.agentService.withFreeFinalizerSlot(on: db) {
+            try await reapOfflineVM(vmID: vmID, on: db, app: app)
+        }
+    }
+
+    private static func reapOfflineVM(
+        vmID: UUID, on db: any Database, app: Application
+    ) async throws -> ClearOutcome {
+        try await db.finalizingTransaction(app: app) { tx in
             try await abandonBootVolumeForOfflineVM(vmID: vmID, on: tx, app: app)
             guard let vm = try await VM.find(vmID, on: tx) else { return .alreadyGone }
-            return try await clear(.agentAbsent, from: vm, on: tx, app: app)
+            let token: ResourceFinalizer =
+                vm.finalizers.contains(ResourceFinalizer.offlineReap.rawValue) ? .offlineReap : .agentAbsent
+            return try await clear(token, from: vm, on: tx, app: app)
         }
     }
 
@@ -379,11 +399,15 @@ extension VM: FinalizableResource {
         // has nothing left to do, and its site's network controller. Any ring
         // also wakes the outside exporter. The last two answer for those names
         // until they are told.
+        // Standalone clears (e.g. the orphan sweep) have committed above.
+        // An enclosing transaction must use finalizingTransaction to defer delivery.
+        let doorbells = DeferredDoorbells.current ?? DeferredDoorbells()
         if let agentId = vm.hypervisorId {
-            await app.agentService.syncDesiredState(agentId: agentId)
+            doorbells.add(agentID: agentId)
         } else {
-            await app.agentService.syncDesiredState(of: .names(zones: [], networks: networkIDs))
+            doorbells.add(scope: .names(zones: [], networks: networkIDs))
         }
+        if DeferredDoorbells.current == nil { await doorbells.deliver(on: app) }
         return true
     }
 }

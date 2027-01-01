@@ -15,8 +15,8 @@ extension AgentMaintenanceLoop {
     ///
     /// Participants with a repeating trigger heal themselves — every
     /// observed-state report re-drives `agent.absent`. This is the backstop for
-    /// the ones that do not: the offline/unplaced direct path is a one-shot
-    /// background task, and the sandbox expiry sweep's deletions are unattended,
+    /// the ones that do not. Offline VM deletes also carry explicit authority
+    /// to resume the direct path. Sandbox expiry deletions are unattended,
     /// so without this a drained replica could strand a row with nobody left to
     /// notice. It is also what lets a future participant be added without each
     /// one inventing its own retry.
@@ -51,6 +51,17 @@ extension AgentMaintenanceLoop {
                 .filterAged(before: cutoff, by: \.$updatedAt, fallingBackTo: \.$createdAt)
                 .all()
             await reapOrphanedTerminating(vms.filter { $0.finalizers.isEmpty }, kind: "VM", on: db)
+
+            for vm in vms where vm.finalizers.contains(ResourceFinalizer.offlineReap.rawValue) {
+                guard let id = vm.id, !Task.isCancelled else { continue }
+                do {
+                    let outcome = try await ResourceFinalizerService.retryAbandonedOfflineVM(
+                        vmID: id, on: db, app: app)
+                    if outcome == nil { break }
+                } catch {
+                    app.logger.error("Retrying offline VM deletion failed for \(id): \(error)")
+                }
+            }
 
             let sandboxes = try await Sandbox.query(on: db)
                 .filter(\.$desiredStatus == .absent)

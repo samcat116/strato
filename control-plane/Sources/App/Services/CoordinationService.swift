@@ -664,6 +664,58 @@ actor CoordinationService {
         try await failureGate.run(operation: operation, deadline: deadline, body)
     }
 
+    // MARK: Inventory admission
+
+    /// A contention-only hint for the deadline sweep on any replica. It cannot
+    /// settle an operation. The normal SQL session and placement checks still
+    /// govern report application. Bound both a crashed writer and a continuous
+    /// stream of reports that never settle a generation.
+    struct QueuedInventory: Sendable {
+        static let graceSeconds = 300
+        let key: String
+        let value: String
+
+        static func key(agentID: UUID, session: UUID) -> String {
+            "agent:\(agentID):inventory:\(session):queued"
+        }
+    }
+
+    func markQueuedInventory(
+        _ report: ObservedStateReport, agentID: UUID, session: UUID
+    ) async -> QueuedInventory? {
+        // One value per ordered lane. The nonce protects a successor even if
+        // a delayed cleanup races an identical report.
+        let generations = report.vms.values.compactMap { vm -> String? in
+            guard let id = UUID(uuidString: vm.vmID) else { return nil }
+            return "\(id):\(vm.observedGeneration)"
+        }
+        let marker = QueuedInventory(
+            key: QueuedInventory.key(agentID: agentID, session: session),
+            value: UUID().uuidString + "|" + generations.joined(separator: "|") + "|")
+        do {
+            try await storeCall {
+                try await self.store.setValue(
+                    marker.key, value: marker.value, ttlSeconds: QueuedInventory.graceSeconds)
+            }
+            return marker
+        } catch {
+            logger.warning("Could not publish queued VM observations: \(error)")
+            return nil
+        }
+    }
+
+    func clearQueuedInventory(_ marker: QueuedInventory) async {
+        try? await storeCall { try await self.store.deleteValue(marker.key, ifEquals: marker.value) }
+    }
+
+    func hasQueuedObservation(agentID: UUID, session: UUID, vmID: UUID, generation: Int64) async -> Bool {
+        let key = QueuedInventory.key(agentID: agentID, session: session)
+        guard let value = try? await storeCall(operation: #function, { try await self.store.getValue(key) }) else {
+            return false
+        }
+        return value.contains("|\(vmID):\(generation)|")
+    }
+
     // MARK: Agent presence
 
     nonisolated static func presenceKey(agentKey: String) -> String {
