@@ -105,6 +105,85 @@ final class VMResizeTests {
         try await app.shutdownForTesting()
     }
 
+    @Test(
+        "A failed placement settles only at the committed smaller size", arguments: [HypervisorType.qemu, .firecracker])
+    func smallerPlacement(backend: HypervisorType) async throws {
+        try await withResizeTestApp { app, _, vm, _, token in
+            let host = try #require(vm.hypervisorId.flatMap(UUID.init(uuidString:)))
+            let id = try vm.requireID()
+            vm.hypervisorType = backend
+            vm.cpu = 4
+            vm.generation = 1
+            vm.setDesiredStatus(.shutdown)
+            vm.setStatus(.error)
+            vm.failedGeneration = 1
+            vm.lastError = "create failed"
+            try await vm.save(on: app.db)
+            func footprint(_ bytes: Int64) -> Int64 {
+                WorkloadMemoryReservation.vm(
+                    memoryBytes: bytes, maxMemoryBytes: vm.maxMemory, hypervisorType: backend,
+                    architecture: .x86_64
+                ).effectiveBytes
+            }
+            let amount = ReservationAmounts(cpu: 4, memory: footprint(vm.memory), disk: vm.disk)
+            let volume = UUID()
+            try await app.db.transaction { tx in
+                let placed = try await ResourceAdmissionService.stagePlacement(
+                    .init(kind: .vm, workloadID: id, generation: 1, bootVolumeID: volume, amount: amount),
+                    agentID: host, on: tx)
+                #expect(placed)
+            }
+            let gib: Int64 = 1 << 30
+            try await put(app, vm, token: token, body: ["cpu": 2, "memory": gib]) { response in
+                #expect(response.status == .ok, "\(response.body.string)")
+            }
+            let resized = try #require(try await VM.find(id, on: app.db))
+            #expect(resized.generation == 2 && resized.cpu == 2 && resized.memory == gib)
+            let boot = UUID(), session = UUID()
+            func send(
+                _ sequence: Int64, generation: Int64 = 2, cpu: Int = 2, bytes: Int64? = nil,
+                legacy: Bool = false, failed: Bool = false, disk: Bool = false
+            ) async throws -> PlacementCommitment? {
+                var entry = ObservedVMState(vmId: id, status: .shutdown, observedGeneration: generation)
+                let used = bytes ?? footprint(gib)
+                if !legacy {
+                    entry.accountedCpuMicroUnits = Int64(cpu) * 1_000_000
+                    entry.accountedMemoryBytes = used
+                }
+                if failed { entry.failedGeneration = generation }
+                var local = ObservedVolumeState(volumeId: volume, present: true, observedGeneration: 1)
+                local.accountedDiskBytes = amount.disk
+                let memory = HostMemoryAccounting(
+                    physicalBytes: 64 * gib, hostReservedBytes: 0, workloadEffectiveBytes: used)
+                let report = ObservedStateReport(
+                    agentId: host.uuidString, vms: [entry],
+                    resources: .init(
+                        totalCPU: 32, availableCPU: 32 - cpu, totalMemory: memory.physicalBytes,
+                        availableMemory: memory.remainingAllocatableBytes, totalDisk: 500 * gib,
+                        availableDisk: 500 * gib - (disk ? amount.disk : 0), memoryAccounting: memory,
+                        availableCPUMicroUnits: Int64(32 - cpu) * 1_000_000),
+                    resourceEnforcement: .init(
+                        agentBootID: boot, sequence: sequence, sampledAt: Date(), inventoryComplete: true,
+                        acknowledgements: []),
+                    volumes: disk ? [local] : [])
+                let outcome = try await ResourceAdmissionService.accept(
+                    report, agentID: host, sessionID: session, inventoryComplete: true, on: app.db)
+                guard case .accepted = outcome else { Issue.record("Report refused"); return nil }
+                return try await AgentResourceAdmission.find(host, on: app.db)?.state.placements?.first
+            }
+            #expect(try await send(1, generation: 1)?.promised == amount)
+            #expect(try await send(2, generation: 3)?.promised == amount)
+            #expect(try await send(3, legacy: true)?.uncovered == amount)
+            #expect(try await send(4, failed: true)?.promised == amount)
+            #expect(try await send(5, cpu: 1)?.promised == amount)
+            #expect(try await send(6, bytes: footprint(gib) - 1)?.promised == amount)
+            let settled = try #require(try await send(7))
+            #expect(settled.promised == ReservationAmounts(memory: 0, disk: amount.disk))
+            #expect(settled.uncovered == settled.promised)
+            #expect(try await send(8, disk: true) == nil)
+        }
+    }
+
     private func running(_ vm: VM, on db: any Database) async throws {
         vm.setStatus(.running)
         vm.setFixtureDesiredStatus(.running)

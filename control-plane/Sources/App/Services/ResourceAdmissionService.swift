@@ -139,7 +139,8 @@ enum ResourceAdmissionService {
             var complete = snapshot.inventoryComplete && inventoryComplete && accountingConsistent(report)
             if complete, let placements = row.state.placements, !placements.isEmpty {
                 if let accounting = PlacementAccounting(report) {
-                    row.state.placements = try await accounting.reconcile(placements, agentID: agentID, on: tx)
+                    row.state.placements = try await accounting.reconcile(
+                        placements, agentID: agentID, architecture: agent.cpuArchitecture, on: tx)
                 } else {
                     complete = false
                 }

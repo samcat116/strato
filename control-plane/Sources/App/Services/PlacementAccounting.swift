@@ -12,6 +12,7 @@ struct PlacementAccounting {
         let settledGeneration: Int64
     }
 
+    private let qemuOverheadBytes: Int64
     private var entries: [UUID: Entry] = [:]
     private var total = ReservationAmounts.zero
 
@@ -25,6 +26,7 @@ struct PlacementAccounting {
     }
 
     init?(_ report: ObservedStateReport) {
+        qemuOverheadBytes = report.resources.memoryAccounting.qemuOverheadBytes
         for vm in report.vms.values {
             guard vm.accountedCpuMicroUnits >= 0,
                 record(
@@ -34,6 +36,7 @@ struct PlacementAccounting {
                         amount: .init(
                             memory: vm.accountedMemoryBytes, disk: 0, cpuMicroUnits: vm.accountedCpuMicroUnits),
                         settledGeneration: vm.hasConvergencePhase || vm.hasLastError || vm.hasFailedGeneration
+                            || ![.running, .shutdown, .paused, .created].contains(vm.status)
                             ? 0 : vm.observedGeneration))
             else { return nil }
         }
@@ -92,9 +95,49 @@ struct PlacementAccounting {
         return claim.promised == .zero ? nil : claim
     }
 
+    /// A stopped VM can shrink before its first create settles. A newer
+    /// generation alone proves nothing: match the current owner, generation
+    /// and full effective sizing. Burstable grants retain their original price.
+    private func coveredResizes(
+        _ placements: [PlacementCommitment], agentID: UUID, architecture: CPUArchitecture?, on db: any Database
+    ) async throws -> Set<UUID> {
+        let ids = placements.compactMap { claim -> UUID? in
+            guard claim.kind == .vm, let entry = entries[claim.workloadID], entry.kind == .vm,
+                entry.settledGeneration > max(0, claim.generation),
+                entry.amount.cpuMicroUnits > 0, entry.amount.memory > 0,
+                entry.amount.cpuMicroUnits < claim.promised.cpuMicroUnits || entry.amount.memory < claim.promised.memory
+            else { return nil }
+            return claim.workloadID
+        }
+        guard !ids.isEmpty else { return [] }
+        let vms = try await VM.query(on: db).filter(\.$id ~~ ids)
+            .filter(\.$hypervisorId == agentID.uuidString)
+            .field(\.$id).field(\.$generation).field(\.$desiredStatus).field(\.$hypervisorType)
+            .field(\.$resourceClass).field(\.$admittedReservation).field(\.$cpu).field(\.$memory).field(\.$maxMemory)
+            .all()
+        var covered = Set<UUID>()
+        for vm in vms {
+            guard let id = vm.id, let entry = entries[id], entry.settledGeneration == vm.generation,
+                vm.desiredStatus != .absent, (vm.resourceClass?.policy.kind ?? .guaranteed) == .guaranteed,
+                vm.hypervisorType != .qemu || architecture != nil
+            else { continue }
+            let cpu = WorkloadResourceClassPolicy.guaranteed.cpuMicroUnits(cpus: vm.cpu)
+            let memory = WorkloadMemoryReservation.vm(
+                memoryBytes: vm.memory, maxMemoryBytes: vm.maxMemory, hypervisorType: vm.hypervisorType,
+                architecture: architecture ?? .current, qemuOverheadBytes: qemuOverheadBytes)
+            guard entry.amount.cpuMicroUnits >= max(cpu, vm.admittedReservation?.cpuMicroUnits ?? 0),
+                entry.amount.memory >= max(memory.effectiveBytes, vm.admittedReservation?.effectiveMemoryBytes ?? 0)
+            else { continue }
+            covered.insert(id)
+        }
+        return covered
+    }
+
     /// Only absence on both sides ends an unfulfilled promise. Batch the
     /// ownership check for all placements still missing from this inventory.
-    func reconcile(_ placements: [PlacementCommitment], agentID: UUID, on db: any Database) async throws
+    func reconcile(
+        _ placements: [PlacementCommitment], agentID: UUID, architecture: CPUArchitecture?, on db: any Database
+    ) async throws
         -> [PlacementCommitment]
     {
         let missing = placements.filter { entries[$0.workloadID] == nil }
@@ -111,9 +154,14 @@ struct PlacementAccounting {
                 .filter(\.$hypervisorId == agentID.uuidString).all(\.$id)
             owned.formUnion(ids)
         }
+        let resized = try await coveredResizes(placements, agentID: agentID, architecture: architecture, on: db)
         return placements.compactMap { claim in
             guard entries[claim.workloadID] != nil || owned.contains(claim.workloadID) else { return nil }
-            return remaining(claim)
+            var current = claim
+            if resized.contains(claim.workloadID) {
+                current.promised = .init(memory: 0, disk: claim.promised.disk)
+            }
+            return remaining(current)
         }
     }
 }

@@ -202,7 +202,14 @@ Local boot disk bytes come from the volume entry. Ceph boots and sandbox
 placement request no local disk here. PostgreSQL charges only the remainder
 in each dimension. A provisional agent charge can disappear on failure, so
 the next report recomputes that remainder until the footprint has settled.
-Burstable growth still requires its separate enforcement acknowledgement.
+If a guaranteed VM shrinks before its first create settles, the original
+compute charge remains until a complete report covers the original size or
+proves the new one. The latter requires a successful observation of the
+current generation on the assigned host, with CPU and effective memory
+covering the committed sizing, including hot-add headroom and overhead.
+Missing per-entry amounts give no credit. The local boot volume still
+settles independently. A burstable shrink retains its admitted grant, and
+pending burstable growth still requires its own enforcement acknowledgement.
 
 Upgrade agents first. Agents without per-entry amounts supply no credit
 against a new placement charge, so capacity can appear lower until an
