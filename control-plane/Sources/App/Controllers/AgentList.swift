@@ -106,13 +106,12 @@ extension AgentController {
         } else {
             start = nil
         }
-        let instant = try await ClusterClock.read(on: req.db)
         let search = req.query[String.self, at: "q"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var ids: [UUID] = []
         var total = 0
         let next = try await scanAgents(
             req, filters: req.metadataFilters(), after: start, pageSize: token == nil ? nil : paging.limit
-        ) { row in
+        ) { row, instant in
             if !search.isEmpty {
                 let text = "\(row.name) \(row.hostname) \(row.health(at: instant).rawValue)"
                 guard text.localizedCaseInsensitiveContains(search) else { return true }
@@ -121,7 +120,7 @@ extension AgentController {
             total += 1
             return token == nil || ids.count < paging.limit
         }
-        let items = try await agentDetails(ids, at: instant, on: req)
+        let items = try await agentDetails(ids, on: req)
         return AgentListPage(
             items: items, total: token == nil ? total : nil,
             limit: paging.limit, offset: token == nil ? paging.offset : nil,
@@ -131,22 +130,21 @@ extension AgentController {
     /// Storage device inventory still needs the complete authorized set.
     func visibleAgents(req: Request) async throws -> [AgentResponse] {
         var ids: [UUID] = []
-        _ = try await scanAgents(req, filters: []) { row in
+        _ = try await scanAgents(req, filters: []) { row, _ in
             ids.append(row.id)
             return true
         }
-        let instant = try await ClusterClock.read(on: req.db)
-        return try await agentDetails(ids, at: instant, on: req)
+        return try await agentDetails(ids, on: req)
     }
 
-    private func agentDetails(
-        _ ids: [UUID], at instant: ClusterInstant, on req: Request
-    ) async throws -> [AgentResponse] {
+    private func agentDetails(_ ids: [UUID], on req: Request) async throws -> [AgentResponse] {
         let version = AgentVersionTarget.version(configuration: req.controlPlaneConfiguration)
         var result: [AgentResponse] = []
         for start in stride(from: 0, to: ids.count, by: ListPaging.maxLimit) {
             let batch = Array(ids[start...].prefix(ListPaging.maxLimit))
             let agents = try await Agent.query(on: req.db).filter(\.$id ~~ batch).all()
+            // Detail hydration can see a newer heartbeat than the candidate scan.
+            let instant = try await ClusterClock.read(on: req.db)
             let byID = Dictionary(uniqueKeysWithValues: try agents.map { (try $0.requireID(), $0) })
             for id in batch {
                 guard let agent = byID[id] else { continue }
@@ -158,7 +156,7 @@ extension AgentController {
 
     private func scanAgents(
         _ req: Request, filters: [MetadataFilter], after start: ListCursor? = nil, pageSize: Int? = nil,
-        visit: (AgentCandidate) throws -> Bool
+        visit: (AgentCandidate, ClusterInstant) throws -> Bool
     ) async throws -> ListCursor? {
         let scope = try await OrganizationAccessService.organizationListFilter(on: req)
         let sql = try req.db.requireSQL()
@@ -172,6 +170,9 @@ extension AgentController {
             // One lookahead avoids a spurious empty page on exact boundaries.
             let rows = try await AgentCandidate.batch(
                 after: cursor, scope: scope, filters: filters, size: size + 1, on: sql)
+            // Each batch has its own snapshot. A heartbeat committed during
+            // the walk must not look like a timestamp from the future.
+            let instant = try await ClusterClock.read(on: req.db)
             let batch = rows.prefix(size)
             let readable = try await req.canFilter(
                 "agent:read", on: batch.compactMap { $0.scoped ? IAMNode(type: .agent, id: $0.id) : nil })
@@ -182,7 +183,7 @@ extension AgentController {
                 cursor = ListCursor(createdMicros: row.created_us, id: row.id)
                 let allowed = row.scoped ? readable.contains(IAMNode(type: .agent, id: row.id)) : platform == true
                 guard allowed else { continue }
-                if try !visit(row) { return index + 1 < rows.count ? cursor : nil }
+                if try !visit(row, instant) { return index + 1 < rows.count ? cursor : nil }
             }
             if rows.count <= size { return nil }
             remaining -= size
@@ -261,9 +262,8 @@ extension AgentController {
         let keys = (req.query[String.self, at: "hosts"] ?? "").split(separator: "|")
         guard keys.count <= 6 else { throw Abort(.badRequest, reason: "At most six host IDs") }
         let ids = Set(keys.compactMap { UUID(uuidString: String($0)) })
-        let instant = try await ClusterClock.read(on: req.db)
         var overview = AgentOverview()
-        _ = try await scanAgents(req, filters: req.metadataFilters()) { row in
+        _ = try await scanAgents(req, filters: req.metadataFilters()) { row, instant in
             try overview.include(row, namesFor: ids, at: instant)
             return true
         }

@@ -1,4 +1,5 @@
 import Fluent
+import SQLKit
 import StratoShared
 import Vapor
 import VaporTesting
@@ -223,6 +224,50 @@ struct AgentControllerTests {
             }
             #expect(response.status == .internalServerError)
             #expect(response.body.string.contains("Fleet capacity exceeds the supported range"))
+        }
+    }
+
+    @Test("Heartbeats refreshed during list and overview reads stay online")
+    func heartbeatDuringAgentFetch() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let admin = try await builder.createUser(
+                username: "reader", email: "reader@example.com", isSystemAdmin: true)
+            let token = try await admin.generateAPIKey(on: app.db)
+            let org = try await builder.createOrganization(name: "Heartbeat")
+            let agent = try await makeAgent(
+                name: "node", status: .offline, lastHeartbeat: .distantPast, organization: org, on: app.db)
+            let id = try agent.requireID()
+
+            // In this disposable fixture, every SELECT sees a heartbeat at
+            // the start of that statement, newer than any prior clock read.
+            // This exercises both the candidate scan and separate detail load.
+            let sql = try app.db.requireSQL()
+            try await sql.raw("ALTER TABLE agents RENAME TO heartbeat_agents").run()
+            try await sql.raw("ALTER TABLE heartbeat_agents RENAME COLUMN last_heartbeat TO stored_heartbeat").run()
+            try await sql.raw(
+                "CREATE VIEW agents AS SELECT *, statement_timestamp() AS last_heartbeat FROM heartbeat_agents"
+            ).run()
+
+            for path in ["/api/agents?cursor=&q=online", "/api/agents?limit=1"] {
+                let response = try await app.sendRequest(.GET, path) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                }
+                #expect(response.status == .ok)
+                let page = try response.content.decode(AgentListPage.self)
+                #expect(page.items.map(\.id) == [id])
+                #expect(page.items.first?.isOnline == true)
+                #expect(page.items.first?.status == .online)
+            }
+            let response = try await app.sendRequest(.GET, "/api/agents/reports/overview") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            }
+            #expect(response.status == .ok)
+            let overview = try response.content.decode(AgentOverview.self)
+            #expect(overview.online == 1)
+            #expect(overview.statusCounts == ["online": 1])
+            #expect(overview.capacity.totalCpu == 8)
+            #expect(overview.busiest.map(\.id) == [id])
         }
     }
 
