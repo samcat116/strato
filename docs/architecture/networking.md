@@ -336,11 +336,18 @@ connections. If every candidate fails, the existing bindings stay in place.
 After you turn NAT64 on, a host whose agent is online keeps the gateways it has
 until it reports whether Tayga works. DNS makes translated answers once every
 host that can have a gateway has reported that it does.
-Without an IPv4 default route a host isn't eligible either, but Tayga keeps
-running, so translation continues as soon as the route is back. An agent can take
-up to 5 minutes to notice a lost route
-([#2312](https://github.com/samcat116/strato/issues/2312)).
-A probe checks the local translator. It cannot verify the internet path.
+The same 3-second watch checks for a usable IPv4 default route. Losing it
+makes the host ineligible even when the tunnel still answers. A failed route
+read alone does not trigger a move or establish recovery. During route loss
+the agent keeps a working Strato-managed Tayga, even across an agent restart.
+When the route returns, the agent checks forwarding, firewall rules and the
+tunnel before reporting readiness. These checks cannot verify internet reachability.
+
+The watch interval is not a measured outage. Two-host LAN and BGP tests for
+[#2312](https://github.com/samcat116/strato/issues/2312) are still pending.
+Measure from route removal to the unhealthy report and separately record the
+longest gap in fresh translated HTTP requests. Repeat with an agent restart
+while the route is absent and check that the Tayga process survives.
 
 #### Measured gaps
 

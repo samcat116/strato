@@ -14,18 +14,69 @@ extension NetworkServiceLinux {
     /// Run even when the desired state hasn't changed, before the read-only dependency inspection.
     /// Nil while nothing asks for a translator here, which is no failure.
     func translatorReady() async -> Bool? {
+        await translatorReady(
+            readDefaults: { try await $0.readTranslatorDefaults() },
+            checkLocal: { await $0.checkTranslator() },
+            apply: { await $0.applyTranslator() })
+    }
+
+    func translatorReady(
+        readDefaults: @escaping @Sendable (isolated NetworkServiceLinux) async throws -> String,
+        checkLocal: @escaping @Sendable (isolated NetworkServiceLinux) async -> Void,
+        apply: @escaping @Sendable (isolated NetworkServiceLinux) async -> Void
+    ) async -> Bool? {
         if let translatorTask {
             await translatorTask.value
-        } else if translatorStatus == .ready {
-            await runTranslatorTask { await self.checkTranslator() }
-        } else if isTranslatorWaitingForRoute {
-            await runTranslatorTask { await self.applyTranslator() }
+        } else if translatorStatus == .ready || isTranslatorWaitingForRoute {
+            await runTranslatorTask {
+                await self.refreshTranslator(readDefaults: readDefaults, checkLocal: checkLocal, apply: apply)
+            }
         }
+        guard siteUplink?.translation.runTranslator == true else { return nil }
         return switch translatorStatus {
         case nil, .notNeeded: nil
         case .ready: true
         case .failed: false
         }
+    }
+
+    private func readTranslatorDefaults() async throws -> String {
+        try await run("ip", ["-j", "-4", "route", "show", "default"])
+    }
+
+    private func refreshTranslator(
+        readDefaults: @Sendable (isolated NetworkServiceLinux) async throws -> String,
+        checkLocal: @Sendable (isolated NetworkServiceLinux) async -> Void,
+        apply: @Sendable (isolated NetworkServiceLinux) async -> Void
+    ) async {
+        guard let site = siteUplink, site.translation.runTranslator,
+            let ingress = usesTranslationBridge ? NAT64.bridge : hostUplinkBridge
+        else { return }
+        do {
+            let defaults = try await readDefaults(self)
+            guard site == siteUplink else { return }
+            let links = try NAT64.defaultLinks(defaults, ingress: ingress)
+            guard !links.isEmpty else {
+                waitForTranslatorRoute()
+                return
+            }
+            if isTranslatorWaitingForRoute || !links.isSubset(of: translatorLinks) {
+                // A new route cannot confirm recovery. Reconcile forwarding,
+                // firewall and service, including a fresh tunnel probe.
+                await apply(self)
+                return
+            }
+        } catch {
+            // A failed read is neither a withdrawal nor a recovery.
+            guard site == siteUplink, !isTranslatorWaitingForRoute else { return }
+            logger.debug("Cannot inspect NAT64 default routes: \(error)")
+        }
+        await checkLocal(self)
+    }
+
+    private func waitForTranslatorRoute() {
+        isTranslatorWaitingForRoute = true
+        translatorStatus = .failed("Tayga needs an IPv4 default route on a configured uplink")
     }
 
     private func checkTranslator() async {
@@ -98,7 +149,14 @@ extension NetworkServiceLinux {
             }
             let routing = try await observeRouting(guestDevices: [])
             let (found, hasDefault) = NAT64.egress(routing, ingress: ingress)
-            let links = NAT64.links(found, hasDefault: hasDefault, running: active ? translatorLinks : [])
+            var running: [String] = []
+            if active, !hasDefault,
+                let unit = try? String(contentsOfFile: Self.unitPath, encoding: .utf8),
+                let installed = NAT64.installedLinks(unit: unit, binary: NAT64.binary, ingress: ingress)
+            {
+                running = installed
+            }
+            let links = NAT64.links(found, hasDefault: hasDefault, running: running)
             // Protect both host interfaces before adding an address or starting a service.
             try await nat64Firewall.install(
                 NAT64.firewall(ingress: ingress, addresses: site.translation.addresses.values, links: links))
@@ -114,10 +172,12 @@ extension NetworkServiceLinux {
                 throw NetworkError.invalidConfiguration("Tayga's pool \(NAT64.pool) overlaps \(conflict)")
             }
             guard hasDefault else {
-                isTranslatorWaitingForRoute = true
-                let error = NetworkError.invalidConfiguration("Tayga needs IPv4 internet access and a default route")
-                guard !translatorLinks.isEmpty, Self.ownsTranslatorUnit else { throw error }
-                translatorStatus = .failed(error.localizedDescription)
+                waitForTranslatorRoute()
+                guard !running.isEmpty, Self.ownsTranslatorUnit, await probeTranslator() else {
+                    throw NetworkError.invalidConfiguration("No IPv4 default route or working Tayga to keep")
+                }
+                translatorLinks = running
+                await keepTranslatorGuard()
                 if !wasWaiting { logger.warning("NAT64 has no IPv4 default route; keeping Tayga until it is back") }
                 return
             }
@@ -151,7 +211,9 @@ extension NetworkServiceLinux {
                 try await restartTranslator()
             }
             translatorLinks = links
-            translatorStatus = .ready
+            let defaults = try? await readTranslatorDefaults()
+            guard site == siteUplink else { return }
+            confirmTranslator(defaults: defaults, ingress: ingress)
         } catch {
             // A stale rule set must not leave the translator reachable.
             do { try await removeTranslator() } catch {
@@ -160,6 +222,20 @@ extension NetworkServiceLinux {
             translatorStatus = .failed(error.localizedDescription)
             if !(wasWaiting && isTranslatorWaitingForRoute) { logger.error("Cannot configure NAT64: \(error)") }
         }
+    }
+
+    /// The first snapshot predates systemd work and tunnel retries. An
+    /// inconclusive second read can preserve health, but cannot establish it.
+    func confirmTranslator(defaults: String?, ingress: String) {
+        guard let defaults, let current = try? NAT64.defaultLinks(defaults, ingress: ingress) else {
+            if translatorStatus != .ready { waitForTranslatorRoute() }
+            return
+        }
+        guard !current.isEmpty, current.isSubset(of: translatorLinks) else {
+            waitForTranslatorRoute()
+            return
+        }
+        translatorStatus = .ready
     }
 
     private func writeIfChanged(_ contents: String, at path: String) throws -> Bool {
