@@ -6,12 +6,34 @@ import { useInvalidatingMutation } from "@/lib/hooks/use-invalidating-mutation";
 import { useOrganization } from "@/providers";
 import type { AgentDisconnectUnconfirmed } from "@/types/api";
 
-/** Listing agents is system-admin-only; regular users get a 403. */
+/** A forbidden query should stop polling. */
 export function isAgentsForbidden(error: unknown): boolean {
   return error instanceof ApiError && error.status === 403;
 }
 
 export function useAgents() {
+  return useAgentListQuery([], agentsApi.list);
+}
+
+export function useAgentPage(cursor: string, query: string, filters: string[]) {
+  return useAgentListQuery(["page", cursor, query, filters], (org, signal) =>
+    agentsApi.page(org, cursor, query, filters, signal)
+  );
+}
+
+export function useAgentOverview(hosts: string[], enabled = true) {
+  return useAgentListQuery(
+    ["overview", hosts],
+    (org, signal) => agentsApi.overview(org, hosts, signal),
+    enabled
+  );
+}
+
+function useAgentListQuery<T>(
+  key: unknown[],
+  load: (org: string | undefined, signal: AbortSignal) => Promise<T>,
+  enabled = true
+) {
   const { currentOrg, isLoading: orgLoading } = useOrganization();
   const organizationId = currentOrg?.id;
 
@@ -19,11 +41,11 @@ export function useAgents() {
     // The org id belongs in the key, not just the request: it makes an org
     // switch refetch on its own, rather than relying on switchOrg remembering
     // to invalidate this query.
-    queryKey: ["agents", { orgId: organizationId ?? null }],
-    queryFn: ({ signal }) => agentsApi.list(organizationId, signal),
+    queryKey: ["agents", { orgId: organizationId ?? null }, ...key],
+    queryFn: ({ signal }) => load(organizationId, signal),
     // Wait for org resolution so the first fetch is already scoped — an
     // unscoped fetch would flash the whole fleet before narrowing.
-    enabled: !orgLoading,
+    enabled: enabled && !orgLoading,
     // Poll every 10 seconds — but a 403 is permanent for this session, so
     // don't keep hitting a forbidden endpoint.
     refetchInterval: (query) =>

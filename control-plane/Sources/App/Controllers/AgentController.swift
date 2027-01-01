@@ -21,6 +21,7 @@ struct AgentController: RouteCollection {
 
         // Agent management endpoints
         agents.get(use: listAgents)
+        agents.get("reports", "overview", use: agentOverview)
         agents.get(":agentId", use: getAgent)
         agents.delete(":agentId", use: deregisterAgent)
         agents.post(":agentId", "actions", "force-offline", use: forceAgentOffline)
@@ -653,64 +654,6 @@ struct AgentController: RouteCollection {
     }
 
     // MARK: - Agent Management
-
-    /// GET /api/agents
-    /// Query params: organization_id (optional) — narrows to one org's hierarchy;
-    /// limit/offset (optional) — select the page.
-    func listAgents(req: Request) async throws -> PagedResponse<AgentResponse> {
-        let paging = try ListPaging.decode(from: req)
-        let agents = try await visibleAgents(req: req, matching: req.metadataFilters())
-        return paging.page(agents)
-    }
-
-    /// Every agent the caller may read, newest first, ready for slicing.
-    func visibleAgents(req: Request, matching filters: [MetadataFilter] = []) async throws -> [AgentResponse] {
-        let orgFilter = try await OrganizationAccessService.organizationListFilter(on: req)
-
-        var query = try Agent.query(on: req.db)
-            .filter(filters)
-            .sort(\.$createdAt, .descending)
-            .sort(\.$id, .descending)
-        if let orgFilter {
-            query = query.group(.or) { group in
-                group.filter(\.$organization.$id == orgFilter.organizationID)
-                if !orgFilter.organizationalUnitIDs.isEmpty {
-                    group.filter(\.$organizationalUnit.$id ~~ orgFilter.organizationalUnitIDs)
-                }
-            }
-        }
-        let agents = try await query.all()
-
-        // Everyone is filtered the same way: `view` on the agent, resolved
-        // through agent#parent (their orgs'/OUs' capacity). An admin's
-        // fleet-wide view comes from the tier-1 `platform-system-admin` policy
-        // inside the evaluator, so it is logged and a block can narrow it.
-        // A pre-scoping agent belongs to no organization and is decided on the
-        // platform node instead, as in `requireAgentAction`. An
-        // organization_id filter narrows the query first — see listSites.
-        // The scoped rows are decided in one batch (#687); the scopeless
-        // rows share a single decision on the platform node.
-        let readable = try await req.canFilter(
-            "agent:read",
-            on: agents.compactMap { agent in
-                guard agent.organizationScope != nil, let id = agent.id else { return nil }
-                return IAMNode(type: .agent, id: id)
-            })
-        let hasScopeless = agents.contains { $0.organizationScope == nil }
-        let scopelessReadable = hasScopeless ? try await req.can("agent:read", on: .platform) : false
-        let visible = agents.filter { agent in
-            guard let id = agent.id else { return false }
-            guard agent.organizationScope != nil else { return scopelessReadable }
-            return readable.contains(IAMNode(type: .agent, id: id))
-        }
-
-        let targetVersion = AgentVersionTarget.version(
-            configuration: req.controlPlaneConfiguration)
-        let instant = try await ClusterClock.read(on: req.db)
-        return try visible.map {
-            try AgentResponse(from: $0, targetVersion: targetVersion, at: instant)
-        }
-    }
 
     func getAgent(req: Request) async throws -> AgentResponse {
         let agentId = try req.requireUUIDParameter("agentId", reason: "Invalid agent ID")

@@ -1,29 +1,28 @@
 import Link from "next/link";
-import type { Agent, VM } from "@/types/api";
+import type { VM } from "@/types/api";
 import { VMStatusBadge } from "@/components/vms/vm-status-badge";
 import { formatAge, vmStatusDots } from "./constants";
 
 interface RecentInstancesProps {
   vms: VM[];
-  agents: Agent[];
+  agentNames: Record<string, string>;
   /** Hide the agent column for users who cannot list agents. */
   showAgent?: boolean;
 }
 
-export function RecentInstances({ vms, agents, showAgent = true }: RecentInstancesProps) {
+export function recentInstances(vms: VM[]) {
+  return [...vms]
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, 6);
+}
+
+export function RecentInstances({ vms, agentNames, showAgent = true }: RecentInstancesProps) {
   const grid = `grid min-w-[720px] items-center gap-3.5 ${
     showAgent
       ? "grid-cols-[12px_1.6fr_1fr_1fr_1fr_0.6fr_0.8fr]"
       : "grid-cols-[12px_1.6fr_1.2fr_1fr_0.6fr_0.8fr]"
   }`;
-  // Case-insensitive: hypervisorId is stored as text and may not match the
-  // agent UUID's casing.
-  const agentNames = new Map(agents.map((a) => [a.id.toLowerCase(), a.name]));
-  const recent = [...vms]
-    .sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    )
-    .slice(0, 6);
+  const recent = recentInstances(vms);
 
   return (
     <div className="overflow-x-auto rounded-[11px] border border-border bg-card">
@@ -57,7 +56,7 @@ export function RecentInstances({ vms, agents, showAgent = true }: RecentInstanc
           </div>
           {recent.map((vm) => {
             const agentName = vm.hypervisorId
-              ? (agentNames.get(vm.hypervisorId.toLowerCase()) ?? "—")
+              ? (agentNames[vm.hypervisorId.toLowerCase()] ?? "—")
               : "—";
             return (
               <Link
