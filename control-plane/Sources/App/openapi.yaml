@@ -2349,11 +2349,24 @@ paths:
               schema:
                 type: string
                 format: binary
+        "206":
+          description: The bytes that the `Range` header asked for.
+          headers:
+            Content-Range:
+              description: The bytes sent and the full size, such as `bytes 0-1023/4096`.
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "416": { $ref: "#/components/responses/RangeNotSatisfiable" }
     put:
       operationId: uploadSnapshotArtifact
       summary: Upload a snapshot artifact
@@ -2500,7 +2513,7 @@ paths:
       summary: Download image artifact bytes
       description: |
         Streams raw bytes. Authenticated either by a user session or, for
-        agents, a forwarded SPIFFE SVID client certificate over mTLS.
+        agents, a forwarded SPIFFE SVID client certificate over mTLS. Supports `Range`.
       tags: [Images]
       responses:
         "200":
@@ -2510,10 +2523,23 @@ paths:
               schema:
                 type: string
                 format: binary
+        "206":
+          description: The bytes that the `Range` header asked for.
+          headers:
+            Content-Range:
+              description: The bytes sent and the full size, such as `bytes 0-1023/4096`.
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "416": { $ref: "#/components/responses/RangeNotSatisfiable" }
   /api/projects/{projectID}/images/{imageID}/status:
     parameters:
       - $ref: "#/components/parameters/ProjectID"
@@ -12838,6 +12864,17 @@ components:
             $ref: "#/components/schemas/Error"
     PayloadTooLarge:
       description: The uploaded body exceeded the size limit.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    RangeNotSatisfiable:
+      description: The requested range starts at or after the end of the file.
+      headers:
+        Content-Range:
+          description: The full size of the file, such as `bytes */4096`.
+          schema:
+            type: string
       content:
         application/json:
           schema:

@@ -109,10 +109,10 @@ struct S3ImageObjectStore: ImageObjectStore {
             throw Abort(.internalServerError, reason: "Could not determine object size")
         }
 
-        // Resolve the range against the real object size before asking S3, so an
-        // unsatisfiable or malformed header degrades to a full-object response
-        // instead of an S3 error surfacing as a 500.
-        let range = ByteRangeRequest.parse(req.headers.first(name: .range), totalSize: totalSize)
+        // Resolve the range against the real object size before asking S3, so a
+        // malformed header degrades to a full-object response and an
+        // unsatisfiable one to a 416, instead of an S3 error surfacing as a 500.
+        let range = try ByteRangeRequest.parse(req.headers.first(name: .range), totalSize: totalSize)
 
         let object: S3.GetObjectOutput
         do {

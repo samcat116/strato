@@ -2,6 +2,7 @@ import Foundation
 import NIOCore
 import Testing
 import Vapor
+import VaporTesting
 
 @testable import App
 
@@ -113,6 +114,47 @@ final class ImageObjectStoreTests {
                 #expect(response.headers.contentType == .binary)
                 let received = try await response.body.collect(on: request.eventLoop).get()
                 #expect(received == Self.buffer("artifact"))
+            }
+        } catch {
+            try? await app.asyncShutdown()
+            throw error
+        }
+        try await app.asyncShutdown()
+    }
+
+    @Test(
+        "Filesystem downloads serve ranges up to the last byte and refuse ones past it",
+        arguments: [
+            ("bytes=4-", "4-7", "4567"),
+            ("bytes=7-", "7-7", "7"),
+            ("bytes=6-8", "6-7", "67"),
+            ("bytes=6-500", "6-7", "67"),
+            ("bytes=-500", "0-7", "01234567"),
+            ("bytes=8-", nil, nil),
+            ("Bytes=8-", nil, nil),
+            ("bytes=8-9", nil, nil),
+            ("bytes=500-", nil, nil),
+            ("bytes=8", "", "01234567"),
+        ] as [(String, String?, String?)])
+    func rangedDownloads(header: String, served: String?, content: String?) async throws {
+        let root = try Self.createTempStorageDirectory()
+        defer { Self.cleanupTempStorageDirectory(root) }
+        let store = FilesystemImageObjectStore(rootPath: root)
+        try await Self.write("01234567", to: "p/i/disk.img", in: store)
+        let app = try await Application.make(.testing)
+        do {
+            app.get("download") { try await store.stream(key: "p/i/disk.img", filename: "disk.img", on: $0) }
+            try await app.test(.GET, "download", headers: ["Range": header]) { response in
+                let contentRange = response.headers.first(name: .contentRange)
+                if let served, let content {
+                    #expect(response.status == (served.isEmpty ? .ok : .partialContent))
+                    #expect(contentRange == (served.isEmpty ? nil : "bytes \(served)/8"))
+                    #expect(response.body.string == content)
+                    #expect(response.headers[.contentLength] == ["\(content.utf8.count)"])
+                } else {
+                    #expect(response.status == .rangeNotSatisfiable)
+                    #expect(contentRange == "bytes */8")
+                }
             }
         } catch {
             try? await app.asyncShutdown()
@@ -433,21 +475,35 @@ struct ByteRangeRequestTests {
             ("bytes=-20", 80, 99),
             ("bytes=-500", 0, 99),
             ("bytes=90-500", 90, 99),
+            ("bytes=99-", 99, 99),
         ] as [(String, Int64, Int64)])
-    func satisfiableRanges(header: String, start: Int64, end: Int64) {
-        #expect(ByteRangeRequest.parse(header, totalSize: 100) == ByteRangeRequest(start: start, end: end))
+    func satisfiableRanges(header: String, start: Int64, end: Int64) throws {
+        #expect(try ByteRangeRequest.parse(header, totalSize: 100) == ByteRangeRequest(start: start, end: end))
     }
 
     /// Answering several ranges would need a multipart/byteranges body; serving
     /// the whole object is a legal response and no agent asks for them.
     @Test(
-        "An absent, unsatisfiable, multiple or malformed range serves the whole object",
+        "An absent, multiple or malformed range serves the whole object",
         arguments: [
-            nil, "bytes=100-", "bytes=500-600", "bytes=0-9,20-29",
-            "items=0-9", "bytes=abc-def", "bytes=", "bytes=20-10",
+            nil, "bytes=0-9,20-29", "items=0-9", "bytes=abc-def", "bytes=", "bytes=20-10", "bytes=200-150",
         ])
-    func wholeObjectRanges(header: String?) {
-        #expect(ByteRangeRequest.parse(header, totalSize: 100) == nil)
+    func wholeObjectRanges(header: String?) throws {
+        #expect(try ByteRangeRequest.parse(header, totalSize: 100) == nil)
+    }
+
+    @Test(
+        "A range that selects no byte is refused with the object's size",
+        arguments: [
+            ("bytes=100-", 100), ("bytes=100-100", 100), ("bytes=500-600", 100), ("bytes=-0", 100),
+            ("bytes=0-", 0), ("bytes=-5", 0),
+        ] as [(String, Int64)])
+    func unsatisfiableRanges(header: String, totalSize: Int64) throws {
+        let error = try #require(throws: Abort.self) {
+            try ByteRangeRequest.parse(header, totalSize: totalSize)
+        }
+        #expect(error.status == .rangeNotSatisfiable)
+        #expect(error.headers.first(name: .contentRange) == "bytes */\(totalSize)")
     }
 
     @Test("Header and Content-Range round-trip")

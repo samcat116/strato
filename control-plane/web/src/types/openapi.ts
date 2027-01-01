@@ -1463,7 +1463,7 @@ export interface paths {
         /**
          * Download image artifact bytes
          * @description Streams raw bytes. Authenticated either by a user session or, for
-         *     agents, a forwarded SPIFFE SVID client certificate over mTLS.
+         *     agents, a forwarded SPIFFE SVID client certificate over mTLS. Supports `Range`.
          */
         get: operations["downloadImage"];
         put?: never;
@@ -14196,6 +14196,17 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description The requested range starts at or after the end of the file. */
+        RangeNotSatisfiable: {
+            headers: {
+                /** @description The full size of the file, such as `bytes *\/4096`. */
+                "Content-Range"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description Strato may not connect to the transmitter's URL, or the stream's delivery method doesn't fit: polling needs a stream that polls, and push a public address of this installation. */
         UnusableTransmitter: {
             headers: {
@@ -16889,11 +16900,23 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
+            /** @description The bytes that the `Range` header asked for. */
+            206: {
+                headers: {
+                    /** @description The bytes sent and the full size, such as `bytes 0-1023/4096`. */
+                    "Content-Range"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            416: components["responses"]["RangeNotSatisfiable"];
         };
     };
     uploadSnapshotArtifact: {
@@ -17107,10 +17130,22 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
+            /** @description The bytes that the `Range` header asked for. */
+            206: {
+                headers: {
+                    /** @description The bytes sent and the full size, such as `bytes 0-1023/4096`. */
+                    "Content-Range"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            416: components["responses"]["RangeNotSatisfiable"];
         };
     };
     getImageStatus: {
