@@ -12,6 +12,9 @@ on:
       - "deploy/compose/nginx.conf"
       - ".github/scripts/test-control-plane-route-parity.py"
       - "deploy/compose/tests/envoy-key-exchange-test.sh"
+      - "deploy/compose/tests/envoy-budgets-test.py"
+      - "deploy/compose/spiffe/envoy.yaml"
+      - "deploy/compose/docker-compose.yml"
       - "deploy/compose/tests/key-service-test.sh"
       - "deploy/compose/key-service/strato.hcl"
       - "deploy/compose/prometheus/strato.rules.yml"
@@ -24,6 +27,9 @@ on:
       - "deploy/compose/nginx.conf"
       - ".github/scripts/test-control-plane-route-parity.py"
       - "deploy/compose/tests/envoy-key-exchange-test.sh"
+      - "deploy/compose/tests/envoy-budgets-test.py"
+      - "deploy/compose/spiffe/envoy.yaml"
+      - "deploy/compose/docker-compose.yml"
       - "deploy/compose/tests/key-service-test.sh"
       - "deploy/compose/key-service/strato.hcl"
       - "deploy/compose/prometheus/strato.rules.yml"
@@ -361,6 +367,7 @@ jobs:
           # listener down for every Kubernetes deployment. Two renders: with the
           # bundled Prometheus and with an external one.
           python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+          VALIDATE_ENVOY=1 python3 deploy/compose/tests/envoy-budgets-test.py
           for render in spire external-monitoring; do
             python3 - "$render" <<'EOF'
           import sys, yaml

@@ -213,6 +213,17 @@ static_resources:
                         # deliberately well under it; raise that and this needs
                         # an explicit per-route idle_timeout.
                         - match:
+                            path: "/agent/ws"
+                          route:
+                            cluster: agent_persistent
+                            timeout: 0s
+                        - match:
+                            path: "/agent/desired-state"
+                          route:
+                            cluster: agent_persistent
+                            timeout: 0s
+                        # Other agent calls retain their timeout and use the general pool.
+                        - match:
                             prefix: "/agent/"
                           route:
                             cluster: control_plane_upstream
@@ -290,8 +301,35 @@ static_resources:
       connect_timeout: 5s
       type: STATIC
       lb_policy: ROUND_ROBIN
+      circuit_breakers:
+        thresholds:
+          - priority: DEFAULT
+            max_connections: 1024
+            max_requests: 1024
+            max_pending_requests: 256
       load_assignment:
         cluster_name: control_plane_upstream
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: 127.0.0.1
+                      port_value: 8080
+
+    # Separate pool so parked polls and WebSockets cannot queue short calls.
+    - name: agent_persistent
+      connect_timeout: 5s
+      type: STATIC
+      lb_policy: ROUND_ROBIN
+      circuit_breakers:
+        thresholds:
+          - priority: DEFAULT
+            max_connections: 2048
+            max_requests: 2048
+            max_pending_requests: 512
+      load_assignment:
+        cluster_name: agent_persistent
         endpoints:
           - lb_endpoints:
               - endpoint:

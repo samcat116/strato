@@ -1027,6 +1027,17 @@ spire:
         - X25519MLKEM768
         - X25519
         - P-256
+    # HTTP/1.1 upstream budgets per sidecar. Size for the busiest survivor
+    # (docs/deployment/kubernetes.md, "Agent connection budgets").
+    circuitBreakers:
+      persistent:
+        maxConnections: 2048
+        maxRequests: 2048
+        maxPendingRequests: 512
+      general:
+        maxConnections: 1024
+        maxRequests: 1024
+        maxPendingRequests: 256
     # Port for agent mTLS connections
     agentPort: 8443
     # Port for Envoy health checks

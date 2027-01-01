@@ -292,7 +292,24 @@ services:
     # X25519MLKEM768 group used for hybrid post-quantum key exchange in
     # spiffe/envoy.yaml. tests/envoy-key-exchange-test.sh checks the handshake.
     image: envoyproxy/envoy:v1.40.2
-    command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "info"]
+    # Runtime overrides for the static thresholds in spiffe/envoy.yaml.
+    command:
+      - -c
+      - /etc/envoy/envoy.yaml
+      - --log-level
+      - info
+      - --config-yaml
+      - |
+        layered_runtime:
+          layers:
+            - name: upstream_limits
+              static_layer:
+                circuit_breakers.agent_persistent.default.max_connections: ${ENVOY_PERSISTENT_MAX_CONNECTIONS:-2048}
+                circuit_breakers.agent_persistent.default.max_requests: ${ENVOY_PERSISTENT_MAX_REQUESTS:-2048}
+                circuit_breakers.agent_persistent.default.max_pending_requests: ${ENVOY_PERSISTENT_MAX_PENDING_REQUESTS:-512}
+                circuit_breakers.control_plane_upstream.default.max_connections: ${ENVOY_GENERAL_MAX_CONNECTIONS:-1024}
+                circuit_breakers.control_plane_upstream.default.max_requests: ${ENVOY_GENERAL_MAX_REQUESTS:-1024}
+                circuit_breakers.control_plane_upstream.default.max_pending_requests: ${ENVOY_GENERAL_MAX_PENDING_REQUESTS:-256}
     network_mode: "service:control-plane-netns"
     volumes:
       - ./spiffe/envoy.yaml:/etc/envoy/envoy.yaml:ro
