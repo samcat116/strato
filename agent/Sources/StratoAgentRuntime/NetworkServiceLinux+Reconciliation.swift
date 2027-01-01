@@ -124,6 +124,7 @@ extension NetworkServiceLinux {
 
         guard authoritative else {
             stopGatewayWatch()
+            await stopBackendWatch()
             lastObservedLoadBalancers = nil
             logger.debug("Not the site's network topology authority; skipping network reconciliation")
             // Membership is per-VM state this host owns even without topology
@@ -154,6 +155,7 @@ extension NetworkServiceLinux {
             // DNS, security-group or ACL writes. Every network and group is
             // reported failed at its desired generation, which keeps their
             // last converged generation in place.
+            await stopBackendWatch()
             lastObservedLoadBalancers = nil
             pass = AuthoritativeTopologyPass(
                 networkFailures: [failure],
@@ -1000,6 +1002,7 @@ extension NetworkServiceLinux {
                         current.filter(\.externalAccess).map { validatedProtocolUUID($0.networkID) })))
         }
 
+        await stopBackendWatch()
         let loadBalancerOutcome = await LoadBalancerReconciler.reconcileWithOutcome(
             networks: current,
             actuator: self,
@@ -1007,6 +1010,7 @@ extension NetworkServiceLinux {
             protectedNetworkIDs: Set(stale.map { validatedProtocolUUID($0.networkID) }))
         lastObservedLoadBalancers = loadBalancerOutcome.observations
         networkFailures.append(contentsOf: loadBalancerOutcome.networkFailures)
+        startBackendWatch()
         #else
         lastObservedLoadBalancers = nil
         #endif

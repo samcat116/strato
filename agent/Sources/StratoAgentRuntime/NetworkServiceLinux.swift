@@ -118,6 +118,9 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     /// report the last known-good generation without falsely advancing it.
     var securityGroupGenerations: [UUID: Int64] = [:]
     var lastObservedLoadBalancers: [ObservedLoadBalancerState]?
+    /// By load balancer id. See `NetworkServiceLinux+BackendWatch.swift`.
+    var loadBalancersWithWaitingBackends: [UUID: WatchedLoadBalancer] = [:]
+    var backendWatchTask: Task<Void, Never>?
 
     #if os(Linux)
     var ovnManager: OVNManager?

@@ -78,19 +78,7 @@ public enum LoadBalancerBackendHealthMapper {
         }
         let backendPorts = Set(desired.listeners.values.map(\.backendPort))
         return desired.backends.values.map { backend in
-            let logicalPort =
-                backend.hasVmID && backend.hasNicIndex
-                ? OVNNaming.vmPortName(vmId: backend.vmID, nicIndex: Int(backend.nicIndex)) : nil
-            let matching = monitors.filter { monitor in
-                (monitor.monitorType == nil || monitor.monitorType == "load-balancer")
-                    && monitor.ipAddress == backend.ipAddress
-                    && backendPorts.contains(Int64(monitor.port))
-                    && (monitor.protocolName == nil
-                        || monitor.protocolName == desired.protocolName)
-                    && (logicalPort == nil || monitor.logicalPort == logicalPort)
-                    && (!backend.hasHealthCheckSourceIp
-                        || monitor.sourceIP == backend.healthCheckSourceIp)
-            }
+            let matching = Self.monitors(monitors, of: backend, in: desired)
             guard !matching.isEmpty else {
                 // ovn-northd has not materialized a monitor yet (or this is an
                 // off-platform endpoint with no logical-port mapping).
@@ -114,6 +102,27 @@ public enum LoadBalancerBackendHealthMapper {
             }
             return ObservedLoadBalancerBackend(
                 id: validatedProtocolUUID(backend.id), healthStatus: health, lastCheckedAt: observedAt)
+        }
+    }
+
+    /// The monitors that OVN keeps for one backend, at most one for each of its ports.
+    static func monitors(
+        _ monitors: [LoadBalancerServiceMonitorObservation],
+        of backend: DesiredLoadBalancerBackend, in desired: DesiredLoadBalancer
+    ) -> [LoadBalancerServiceMonitorObservation] {
+        let backendPorts = Set(desired.listeners.values.map(\.backendPort))
+        let logicalPort =
+            backend.hasVmID && backend.hasNicIndex
+            ? OVNNaming.vmPortName(vmId: backend.vmID, nicIndex: Int(backend.nicIndex)) : nil
+        return monitors.filter { monitor in
+            (monitor.monitorType == nil || monitor.monitorType == "load-balancer")
+                && monitor.ipAddress == backend.ipAddress
+                && backendPorts.contains(Int64(monitor.port))
+                && (monitor.protocolName == nil
+                    || monitor.protocolName == desired.protocolName)
+                && (logicalPort == nil || monitor.logicalPort == logicalPort)
+                && (!backend.hasHealthCheckSourceIp
+                    || monitor.sourceIP == backend.healthCheckSourceIp)
         }
     }
 }
