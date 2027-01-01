@@ -236,6 +236,27 @@ struct ResourceClassPlacementTests {
         #expect(diskReason.contains("disk 1073741823 B free, needs 1073741824 B"))
     }
 
+    @Test("Capacity failures include both raw shortages and hosts exhausted by reservations")
+    func mixedReservationShortfalls() async throws {
+        let logger = Logger(label: "mixed-shortfalls")
+        let scheduler = SchedulerService(logger: logger)
+        let coordination = CoordinationService(store: InMemoryCoordinationStore(), logger: logger)
+        let wanted = try requirements(.guaranteed)
+        let reserved = host("reserved")
+        _ = try await scheduler.selectAndReserveAgent(
+            requirements: wanted, vmId: "first", from: [reserved], coordination: coordination)
+        let outside = SchedulerServiceTests().createTestAgent(name: "outside", availableCPU: 0)
+        do {
+            _ = try await scheduler.selectAndReserveAgent(
+                requirements: wanted, vmId: "second", from: [host("full", availableCPU: 0), reserved, outside],
+                coordination: coordination)
+            Issue.record("Both eligible hosts lack CPU")
+        } catch let error as SchedulerError {
+            #expect(error.description.hasSuffix("full, reserved: CPU 0 vCPU free, needs 1 vCPU"))
+            #expect(!error.description.contains("outside"))
+        }
+    }
+
     @Test("Repeated shortfalls share a description and large fleets have bounded output")
     func boundedShortfalls() throws {
         let hosts = (0..<500).map { host("host-\($0)", availableCPU: 0) }

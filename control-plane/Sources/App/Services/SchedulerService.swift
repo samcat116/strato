@@ -635,8 +635,19 @@ final class SchedulerService: Sendable {
                     best <= unread.leastUtilization + UnreadHosts.rounding
                 else { return nil }
             }
-            let selectedId = try selectAgent(
-                requirements: requirements, from: adjusted, strategy: strategy, vmName: vmName)
+            let selectedId: String
+            do {
+                selectedId = try selectAgent(
+                    requirements: requirements, from: adjusted, strategy: strategy, vmName: vmName)
+            } catch SchedulerError.insufficientResources where eligibleAgents.count < agents.count {
+                // Selection only saw hosts with enough raw capacity. Include those already
+                // short before the reservation read, without disclosing incompatible hosts.
+                let compatible = try compatibleAgents(agents, for: requirements)
+                let available = compatible.map { agent in
+                    reservations[agent.id].map { agent.subtractingReservations($0) } ?? agent
+                }
+                throw SchedulerError.insufficientResources(required: requirements, available: available)
+            }
 
             // The atomic reserve checks against the agent's *raw* reported
             // availability — the store re-subtracts reservations itself, so
@@ -753,6 +764,24 @@ final class SchedulerService: Sendable {
     func filterEligibleAgents(
         _ agents: [SchedulableAgent],
         for requirements: VMPlacementRequirements
+    ) throws -> [SchedulableAgent] {
+        let classCapable = try compatibleAgents(agents, for: requirements)
+
+        let eligible = classCapable.filter { agent in
+            agent.availableCPUMicroUnits >= requirements.effectiveCPU
+                && agent.availableMemory >= requirements.effectiveMemory(on: agent)
+                && agent.availableDisk >= requirements.disk
+        }
+        guard !eligible.isEmpty else {
+            throw SchedulerError.insufficientResources(required: requirements, available: classCapable)
+        }
+
+        return eligible
+    }
+
+    /// Apply every eligibility constraint except the capacity check.
+    private func compatibleAgents(
+        _ agents: [SchedulableAgent], for requirements: VMPlacementRequirements
     ) throws -> [SchedulableAgent] {
         if let snapshot = requirements.resourceClass {
             if let siteID = requirements.siteID, siteID != UUID(uuidString: snapshot.siteID) {
@@ -916,18 +945,7 @@ final class SchedulerService: Sendable {
             throw SchedulerError.metadataServiceUnsatisfied(eligibleAgents: networkCapable.count)
         }
 
-        let classCapable = try admitting(requirements, among: metadataCapable)
-
-        let eligible = classCapable.filter { agent in
-            agent.availableCPUMicroUnits >= requirements.effectiveCPU
-                && agent.availableMemory >= requirements.effectiveMemory(on: agent)
-                && agent.availableDisk >= requirements.disk
-        }
-        guard !eligible.isEmpty else {
-            throw SchedulerError.insufficientResources(required: requirements, available: classCapable)
-        }
-
-        return eligible
+        return try admitting(requirements, among: metadataCapable)
     }
 
     /// The hosts that take this workload's resource class right now. Guaranteed
