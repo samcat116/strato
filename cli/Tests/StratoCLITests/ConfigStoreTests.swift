@@ -46,6 +46,20 @@ struct ConfigStoreTests {
             #expect(loaded == CLIConfig())
         }
     }
+
+    @Test("XDG_CONFIG_HOME comes before HOME, and HOME before the account's home folder")
+    func testDefaultDirectory() {
+        func path(_ environment: [String: String]) -> String {
+            ConfigStore.defaultDirectory(environment: environment).path
+        }
+        let account = FileManager.default.homeDirectoryForCurrentUser.path
+
+        #expect(path(["XDG_CONFIG_HOME": "/xdg", "HOME": "/job"]) == "/xdg/strato")
+        #expect(path(["HOME": "/job"]) == "/job/.config/strato")
+        #expect(path(["XDG_CONFIG_HOME": "", "HOME": "/job"]) == "/job/.config/strato")
+        #expect(path([:]) == "\(account)/.config/strato")
+        #expect(path(["HOME": ""]) == "\(account)/.config/strato")
+    }
 }
 
 @Suite("CredentialStore")
