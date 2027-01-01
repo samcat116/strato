@@ -23,6 +23,8 @@ extension Agent {
         guard !shutdownRequested else { return }
 
         protocolAgreement = nil
+        backendHealthSession = nil
+        pendingHealthReports.removeAll()
         let stoppedPoller = desiredStatePoller
         desiredStatePoller = nil
 
@@ -49,6 +51,7 @@ extension Agent {
         }
 
         await stoppedPoller?.stop()
+        await (networkService as? NetworkServiceLinux)?.invalidateBackendWatch()
         await quiesceConnectionScopedState()
         guard disposition == .startLoop else { return }
         guard isRunning else {

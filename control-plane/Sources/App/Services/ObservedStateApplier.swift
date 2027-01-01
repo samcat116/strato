@@ -612,6 +612,9 @@ struct ObservedStateApplier {
                 loadBalancer.lastError = observed.optionalLastError
                 try await loadBalancer.save(on: tx)
 
+                // The convergence cursor can lag desired state. A health result
+                // for old listeners or port mappings cannot describe the new ones.
+                guard observed.observedGeneration == loadBalancer.generation else { return }
                 for backendObservation in observed.backends.values {
                     let health: LoadBalancerBackendHealth =
                         switch backendObservation.healthStatus {

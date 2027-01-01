@@ -40,6 +40,9 @@ extension NetworkServiceLinux {
             logger.error("Invalid network desired state; skipping reconciliation")
             return .noOpinion
         }
+        // Drain the old writer before changing tenure or replacing placements.
+        await stopBackendWatch()
+        lastObservedLoadBalancers = nil
         self.siteUplink = await acceptedUplink(siteUplink, networks: networks, authoritative: authoritative)
         topologyAuthority = authoritative
         topologyEpoch = authoritative ? networkController?.epoch : nil
@@ -1009,7 +1012,6 @@ extension NetworkServiceLinux {
                         current.filter(\.externalAccess).map { validatedProtocolUUID($0.networkID) })))
         }
 
-        await stopBackendWatch()
         let loadBalancerOutcome = await LoadBalancerReconciler.reconcileWithOutcome(
             networks: current,
             actuator: self,
