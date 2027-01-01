@@ -30,7 +30,7 @@ protocol ImageObjectStore: Sendable {
     func size(key: String) async throws -> Int64
 
     /// Builds a download response for `key`, honouring a `Range` request header
-    /// as `ByteRangeRequest.parse` reads it.
+    /// as `ByteRangeRequest.requested` reads it.
     ///
     /// Implementations must NOT set `Content-Length` themselves. See
     /// `FilesystemImageObjectStore.stream` for the incident this rule comes from.
@@ -131,6 +131,13 @@ struct ByteRangeRequest: Equatable {
     var start: Int64
     /// Inclusive last byte, or nil for "to the end".
     var end: Int64?
+
+    /// The range `req` asks for, as `parse` reads it. A `Range` header means
+    /// something only on a GET, and GET routes answer HEAD requests too.
+    static func requested(by req: Request, totalSize: Int64) throws -> ByteRangeRequest? {
+        guard req.method == .GET else { return nil }
+        return try parse(req.headers.first(name: .range), totalSize: totalSize)
+    }
 
     /// Parses `bytes=start-end`, `bytes=start-`, or `bytes=-suffixLength`
     /// against a known total size. Returns nil when the header is absent or

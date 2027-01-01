@@ -1,5 +1,7 @@
 import Foundation
 import NIOCore
+import NIOHTTP1
+import SotoS3
 import Testing
 import Vapor
 import VaporTesting
@@ -49,6 +51,30 @@ final class ImageObjectStoreTests {
 
         func snapshot() -> Counts {
             counts
+        }
+    }
+
+    /// Answers for one 8-byte object, so the store runs without a server.
+    private struct EightByteBucket: AWSHTTPClient {
+        static let content = "01234567"
+
+        func execute(
+            request: AWSHTTPRequest, timeout: TimeAmount, logger: Logger
+        ) async throws -> AWSHTTPResponse {
+            if request.method == .HEAD {
+                return AWSHTTPResponse(status: .ok, headers: ["Content-Length": "8"])
+            }
+            guard let range = request.headers.first(name: "Range") else {
+                return AWSHTTPResponse(
+                    status: .ok, headers: [:], body: .init(buffer: ImageObjectStoreTests.buffer(Self.content)))
+            }
+            let bounds = range.dropFirst("bytes=".count).split(separator: "-").compactMap { Int($0) }
+            guard bounds.count == 2, bounds[0] <= bounds[1], bounds[1] < 8 else {
+                return AWSHTTPResponse(status: .rangeNotSatisfiable, headers: [:])
+            }
+            let slice = String(Array(Self.content)[bounds[0]...bounds[1]])
+            return AWSHTTPResponse(
+                status: .partialContent, headers: [:], body: .init(buffer: ImageObjectStoreTests.buffer(slice)))
         }
     }
 
@@ -123,8 +149,9 @@ final class ImageObjectStoreTests {
     }
 
     @Test(
-        "Filesystem downloads serve ranges up to the last byte and refuse ones past it",
-        arguments: [
+        "Downloads serve ranges up to the last byte and refuse ones past it",
+        arguments: ["filesystem", "s3"],
+        [
             ("bytes=4-", "4-7", "4567"),
             ("bytes=7-", "7-7", "7"),
             ("bytes=6-8", "6-7", "67"),
@@ -136,13 +163,24 @@ final class ImageObjectStoreTests {
             ("bytes=500-", nil, nil),
             ("bytes=8", "", "01234567"),
         ] as [(String, String?, String?)])
-    func rangedDownloads(header: String, served: String?, content: String?) async throws {
+    func rangedDownloads(backend: String, range: (String, String?, String?)) async throws {
+        let (header, served, content) = range
         let root = try Self.createTempStorageDirectory()
         defer { Self.cleanupTempStorageDirectory(root) }
-        let store = FilesystemImageObjectStore(rootPath: root)
-        try await Self.write("01234567", to: "p/i/disk.img", in: store)
+        let aws = AWSClient(
+            credentialProvider: .static(accessKeyId: "test", secretAccessKey: "test"),
+            httpClient: EightByteBucket())
         let app = try await Application.make(.testing)
         do {
+            let store: any ImageObjectStore
+            if backend == "s3" {
+                store = S3ImageObjectStore(
+                    s3: S3(client: aws, region: .useast1, endpoint: "http://s3.test"), bucket: "images")
+            } else {
+                let files = FilesystemImageObjectStore(rootPath: root)
+                try await Self.write(EightByteBucket.content, to: "p/i/disk.img", in: files)
+                store = files
+            }
             app.get("download") { try await store.stream(key: "p/i/disk.img", filename: "disk.img", on: $0) }
             try await app.test(.GET, "download", headers: ["Range": header]) { response in
                 let contentRange = response.headers.first(name: .contentRange)
@@ -150,16 +188,27 @@ final class ImageObjectStoreTests {
                     #expect(response.status == (served.isEmpty ? .ok : .partialContent))
                     #expect(contentRange == (served.isEmpty ? nil : "bytes \(served)/8"))
                     #expect(response.body.string == content)
-                    #expect(response.headers[.contentLength] == ["\(content.utf8.count)"])
+                    // The S3 body streams without a length, so only the
+                    // filesystem response has one to get wrong.
+                    if backend == "filesystem" {
+                        #expect(response.headers[.contentLength] == ["\(content.utf8.count)"])
+                    }
                 } else {
                     #expect(response.status == .rangeNotSatisfiable)
                     #expect(contentRange == "bytes */8")
                 }
             }
+            // A range means nothing on a HEAD, which the same route answers.
+            try await app.test(.HEAD, "download", headers: ["Range": header]) { response in
+                #expect(response.status == .ok)
+                #expect(!response.headers.contains(name: .contentRange))
+            }
         } catch {
+            try? await aws.shutdown()
             try? await app.asyncShutdown()
             throw error
         }
+        try await aws.shutdown()
         try await app.asyncShutdown()
     }
 
