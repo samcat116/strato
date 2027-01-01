@@ -71,7 +71,7 @@ public actor BucketCredentials {
     static let interval: Duration = .seconds(60)
     /// A guest that keeps asking doesn't make the host ask the gateway each time.
     static let pause: TimeInterval = 5
-    private static let maxAtOnce = 8
+    static let maxAtOnce = 8
 
     /// Gets a VM's identity token for `InstanceBucketAccess.audience`.
     public typealias TokenSource = @Sendable (_ vmID: UUID) async throws -> String
@@ -80,6 +80,8 @@ public actor BucketCredentials {
     private let token: TokenSource
     private let makeTransport: TransportFactory
     private let now: @Sendable () -> Date
+    /// Off in tests that do every sweep themselves.
+    private let sweepsByItself: Bool
     private let logger: Logger
 
     private var wanted: [UUID: InstanceBucketAccess] = [:]
@@ -96,11 +98,12 @@ public actor BucketCredentials {
 
     init(
         token: @escaping TokenSource, makeTransport: @escaping TransportFactory,
-        now: @escaping @Sendable () -> Date, logger: Logger
+        now: @escaping @Sendable () -> Date, sweepsByItself: Bool = true, logger: Logger
     ) {
         self.token = token
         self.makeTransport = makeTransport
         self.now = now
+        self.sweepsByItself = sweepsByItself
         self.logger = logger
     }
 
@@ -118,6 +121,7 @@ public actor BucketCredentials {
             renewal = nil
             return
         }
+        guard sweepsByItself else { return }
         if renewal == nil {
             renewal = Task { [weak self] in
                 while !Task.isCancelled {
@@ -146,17 +150,22 @@ public actor BucketCredentials {
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<Self.maxAtOnce {
                 guard let id = due.popFirst() else { break }
-                group.addTask { _ = try? await self.fetch(id) }
+                group.addTask { _ = try? await self.fetch(id, renewing: true) }
             }
             while await group.next() != nil {
                 guard let id = due.popFirst(), !Task.isCancelled else { continue }
-                group.addTask { _ = try? await self.fetch(id) }
+                group.addTask { _ = try? await self.fetch(id, renewing: true) }
             }
         }
     }
 
     /// Requests that arrive meanwhile share one exchange.
-    private func fetch(_ id: UUID) async throws -> TemporaryS3Credentials {
+    private func fetch(_ id: UUID, renewing: Bool = false) async throws -> TemporaryS3Credentials {
+        // A request from the VM or another sweep can finish while this VM
+        // waits for a worker. Check again on the actor before starting work.
+        if renewing, let current = known[id], current.expiresAt > now().addingTimeInterval(Self.margin) {
+            return current
+        }
         if let running = fetches[id] { return try await running.task.value }
         guard let access = wanted[id] else { throw GuestIdentityMintingError.unavailable }
         let task = Task { [token, makeTransport] in
