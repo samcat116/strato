@@ -33,25 +33,26 @@ public struct SandboxIdleSampler: Sendable {
             highestGuestIdentity = identity
             highestGuestSequence = max(highestGuestSequence, guest.sampleSequence)
         }
+        // An incomplete or busy probe still counts for replay detection, but
+        // cannot start a quiet interval. Absent protobuf counters read as zero.
+        let baseline = !replay && guest?.hasCompleteQuiescentCoverage == true ? guest : nil
         let ordered =
-            !replay
-            && guest.flatMap { current in
+            baseline.flatMap { current in
                 previous.map { old in
                     current.monitorIncarnation == old.monitorIncarnation && current.sampleSequence > old.sampleSequence
-                        && current.activityEpoch >= old.activityEpoch && current.nonce == old.nonce
+                        && current.activityEpoch == old.activityEpoch && current.nonce == old.nonce
                         && current.sandboxID == old.sandboxID
                         && current.workloadCpuMicroseconds == old.workloadCpuMicroseconds
                         && current.workloadReadBytes == old.workloadReadBytes
                         && current.workloadWriteBytes == old.workloadWriteBytes
-                        && current.activityEpoch == old.activityEpoch
                 }
             } == true
-        let known = ordered && guest?.hasCompleteQuiescentCoverage == true && sequence < UInt64(Int64.max)
+        let known = ordered && sequence < UInt64(Int64.max)
         if !known { quietSince = now }
-        previous = replay ? nil : guest
+        previous = baseline
         func milliseconds(_ start: ContinuousClock.Instant) -> UInt64 {
             let d = start.duration(to: now).components
-            guard d.seconds >= 0, d.seconds <= 86_400 else { return d.seconds < 0 ? 0 : 86_400_000 }
+            guard d.seconds >= 0, d.seconds < 86_400 else { return d.seconds < 0 ? 0 : 86_400_000 }
             return UInt64(d.seconds) * 1000 + UInt64(max(0, d.attoseconds) / 1_000_000_000_000_000)
         }
         return (
