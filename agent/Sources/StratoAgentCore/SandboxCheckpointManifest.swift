@@ -87,6 +87,14 @@ public struct SandboxCheckpointManifest: Codable, Sendable, Equatable {
         }
     }
 
+    /// The Firecracker that took the snapshot in `directory`, if that was written
+    /// down. Not verified: it only says which one to try.
+    public static func firecrackerVersion(inArchive directory: String) -> String? {
+        struct Recorded: Decodable { let firecrackerVersion: String }
+        return (try? Data(contentsOf: URL(fileURLWithPath: directory + "/" + filename)))
+            .flatMap { try? JSONDecoder().decode(Recorded.self, from: $0) }?.firecrackerVersion
+    }
+
     /// Flush each pinned regular artifact, hash its bytes, then publish and
     /// flush the manifest and archive directory. A failure never authorizes
     /// teardown. No paths or names from JSON are used to access the filesystem.

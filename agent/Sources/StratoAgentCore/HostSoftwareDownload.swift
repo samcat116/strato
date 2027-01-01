@@ -39,17 +39,19 @@ struct HostSoftwareDownload: Equatable, Sendable {
     /// Where the program goes.
     let path: String
 
+    /// - Parameter program: The one to take from a release that has several.
     /// - Returns: nil when a download of `version` can't be checked.
     init?(
         _ entry: HostSoftwareCatalog.Entry, version: String, architecture: HostSoftwareCatalog.Architecture,
-        versionArguments: [String], path: String
+        versionArguments: [String], path: String, program: String? = nil
     ) {
         guard let parsed = SoftwareVersion(parsing: version),
             let release = HostSoftwareCatalog.release(of: entry, version: version),
             let asset = release.assets.first(where: { $0.architecture == architecture }),
             let base = URL(string: "\(release.repository)/releases/download/\(release.tag)/")
         else { return nil }
-        id = entry.id
+        let program = program ?? entry.id
+        id = program
         self.version = parsed
         self.versionArguments = versionArguments
         self.path = path
@@ -57,6 +59,8 @@ struct HostSoftwareDownload: Equatable, Sendable {
             switch entry.id {
             case HostSoftwareCatalog.spireAgent.id: "spire-\(version)/bin/spire-agent"
             case HostSoftwareCatalog.tayga.id: asset.name
+            case HostSoftwareCatalog.firecracker.id:
+                "release-v\(version)-\(architecture.gnu)/\(program)-v\(version)-\(architecture.gnu)"
             case HostSoftwareCatalog.alloy.id: "alloy-linux-\(architecture.go)"
             default: entry.id
             }

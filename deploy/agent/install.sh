@@ -77,8 +77,10 @@
 #                            configuration management)
 #   --no-systemd             Do not install/enable systemd units
 #   --skip-preflight         Skip the host dependency summary
-#   --sandbox-guest          Also install the sandbox guest base image (kernel +
-#                            init) so this host can run sandboxes (Linux only)
+#   --sandbox-guest          Also install what this host needs to run sandboxes:
+#                            the guest base image (kernel + init) and Firecracker
+#                            (Linux only, needs /dev/kvm). A Firecracker that the
+#                            host already has is used and stays as it is
 #   -h, --help               Show this help
 #
 # Uplink of a host at a BGP site (all but --uplink-loopback6 go together):
@@ -183,6 +185,8 @@ ALLOY_VERSION="v1.17.1"
 SPIFFE_HELPER_VERSION="v0.11.0"
 COREDNS_VERSION="1.12.0"
 TAYGA_VERSION="0.9.7"
+# Before a new one, run the sandbox tests with snapshots from this one.
+FIRECRACKER_VERSION="1.19.0"
 
 STRATO_CONF_DIR=/etc/strato
 STRATO_STATE_DIR=/var/lib/strato
@@ -1174,6 +1178,58 @@ install_tayga() {
   rm -rf "$tmp"
 }
 
+# Each version has its own folder and the earlier ones stay, because a snapshot
+# of a sandbox loads only in a Firecracker with the same state format. The agent
+# finds them there by itself.
+FIRECRACKER_DIR="/usr/local/lib/strato/firecracker"
+# Where the agent looks for a host's own Firecracker first.
+HOST_FIRECRACKERS="/usr/local/bin/firecracker /usr/bin/firecracker"
+
+install_firecracker() {
+  [ "$OS" = "linux" ] || return 0
+  if grep -qsE '^[[:space:]]*firecracker_binary_path[[:space:]]*=' "${STRATO_CONF_DIR}/config.toml"; then
+    log "Leaving Firecracker to firecracker_binary_path in ${STRATO_CONF_DIR}/config.toml"
+    return 0
+  fi
+  local own
+  for own in $HOST_FIRECRACKERS; do
+    if [ -x "$own" ]; then
+      log "Using this host's own Firecracker, ${own}, for sandboxes"
+      return 0
+    fi
+  done
+  local dir="${FIRECRACKER_DIR}/${FIRECRACKER_VERSION}"
+  if "${dir}/firecracker" --version 2>/dev/null | grep -qwF "v${FIRECRACKER_VERSION}" \
+    && "${dir}/jailer" --version 2>/dev/null | grep -qwF "v${FIRECRACKER_VERSION}"; then
+    log "Firecracker ${FIRECRACKER_VERSION} already installed; skipping download"
+    return 0
+  fi
+  local expected garch
+  case "$GOARCH" in
+    amd64) garch=x86_64  expected=400ed33374acad0ab938d0462bfcc4b86a972ea0ae36c8caaab2cf9dc9df5d4a ;;
+    arm64) garch=aarch64 expected=73ff6d342a3a318c8c233325dbcbc422ee40713ea174d53c190bf76cd2f6d19d ;;
+    *) die "No pinned Firecracker for $GOARCH" ;;
+  esac
+  local release="v${FIRECRACKER_VERSION}-${garch}"
+  local tarball="firecracker-${release}.tgz"
+  local tmp
+  tmp="$(mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" RETURN
+  log "Downloading Firecracker ${FIRECRACKER_VERSION} (${garch})"
+  fetch "https://github.com/firecracker-microvm/firecracker/releases/download/v${FIRECRACKER_VERSION}/${tarball}" \
+    "${tmp}/${tarball}" "firecracker"
+  (cd "$tmp" && echo "$expected  $tarball" | sha256sum -c - >/dev/null) \
+    || die "checksum verification failed for ${tarball}"
+  tar -xzf "${tmp}/${tarball}" -C "$tmp" "release-${release}/firecracker-${release}" "release-${release}/jailer-${release}" \
+    || die "the Firecracker tarball did not contain 'firecracker' and 'jailer'"
+  install -d "$dir"
+  # The agent looks for firecracker, so it goes last.
+  install -m 0755 "${tmp}/release-${release}/jailer-${release}" "${dir}/jailer"
+  install -m 0755 "${tmp}/release-${release}/firecracker-${release}" "${dir}/firecracker"
+  log "Installed Firecracker to ${dir}"
+}
+
 install_coredns() {
   # The per-network DNS resolver (STR-40). Not packaged by Debian/Ubuntu in a
   # version worth pinning to, and the agent invokes it by absolute path, so it
@@ -1561,6 +1617,12 @@ disable_libvirt_default_network
 install_spire_agent
 install_coredns
 install_tayga
+# A main prerelease leaves the guest image as it is, which needs Firecracker too.
+if [ "$INSTALL_SANDBOX_GUEST" -eq 1 ] || [ "$EARLIER_SANDBOX_GUEST" -eq 1 ]; then
+  install_firecracker
+  [ "$OS" != "linux" ] || [ -e /dev/kvm ] \
+    || warn "this host has no /dev/kvm, so it can't run sandboxes: turn on virtualization in its firmware, or nested virtualization if it is a VM"
+fi
 if [ "$INSTALL_TELEMETRY" -eq 1 ]; then
   install_alloy
   install_spiffe_helper

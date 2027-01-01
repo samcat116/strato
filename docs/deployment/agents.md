@@ -49,7 +49,8 @@ clocks are too far apart, the VM gets no token, and the agent logs
 Firecracker hosts also need Linux kernel 5.3 or newer: process supervision uses
 `pidfd_open` and `pidfd_send_signal`, and a custom service sandbox must allow
 both system calls. The agent checks them on every registration and does not
-advertise Firecracker or sandbox capability when they are blocked.
+advertise Firecracker or sandbox capability when they are blocked. The installer
+brings Firecracker itself, [if you ask for sandboxes](#sandboxes-and-firecracker).
 
 **Why 11.5.** VM checkpoints are internal snapshots of a running domain. libvirt
 could not take those of a UEFI guest before 10.9, 10.10 fixed revert and
@@ -288,6 +289,8 @@ Useful flags (`--help` lists them all):
   it grants strato-agent access to every SVID in the node's SPIRE cache.
   [Certificates for VMs and sandboxes](./guest-identity.md) don't need it.
 - `--no-telemetry` — skip the host telemetry stack
+- `--sandbox-guest` — also install what the host needs to
+  [run sandboxes](#sandboxes-and-firecracker): Firecracker and the guest image
 - `--ceph-cluster` — also install what the host needs to run a part of the site's
   [Ceph cluster](./ceph.md): cephadm, Podman, LVM2, chrony and an SSH server
 - `--uplink-link`, `--uplink-loopback`, `--uplink-loopback6` and
@@ -371,6 +374,58 @@ must have is checked separately, under
 reads files and versions, and changes nothing. It leaves alone what you changed in
 a file or a service drop-in yourself, and what the first run's options left out. It doesn't cover
 spire-agent's own configuration and the sandbox guest image.
+
+### Sandboxes and Firecracker
+
+A host runs [sandboxes](../architecture/sandboxes.md) if it has KVM, the sandbox
+guest image and Firecracker. Check **Run sandboxes on this host** when you add the
+agent in the web UI, or give the installer `--sandbox-guest`. On a host that
+already runs, run [the installer again](#running-the-installer-again) with that
+option. The guest image is part of version-tagged releases only, so the installer
+refuses the option with a main prerelease.
+
+Strato installs one tested Firecracker version, 1.19.0, and checks it against a
+checksum in the installer. Each version has its own folder,
+`/usr/local/lib/strato/firecracker/<version>`, with `firecracker` and `jailer`.
+
+**A Firecracker of your own stays.** If the host has one in `/usr/local/bin` or
+`/usr/bin`, or `firecracker_binary_path` names one, Strato uses that and installs
+none.
+
+**Updates keep saved sandboxes.** A snapshot loads only in a Firecracker with the
+same state format, and that changes with nearly every release: 1.16 uses 11.0.0,
+1.17 and 1.18 use 12.0.0, and 1.19 uses 13.0.0. So when a newer agent brings a
+newer Firecracker, the earlier folder stays:
+
+- New sandboxes use the new version from the agent's next start.
+- Running sandboxes go on in the version that they started with.
+- A suspended sandbox wakes in the version that suspended it, and a snapshot is
+  restored or forked in the version that took it. The sandbox stays on that
+  version until you recreate it.
+
+If the version that a snapshot needs isn't on the host, the agent refuses before
+it stops anything, and names the version. Put `firecracker` and `jailer` of that
+version in its folder and try again.
+
+Strato never deletes an earlier version. You can, once no suspended sandbox or
+snapshot on the host needs it.
+
+**Moving from your own Firecracker to Strato's.** Move yours into the folder of
+its version, so that saved sandboxes still find it. For 1.16.2:
+
+```bash
+sudo install -d /usr/local/lib/strato/firecracker/1.16.2
+sudo mv /usr/local/bin/firecracker /usr/local/bin/jailer \
+  /usr/local/lib/strato/firecracker/1.16.2/
+sudo strato-agent host setup
+sudo systemctl restart strato-agent
+```
+
+Use the folder name that `firecracker --version` prints, without the `v`. If the
+agent's config has `firecracker_binary_path` or `sandbox_jailer_binary_path`,
+remove them first. Running sandboxes survive the move and the restart. A host
+that was set up without `--sandbox-guest` needs the installer with that option
+instead of `host setup`.
 
 ### Peered gateway witness
 

@@ -79,6 +79,26 @@ struct HostSetupInstallerTests {
         #expect(try await installer(setup).plan().changes.isEmpty)
     }
 
+    @Test("Firecracker and its jailer go to a folder of their version, and an earlier version stays")
+    func installFirecracker() async throws {
+        let setup = try upToDateHost()
+        defer { setup.remove() }
+        try setup.write("telemetry = yes\nsandbox_guest = yes\n", to: HostSetupOptions.path)
+        let earlier = FirecrackerInstallations.directory(ofVersion: "1.16.2")
+        try setup.write("earlier", to: "\(earlier)/firecracker")
+        #expect(try await installer(setup).run(.automatic).map(\.id) == ["firecracker"])
+        let directory = FirecrackerInstallations.directory(ofVersion: "1.19.0")
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: setup.root + directory).sorted()
+                == ["firecracker", "jailer"])
+        #expect(await setup.host.version(of: "\(directory)/firecracker") == "1.19.0")
+        #expect(await setup.host.version(of: "\(directory)/jailer") == "1.19.0")
+        #expect(try setup.text("\(earlier)/firecracker") == "earlier")
+        // The agent and its VMs go on as they are.
+        #expect(setup.commands.isEmpty)
+        #expect(try await installer(setup).plan().changes.isEmpty)
+    }
+
     @Test("Without an operator, only what nobody notices happens")
     func automatic() async throws {
         var setup = try upToDateHost()

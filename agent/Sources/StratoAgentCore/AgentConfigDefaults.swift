@@ -102,7 +102,8 @@ extension AgentConfig {
         FirmwareResolver.defaultMonolithicPath(architecture: .x86_64)
     }
 
-    /// Default Firecracker binary path (Linux only)
+    /// Default Firecracker binary path (Linux only). One that the host already
+    /// had comes before the one that Strato installs.
     public static var defaultFirecrackerBinaryPath: String {
         #if os(Linux)
         // Check common installation paths
@@ -119,7 +120,7 @@ extension AgentConfig {
         if FileManager.default.fileExists(atPath: userPath) {
             return userPath
         }
-        return "/usr/local/bin/firecracker"
+        return FirecrackerInstallations.installedBinary() ?? "/usr/local/bin/firecracker"
         #else
         return "/usr/local/bin/firecracker"  // Not available on macOS
         #endif

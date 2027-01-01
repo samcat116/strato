@@ -79,6 +79,7 @@ HARNESS="$WORK_DIR/harness.sh"
   extract_function install_alloy
   extract_function install_spiffe_helper
   extract_function install_coredns
+  extract_function install_firecracker
   extract_function yes_no
   extract_function holds
   extract_function derive_choices
@@ -912,6 +913,51 @@ check "and a missing CoreDNS checksum too" 1 \
 check "a changed spiffe-helper is refused" \
   "checksum verification failed for spiffe-helper_v0.11.0_Linux-x86_64.tar.gz" \
   "$(companion install_spiffe_helper nothing | grep "^checksum")"
+
+echo "install_firecracker: its own folder for each version, and never over the host's"
+# firecracker_step [host's own Firecracker]: the step's output with a made up
+# release whose checksum is taken as right.
+firecracker_step() {
+  (
+    set -e
+    log() { echo "$*"; }
+    # shellcheck disable=SC2034 # install_firecracker reads them
+    OS=linux GOARCH=arm64 STRATO_CONF_DIR="$COMPANION_DIR/conf" FIRECRACKER_VERSION=1.19.0
+    # shellcheck disable=SC2034
+    FIRECRACKER_DIR="$COMPANION_DIR/firecracker" HOST_FIRECRACKERS="$COMPANION_DIR/none ${1:-}"
+    fetch() {
+      local release=release-v1.19.0-aarch64 made="$COMPANION_DIR/made" program
+      [ "$1" = "https://github.com/firecracker-microvm/firecracker/releases/download/v1.19.0/firecracker-v1.19.0-aarch64.tgz" ]
+      mkdir -p "$made/$release"
+      for program in firecracker jailer; do
+        printf '#!/bin/sh\necho "%s v1.19.0"\n' "$program" > "$made/$release/$program-v1.19.0-aarch64"
+      done
+      tar -czf "$2" -C "$made" "$release"
+    }
+    [ -n "${REAL_CHECKSUM:-}" ] || sha256sum() { cat >/dev/null; }
+    install_firecracker 2>&1
+  ) | sed 's/^error: //'
+}
+mkdir -p "$COMPANION_DIR/conf" "$COMPANION_DIR/firecracker/1.16.2"
+echo earlier > "$COMPANION_DIR/firecracker/1.16.2/firecracker"
+check "a download with another checksum is refused" 1 \
+  "$(REAL_CHECKSUM=1 firecracker_step | grep -c '^checksum verification failed for firecracker-v1.19.0-aarch64.tgz$')"
+check "and leaves nothing behind" 1.16.2 "$(ls "$COMPANION_DIR/firecracker")"
+check "the host's own is used instead" 1 \
+  "$(firecracker_step "$ELSEWHERE/alloy" | grep -c "Using this host's own Firecracker, $ELSEWHERE/alloy,")"
+echo 'firecracker_binary_path = "/opt/fc/firecracker"' > "$COMPANION_DIR/conf/config.toml"
+check "and so is the one in the agent's config" 1 "$(firecracker_step | grep -c 'Leaving Firecracker to')"
+check "neither installs another" 1.16.2 "$(ls "$COMPANION_DIR/firecracker")"
+echo '# firecracker_binary_path = "/opt/fc/firecracker"' > "$COMPANION_DIR/conf/config.toml"
+check "a host without one gets it" 1 "$(firecracker_step | grep -c 'Installed Firecracker to .*/firecracker/1.19.0$')"
+check "with the jailer" "firecracker jailer" "$(cd "$COMPANION_DIR/firecracker/1.19.0" && echo *)"
+check "under the name that it has without a version" "firecracker v1.19.0" \
+  "$("$COMPANION_DIR/firecracker/1.19.0/firecracker")"
+check "the earlier version stays" earlier "$(cat "$COMPANION_DIR/firecracker/1.16.2/firecracker")"
+check "a second run downloads nothing" 1 "$(firecracker_step | grep -c 'already installed; skipping download')"
+chmod -x "$COMPANION_DIR/firecracker/1.19.0/jailer"
+check "a jailer that doesn't run is made up for" 1 "$(firecracker_step | grep -c 'Installed Firecracker to')"
+
 cp "$ELSEWHERE"/{spire-agent,alloy,spiffe-helper,coredns} "$COMPANION_DIR/"
 for name in spire_agent alloy spiffe_helper coredns; do
   check "an installed $name isn't downloaded again" installed "$(companion "install_$name" "")"

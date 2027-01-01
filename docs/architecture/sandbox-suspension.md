@@ -111,6 +111,13 @@ machine state. They do not pin a filesystem lease across restore or prove
 Firecracker, kernel or CPU compatibility. The shadow validation below is what
 proves a checkpoint loads.
 
+**Which Firecracker loads it.** A checkpoint's `vmstate` has the state format of
+the Firecracker that wrote it, and another format doesn't load. A host can have
+several versions side by side, so `FirecrackerInstallations` picks one for every
+restore, fork and wake: the version in the manifest, or else any that can read
+the state file (`firecracker --describe-snapshot`). If there is none, the restore
+is refused before the running VMM is destroyed.
+
 ## Agent lifecycle
 
 The runtime's entry points (`SandboxRuntimeService`), all async and throwing:
