@@ -187,12 +187,23 @@ struct ProcessRunnerTests {
         while child.isRunning { try await Task.sleep(for: .milliseconds(10)) }
     }
 
-    @Test("Quiet subprocess pipes do not starve another command's watchdog")
+    @Test("Quiet subprocess pipes do not starve another command's watchdog", .timeLimit(.minutes(5)))
     func quietPipesDoNotStarveWatchdog() async throws {
         let pids = NSTemporaryDirectory() + "process-runner-\(UUID().uuidString)"
         defer { try? FileManager.default.removeItem(atPath: pids) }
         let started = ContinuousClock.now
+        @Sendable func quietPIDs() -> [Int32] {
+            let text = (try? String(contentsOfFile: pids, encoding: .utf8)) ?? ""
+            return text.split(separator: "\n").compactMap { Int32($0) }
+        }
         try await withThrowingTaskGroup(of: Void.self) { group in
+            // The group waits for every child, also when this throws.
+            func killQuiet() {
+                for pid in quietPIDs() { kill(pid, SIGKILL) }
+                // Their PIDs may be reused, so none is killed twice.
+                try? FileManager.default.removeItem(atPath: pids)
+            }
+            defer { killQuiet() }
             // Unbounded callers must not occupy every global-queue worker:
             // Swift's sleep wakeups and the bounded caller need that queue too.
             for _ in 0..<32 {
@@ -216,14 +227,8 @@ struct ProcessRunnerTests {
             }
             // The bounded one is the only one that ends by itself.
             try await group.next()
-            var quiet: [Int32] = []
-            while quiet.count < 32 {
-                try await Task.sleep(for: .milliseconds(20))
-                quiet = try String(contentsOfFile: pids, encoding: .utf8).split(separator: "\n").compactMap {
-                    Int32($0)
-                }
-            }
-            for pid in quiet { kill(pid, SIGKILL) }
+            while quietPIDs().count < 32 { try await Task.sleep(for: .milliseconds(20)) }
+            killQuiet()
             try await group.waitForAll()
         }
     }

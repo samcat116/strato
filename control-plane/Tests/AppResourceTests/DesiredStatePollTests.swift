@@ -105,12 +105,10 @@ struct DesiredStatePollTests {
     /// Waits for `poll-agent`'s poll to park, so a test changes state behind a
     /// parked poll and not in a lucky race with its assembly.
     private func waitUntilParked(_ app: Application) async throws {
-        for _ in 0..<200 {
-            let parked = await app.desiredStatePollRegistry.parkedAgentKeys
-            if parked.contains("spiffe://strato.local/agent/poll-agent") { return }
-            try await Task.sleep(for: .milliseconds(25))
+        _ = try await pollUntil {
+            await app.desiredStatePollRegistry.parkedAgentKeys.contains("spiffe://strato.local/agent/poll-agent")
+                ? true : nil
         }
-        Issue.record("The poll did not park")
     }
 
     private func decodeSync(_ response: ClientResponse) throws -> DesiredStateMessage {

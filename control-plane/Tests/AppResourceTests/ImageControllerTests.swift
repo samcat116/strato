@@ -51,10 +51,8 @@ final class ImageControllerTests {
     }
 
     /// Creates a ByteBuffer with raw (non-QCOW2) data
-    static func createRawBuffer(size: Int = 1024) -> ByteBuffer {
-        var buffer = ByteBufferAllocator().buffer(capacity: size)
-        buffer.writeRepeatingByte(0x00, count: size)
-        return buffer
+    static func createRawBuffer() -> ByteBuffer {
+        ByteBuffer(repeating: 0, count: 1024)
     }
 
     static let qcow2VirtualSize = Int64(10 * 1024 * 1024 * 1024)
@@ -113,9 +111,9 @@ final class ImageControllerTests {
         }
 
         /// Creates an image with no artifacts and returns its ID.
-        func createEmptyImage(name: String = "FC Image") async throws -> UUID {
+        func createEmptyImage() async throws -> UUID {
             let response = try await send(.POST, images) { req in
-                try req.content.encode(CreateImageRequest(name: name, architecture: .x86_64))
+                try req.content.encode(CreateImageRequest(name: "FC Image", architecture: .x86_64))
             }
             #expect(response.status == .ok)
             return try #require(try response.content.decode(ImageResponse.self).id)
@@ -252,16 +250,16 @@ final class ImageControllerTests {
             let otherImage = try await f.builder.createImage(
                 name: "Other Image", project: otherProject, uploadedBy: f.user)
 
-            for imageID in [UUID(), try otherImage.requireID()] {
+            for (name, imageID) in [("unknown", UUID()), ("other project's", try otherImage.requireID())] {
                 let path = "\(f.images)/\(imageID)"
                 for url in [path, "\(path)/status", "\(path)/download?artifact=disk-image"] {
-                    #expect(try await f.send(.GET, url).status == .notFound, "GET \(url)")
+                    #expect(try await f.send(.GET, url).status == .notFound, "\(name) image: GET \(url)")
                 }
                 let update = try await f.send(.PUT, path) { req in
                     try req.content.encode(UpdateImageRequest(name: "Updated"))
                 }
-                #expect(update.status == .notFound)
-                #expect(try await f.send(.DELETE, path).status == .notFound)
+                #expect(update.status == .notFound, "\(name) image: PUT")
+                #expect(try await f.send(.DELETE, path).status == .notFound, "\(name) image: DELETE")
             }
             #expect(try await Image.query(on: f.app.db).all().map(\.name) == ["Other Image"])
             #expect(try await f.send(.GET, "/api/projects/\(UUID())/images").status == .notFound)

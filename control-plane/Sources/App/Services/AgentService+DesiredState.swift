@@ -118,12 +118,7 @@ extension AgentService {
     }
 
     /// Ring the fleet-wide doorbell: every agent's desired state may have
-    /// changed. For changes that `DesiredStateScope` can't narrow down.
-    ///
-    /// Before STR-146 these callers reached only the agents socketed to the
-    /// calling replica, so in a multi-replica deployment the rest waited out
-    /// the forced periodic pass. Broadcasting fixes that as a side effect of
-    /// being the only way to reach a parked poll on another replica.
+    /// changed. The fallback for when the affected hosts can't be determined.
     func syncDesiredStateToFleet() async {
         await applyFleetDoorbell()
         await app.replicaBridge.ringDoorbell(agentKey: CoordinationService.doorbellAllAgents)

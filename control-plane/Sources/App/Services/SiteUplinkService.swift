@@ -313,12 +313,9 @@ enum SiteUplinkService {
             }
         }
         if request.nat64 == .gateway {
-            // What these hosts said before is about another time.
-            let known = hosts.filter { site.nat64 == .gateway && isGatewayHost($0.id, at: site) }.map(\.id)
-            let sql = try db.requireSQL()
-            for host in hosts where !known.contains(host.id) {
-                try await sql.raw("UPDATE agents SET nat64_ready = NULL WHERE id = \(bind: host.id)").run()
-            }
+            // Hosts that weren't asked to translate until now have yet to answer.
+            let asked = hosts.filter { site.nat64 != .gateway || !isGatewayHost($0.id, at: site) }.map(\.id)
+            try await db.requireSQL().raw("UPDATE agents SET nat64_ready = NULL WHERE id = ANY(\(bind: asked))").run()
         }
         site.nat64 = request.nat64
         site.nat64Prefix = request.nat64Prefix

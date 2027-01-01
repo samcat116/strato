@@ -3,7 +3,7 @@ import SwiftProtobuf
 
 // MARK: - WebSocket Message Types
 
-public enum MessageType: String, Codable, Sendable {
+public enum MessageType: String, Sendable {
     case agentRegister = "agent_register"
     case agentRegisterResponse = "agent_register_response"
     case agentHeartbeat = "agent_heartbeat"

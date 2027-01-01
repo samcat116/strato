@@ -179,7 +179,7 @@ final class VMSnapshotTests {
     /// behind, for the disk-format admission tests.
     private func attachVolume(
         to vm: VM, user: User, name: String, format: VolumeFormat, volumeType: VolumeType = .data,
-        readonly: Bool = false, on app: Application
+        on app: Application
     ) async throws -> Volume {
         let volume = Volume(
             name: name, description: "", projectID: vm.$project.id, environment: vm.environment,
@@ -189,7 +189,6 @@ final class VMSnapshotTests {
         volume.$vm.id = try vm.requireID()
         volume.attachedAgentId = vm.hypervisorId
         volume.deviceName = VolumeDeviceName.disk(1).rawValue
-        volume.readonly = readonly
         try await volume.save(on: app.db)
         return volume
     }

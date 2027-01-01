@@ -3,7 +3,9 @@ import Testing
 
 @testable import StratoAgentCore
 
-@Suite("SingleFlight")
+/// The limit ends the waits for callers to join, which they never do if they stop
+/// sharing a flight.
+@Suite("SingleFlight", .timeLimit(.minutes(1)))
 struct SingleFlightTests {
 
     /// Counts executions and lets a test hold an operation open until it says otherwise.
@@ -43,7 +45,7 @@ struct SingleFlightTests {
 
         // A caller that joined after the release would start a flight of its own.
         while await flight.waiterCount(key: "same") < 8 {
-            await Task.yield()
+            try await Task.sleep(for: .milliseconds(1))
         }
         await recorder.release()
 
@@ -121,7 +123,7 @@ struct SingleFlightTests {
         }
 
         while await flight.waiterCount(key: "same") < 2 {
-            await Task.yield()
+            try await Task.sleep(for: .milliseconds(1))
         }
 
         cancelled.cancel()
@@ -153,7 +155,7 @@ struct SingleFlightTests {
         }
 
         while await flight.waiterCount(key: "same") < 4 {
-            await Task.yield()
+            try await Task.sleep(for: .milliseconds(1))
         }
         await recorder.release()
 

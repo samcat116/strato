@@ -630,13 +630,6 @@ final class AuditLoggingTests {
         await gate.release()
     }
 
-    private func waitUntil(_ condition: () async -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-        while await !condition(), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-    }
-
     /// An audit service that delivers in the background, as deployments do.
     private func backgroundAuditService(
         on app: Application, backends: [any AuditBackend], maxQueueDepth: Int = 2048
@@ -753,11 +746,10 @@ final class AuditLoggingTests {
                 let audit = self.backgroundAuditService(on: app, backends: [blocked, healthy])
 
                 await audit.record(AuditRecord(eventType: "test.first"))
-                try await self.waitUntil { await audit.destinationStats(named: "gated")?.inFlight == 1 }
-                #expect(await audit.destinationStats(named: "gated")?.inFlight == 1)
+                _ = try await pollUntil { await audit.destinationStats(named: "gated")?.inFlight == 1 ? true : nil }
 
                 await audit.record(AuditRecord(eventType: "test.second"))
-                try await self.waitUntil { healthy.records.count == 2 }
+                _ = try await pollUntil { healthy.records.count == 2 ? true : nil }
                 #expect(healthy.records.map(\.eventType) == ["test.first", "test.second"])
 
                 await gate.release()
@@ -859,8 +851,7 @@ final class AuditLoggingTests {
             app.audit = audit
 
             await audit.recordFailOpen(AuditRecord(eventType: "vm.exec.started"))
-            try await self.waitUntil { await audit.destinationStats(named: "gated")?.inFlight == 1 }
-            #expect(await audit.destinationStats(named: "gated")?.inFlight == 1)
+            _ = try await pollUntil { await audit.destinationStats(named: "gated")?.inFlight == 1 ? true : nil }
 
             await audit.flush(waitingUpTo: .milliseconds(25))
             let timeoutMetadata = entries.withLockedValue {

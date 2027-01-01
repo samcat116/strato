@@ -81,7 +81,6 @@ extension DesiredStateAssembler {
                 "Withholding the per-network DNS resolver: not every agent in the site can run it",
                 metadata: [
                     "siteId": .string(siteID.uuidString),
-                    // The first 20: every poll of every agent in the site logs this line.
                     "incapableAgents": .string(names.joined(separator: ",")),
                     "remedy": .string(
                         "install CoreDNS on these hosts and restart their agents, "

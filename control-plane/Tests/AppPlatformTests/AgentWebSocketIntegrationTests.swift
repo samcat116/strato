@@ -696,8 +696,8 @@ private final class AgentTestClient: Sendable {
     /// suite with `--parallel` on a cold runner, where event-loop scheduling can
     /// stall for many seconds while dozens of suites start up; on the happy path
     /// the wait returns immediately.
-    func nextEnvelope(timeout: Duration = .seconds(30)) async throws -> MessageEnvelope {
-        guard let data = try await withTimeout(timeout, { [frames] in await frames.next() }) else {
+    func nextEnvelope() async throws -> MessageEnvelope {
+        guard let data = try await withTimeout(.seconds(30), { [frames] in await frames.next() }) else {
             throw TimeoutError()
         }
         return try WireProtocol.decodeEnvelope(data)

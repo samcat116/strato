@@ -735,12 +735,8 @@ struct VMController: RouteCollection {
             existingVM.hostname = try await DNSZoneService.validatedExplicitHostname(
                 hostname, forVM: vmID, in: zones, on: req.db)
         }
-        // A hostname edit moves this VM's derived records, which are realized
-        // by a topology authority that may not be this VM's own agent — and,
-        // for a zone attached across sites, not even in its site (STR-39). So
-        // it wakes every host that answers for the zone, like a zone edit. The
-        // change never bumps the VM's generation: nothing about the VM itself
-        // is re-realized, only the network-carried zone it registers into.
+        // Never bumps the VM's generation: nothing about the VM itself is
+        // re-realized, only the network-carried zone it registers into.
         let hostnameChanged = existingVM.hostname != originalHostname
 
         // None of a hostname edit, the metadata switch or new annotations rides a
@@ -907,7 +903,7 @@ struct VMController: RouteCollection {
                     vmID: existingVMID,
                     hostnameChanged: hostnameChanged,
                     // The generation sync above already carries this switch to the
-                    // placed agent. Only the fleet-scoped hostname nudge remains.
+                    // placed agent. Only the hostname nudge remains.
                     guestMetadataChanged: false,
                     placedAgentId: existingVM.hypervisorId,
                     app: req.application)
@@ -974,12 +970,9 @@ struct VMController: RouteCollection {
                 // loser of a race lands strictly above the winner rather than
                 // reusing its number.
             }
-            // The resize's own dispatch reaches this VM's agent and its site
-            // controller — which already covers a kill-switch edge riding along,
-            // since the sync it triggers is the whole desired entry. A hostname
-            // edge needs the wider ring, and that is what this call is for; the
-            // redundant placement ring in the other branch is harmless (identical
-            // syncs diff to nothing on the agent) and keeps one exit rule.
+            // The resize's own dispatch reaches this VM's agent, which covers a
+            // kill-switch edge riding along: that sync is the whole desired entry.
+            // Only a hostname edge needs more hosts than that.
             await Self.nudgeAfterMetadataOrHostnameUpdate(
                 vmID: existingVMID,
                 hostnameChanged: hostnameChanged,

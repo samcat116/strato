@@ -36,7 +36,10 @@ struct VMSpecTests {
                 VolumeSpec(
                     volumeId: Fixtures.uuidA, deviceName: .disk(0),
                     attachment: .file(path: "/v/disk0.qcow2", format: .qcow2), readonly: false,
-                    bootOrder: 0),
+                    bootOrder: 0, ioLimits: VolumeIOLimits(iopsTotal: 500, bpsTotal: 1 << 20), blockMode: .direct,
+                    appliedBlockPolicy: AppliedBlockDevicePolicy(
+                        active: true, requestedMode: .direct, cacheMode: BlockDeviceCacheMode.none, ioMode: .ioUring,
+                        discard: true, nonRotational: true, queueCount: 8)),
                 VolumeSpec(
                     volumeId: Fixtures.uuidB, deviceName: .disk(1), attachment: nil, readonly: true, bootOrder: 1),
             ],

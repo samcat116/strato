@@ -452,6 +452,8 @@ struct GuestExecAttachIntegrationTests {
             #expect(start.env.values == expectedEnvironment)
             #expect(start.workingDir == workingDirectorySentinel)
             #expect(start.tty == true)
+            #expect(start.rows == 24)
+            #expect(start.cols == 80)
 
             if resourceKind == .virtualMachine {
                 await app.audit.flush()

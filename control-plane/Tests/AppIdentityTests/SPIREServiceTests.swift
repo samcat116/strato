@@ -13,12 +13,10 @@ import X509
 @Suite("SPIRE Service Tests")
 struct SPIREServiceTests {
 
-    private func makeService(
-        trustDomain: String = "strato.local"
-    ) -> SPIREService {
+    private func makeService() -> SPIREService {
         let config = SPIREServiceConfig(
             enabled: true,
-            trustDomain: trustDomain
+            trustDomain: "strato.local"
         )
         return SPIREService(
             config: config,

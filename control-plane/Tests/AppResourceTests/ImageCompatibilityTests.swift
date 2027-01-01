@@ -60,15 +60,17 @@ struct ImageCompatibilityTests {
         }
     }
 
-    @Test("Both responses report progress from whichever Firecracker artifact is downloading")
-    func responsesReportActiveDownload() {
+    @Test(
+        "Both responses report progress from whichever Firecracker artifact is downloading",
+        arguments: [ArtifactKind.kernel, .rootfs])
+    func responsesReportActiveDownload(active: ArtifactKind) throws {
         let image = makeImage(architecture: .arm64)
         image.status = .downloading
-        let kernel = artifact(.kernel, arch: .arm64)
-        let rootfs = artifact(.rootfs, arch: .arm64, format: .raw)
-        rootfs.status = .downloading
-        rootfs.downloadProgress = 37
-        image.$artifacts.value = [kernel, rootfs]
+        let artifacts = [artifact(.kernel, arch: .arm64), artifact(.rootfs, arch: .arm64, format: .raw)]
+        let chosen = try #require(artifacts.first { $0.kind == active })
+        chosen.status = .downloading
+        chosen.downloadProgress = 37
+        image.$artifacts.value = artifacts
 
         #expect(ImageStatusResponse(from: image).downloadProgress == 37)
         #expect(ImageStatusResponse(from: image).errorMessage == nil)
@@ -76,19 +78,21 @@ struct ImageCompatibilityTests {
         #expect(ImageResponse(from: image).errorMessage == nil)
     }
 
-    @Test("Both responses report the error of whichever Firecracker artifact failed")
-    func responsesReportActiveError() {
+    @Test(
+        "Both responses report the error of whichever Firecracker artifact failed",
+        arguments: [ArtifactKind.kernel, .rootfs])
+    func responsesReportActiveError(active: ArtifactKind) throws {
         let image = makeImage(architecture: .arm64)
         image.status = .error
-        let kernel = artifact(.kernel, arch: .arm64)
-        let rootfs = artifact(.rootfs, arch: .arm64, format: .raw)
-        rootfs.status = .error
-        rootfs.errorMessage = "rootfs import failed"
-        image.$artifacts.value = [kernel, rootfs]
+        let artifacts = [artifact(.kernel, arch: .arm64), artifact(.rootfs, arch: .arm64, format: .raw)]
+        let chosen = try #require(artifacts.first { $0.kind == active })
+        chosen.status = .error
+        chosen.errorMessage = "artifact import failed"
+        image.$artifacts.value = artifacts
 
-        #expect(ImageStatusResponse(from: image).errorMessage == "rootfs import failed")
+        #expect(ImageStatusResponse(from: image).errorMessage == "artifact import failed")
         #expect(ImageStatusResponse(from: image).downloadProgress == nil)
-        #expect(ImageResponse(from: image).errorMessage == "rootfs import failed")
+        #expect(ImageResponse(from: image).errorMessage == "artifact import failed")
         #expect(ImageResponse(from: image).downloadProgress == nil)
     }
 }
