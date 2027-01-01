@@ -721,7 +721,8 @@ public struct CloudInitProvisioner: Sendable {
     ///
     /// cloud-init runs the script once per instance, so only new guests get it,
     /// and with the names they use already. It changes nothing on images without
-    /// netplan, or if the file names the cards itself.
+    /// netplan, or if the file names the cards itself. It finds a card's entry by
+    /// depth below `ethernets`, because cloud-init versions indent by two or four.
     static let interfaceNamesScript = #"""
         #!/bin/sh
         # Strato network setup: give netplan the names of the network cards, so
@@ -732,7 +733,12 @@ public struct CloudInitProvisioner: Sendable {
                 card="${card%/device}"
                 [ -f "$card/address" ] || continue
                 id="$(awk -v mac="$(cat "$card/address")" '
-                    /^    [^ ].*:$/ { id = $1; sub(":$", "", id) }
+                    { match($0, /^ */); depth = RLENGTH }
+                    $1 == "ethernets:" { inside = 1; top = depth; nic = 0; next }
+                    depth <= top { inside = 0 }
+                    !inside { next }
+                    !nic { nic = depth }
+                    depth == nic { id = $1; sub(":$", "", id) }
                     $1 == "macaddress:" { gsub("[\"\047]", "", $2); if (tolower($2) == mac) { print id; exit } }
                     ' "$plan")"
                 [ -z "$id" ] || netplan set "ethernets.$id.set-name=${card##*/}" || true

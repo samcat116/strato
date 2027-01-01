@@ -216,6 +216,12 @@ struct CloudInitUserDataDocumentTests {
             try await run(plan: plan) == [
                 "set ethernets.nic1.set-name=enp1s0", "set ethernets.nic0.set-name=enp2s0",
             ])
+        // Older versions of cloud-init indent by four spaces.
+        let wide = plan.split(separator: "\n").map { line in
+            String(repeating: " ", count: line.prefix { $0 == " " }.count) + line
+        }.joined(separator: "\n")
+        #expect(wide.contains("\n        nic0:\n"))
+        #expect(try await run(plan: wide) == run(plan: plan))
         // Full ISO seeds name the cards themselves.
         #expect(try await run(plan: plan + "\n      set-name: nic1\n").isEmpty)
     }
