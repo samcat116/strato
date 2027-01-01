@@ -176,6 +176,22 @@ struct SiteUplinkTests {
         }
     }
 
+    @Test("Gateway handoff migration assigns revisions to existing sites without changing their uplink")
+    func handoffMigration() async throws {
+        try await withFixture { f in
+            #expect(try await f.set("192.0.2.1/24").status == .ok)
+            let before = try #require(try await f.current().uplinkRevision)
+            try await f.app.db.transaction { db in
+                try await AddGatewayHandoff().revert(on: db)
+                try await AddGatewayHandoff().prepare(on: db)
+            }
+            let after = try await f.current()
+            #expect(try #require(after.uplinkRevision) != before)
+            #expect(after.gateway == "192.0.2.1/24")
+            #expect(after.handoffPhase == nil)
+        }
+    }
+
     @Test("A LAN handoff prepares both translators, waits for OVN and fences stale retirement")
     func plannedGatewayHandoff() async throws {
         try await withFixture { f in
@@ -203,6 +219,8 @@ struct SiteUplinkTests {
             request.uplinkRevision = try await f.current().uplinkRevision
             request.handoffDestinationId = destination
             request.handoffPhase = .prepare
+            let denied = try await f.send(.PUT, "uplink", token: f.memberToken, body: request)
+            #expect(denied.status == .forbidden)
             #expect(try await put() == .ok)
             #expect(try await put() == .conflict)
             #expect(try await f.gatewayHosts() == ["a"])
@@ -242,6 +260,12 @@ struct SiteUplinkTests {
             #expect(try await put() == .conflict)
             #expect(try await f.desired(a)?.translation.runTranslator == true)
             try await report("b", generation)
+            // A new chassis under the same agent ID has not been verified.
+            try await f.beat(b, chassisName: "replacement", uplinkReady: true, nat64Ready: true)
+            #expect(try await f.gatewayHosts() == ["a"])
+            #expect(try await put() == .conflict)
+            try await f.beat(b, chassisName: "b", uplinkReady: true, nat64Ready: true)
+            try await report("b", generation)
             #expect(try await put() == .ok)
             #expect(try await f.desired(a)?.translation.runTranslator == false)
             #expect(try await f.current().handoffPhase == nil)
@@ -262,6 +286,13 @@ struct SiteUplinkTests {
             #expect(plan.phase == .prepare)
             let deadline = ClusterInstant.testing(Date(timeIntervalSince1970: TimeInterval(plan.deadline)))
             #expect(!plan.isCurrent(epoch: restarted.networkControllerEpoch, at: deadline))
+            restarted.gatewayHandoff = GatewayHandoff(
+                source: plan.source, destination: plan.destination, destinationChassis: plan.destinationChassis,
+                controllerEpoch: plan.controllerEpoch, phase: plan.phase, deadline: 0)
+            try await restarted.save(on: f.app.db)
+            #expect(try await put() == .conflict)
+            #expect(try await f.gatewayHosts() == ["b"])
+            restarted.gatewayHandoff = plan
             restarted.$networkControllerAgent.id = destination
             try await restarted.save(on: f.app.db)
             #expect(try await put() == .conflict)

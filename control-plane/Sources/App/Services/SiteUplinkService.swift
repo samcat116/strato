@@ -29,7 +29,11 @@ enum SiteUplinkService {
             // Preparing a translator must not add it to OVN's watch or affect DNS64.
             // A confirmed health failure still permits the other working host.
             let preferred = plan.phase == .prepare ? plan.source : plan.destination
-            let ready = gateways.filter { $0.nat64Ready == true }
+            // Readiness follows the agent ID across restarts. The operator's
+            // checks apply only to the destination chassis recorded at prepare.
+            let ready = gateways.filter {
+                $0.nat64Ready == true && ($0.id != plan.destination || $0.chassisName == plan.destinationChassis)
+            }
             let carrying = ready.filter(\.hasGateway)
             let now = try await ClusterClock.read(on: db)
             if !plan.isCurrent(epoch: site.networkControllerEpoch, at: now), carrying.count == 1 {
@@ -64,7 +68,8 @@ enum SiteUplinkService {
             translation.prefix = site.nat64Prefix ?? SiteNAT64.standardPrefix
             translation.managed = mode == .gateway
             translation.runTranslator =
-                mode == .gateway && complete && agentID.map { id in
+                mode == .gateway && complete
+                && agentID.map { id in
                     isGatewayHost(id, at: site)
                         && (site.gatewayHandoff == nil || hosts.contains { $0.id == id && !$0.administrativelyOffline })
                 } == true
@@ -112,8 +117,9 @@ enum SiteUplinkService {
         let lastHeartbeat: Date?
 
         func isFresh(at now: ClusterInstant) -> Bool {
-            isOnline && Agent.isOnline(
-                lastHeartbeat: lastHeartbeat, administrativelyOffline: administrativelyOffline, at: now)
+            isOnline
+                && Agent.isOnline(
+                    lastHeartbeat: lastHeartbeat, administrativelyOffline: administrativelyOffline, at: now)
         }
 
         let administrativelyOffline: Bool
@@ -485,7 +491,9 @@ enum SiteUplinkService {
         var warnings: [String] = []
         if let plan = site.gatewayHandoff {
             let now = try await ClusterClock.read(on: db)
-            if !plan.isCurrent(epoch: site.networkControllerEpoch, at: now) {
+            if !plan.isCurrent(epoch: site.networkControllerEpoch, at: now)
+                || !hosts.contains(where: { $0.id == plan.destination && $0.chassisName == plan.destinationChassis })
+            {
                 warnings.append("Handoff stopped. Both hosts remain authorized. Review placement and update settings.")
             }
         }
