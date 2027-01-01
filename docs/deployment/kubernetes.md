@@ -350,6 +350,72 @@ For an external Postgres, and for a command that checks any endpoint, see
 [Docker Compose](./docker-compose.md#post-quantum-key-exchange-on-the-other-connections).
 The Postgres advice is the same on Kubernetes.
 
+## Agent connection budgets
+
+Each Envoy sidecar forwards HTTP/1.1 to one control plane on loopback.
+It reserves a separate pool for `/agent/ws` and `/agent/desired-state`.
+Each connected agent normally occupies **two** upstream connections and
+requests. Both routes keep their zero route timeout and the poll's 45-second
+hold fits under the five-minute stream idle timeout. Other agent calls,
+downloads and proxied health checks share the general pool. Parked polls
+cannot exhaust its slots, but downloads can still compete with probes.
+Bound simultaneous transfers and measure probe latency under load.
+
+Set positive integers under `spire.envoy.circuitBreakers` per sidecar.
+The [Compose settings](./docker-compose.md#agent-connection-budgets) use the same defaults.
+
+| Pool | maxConnections | maxRequests | maxPendingRequests |
+| --- | ---: | ---: | ---: |
+| `persistent` | 2048 | 2048 | 512 |
+| `general` | 1024 | 1024 | 256 |
+
+These are planning assumptions, **not measured capacity**.
+
+- Size for the busiest survivor. Persistent sockets stay on their original
+  replica until they reconnect. With 1,500 agents on three replicas, losing
+  one leaves an average of 750 on each survivor. Allow 10% skew and 20%
+  reconnect overlap. That gives `2 × 750 × 1.1 × 1.2 = 1980` active slots.
+  Leave room for idle connections and worker imbalance. Replace these factors
+  with measured peaks. Two replicas at 500 each would exceed this model after
+  one loss. A single Compose instance has no failover.
+- Pending slots cover requests waiting for a connection, including setup.
+  The persistent queue allows one reconnect wave of 250 displaced agents
+  per survivor (500 streams) plus 12. The general queue allows a quarter of
+  its active budget to wait. Neither queue adds serving capacity. Check for
+  overflow on synchronized reconnects and limit bursts at the source.
+- For 3,072 upstream sockets and one downstream socket per active or pending
+  stream, plan for 6,912 Envoy descriptors before idle clients, telemetry,
+  SDS, listeners and files. Start testing with at least 8,192 open files
+  for Envoy and 4,096 for the control plane (3,072 accepted sockets plus
+  database, storage and other clients). Check both processes' actual limits
+  and peaks. Breakers do not cap downstream connections or guarantee hard
+  descriptor bounds.
+- Budget memory separately per process. Measure idle RSS plus incremental
+  bytes per active and pending stream, TLS handshakes, transfer buffers and
+  application work, then add safety margin. For example, at an assumed
+  32 KiB per active stream and 8 KiB per pending request, Envoy needs 102 MiB
+  above baseline before bursts. The chart's 128 MiB limit may be insufficient.
+  At 32 KiB per accepted request the control plane would need another 96 MiB
+  above its baseline. Measure cgroup peaks including socket memory and adjust
+  requests and limits before admitting that load.
+- With `L` event loops, budget `L × max(2, ceil(strato.database.poolSize / L))`
+  PostgreSQL connections per process. Count all simultaneously running
+  processes including any rollout overlap. At four loops and pool size 16,
+  four processes use up to 64 of the bundled 100, leaving 36 for SPIRE,
+  migrations, reserved slots and operators. At twelve loops they use 96.
+  Check actual loops and available slots before scaling. The chart uses
+  Recreate, so upgrades interrupt all sockets. Plan for a cold reconnect
+  and restart pods during maintenance to apply static Envoy config changes.
+
+For [#2262](https://github.com/samcat116/strato/issues/2262), sample both
+`cluster.agent_persistent` and `cluster.control_plane_local` (Compose uses
+`control_plane_upstream` for the latter) on every replica before and during
+replica loss. Track `upstream_cx_active`, `upstream_rq_active`,
+`upstream_rq_pending_active` and deltas of `upstream_cx_overflow`,
+`upstream_rq_pending_overflow` and `upstream_rq_active_overflow`. Require
+zero overflow, no lost work or false offline transitions. Record probe p95,
+reconnect time, database waits, API acceptance and convergence separately.
+
 ## Upgrades
 
 The control-plane Deployment uses the `Recreate` strategy, because two

@@ -223,6 +223,17 @@ data:
                             # raising that would need an explicit per-route
                             # idle_timeout here.
                             - match:
+                                path: "/agent/ws"
+                              route:
+                                cluster: agent_persistent
+                                timeout: 0s
+                            - match:
+                                path: "/agent/desired-state"
+                              route:
+                                cluster: agent_persistent
+                                timeout: 0s
+                            # Other agent calls retain their timeout and use the general pool.
+                            - match:
                                 prefix: "/agent/"
                               route:
                                 cluster: control_plane_local
@@ -334,8 +345,35 @@ data:
           connect_timeout: 5s
           type: STATIC
           lb_policy: ROUND_ROBIN
+          circuit_breakers:
+            thresholds:
+              - priority: DEFAULT
+                max_connections: {{ .Values.spire.envoy.circuitBreakers.general.maxConnections }}
+                max_requests: {{ .Values.spire.envoy.circuitBreakers.general.maxRequests }}
+                max_pending_requests: {{ .Values.spire.envoy.circuitBreakers.general.maxPendingRequests }}
           load_assignment:
             cluster_name: control_plane_local
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address:
+                          address: 127.0.0.1
+                          port_value: {{ .Values.service.port }}
+
+        # Separate pool so parked polls and WebSockets cannot queue short calls.
+        - name: agent_persistent
+          connect_timeout: 5s
+          type: STATIC
+          lb_policy: ROUND_ROBIN
+          circuit_breakers:
+            thresholds:
+              - priority: DEFAULT
+                max_connections: {{ .Values.spire.envoy.circuitBreakers.persistent.maxConnections }}
+                max_requests: {{ .Values.spire.envoy.circuitBreakers.persistent.maxRequests }}
+                max_pending_requests: {{ .Values.spire.envoy.circuitBreakers.persistent.maxPendingRequests }}
+          load_assignment:
+            cluster_name: agent_persistent
             endpoints:
               - lb_endpoints:
                   - endpoint:
