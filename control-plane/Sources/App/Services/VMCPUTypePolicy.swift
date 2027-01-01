@@ -30,12 +30,18 @@ enum VMCPUTypePolicy {
         }
     }
 
+    /// How many hosts `defaultType` reads at a time.
+    private static let hostsPerRead = 32
+
     /// The type of a new VM that names none.
     ///
     /// Only a host that the VM could be placed on counts. The VM could
-    /// otherwise get a type that none of its own hosts can run.
+    /// otherwise get a type that none of its own hosts can run. The first host
+    /// that can run the configured type decides, so most creates read a few
+    /// hosts rather than all.
     static func defaultType(
-        configured: VMCPUType, for requirements: VMPlacementRequirements, agents: [Agent], on db: any Database
+        configured: VMCPUType, for requirements: VMPlacementRequirements, hosts: PlacementHosts,
+        on db: any Database
     ) async throws -> VMCPUType {
         do {
             try validate(
@@ -44,29 +50,58 @@ enum VMCPUTypePolicy {
         } catch {
             return .host
         }
-        var equipped = agents.filter { $0.isEquipped(for: requirements) }
-        if requirements.requiresVMGuestIdentity {
-            let capable = try await WorkloadPlacementService.vmGuestIdentityAgents(on: db)
-            equipped.removeAll { $0.id.map(capable.contains) != true }
+        var last: UUID?
+        while true {
+            let next = hosts.query(on: db).sort(\.$id).limit(hostsPerRead)
+            if let last { next.filter(\.$id > last) }
+            let agents = try await next.all()
+            var equipped = agents.filter { $0.isEquipped(for: requirements) }
+            if requirements.requiresVMGuestIdentity {
+                let capable = try await WorkloadPlacementService.vmGuestIdentityAgents(
+                    among: equipped.compactMap(\.id), on: db)
+                equipped.removeAll { $0.id.map(capable.contains) != true }
+            }
+            let type = usableDefault(configured, offered: offeredTypes(by: equipped))
+            if type == configured || agents.count < hostsPerRead { return type }
+            last = agents.last?.id
         }
-        return usableDefault(configured, offered: offeredTypes(by: equipped))
     }
 
-    /// The hosts that can get a project's VMs: those of the site its networks
-    /// are pinned to, or all of its organization's. Hosts that an administrator
-    /// took offline are left out.
-    static func placementAgents(
+    /// Hosts that can get a project's VMs. Hosts that an administrator took
+    /// offline are left out.
+    struct PlacementHosts: Sendable {
+        fileprivate enum Place: Sendable {
+            case site(UUID)
+            case owners(Set<OrganizationScope>)
+        }
+
+        fileprivate let place: Place
+        /// The only hosts that have the VM's storage. Nil for any.
+        var storageHosts: [UUID]?
+
+        func query(on db: any Database) -> QueryBuilder<Agent> {
+            let query = Agent.query(on: db).filter(\.$administrativelyOffline == false)
+            if let storageHosts { query.filter(\.$id ~~ storageHosts) }
+            switch place {
+            case .site(let id): return query.filter(\.$site.$id == id)
+            case .owners(let scopes): return query.owned(by: scopes)
+            }
+        }
+    }
+
+    /// The hosts of the site that a project's networks are pinned to, or all of
+    /// its organization's.
+    static func placementHosts(
         for project: Project, siteID: UUID? = nil, on db: any Database
-    ) async throws -> [Agent] {
-        let query = Agent.query(on: db).filter(\.$administrativelyOffline == false)
-        if let siteID { return try await query.filter(\.$site.$id == siteID).all() }
-        guard let organizationID = try await project.getRootOrganizationId(on: db) else { return [] }
+    ) async throws -> PlacementHosts {
+        if let siteID { return PlacementHosts(place: .site(siteID)) }
+        guard let organizationID = try await project.getRootOrganizationId(on: db) else {
+            return PlacementHosts(place: .owners([]))
+        }
         let folders = try await OrganizationalUnit.query(on: db)
             .filter(\.$organization.$id == organizationID).all(\.$id)
-        return try await query.group(.or) { owner in
-            owner.filter(\.$organization.$id == organizationID)
-            owner.filter(\.$organizationalUnit.$id ~~ folders)
-        }.all()
+        return PlacementHosts(
+            place: .owners(Set([.organization(organizationID)] + folders.map { .organizationalUnit($0) })))
     }
 
     /// The configured default, unless no host can run it. That is so while all
@@ -147,7 +182,7 @@ extension VMController {
         return VMCPUTypesResponse(
             configured: req.application.controlPlaneConfiguration.defaultVMCPUType,
             offered: VMCPUTypePolicy.offeredTypes(
-                by: try await VMCPUTypePolicy.placementAgents(for: project, on: req.db)))
+                by: try await VMCPUTypePolicy.placementHosts(for: project, on: req.db).query(on: req.db).all()))
     }
 
     /// Refuses a change that the VM could not be started with on its host.

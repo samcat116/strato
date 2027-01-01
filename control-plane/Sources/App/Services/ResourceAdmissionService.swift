@@ -25,6 +25,9 @@ enum ResourceAdmissionService {
         try await row.save(on: db)
     }
 
+    /// What a host has left. `HostRanking` computes the same in SQL to decide
+    /// which hosts a placement reads first, so a change here belongs there too;
+    /// `PlacementShortListTests` compares the two.
     static func capacity(agent: Agent, state: ResourceAdmissionState) -> ReservationAmounts {
         guard agent.manifestInventoryComplete != false, state.inventoryComplete != false else { return .zero }
         let raw = state.resources ?? agent.resources

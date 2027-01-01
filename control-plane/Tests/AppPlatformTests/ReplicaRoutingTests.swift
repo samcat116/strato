@@ -352,7 +352,6 @@ final class ReplicaRoutingAgentServiceTests {
             #expect(entry.id == agentId)
             #expect(entry.name == "routed-agent")
             #expect(entry.availableCPU == 16)
-            #expect(entry.runningVMCount == 0)
         }
     }
 

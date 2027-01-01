@@ -74,6 +74,10 @@ final class VMCPUTypeTests {
             try await host.save(on: app.db)
         }
 
+        func hosts() async throws -> VMCPUTypePolicy.PlacementHosts {
+            try await VMCPUTypePolicy.placementHosts(for: fixture.project, on: app.db)
+        }
+
         /// A stopped VM of type `host` on this lab's host.
         func stoppedVM() async throws -> VM {
             let vm = try await builder.createVM(name: "old", project: fixture.project)
@@ -188,7 +192,7 @@ final class VMCPUTypeTests {
                 cpu: 1, memory: 1 << 30, disk: 10 << 30, architecture: .x86_64, requiresVMGuestIdentity: true)
             func defaultType() async throws -> VMCPUType {
                 try await VMCPUTypePolicy.defaultType(
-                    configured: .portable(.v3), for: requirements, agents: [lab.host], on: lab.app.db)
+                    configured: .portable(.v3), for: requirements, hosts: lab.hosts(), on: lab.app.db)
             }
             #expect(try await defaultType() == .host)
             let sql = try #require(lab.app.db as? any SQLDatabase)
@@ -197,6 +201,24 @@ final class VMCPUTypeTests {
                 "UPDATE agents SET protocol_capabilities = \(bind: capabilities)::json WHERE id = \(bind: lab.host.requireID())"
             ).run()
             #expect(try await defaultType() == .portable(.v3))
+        }
+    }
+
+    @Test("One suitable host among many older ones is enough for the default")
+    func defaultLooksAtEveryHost() async throws {
+        try await withLab { lab in
+            try await lab.offer(nil)
+            // More than are read at a time.
+            for number in 1...40 {
+                _ = try await lab.builder.copyAgent(lab.host.requireID(), named: "older-\(number)")
+            }
+            try await lab.expectCreated(nil, as: .host)
+            let last = try #require(await Agent.query(on: lab.app.db).sort(\.$id, .descending).first())
+            last.hypervisors = [
+                HypervisorSupport(type: .qemu, available: true, accelerated: true, cpuTypes: ["x86-64-v3"])
+            ]
+            try await last.save(on: lab.app.db)
+            try await lab.expectCreated(nil, as: .portable(.v3))
         }
     }
 
@@ -210,7 +232,7 @@ final class VMCPUTypeTests {
                     policy: .burstable))
             func defaultType() async throws -> VMCPUType {
                 try await VMCPUTypePolicy.defaultType(
-                    configured: .portable(.v3), for: requirements, agents: [lab.host], on: lab.app.db)
+                    configured: .portable(.v3), for: requirements, hosts: lab.hosts(), on: lab.app.db)
             }
             #expect(try await defaultType() == .host)
             // Without any pressure report, which the scheduler waits for.
@@ -219,6 +241,7 @@ final class VMCPUTypeTests {
                     backend: .qemuVM, controllersDelegated: true, stableOwnership: true,
                     preExecutionEnforcement: true, effectiveReadback: true)
             ]
+            try await lab.host.save(on: lab.app.db)
             #expect(try await defaultType() == .portable(.v3))
         }
     }

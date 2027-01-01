@@ -27,6 +27,9 @@ actor WorkloadPlacementService {
         attemptDeadline: Date? = nil
     ) async throws {
         let imageBaseImporter = NIOLockedValueBox<String?>(nil)
+        let started = ContinuousClock.now
+        var outcome = "failed"
+        defer { Telemetry.recordHostPlacement(workload: "vm", outcome: outcome, duration: .now - started) }
         let agentID = try await AdvisoryLock.withSessionLock(
             .object(.vmPlacement, id: vm.requireID()), on: db,
             timeout: .seconds(30), pollInterval: .milliseconds(25), logger: app.logger,
@@ -38,6 +41,7 @@ actor WorkloadPlacementService {
                 attemptDeadline: attemptDeadline, attemptsRemaining: 3,
                 imageBaseImporter: imageBaseImporter)
         }
+        outcome = agentID == nil ? "skipped" : "placed"
         // Doorbell delivery queries app.db. Release the pinned placement lease
         // first, including on deployments with one connection per event loop.
         if let importer = imageBaseImporter.withLockedValue({ $0 }), importer != agentID {
@@ -51,7 +55,6 @@ actor WorkloadPlacementService {
         attemptDeadline: Date?, attemptsRemaining: Int,
         imageBaseImporter: NIOLockedValueBox<String?>
     ) async throws -> String? {
-        let schedulableAgents = await schedulableAgentsFromDatabase(serving: vm.$project.id, on: db)
         let vmId = try vm.requireID().uuidString
         let imageArchitecture = image?.architecture
         var reservedAgentId: String?
@@ -113,58 +116,25 @@ actor WorkloadPlacementService {
                 kind: currentVM.hypervisorType == .firecracker ? .rootfs : .diskImage, pool: bootPool, on: tx)
             if let importer { imageBaseImporter.withLockedValue { $0 = importer } }
 
-            let storageEligibleAgents: [SchedulableAgent]
-            switch bootPool.mode {
-            case .local:
-                // Historical local behavior: an empty membership list
-                // means every otherwise-schedulable agent.
-                let poolMembers = bootPool.memberAgentIds
-                storageEligibleAgents = schedulableAgents.filter { agent in
-                    poolMembers.isEmpty || poolMembers.contains(agent.id)
-                }
-            case .ceph:
-                let instant = try await ClusterClock.read(on: tx)
-                let schedulableIDs = schedulableAgents.compactMap { UUID(uuidString: $0.id) }
-                let clientRows =
-                    schedulableIDs.isEmpty
-                    ? []
-                    : try await Agent.query(on: tx)
-                        .filter(\.$id ~~ schedulableIDs)
-                        .all()
-                let reachableIDs = Set(
-                    clientRows.compactMap { agent -> String? in
-                        StoragePool.agentCanReach(
-                            agent: agent, pool: bootPool, replicaAgentIds: [], at: instant)
-                            ? agent.id?.uuidString : nil
-                    })
-                storageEligibleAgents = schedulableAgents.filter { reachableIDs.contains($0.id) }
-            }
-
             // Host DHCP serves Apple VMs, not the logical network.
-            let networkEligibleAgents =
+            let networkIDs =
                 currentVM.hypervisorType == .appleVirtualization
-                ? storageEligibleAgents
-                : try await excludingHostsWithoutIPv6OnlyNetworks(
-                    storageEligibleAgents,
-                    networkIDs: VMNetworkInterface.query(on: tx)
-                        .filter(\.$vm.$id == currentVMID).all().map(\.logicalNetworkID),
-                    on: tx)
+                ? []
+                : try await VMNetworkInterface.query(on: tx)
+                    .filter(\.$vm.$id == currentVMID).all().map(\.logicalNetworkID)
 
             // Reserve from an unlocked snapshot; every requirement is checked
             // again under the row lock before this becomes desired state.
             let plannedRequirements = SchedulerService.placementRequirements(
                 for: currentVM, architecture: imageArchitecture, siteID: requiredSiteID,
                 diskBytes: bootPool.mode == .ceph ? 0 : nil)
-            let selectedAgentId: String
+            let selectedAgent: SchedulableAgent
             do {
-                selectedAgentId = try await app.scheduler.selectAndReserveAgent(
-                    requirements: plannedRequirements,
-                    vmId: vmId,
-                    from: networkEligibleAgents,
-                    coordination: app.coordination,
-                    strategy: strategy,
-                    vmName: currentVM.name
-                )
+                selectedAgent = try await reserveHost(
+                    for: HostRequest(
+                        projectID: currentVM.$project.id, requirements: plannedRequirements, workloadID: vmId,
+                        name: currentVM.name, strategy: strategy, pool: bootPool, networkIDs: networkIDs),
+                    on: tx)
             } catch let error as SchedulerError {
                 app.logger.error("Scheduler failed to find suitable agent: \(error)")
                 // Preserve the scheduler's reason (unsupported hypervisor,
@@ -172,6 +142,7 @@ actor WorkloadPlacementService {
                 // collapsing every placement failure into a generic one.
                 throw AgentServiceError.schedulingFailed(error.description)
             }
+            let selectedAgentId = selectedAgent.id
             reservedAgentId = selectedAgentId
 
             let plannedGeneration = plannedVM.generation
@@ -202,9 +173,9 @@ actor WorkloadPlacementService {
                 }
                 if currentBootPool.mode == .ceph {
                     guard let selectedUUID = UUID(uuidString: selectedAgentId) else { throw PlacementInputsChanged() }
-                    guard let selectedAgent = try await Agent.find(selectedUUID, on: tx),
+                    guard let selectedRow = try await Agent.find(selectedUUID, on: tx),
                         StoragePool.agentCanReach(
-                            agent: selectedAgent, pool: currentBootPool, replicaAgentIds: [],
+                            agent: selectedRow, pool: currentBootPool, replicaAgentIds: [],
                             at: try await ClusterClock.read(on: tx))
                     else { throw PlacementInputsChanged() }
                 }
@@ -240,9 +211,6 @@ actor WorkloadPlacementService {
                 try await WorkloadResourceClassService.requireHostReadiness(
                     currentVM.resourceClass,
                     backend: currentVM.hypervisorType.resourceClassBackend, agentID: selectedAgentId, on: tx)
-                guard let selectedAgent = storageEligibleAgents.first(where: { $0.id == selectedAgentId }) else {
-                    throw Abort(.conflict, reason: "Selected agent is no longer an eligible class placement")
-                }
                 let requirements = SchedulerService.placementRequirements(
                     for: currentVM, architecture: imageArchitecture, siteID: requiredSiteID)
                 if let admission = try await WorkloadResourceClassService.placement(
@@ -293,6 +261,7 @@ actor WorkloadPlacementService {
                 await app.coordination.releaseReservation(agentId: reservedAgentId, vmId: vmId)
             }
             if error is PlacementInputsChanged, attemptsRemaining > 1 {
+                Telemetry.recordPlacementRetry(reason: "inputs_changed")
                 // Retry only optimistic input validation, never a transaction
                 // abort or an ambiguous commit; generic DB retries are separate.
                 return try await placeVM(
@@ -320,7 +289,9 @@ actor WorkloadPlacementService {
     /// Places a sandbox on a compatible Firecracker agent. Networked sandboxes
     /// additionally require overlay support, sandbox networking, and the NIC's site.
     func createSandbox(sandbox: Sandbox, db: Database) async throws {
-        var schedulableAgents = await schedulableAgentsFromDatabase(serving: sandbox.$project.id)
+        let started = ContinuousClock.now
+        var outcome = "failed"
+        defer { Telemetry.recordHostPlacement(workload: "sandbox", outcome: outcome, duration: .now - started) }
         let sandboxId = sandbox.id?.uuidString ?? ""
 
         // The NIC rows are written in the create transaction, before placement
@@ -330,6 +301,8 @@ actor WorkloadPlacementService {
         let sandboxSiteID = try await pinnedSiteID(forNetworkIDs: nic.map(\.logicalNetworkID), on: db)
 
         var requiredArchitecture: CPUArchitecture?
+        // The hosts that can restore the snapshot. Nil without one.
+        var restoreHosts: [SchedulableAgent]?
         if let snapshotID = sandbox.restoredFromSnapshotId {
             guard let snapshot = try await SandboxSnapshot.find(snapshotID, on: db),
                 snapshot.isReady
@@ -348,6 +321,7 @@ actor WorkloadPlacementService {
                 )
             }
 
+            let schedulableAgents = await schedulableAgentsFromDatabase(serving: sandbox.$project.id)
             // Candidates (issue #428): the snapshot's own agent restores from
             // local artifacts; once exported, any agent that satisfies the
             // recorded architecture, Firecracker, and CPU compatibility
@@ -409,7 +383,8 @@ actor WorkloadPlacementService {
                     "snapshot artifacts are pinned to agent \(snapshot.agentId ?? "unknown"), which is not schedulable; export the snapshot to allow cross-agent placement"
                 )
             }
-            schedulableAgents = candidates
+            restoreHosts = try await excludingHostsWithoutIPv6OnlyNetworks(
+                candidates, networkIDs: nic.map(\.logicalNetworkID), on: db)
             if let rawArchitecture = snapshot.architecture {
                 guard let architecture = CPUArchitecture(rawValue: rawArchitecture) else {
                     throw AgentServiceError.schedulingFailed(
@@ -419,9 +394,7 @@ actor WorkloadPlacementService {
             }
         }
 
-        schedulableAgents = try await excludingHostsWithoutIPv6OnlyNetworks(
-            schedulableAgents, networkIDs: nic.map(\.logicalNetworkID), on: db)
-        let placementCandidates = schedulableAgents
+        let placementCandidates = restoreHosts
         let placementArchitecture = requiredArchitecture
         let reservedAgent = NIOLockedValueBox<String?>(nil)
         let agentId: String?
@@ -438,18 +411,22 @@ actor WorkloadPlacementService {
                 } else {
                     scheduledClass = nil
                 }
-                let selected = try await self.app.scheduler.selectAndReserveAgent(
-                    requirements: VMPlacementRequirements(
-                        cpu: sandbox.cpus, memory: sandbox.memory, disk: 0,
-                        hypervisorType: .firecracker, architecture: placementArchitecture,
-                        requiresInterVMNetworking: !nic.isEmpty, siteID: sandboxSiteID,
-                        requiresSandboxRuntime: true, requiresSandboxNetworking: !nic.isEmpty,
-                        // For a fork too: an older host would download the whole
-                        // disk, empty parts included.
-                        requiresSandboxDiskSize: sandbox.disk != nil,
-                        resourceClass: scheduledClass),
-                    vmId: sandboxId, from: placementCandidates, coordination: self.app.coordination,
-                    vmName: sandbox.name)
+                let host = try await self.reserveHost(
+                    for: HostRequest(
+                        projectID: sandbox.$project.id,
+                        requirements: VMPlacementRequirements(
+                            cpu: sandbox.cpus, memory: sandbox.memory, disk: 0,
+                            hypervisorType: .firecracker, architecture: placementArchitecture,
+                            requiresInterVMNetworking: !nic.isEmpty, siteID: sandboxSiteID,
+                            requiresSandboxRuntime: true, requiresSandboxNetworking: !nic.isEmpty,
+                            // For a fork too: an older host would download the whole
+                            // disk, empty parts included.
+                            requiresSandboxDiskSize: sandbox.disk != nil,
+                            resourceClass: scheduledClass),
+                        workloadID: sandboxId, name: sandbox.name,
+                        networkIDs: nic.map(\.logicalNetworkID)),
+                    among: placementCandidates, on: tx)
+                let selected = host.id
                 reservedAgent.withLockedValue { $0 = selected }
                 guard try await Agent.acceptsNewWork(selected, on: tx) else { throw Agent.stoppedTakingNewWork }
                 try await self.requireNetworkAuthority(
@@ -466,7 +443,7 @@ actor WorkloadPlacementService {
                 }
                 // Only now is it known whether the host can apply the default.
                 if sandbox.disk == nil, sandbox.restoredFromSnapshotId == nil,
-                    placementCandidates.first(where: { $0.id == selected })?.supportsSandboxDiskSize == true
+                    host.supportsSandboxDiskSize
                 {
                     sandbox.disk = SandboxCreationWorkflow.defaultDiskBytes
                 }
@@ -483,6 +460,7 @@ actor WorkloadPlacementService {
             }
             throw error
         }
+        outcome = agentId == nil ? "skipped" : "placed"
         guard let agentId else { return }
         app.logger.info(
             "Sandbox creation dispatched via desired-state doorbell",
@@ -538,6 +516,105 @@ actor WorkloadPlacementService {
         return siteIDs.first
     }
 
+    // MARK: - Agent Selection
+
+    /// What a host is wanted for.
+    private struct HostRequest: Sendable {
+        let projectID: UUID
+        let requirements: VMPlacementRequirements
+        let workloadID: String
+        let name: String
+        var strategy: SchedulingStrategy?
+        /// Where the workload's boot disk goes, if it has one.
+        var pool: StoragePool?
+        let networkIDs: [UUID]
+    }
+
+    /// How many hosts a placement reads first. Each further step reads twice as
+    /// many. Enough for a burst of creates, whose reservations push the first
+    /// hosts down the list.
+    private static let firstHosts = 32
+
+    /// Selects a host and reserves the workload's resources on it.
+    ///
+    /// Reads the hosts that the strategy prefers first, and stops as soon as no
+    /// unread host could be a better choice. When none would do, or the strategy
+    /// has to see every host, all of the project's hosts are read. That also
+    /// gives the reason of a failure, which depends on all of them.
+    private func reserveHost(
+        for request: HostRequest, among candidates: [SchedulableAgent]? = nil, on db: any Database
+    ) async throws -> SchedulableAgent {
+        func reserve(from hosts: [SchedulableAgent]) async throws -> SchedulableAgent {
+            try await app.scheduler.selectAndReserveAgent(
+                requirements: request.requirements, vmId: request.workloadID, from: hosts,
+                coordination: app.coordination, strategy: request.strategy, vmName: request.name)
+        }
+        if let candidates { return try await reserve(from: candidates) }
+
+        if let order = HostRanking.Order(try request.strategy ?? app.scheduler.defaultStrategy) {
+            let poolMembers = request.pool?.mode == .local ? request.pool?.memberAgentIds ?? [] : []
+            let ranking = HostRanking(
+                order: order, requirements: request.requirements,
+                scopes: try await OrganizationScope.containing(projectID: request.projectID, on: db),
+                storageHosts: poolMembers.isEmpty ? nil : poolMembers.compactMap { UUID(uuidString: $0) })
+            var read = try await IPv6OnlyNetworkSupport.unusableHosts(forNetworkIDs: request.networkIDs, on: db)
+                .map(\.id)
+            var hosts: [SchedulableAgent] = []
+            var count = Self.firstHosts
+            while true {
+                let started = ContinuousClock.now
+                let next = try await ranking.next(count, after: read, on: db)
+                guard let last = next.last else { break }
+                read += next.map(\.id)
+                let rows = try await Agent.query(on: db)
+                    .filter(\.$id ~~ next.map(\.id))
+                    .filter(\.$status == .online)
+                    .filter(\.$cordoned == false)
+                    .all()
+                hosts += try await reaching(request.pool, among: schedulable(rows, on: db), on: db)
+                Telemetry.recordPlacementHostsRead(rows.count, search: "short_list", duration: .now - started)
+                let isLast = next.count < count
+                let leastUnread = isLast || order == .random ? .infinity : last.utilization
+                // Hosts read before count again, as their reservations may have changed.
+                let host = try await app.scheduler.reserveAgent(
+                    requirements: request.requirements, vmId: request.workloadID, from: hosts,
+                    unread: .init(leastUtilization: leastUnread), coordination: app.coordination,
+                    strategy: request.strategy, vmName: request.name)
+                if let host { return host }
+                if isLast { break }
+                count *= 2
+            }
+        }
+
+        let all = try await excludingHostsWithoutIPv6OnlyNetworks(
+            reaching(request.pool, among: schedulableAgentsFromDatabase(serving: request.projectID, on: db), on: db),
+            networkIDs: request.networkIDs, on: db)
+        return try await reserve(from: all)
+    }
+
+    /// The hosts that can use a storage pool.
+    private func reaching(
+        _ pool: StoragePool?, among agents: [SchedulableAgent], on db: any Database
+    ) async throws -> [SchedulableAgent] {
+        guard let pool, !agents.isEmpty else { return agents }
+        switch pool.mode {
+        case .local:
+            // Historical local behavior: an empty membership list
+            // means every otherwise-schedulable agent.
+            let members = pool.memberAgentIds
+            return agents.filter { members.isEmpty || members.contains($0.id) }
+        case .ceph:
+            let instant = try await ClusterClock.read(on: db)
+            let rows = try await Agent.query(on: db)
+                .filter(\.$id ~~ agents.compactMap { UUID(uuidString: $0.id) })
+                .all()
+            let reachable = Set(
+                rows.filter { StoragePool.agentCanReach(agent: $0, pool: pool, replicaAgentIds: [], at: instant) }
+                    .compactMap { $0.id?.uuidString })
+            return agents.filter { reachable.contains($0.id) }
+        }
+    }
+
     /// Leaves out hosts too old for the workload's networks without IPv4, and
     /// says so when nothing else is left.
     private func excludingHostsWithoutIPv6OnlyNetworks(
@@ -552,126 +629,106 @@ actor WorkloadPlacementService {
                 agents.filter { excluded.contains($0.id) }.map(\.name), consequence: "Update the agent"))
     }
 
-    // MARK: - Agent Selection
-
-    /// The scheduler's view of the fleet, assembled from the shared registry:
-    /// agent rows (resources refreshed by heartbeats through any replica) and
-    /// per-agent VM counts, filtered to agents that serve the project and whose
-    /// presence key is live.
+    /// The scheduler's view of every host that serves the project and takes new
+    /// work, for the callers that need all of them.
     func schedulableAgentsFromDatabase(
         serving projectID: UUID, on database: (any Database)? = nil
     ) async -> [SchedulableAgent] {
         let db = database ?? app.db
         do {
-            async let onlineAgents = Agent.query(on: db)
+            let started = ContinuousClock.now
+            let scopes = try await OrganizationScope.containing(projectID: projectID, on: db)
+            let online = try await Agent.query(on: db)
                 .filter(\.$status == .online)
                 .filter(\.$cordoned == false)
+                .owned(by: scopes)
                 .all()
-            async let groupedCounts = runningVMCountsFromDatabase(on: db)
-            async let clusterInstant = ClusterClock.read(on: db)
-            async let identityCapable = Self.vmGuestIdentityAgents(on: db)
-            async let diskSizeCapable = Self.agents(offering: AgentProtocolCompatibility.sandboxDiskSize, on: db)
-            let (online, runningVMCounts, instant, identityAgentIDs, diskSizeAgentIDs) = try await (
-                onlineAgents, groupedCounts, clusterInstant, identityCapable, diskSizeCapable
-            )
-            let agents = try await online.serving(projectID: projectID, on: db)
-            // Read after the rows, so telemetry they carry is never in its future.
-            let evidenceInstant = try await ClusterClock.read(on: db)
-
-            // Fail open on nil (store unavailable): the rows said online, and
-            // refusing all placement would couple VM creation to Valkey harder
-            // than issue #258's degradation policy allows.
-            let presence = await app.coordination.agentPresence(
-                agentKeys: agents.map(\.identity.key))
-            let present =
-                presence.map { states in
-                    zip(agents, states).compactMap { agent, isPresent in
-                        isPresent ? agent : nil
-                    }
-                } ?? agents
-
-            let durableRows = try await AgentResourceAdmission.query(on: db).all()
-            let durable = Dictionary(
-                uniqueKeysWithValues: durableRows.compactMap { row in
-                    row.id.map { ($0, row.state) }
-                })
-            return present.compactMap { agent in
-                guard let agentId = agent.id?.uuidString else { return nil }
-                let state = agent.id.flatMap { durable[$0] } ?? ResourceAdmissionState()
-                let capacity = ResourceAdmissionService.capacity(agent: agent, state: state)
-                return SchedulableAgent(
-                    id: agentId,
-                    name: agent.name,
-                    totalCPU: agent.totalCPU,
-                    availableCPU: Int(capacity.cpuMicroUnits / 1_000_000),
-                    totalMemory: agent.totalMemory,
-                    availableMemory: capacity.memory,
-                    totalDisk: agent.totalDisk,
-                    availableDisk: capacity.disk,
-                    physicalFreeDisk: agent.physicalFreeDisk,
-                    qemuOverheadBytes: agent.memoryAccounting?.qemuOverheadBytes
-                        ?? WorkloadMemoryReservation.defaultQEMUOverheadBytes,
-                    memoryAccounting: agent.memoryAccounting,
-                    status: agent.status,
-                    runningVMCount: runningVMCounts[agentId] ?? 0,
-                    supportedHypervisors: agent.supportedHypervisors(at: instant),
-                    hypervisors: agent.hypervisors,
-                    architecture: agent.cpuArchitecture,
-                    supportsInterVMNetworking: agent.supportsInterVMNetworking(at: instant),
-                    supportsMetadataService: agent.metadataServiceCapable,
-                    siteID: agent.$site.id,
-                    supportsSandboxWorkloads: agent.effectiveSandboxCapable(at: instant),
-                    supportsSandboxNetworking: agent.effectiveSandboxNetworkingCapable(at: instant),
-                    supportsVTPM: agent.tpmCapable,
-                    supportsVsock: agent.supportsVsock,
-                    supportsVMGuestIdentity: agent.id.map(identityAgentIDs.contains) ?? false,
-                    supportsSandboxDiskSize: agent.id.map(diskSizeAgentIDs.contains) ?? false,
-                    burstableEvidence: BurstableHostEvidence(agent: agent, evaluatedAt: evidenceInstant.date),
-                    availableCPUMicroUnits: capacity.cpuMicroUnits
-                )
-            }
+            let agents = try await schedulable(online, on: db)
+            Telemetry.recordPlacementHostsRead(online.count, search: "all_hosts", duration: .now - started)
+            return agents
         } catch {
             app.logger.error("Failed to load schedulable agents from database: \(error)")
             return []
         }
     }
 
-    /// The agents that offer to install the identity daemon in a VM.
-    static func vmGuestIdentityAgents(on db: any Database) async throws -> Set<UUID> {
-        try await agents(offering: AgentProtocolCompatibility.vmGuestIdentity, on: db)
+    /// The scheduler's view of these agent rows, whose resources heartbeats
+    /// refresh through any replica. Leaves out the ones whose presence key is
+    /// gone.
+    private func schedulable(_ agents: [Agent], on db: any Database) async throws -> [SchedulableAgent] {
+        guard !agents.isEmpty else { return [] }
+        let ids = agents.compactMap(\.id)
+        let identityAgentIDs = try await Self.vmGuestIdentityAgents(among: ids, on: db)
+        let diskSizeAgentIDs = try await Self.agents(
+            ids, offering: AgentProtocolCompatibility.sandboxDiskSize, on: db)
+        // Read after the rows, so telemetry they carry is never in its future.
+        let instant = try await ClusterClock.read(on: db)
+
+        // Fail open on nil (store unavailable): the rows said online, and
+        // refusing all placement would couple VM creation to Valkey harder
+        // than issue #258's degradation policy allows.
+        let presence = await app.coordination.agentPresence(
+            agentKeys: agents.map(\.identity.key))
+        let present =
+            presence.map { states in
+                zip(agents, states).compactMap { agent, isPresent in
+                    isPresent ? agent : nil
+                }
+            } ?? agents
+
+        let durable = Dictionary(
+            uniqueKeysWithValues: try await AgentResourceAdmission.query(on: db).filter(\.$id ~~ ids).all()
+                .compactMap { row in row.id.map { ($0, row.state) } })
+        return present.compactMap { agent in
+            guard let agentId = agent.id?.uuidString else { return nil }
+            let state = agent.id.flatMap { durable[$0] } ?? ResourceAdmissionState()
+            let capacity = ResourceAdmissionService.capacity(agent: agent, state: state)
+            return SchedulableAgent(
+                id: agentId,
+                name: agent.name,
+                totalCPU: agent.totalCPU,
+                availableCPU: Int(capacity.cpuMicroUnits / 1_000_000),
+                totalMemory: agent.totalMemory,
+                availableMemory: capacity.memory,
+                totalDisk: agent.totalDisk,
+                availableDisk: capacity.disk,
+                physicalFreeDisk: agent.physicalFreeDisk,
+                qemuOverheadBytes: agent.memoryAccounting?.qemuOverheadBytes
+                    ?? WorkloadMemoryReservation.defaultQEMUOverheadBytes,
+                memoryAccounting: agent.memoryAccounting,
+                status: agent.status,
+                supportedHypervisors: agent.supportedHypervisors(at: instant),
+                hypervisors: agent.hypervisors,
+                architecture: agent.cpuArchitecture,
+                supportsInterVMNetworking: agent.supportsInterVMNetworking(at: instant),
+                supportsMetadataService: agent.metadataServiceCapable,
+                siteID: agent.$site.id,
+                supportsSandboxWorkloads: agent.effectiveSandboxCapable(at: instant),
+                supportsSandboxNetworking: agent.effectiveSandboxNetworkingCapable(at: instant),
+                supportsVTPM: agent.tpmCapable,
+                supportsVsock: agent.supportsVsock,
+                supportsVMGuestIdentity: agent.id.map(identityAgentIDs.contains) ?? false,
+                supportsSandboxDiskSize: agent.id.map(diskSizeAgentIDs.contains) ?? false,
+                burstableEvidence: BurstableHostEvidence(agent: agent, evaluatedAt: instant.date),
+                availableCPUMicroUnits: capacity.cpuMicroUnits
+            )
+        }
     }
 
-    private static func agents(offering capability: String, on db: any Database) async throws -> Set<UUID> {
-        let sql = try db.requireSQL()
-        struct Row: Decodable { let id: UUID }
-        let rows = try await sql.raw(
+    private static func agents(
+        _ ids: [UUID], offering capability: String, on db: any Database
+    ) async throws -> Set<UUID> {
+        let rows = try await db.requireSQL().raw(
             """
-            SELECT id FROM agents WHERE protocol_capabilities::jsonb
+            SELECT id FROM agents WHERE id = ANY(\(bind: ids)) AND protocol_capabilities::jsonb
                 @> to_jsonb(\(bind: capability)::text)
             """
-        ).all(decoding: Row.self)
-        return Set(rows.map(\.id))
+        ).all(decodingColumn: "id", as: UUID.self)
+        return Set(rows)
     }
 
-    /// Count placed VMs per agent without hydrating every VM in the cluster.
-    private func runningVMCountsFromDatabase(on db: any Database) async throws -> [String: Int] {
-        let sql = try db.requireSQL()
-
-        struct Row: Decodable {
-            let hypervisor_id: String
-            let count: Int
-        }
-
-        let rows = try await sql.raw(
-            """
-            SELECT hypervisor_id, COUNT(*) AS count
-            FROM vms
-            WHERE hypervisor_id IS NOT NULL
-            GROUP BY hypervisor_id
-            """
-        ).all(decoding: Row.self)
-
-        return Dictionary(uniqueKeysWithValues: rows.map { ($0.hypervisor_id, $0.count) })
+    /// Which of these agents offer to install the identity daemon in a VM.
+    static func vmGuestIdentityAgents(among ids: [UUID], on db: any Database) async throws -> Set<UUID> {
+        try await agents(ids, offering: AgentProtocolCompatibility.vmGuestIdentity, on: db)
     }
-
 }

@@ -967,6 +967,27 @@ package struct TestDataBuilder {
         return quota
     }
 
+    /// Another host just like this one. Cheaper than registering many.
+    package func copyAgent(_ id: UUID, named name: String) async throws -> Agent {
+        let sql = try db.requireSQL()
+        let copyID = UUID()
+        let columns = try await sql.raw(
+            """
+            SELECT column_name FROM information_schema.columns
+            WHERE table_name = 'agents' AND is_generated = 'NEVER' AND column_name NOT IN ('id', 'name')
+            """
+        ).all(decodingColumn: "column_name", as: String.self)
+        try await sql.raw(
+            """
+            INSERT INTO agents (id, name, \(idents: columns, joinedBy: ", "))
+            SELECT \(bind: copyID), \(bind: name), \(idents: columns, joinedBy: ", ")
+            FROM agents WHERE id = \(bind: id)
+            """
+        ).run()
+        guard let copy = try await Agent.find(copyID, on: db) else { throw Abort(.notFound) }
+        return copy
+    }
+
     package func createVM(
         name: String,
         project: Project,

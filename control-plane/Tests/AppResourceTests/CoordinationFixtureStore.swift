@@ -5,9 +5,15 @@ import Foundation
 actor CoordinationFixtureStore: CoordinationStore {
     let base = InMemoryCoordinationStore()
     var batches: [[String]] = []
+    /// The hosts of every read of reservations.
+    private var reservationReads: [[String]] = []
     let beforeReserve: @Sendable () async throws -> Void
     init(beforeReserve: @escaping @Sendable () async throws -> Void = {}) {
         self.beforeReserve = beforeReserve
+    }
+    func takeReservationReads() -> [[String]] {
+        defer { reservationReads = [] }
+        return reservationReads
     }
     func setKey(_ key: String, ttlSeconds: Int) async throws { await base.setKey(key, ttlSeconds: ttlSeconds) }
     func setKeys(_ keys: [String], ttlSeconds: Int) async throws {
@@ -32,7 +38,8 @@ actor CoordinationFixtureStore: CoordinationStore {
     }
     func reservedVMIds(agentKey: String) async throws -> [String] { await base.reservedVMIds(agentKey: agentKey) }
     func reservedTotals(agentKeys: [String]) async throws -> [ReservationAmounts] {
-        await base.reservedTotals(agentKeys: agentKeys)
+        reservationReads.append(agentKeys)
+        return await base.reservedTotals(agentKeys: agentKeys)
     }
     func setValue(_ key: String, value: String, ttlSeconds: Int) async throws {
         try await base.setValue(key, value: value, ttlSeconds: ttlSeconds)

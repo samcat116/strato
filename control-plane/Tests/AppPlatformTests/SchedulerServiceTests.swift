@@ -38,7 +38,6 @@ struct SchedulerServiceTests {
         availableDisk: Int64 = 80000,
         physicalFreeDisk: Int64? = nil,
         status: AgentStatus = .online,
-        runningVMCount: Int = 0,
         supportedHypervisors: [HypervisorType] = [.qemu],
         hypervisors: [HypervisorSupport] = [],
         architecture: CPUArchitecture? = nil,
@@ -64,7 +63,6 @@ struct SchedulerServiceTests {
             availableDisk: availableDisk,
             physicalFreeDisk: physicalFreeDisk,
             status: status,
-            runningVMCount: runningVMCount,
             supportedHypervisors: supportedHypervisors,
             hypervisors: hypervisors,
             architecture: architecture,
@@ -1017,7 +1015,7 @@ struct EffectiveMemoryPlacementTests {
         SchedulableAgent(
             id: "host", name: "host", totalCPU: 4, availableCPU: 4,
             totalMemory: 4096 * mib, availableMemory: available, totalDisk: 1024, availableDisk: 1024,
-            qemuOverheadBytes: overhead, status: .online, runningVMCount: 0,
+            qemuOverheadBytes: overhead, status: .online,
             supportedHypervisors: [.qemu, .firecracker], architecture: .arm64, siteID: UUID(),
             supportsSandboxWorkloads: true)
     }
@@ -1054,7 +1052,8 @@ struct EffectiveMemoryPlacementTests {
         #expect(
             try await scheduler.selectAndReserveAgent(
                 requirements: requirements, vmId: "vm",
-                from: [host], coordination: coordination) == "host")
+                from: [host], coordination: coordination
+            ).id == "host")
         let claims = await coordination.activeReservations(agentIds: ["host"])
         #expect(claims["host"]?.memory == 1792 * mib)
         // Reported availability is already net of host reserve. Coordination

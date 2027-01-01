@@ -463,7 +463,12 @@ Totals are gauges that start over with the agent.
 | Metric | Type | Labels | Meaning |
 |--------|------|--------|---------|
 | `strato_scheduler_placements_total` | counter | `strategy`, `outcome` = `success` \| `no_candidate` \| `error` | A placement decision resolved |
-| `strato_scheduler_placement_duration_seconds` | timer | `strategy` | Placement selection latency |
+| `strato_scheduler_placement_duration_seconds` | timer | `strategy` | Time of one decision, over hosts that are already loaded |
+| `strato_placement_duration_seconds` | timer | `workload` = `vm` \| `sandbox`, `outcome` = `placed` \| `failed` \| `skipped` | Time to give a workload its host, with all reads, reservations and retries. `skipped`: it already had one, or was deleted |
+| `strato_placement_hosts_read_total` | counter | `search` = `short_list` \| `all_hosts` | Hosts loaded for placements. Divide its rate by that of placements: about 32 is normal for `least_loaded`, and more means bursts, or many hosts that turn out unsuitable. `all_hosts` also counts placements that fail, and migrations |
+| `strato_placement_host_read_duration_seconds` | timer | `search` | Time of one such read |
+| `strato_placement_reservations_read_total` | counter | — | Hosts whose reservations were read, one Valkey script call each |
+| `strato_placement_retries_total` | counter | `reason` = `reservation_lost` \| `inputs_changed` | A placement chose again, because another took the room or something changed meanwhile |
 | `strato_mutation_duration_seconds` | timer | `kind` = `vm` \| `sandbox` \| `volume` \| …, `mutation` = `create` \| `boot` \| `delete` \| …, `outcome` = `succeeded` \| `failed` | From an accepted request to its verdict, as the user waits for it. A delete is only counted once the resource is gone, never as `failed`. A guest configuration change on a stopped or paused VM waits for the next boot and is not counted. For a VM or sandbox that is asked to run, `create` is the time from request to running. Buckets reach from 0.25 seconds to 30 minutes |
 | `strato_agent_poll_total` | counter | `mode` = `conditional` \| `unconditional`, `outcome` = `served` \| `not_modified` \| `assembly_budget_exhausted` \| `park_refused` | A desired-state poll resolved. `served` is a full `200` payload; the other outcomes are conditional polls that finish with `304` |
 | `strato_agent_desired_state_last_full_refetch_timestamp_seconds` | gauge | `agent` = agent name | Unix timestamp of the last full `200` payload served for a request without `If-None-Match`. Conditional requests and failed response assembly do not update it |

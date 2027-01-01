@@ -134,3 +134,14 @@ extension Sequence<Agent> {
         return filter { $0.organizationScope.map(scopes.contains) ?? false }
     }
 }
+
+extension QueryBuilder<Agent> {
+    /// Only the hosts of these owners. With `OrganizationScope.containing` it
+    /// asks the same as `serving(projectID:on:)`, before any row is loaded.
+    func owned(by scopes: Set<OrganizationScope>) -> Self {
+        group(.or) { owner in
+            owner.filter(\.$organization.$id ~~ scopes.compactMap(\.organizationID))
+            owner.filter(\.$organizationalUnit.$id ~~ scopes.compactMap(\.organizationalUnitID))
+        }
+    }
+}
