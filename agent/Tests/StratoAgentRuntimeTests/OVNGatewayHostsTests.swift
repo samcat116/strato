@@ -400,13 +400,34 @@ final class OVNGatewayHostsTests {
             let before = try await check(["ovn-b"], after: 0, upstream: true)
             let cutOff = try await check([], after: 5, upstream: false)
             #expect([before, cutOff] == [["ovn-b"], ["ovn-b"]])
-            // The other host is really gone, or FRR doesn't say.
-            let gone = try await check([], after: 6, upstream: true)
-            let silent = try await check([], after: 7, upstream: nil)
-            #expect([gone, silent] == [["ovn-nc"], ["ovn-nc"]])
+            // A missing FRR answer cannot start or complete recovery.
+            #expect(try await check([], after: 6, upstream: nil) == ["ovn-b"])
+            #expect(try await check([], after: 7, upstream: true) == ["ovn-b"])
+            #expect(try await check([], after: 8, upstream: true) == ["ovn-b"])
+            #expect(try await check([], after: 9, upstream: true) == ["ovn-nc"])
             // The session took longer to end than the tunnel.
-            let late = try await check([], after: 8, upstream: false)
+            let late = try await check([], after: 10, upstream: false)
             #expect(late == ["ovn-b"])
+        }
+    }
+
+    @Test("BGP returns 600 ms before BFD without moving the gateway")
+    func simultaneousRecovery() async throws {
+        let upstream = Upstream()
+        try await withTwoHosts(type: .bgp, hasUpstreamSession: { upstream.isUp }) { agent, manager in
+            let start = ContinuousClock.now
+            func check(_ up: Set<String>, _ milliseconds: Int, _ session: Bool, _ expected: String) async throws {
+                upstream.isUp = session
+                try await agent.checkGateways(
+                    networkController: "ovn-nc", up: up, at: start + .milliseconds(milliseconds), inUse: { _ in [] })
+                #expect(try await order(manager).chassis == [expected])
+            }
+            try await check(["ovn-b"], 0, true, "ovn-b")
+            try await check([], 1000, false, "ovn-b")
+            try await check([], 2000, true, "ovn-b")
+            try await check(["ovn-b"], 2600, true, "ovn-b")
+            // Fresh BFD evidence clears the hold. A subsequent real loss is immediate.
+            try await check([], 3600, true, "ovn-nc")
         }
     }
 
