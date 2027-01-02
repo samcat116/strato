@@ -21,6 +21,13 @@ struct AgentLogIngestorTests {
         SandboxLogMessage(sandboxId: sandboxId, stream: "stdout", message: line)
     }
 
+    /// Answers a batch source by source, in order.
+    private func oneByOne(
+        _ owns: @escaping @Sendable (_ resourceID: String) -> Bool
+    ) -> @Sendable ([AgentLogSource]) async throws -> Set<AgentLogSource> {
+        { sources in Set(sources.filter { owns($0.resourceID) }) }
+    }
+
     /// Poll until `condition` holds; returns whether it did before timeout.
     private func poll(
         timeout: Duration = .seconds(10),
@@ -41,7 +48,7 @@ struct AgentLogIngestorTests {
         let pushedCount = NIOLockedValueBox<Int>(0)
         let ingestor = SandboxLogIngestor(
             logger: Logger(label: "test"),
-            checkOwnership: { sandboxId, _ in
+            checkOwnership: oneByOne { sandboxId in
                 checks.withLockedValue { $0.append(sandboxId) }
                 return sandboxId == "owned"
             },
@@ -78,7 +85,7 @@ struct AgentLogIngestorTests {
         let ingestor = SandboxLogIngestor(
             logger: Logger(label: "test"),
             now: { currentNow.withLockedValue { $0 } },
-            checkOwnership: { _, _ in
+            checkOwnership: oneByOne { _ in
                 checkCount.withLockedValue { $0 += 1 }
                 return true
             },
@@ -114,7 +121,7 @@ struct AgentLogIngestorTests {
         let pushed = NIOLockedValueBox<[String]>([])
         let ingestor = VMLogIngestor(
             logger: Logger(label: "test"),
-            checkOwnership: { vmId, _ in
+            checkOwnership: oneByOne { vmId in
                 checks.withLockedValue { $0.append(vmId) }
                 return vmId == "owned"
             },
@@ -150,7 +157,7 @@ struct AgentLogIngestorTests {
         let release = NIOLockedValueBox(false)
         let ingestor = SandboxLogIngestor(
             logger: Logger(label: "test"), bufferLimitBytes: 4096, batchInterval: .zero,
-            checkOwnership: { _, _ in true },
+            checkOwnership: { Set($0) },
             push: { messages in
                 let first = batches.withLockedValue { batches in
                     batches.append(messages.map(\.message))
@@ -184,7 +191,7 @@ struct AgentLogIngestorTests {
         let cancelled = NIOLockedValueBox(false)
         let ingestor = SandboxLogIngestor(
             logger: Logger(label: "test"), batchInterval: .zero,
-            checkOwnership: { _, _ in true },
+            checkOwnership: { Set($0) },
             push: { _ in
                 started.withLockedValue { $0 = true }
                 defer { cancelled.withLockedValue { $0 = Task.isCancelled } }
@@ -205,7 +212,7 @@ struct AgentLogIngestorTests {
         let started = NIOLockedValueBox(false)
         let ingestor = SandboxLogIngestor(
             logger: Logger(label: "test"), batchInterval: .zero,
-            checkOwnership: { resource, _ in
+            checkOwnership: oneByOne { resource in
                 if resource == "spoofed" { checked.withLockedValue { $0 = true }; return false }
                 return true
             },
@@ -230,7 +237,7 @@ struct AgentLogIngestorTests {
         let pushes = NIOLockedValueBox(0)
         let ingestor = SandboxLogIngestor(
             logger: Logger(label: "test"), now: { clock.withLockedValue { $0 } }, batchInterval: .zero,
-            checkOwnership: { _, _ in true },
+            checkOwnership: { Set($0) },
             push: { _ in
                 let attempt = pushes.withLockedValue {
                     $0 += 1; return $0
@@ -259,7 +266,7 @@ struct AgentLogIngestorTests {
         let batches = NIOLockedValueBox<[[String]]>([])
         let ingestor = SandboxLogIngestor(
             logger: Logger(label: "test"), batchInterval: .milliseconds(100),
-            checkOwnership: { _, _ in true },
+            checkOwnership: { Set($0) },
             push: { messages in batches.withLockedValue { $0.append(messages.map(\.message)) } }
         )
         for index in 0..<300 { ingestor.enqueue(makeMessage(sandboxId: "s", line: "\(index)"), fromAgentKey: "a") }
@@ -274,7 +281,7 @@ struct AgentLogIngestorTests {
         let checks = NIOLockedValueBox(0)
         let ingestor = SandboxLogIngestor(
             logger: Logger(label: "test"), bufferLimitBytes: 1024,
-            checkOwnership: { _, _ in
+            checkOwnership: oneByOne { _ in
                 checks.withLockedValue { $0 += 1 }; return true
             },
             push: { _ in Issue.record("Oversize message reached Loki") }
@@ -291,4 +298,178 @@ struct AgentLogIngestorTests {
         ingestor.shutdown()
     }
 
+    @Test("A few more sources than the cache holds don't empty it on every pass")
+    func cyclingPastTheCacheLimit() async {
+        let now = Date()
+        let calls = NIOLockedValueBox<[Int]>([])
+        let pushes = NIOLockedValueBox<[String]>([])
+        let ingestor = SandboxLogIngestor(
+            logger: Logger(label: "test"), now: { now }, batchInterval: .zero,
+            checkOwnership: { sources in
+                calls.withLockedValue { $0.append(sources.count) }
+                return Set(sources)
+            },
+            push: { messages in pushes.withLockedValue { $0.append(contentsOf: messages.map(\.message)) } }
+        )
+        let sources = LogOwnershipCache.capacity + 1
+        var sent: [String] = []
+        func pass(_ number: Int) async {
+            for index in 0..<sources {
+                sent.append("\(number)-\(index)")
+                ingestor.enqueue(makeMessage(sandboxId: "s\(index)", line: sent[sent.count - 1]), fromAgentKey: "a")
+            }
+            let expected = sent.count
+            #expect(await poll { pushes.withLockedValue { $0.count } == expected })
+        }
+
+        await pass(0)
+        let firstPass = calls.withLockedValue { $0.reduce(0, +) }
+        #expect(firstPass == sources)
+        calls.withLockedValue { $0 = [] }
+        for number in 1...10 { await pass(number) }
+
+        // Two a pass on average. Emptying the cache, or evicting the oldest
+        // entry, would ask about all of them again each time.
+        let laterPasses = calls.withLockedValue { $0.reduce(0, +) }
+        #expect(laterPasses < 200)
+        #expect(pushes.withLockedValue { $0 } == sent)
+        #expect(ingestor.queueSnapshot.dropped == 0)
+        ingestor.shutdown()
+    }
+
+    @Test("A full ownership cache replaces one entry, an expired one if it finds any")
+    func cacheReplacesOneEntry() {
+        let now = Date()
+        func source(_ index: Int) -> AgentLogSource { AgentLogSource(resourceID: "s\(index)", agentKey: "a") }
+        var cache = LogOwnershipCache()
+        for index in 0..<LogOwnershipCache.capacity {
+            cache.store(true, for: source(index), now: now, expiresAt: now.addingTimeInterval(30))
+        }
+        cache.store(false, for: source(-1), now: now, expiresAt: now.addingTimeInterval(60))
+        #expect(cache.count == LogOwnershipCache.capacity)
+        #expect(cache.owned(source(-1), now: now) == false)
+        let kept = (0..<LogOwnershipCache.capacity).filter { cache.owned(source($0), now: now) == true }
+        #expect(kept.count == LogOwnershipCache.capacity - 1)
+
+        // The first entries are expired now, so the live one isn't a victim.
+        let later = now.addingTimeInterval(31)
+        for index in 0..<500 {
+            cache.store(true, for: source(10_000 + index), now: later, expiresAt: later.addingTimeInterval(30))
+        }
+        #expect(cache.count == LogOwnershipCache.capacity)
+        #expect(cache.owned(source(-1), now: later) == false)
+        let added = (0..<500).filter { cache.owned(source(10_000 + $0), now: later) == true }
+        #expect(added.count == 500)
+    }
+
+    @Test("One check covers every unknown source of a batch")
+    func batchesOwnershipChecks() async {
+        let calls = NIOLockedValueBox<[[String]]>([])
+        let pushed = NIOLockedValueBox<[String]>([])
+        let ingestor = SandboxLogIngestor(
+            logger: Logger(label: "test"),
+            checkOwnership: { sources in
+                calls.withLockedValue { $0.append(sources.map(\.resourceID)) }
+                return Set(sources.filter { $0.resourceID != "s3" })
+            },
+            push: { messages in pushed.withLockedValue { $0.append(contentsOf: messages.map(\.message)) } }
+        )
+        for index in 0..<100 {
+            ingestor.enqueue(makeMessage(sandboxId: "s\(index % 50)", line: "\(index)"), fromAgentKey: "a")
+        }
+        #expect(await poll { pushed.withLockedValue { $0.count } == 98 })
+        let checks = calls.withLockedValue { $0 }
+        let everySource = (0..<50).map { "s\($0)" }
+        #expect(Array(checks.joined()) == everySource)
+        #expect(checks.count <= 2)
+        let admitted = (0..<100).filter { $0 % 50 != 3 }.map { "\($0)" }
+        let lines = pushed.withLockedValue { $0 }
+        #expect(lines == admitted)
+        ingestor.shutdown()
+    }
+
+    @Test("A failed check drops only the lines it was for, and isn't remembered as an answer")
+    func failedCheckIsNotCached() async {
+        struct Failed: Error {}
+        let failing = NIOLockedValueBox(false)
+        let failures = NIOLockedValueBox(0)
+        let pushed = NIOLockedValueBox<[String]>([])
+        let ingestor = SandboxLogIngestor(
+            logger: Logger(label: "test"),
+            checkOwnership: { sources in
+                if failing.withLockedValue({ $0 }) {
+                    failures.withLockedValue { $0 += 1 }
+                    throw Failed()
+                }
+                return Set(sources)
+            },
+            push: { messages in pushed.withLockedValue { $0.append(contentsOf: messages.map(\.message)) } }
+        )
+        ingestor.enqueue(makeMessage(sandboxId: "known", line: "1"), fromAgentKey: "a")
+        #expect(await poll { pushed.withLockedValue { $0 } == ["1"] })
+        failing.withLockedValue { $0 = true }
+        ingestor.enqueue(makeMessage(sandboxId: "new", line: "lost"), fromAgentKey: "a")
+        ingestor.enqueue(makeMessage(sandboxId: "known", line: "2"), fromAgentKey: "a")
+        #expect(await poll { pushed.withLockedValue { $0 } == ["1", "2"] && failures.withLockedValue { $0 } > 0 })
+        failing.withLockedValue { $0 = false }
+        ingestor.enqueue(makeMessage(sandboxId: "new", line: "3"), fromAgentKey: "a")
+        #expect(await poll { pushed.withLockedValue { $0 } == ["1", "2", "3"] })
+        ingestor.shutdown()
+    }
+
+    @Test("A cached answer that expires during a slow check is asked for again")
+    func expiryDuringSlowCheck() async {
+        let clock = NIOLockedValueBox(Date())
+        let moved = NIOLockedValueBox(false)
+        let calls = NIOLockedValueBox<[[String]]>([])
+        let pushed = NIOLockedValueBox<[String]>([])
+        let ingestor = SandboxLogIngestor(
+            logger: Logger(label: "test"), now: { clock.withLockedValue { $0 } },
+            checkOwnership: { sources in
+                calls.withLockedValue { $0.append(sources.map(\.resourceID)) }
+                if sources.contains(where: { $0.resourceID == "new" }) {
+                    // The sandbox moves to another agent while this one waits.
+                    moved.withLockedValue { $0 = true }
+                    clock.withLockedValue { $0 = $0.addingTimeInterval(SandboxLogIngestor.ownershipTTL + 1) }
+                    return Set(sources)
+                }
+                return moved.withLockedValue { $0 } ? [] : Set(sources)
+            },
+            push: { messages in pushed.withLockedValue { $0.append(contentsOf: messages.map(\.message)) } }
+        )
+        ingestor.enqueue(makeMessage(sandboxId: "moving", line: "before"), fromAgentKey: "a")
+        #expect(await poll { pushed.withLockedValue { $0 } == ["before"] })
+        ingestor.enqueue(makeMessage(sandboxId: "new", line: "new"), fromAgentKey: "a")
+        ingestor.enqueue(makeMessage(sandboxId: "moving", line: "after"), fromAgentKey: "a")
+        #expect(await poll { pushed.withLockedValue { $0.count } == 2 && calls.withLockedValue { $0.count } == 3 })
+        #expect(calls.withLockedValue { $0 } == [["moving"], ["new"], ["moving"]])
+        #expect(pushed.withLockedValue { $0 } == ["before", "new"])
+        ingestor.shutdown()
+    }
+
+    @Test("A hung check keeps the queue bounded and ends at shutdown")
+    func hungCheck() async {
+        let started = NIOLockedValueBox(false)
+        let cancelled = NIOLockedValueBox(false)
+        let ingestor = SandboxLogIngestor(
+            logger: Logger(label: "test"), bufferLimitBytes: 4096, batchInterval: .zero,
+            checkOwnership: { _ in
+                started.withLockedValue { $0 = true }
+                defer { cancelled.withLockedValue { $0 = Task.isCancelled } }
+                try await Task.sleep(for: .seconds(300))
+                return []
+            },
+            push: { _ in Issue.record("An unchecked line reached Loki") }
+        )
+        ingestor.enqueue(makeMessage(sandboxId: "s", line: "initial"), fromAgentKey: "a")
+        #expect(await poll { started.withLockedValue { $0 } })
+        // Enqueueing never waits for the check, or this would not finish.
+        for index in 0..<10_000 {
+            ingestor.enqueue(makeMessage(sandboxId: "s\(index)", line: "x"), fromAgentKey: "a")
+        }
+        #expect(ingestor.queueSnapshot.bytes <= 4096)
+        ingestor.shutdown()
+        #expect(ingestor.queueSnapshot.count == 0)
+        #expect(await poll { cancelled.withLockedValue { $0 } })
+    }
 }

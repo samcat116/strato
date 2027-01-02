@@ -1346,24 +1346,51 @@ final class GuestExecTests {
 
     // MARK: - Agent ownership (anti-spoofing for sandbox_log)
 
-    @Test("sandboxIsOwnedByAgent accepts the owning agent and rejects others")
-    func sandboxOwnershipCheck() async throws {
-        try await withSandboxTestApp { app, _, _, sandbox, _ in
-            _ = try await self.registerAgent(app: app, sandbox: sandbox, named: "owner-agent")
-            _ = try await self.registerAgent(app: app, named: "other-agent")
+    @Test("Only the agent that hosts a workload owns its log lines, at a fixed number of queries")
+    func logOwnershipCheck() async throws {
+        try await withSandboxTestApp { app, _, project, sandbox, _ in
+            let owner = agentKey("owner-agent")
+            let other = agentKey("other-agent")
+            let ownerID = try await self.registerAgent(app: app, sandbox: sandbox, named: "owner-agent")
+            let otherID = try await self.registerAgent(app: app, named: "other-agent")
+            let builder = TestDataBuilder(db: app.db)
+            var owned: Set<AgentLogSource> = [
+                AgentLogSource(resourceID: try sandbox.requireID().uuidString, agentKey: owner)
+            ]
+            var spoofed: [AgentLogSource] = [
+                AgentLogSource(resourceID: try sandbox.requireID().uuidString, agentKey: other),
+                AgentLogSource(
+                    resourceID: try sandbox.requireID().uuidString,
+                    agentKey: "spiffe://elsewhere.test/agent/owner-agent"),
+                AgentLogSource(resourceID: UUID().uuidString, agentKey: owner),
+                AgentLogSource(resourceID: "not-a-uuid", agentKey: owner),
+                AgentLogSource(resourceID: try sandbox.requireID().uuidString, agentKey: "not-an-identity"),
+            ]
+            for index in 0..<10 {
+                let extra = try await builder.createSandbox(name: "extra-\(index)", project: project)
+                extra.hypervisorId = index.isMultiple(of: 2) ? ownerID : otherID
+                try await extra.save(on: app.db)
+                let id = try extra.requireID().uuidString
+                owned.insert(AgentLogSource(resourceID: id, agentKey: index.isMultiple(of: 2) ? owner : other))
+                spoofed.append(AgentLogSource(resourceID: id, agentKey: index.isMultiple(of: 2) ? other : owner))
+            }
 
-            let sandboxId = sandbox.id!.uuidString
-            let owned = await app.agentService.sandboxIsOwnedByAgent(
-                sandboxId: sandboxId, agentKey: agentKey("owner-agent"))
-            #expect(owned == true)
+            app.fluent.history.start()
+            defer { app.fluent.history.stop() }
+            #expect(try await app.agentService.sandboxesOwnedByAgents(Array(owned) + spoofed) == owned)
+            // The agents and the sandboxes. Neither agent has a socket here.
+            #expect(app.fluent.history.queries.count == 2)
 
-            let foreign = await app.agentService.sandboxIsOwnedByAgent(
-                sandboxId: sandboxId, agentKey: agentKey("other-agent"))
-            #expect(foreign == false)
-
-            let unknown = await app.agentService.sandboxIsOwnedByAgent(
-                sandboxId: UUID().uuidString, agentKey: agentKey("owner-agent"))
-            #expect(unknown == false)
+            let vm = try await builder.createVM(name: "logging-vm", project: project)
+            vm.hypervisorId = ownerID
+            try await vm.save(on: app.db)
+            let vmSource = AgentLogSource(resourceID: try vm.requireID().uuidString, agentKey: owner)
+            let foreign = AgentLogSource(resourceID: vmSource.resourceID, agentKey: other)
+            #expect(try await app.agentService.vmsOwnedByAgents([vmSource, foreign]) == [vmSource])
+            // A move to another agent counts at once; only the ingestor caches.
+            vm.hypervisorId = otherID
+            try await vm.save(on: app.db)
+            #expect(try await app.agentService.vmsOwnedByAgents([vmSource, foreign]) == [foreign])
         }
     }
 
