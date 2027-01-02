@@ -278,13 +278,15 @@ struct LiveMigrationCoordinatorTests {
         }
     }
 
-    @Test("A missing source domain after hand-over waits for the recorded verdict even on cancellation")
-    func missingDomainAfterRestart() async throws {
+    @Test(
+        "Losing the paused source after hand-over waits for the verdict even on cancellation",
+        arguments: [MigratingGuestPresence.absent, .stopped])
+    func missingDomainAfterRestart(_ presence: MigratingGuestPresence) async throws {
         try await withPair { pair in
             pair.targetHost.stallStart()
             try await pair.assign()
             try await pair.waitForHandOver()
-            pair.world.place(.absent, on: .source)
+            pair.world.place(presence, on: .source)
             try await pair.restartSource(peerEndpoint: "127.0.0.1:1")
             await pair.applySource(.cancel, endpoint: "127.0.0.1:1")
             try await Task.sleep(for: .milliseconds(400))
@@ -296,6 +298,29 @@ struct LiveMigrationCoordinatorTests {
             await pair.applySource(.releaseSource)
             #expect(try await pair.settled() == .init(source: .released, target: .arrived))
             #expect(pair.world.events.filter { $0 == .released }.count == 1)
+        }
+    }
+
+    @Test("A stopped source after hand-over retains its definition only once the target gives up")
+    func stoppedSourceKeptAfterRestart() async throws {
+        try await withPair { pair in
+            pair.targetHost.stallStart()
+            try await pair.assign()
+            try await pair.waitForHandOver()
+            pair.world.place(.stopped, on: .source)
+            try await pair.restartSource(peerEndpoint: "127.0.0.1:1")
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(await pair.source.observed.first?.phase == .handedOver)
+            let freeze = await pair.source.freeze
+            #expect(freeze.volumeIds.contains(pair.volumeId))
+
+            pair.targetHost.failStart()
+            pair.targetHost.releaseStart()
+            try await pair.wait("the target to give up") { await pair.target.observed.first?.phase == .absent }
+            await pair.applySource(.keepSource)
+            #expect(try await pair.settled() == .init(source: .retained, target: .absent))
+            #expect(pair.world.guest(on: .source) == .stopped)
+            #expect(!pair.world.events.contains(.released))
         }
     }
 

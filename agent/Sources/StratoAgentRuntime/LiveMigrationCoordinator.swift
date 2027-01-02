@@ -271,15 +271,13 @@ actor LiveMigrationCoordinator {
         case .sending:
             // Until the hypervisor has given up, the guest may still leave.
             return false
-        case .running, .stopped:
-            // Stopped: the guest shut itself down here, which no target can
-            // have continued.
+        case .running:
             try transition(id, to: .retained)
             return true
-        case .absent:
-            // Losing a domain (for example across a host restart) does not
-            // prove that the target received it. Keep the manifest and the
-            // migration fence until the control plane records a verdict.
+        case .stopped, .absent:
+            // A host restart can lose the paused guest but leave its persistent
+            // definition. Neither state tells us whether the target started it.
+            // Keep the manifest and fence until the control plane decides.
             if record.phase == .preparing {
                 note(id, LiveMigrationError.notEligible("the VM is not running on this host"))
                 try transition(id, to: .retained)
