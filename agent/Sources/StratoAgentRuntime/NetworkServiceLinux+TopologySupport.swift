@@ -32,7 +32,7 @@ extension NetworkServiceLinux {
         let existing = try await ovnManager.getLogicalRouterPort(named: name)
         let routers = try await passRead(
             \.routers,
-            unless: { known in
+            isEnough: { known in
                 guard let uuid = existing?.uuid else { return false }
                 return known.uuids[router]?.count == 1 && known.hasPort(uuid, onlyOn: router)
             }, read: { .init(try await ovnManager.getLogicalRouters()) })

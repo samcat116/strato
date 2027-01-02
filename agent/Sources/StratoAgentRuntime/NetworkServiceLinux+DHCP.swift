@@ -149,7 +149,7 @@ extension NetworkServiceLinux {
     func removeDHCPOptions(networkId: UUID, networkName: String) async throws {
         guard let ovnManager else { return }
         // Rows this network owns at any CIDR.
-        for row in try await dhcpRows(of: networkId, unless: \.isEmpty) {
+        for row in try await dhcpRows(of: networkId, isEnough: \.isEmpty) {
             guard let uuid = row.uuid else { continue }
             defer { forgetPassRead(\.dhcpOptions) }
             try await ovnManager.deleteDHCPOptions(uuid: uuid)

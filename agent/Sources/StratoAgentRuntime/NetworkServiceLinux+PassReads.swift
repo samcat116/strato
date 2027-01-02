@@ -11,12 +11,17 @@ import SwiftOVN
 /// floating IP, so fetching the table for each of them made the pass grow with the
 /// square of the site.
 ///
-/// A table kept here may be out of date: VMs start during a pass, and the gateway
-/// watch moves gateways. So it only ever answers that a row is there and needs no
-/// change. Anything else reads the table again and decides from that.
-/// The one exception is a network with DHCP off, which needs its rows to be gone:
-/// see `convergeDHCP(for:)`.
+/// A table kept here may be out of date: VMs start during a pass, here and on other
+/// hosts, and the gateway watch moves gateways. So it only ever answers that a row
+/// is there and needs no change. Anything else reads the table again and decides
+/// from that. Work that runs beside the pass doesn't see these tables at all.
+/// DHCP rows have no parent that tells whether one was added or changed, so they
+/// are kept for a shorter time: see `convergeDHCP(for:)`.
 struct NorthboundPassReads {
+    /// The pass that the current task belongs to.
+    @TaskLocal static var currentPass: UUID?
+    let pass = UUID()
+
     /// By the network that owns the row.
     var dhcpOptions: [UUID: [OVNDHCPOptions]]?
     var routers: RouterIndex?
@@ -54,22 +59,26 @@ extension NetworkServiceLinux {
     func withSharedPassReads<R>(_ body: () async -> R) async -> R {
         #if os(Linux)
         passReadsRevision += 1
-        passReads = NorthboundPassReads()
+        let reads = NorthboundPassReads()
+        passReads = reads
         defer {
             passReadsRevision += 1
             passReads = nil
         }
-        #endif
+        return await NorthboundPassReads.$currentPass.withValue(reads.pass) { await body() }
+        #else
         return await body()
+        #endif
     }
 
     #if os(Linux)
     /// The table as this pass already read it if `isEnough` accepts that, or else
-    /// as it is now. Outside a pass it is always read.
+    /// as it is now. Work outside the pass always reads it.
     func passRead<Table>(
-        _ table: WritableKeyPath<NorthboundPassReads, Table?>, unless isEnough: (Table) -> Bool,
+        _ table: WritableKeyPath<NorthboundPassReads, Table?>, isEnough: (Table) -> Bool,
         read: () async throws -> Table
     ) async throws -> Table {
+        guard let pass = NorthboundPassReads.currentPass, pass == passReads?.pass else { return try await read() }
         if let known = passReads?[keyPath: table], isEnough(known) { return known }
         let revision = passReadsRevision
         let current = try await read()
@@ -90,7 +99,7 @@ extension NetworkServiceLinux {
         uuid: (Row) -> String?, read: () async throws -> [Row]
     ) async throws -> [Row] {
         guard let references, !references.isEmpty else { return [] }
-        let rows = try await passRead(table, unless: { known in references.allSatisfy { known[$0] != nil } }) {
+        let rows = try await passRead(table, isEnough: { known in references.allSatisfy { known[$0] != nil } }) {
             Dictionary(
                 try await read().compactMap { row in uuid(row).map { ($0, row) } },
                 uniquingKeysWith: { first, _ in first })
@@ -99,9 +108,9 @@ extension NetworkServiceLinux {
     }
 
     /// The managed `DHCP_Options` rows of a network.
-    func dhcpRows(of networkID: UUID, unless isEnough: ([OVNDHCPOptions]) -> Bool) async throws -> [OVNDHCPOptions] {
+    func dhcpRows(of networkID: UUID, isEnough: ([OVNDHCPOptions]) -> Bool) async throws -> [OVNDHCPOptions] {
         guard let ovnManager else { throw NetworkError.notConnected("OVN manager not connected") }
-        let rows = try await passRead(\.dhcpOptions, unless: { isEnough($0[networkID] ?? []) }) {
+        let rows = try await passRead(\.dhcpOptions, isEnough: { isEnough($0[networkID] ?? []) }) {
             Dictionary(
                 grouping: try await ovnManager.getDHCPOptions().compactMap { row in
                     DHCPRowIdentity.ownerNetworkID(row.external_ids).map { ($0, row) }

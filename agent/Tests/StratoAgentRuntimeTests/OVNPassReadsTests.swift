@@ -101,6 +101,28 @@ final class OVNPassReadsTests {
         }
     }
 
+    @Test("DHCP options that another host changed during the pass are repaired")
+    func rowChangedDuringPass() async throws {
+        try await RealNorthbound.withServer(on: group) { northbound in
+            let agent = try await northbound.agent()
+            let manager = try await northbound.manager()
+            let networks = projects(1)
+            #expect(await agent.convergeDHCP(for: networks).isEmpty)
+            let row = try #require(try await manager.getDHCPOptions().first)
+            await agent.withSharedPassReads {
+                #expect(await agent.convergeDHCP(for: networks).isEmpty)
+                do {
+                    let older = row.options.merging(["lease_time": "1"]) { _, new in new }
+                    try await manager.updateDHCPOptions(
+                        uuid: try #require(row.uuid),
+                        OVNDHCPOptions(cidr: row.cidr, options: older, external_ids: row.external_ids))
+                } catch { Issue.record(error) }
+                #expect(await agent.convergeDHCP(for: networks).isEmpty)
+            }
+            #expect(try await manager.getDHCPOptions().map(\.options) == [row.options])
+        }
+    }
+
     @Test("A network with DHCP off loses a row that appeared during the pass")
     func rowOfDisabledNetworkAddedDuringPass() async throws {
         try await RealNorthbound.withServer(on: group) { northbound in
@@ -178,6 +200,21 @@ final class OVNPassReadsTests {
                 }
             }
             #expect(seen == [["host-a"], ["host-b"]])
+
+            // The gateway watch runs beside a pass and has to see another client's change.
+            let beside: [[String]]? = await agent.withSharedPassReads {
+                do {
+                    let before = try await chassis()
+                    let uuid = try #require(try await manager.getGatewayChassis().first?.uuid)
+                    try await manager.updateGatewayChassis(
+                        uuid: uuid, OVNGatewayChassis(name: "lrp-host-c", chassis_name: "host-c", priority: 2))
+                    return [before, try await Task.detached { try await chassis() }.value]
+                } catch {
+                    Issue.record(error)
+                    return nil
+                }
+            }
+            #expect(beside == [["host-b"], ["host-c"]])
         }
     }
 }

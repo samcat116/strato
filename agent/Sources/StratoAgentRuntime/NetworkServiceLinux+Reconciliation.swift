@@ -861,14 +861,14 @@ extension NetworkServiceLinux {
     }
     #endif
 
-    /// Converges the DHCP rows of every network. Those with DHCP off go last and
-    /// share a new read: nothing else tells a row that a VM's start added since
-    /// the pass read the table from one that doesn't exist.
+    /// Converges the DHCP rows of every network. A VM's start on any host can add
+    /// or change one, and nothing but the table tells. So the networks with DHCP
+    /// on share a read from just now, and so do those with DHCP off.
     func convergeDHCP(for networks: [DesiredNetworkState]) async -> [ReconcileStepFailure] {
         var failures: [ReconcileStepFailure] = []
         for dhcpEnabled in [true, false] {
             #if os(Linux)
-            if !dhcpEnabled { forgetPassRead(\.dhcpOptions) }
+            forgetPassRead(\.dhcpOptions)
             #endif
             for network in networks where network.dhcpEnabled == dhcpEnabled {
                 if let failure = await attemptDHCPConvergence(for: network, dhcpEnabled: dhcpEnabled) {
