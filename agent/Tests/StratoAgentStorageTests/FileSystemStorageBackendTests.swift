@@ -213,6 +213,31 @@ struct FileSystemStorageBackendTests {
         )
     }
 
+    @Test("Restart before publication clears only owned staging and permits retry", arguments: [0, 1, 2])
+    func interruptedMigrationDisk(_ stage: Int) async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let backend = makeBackend(root: root, recorder: SubprocessRecorder())
+        let state = DesiredVolumeState(
+            volumeId: UUID(), desiredStatus: .present, generation: 1, sizeBytes: 4096, format: "raw", storage: .local)
+        let disk = try #require(MigrationDisk(state))
+        let move = UUID()
+        let path = await backend.volumePath(volumeId: state.volumeID, format: .raw)
+        let directory = (path as NSString).deletingLastPathComponent
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: false)
+        if stage >= 1 {
+            try Data().write(to: URL(fileURLWithPath: path + ".partial." + move.uuidString))
+        }
+        if stage == 2 {
+            let temporary = directory + "/.migration-" + move.uuidString + ".tmp." + UUID().uuidString
+            try Data().write(to: URL(fileURLWithPath: temporary))
+        }
+        try await backend.finishMigrationDisk(disk, move: move, remove: true)
+        #expect(!FileManager.default.fileExists(atPath: directory))
+        _ = try await backend.stageMigrationDisk(disk, move: UUID(), source: nil)
+        #expect(FileManager.default.fileExists(atPath: path))
+    }
+
     @Test("A local transfer exclusively creates a disk and cleans only its own file")
     func migrationDisk() async throws {
         let root = try makeTempDir()

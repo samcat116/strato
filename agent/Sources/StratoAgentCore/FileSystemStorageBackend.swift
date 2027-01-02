@@ -190,24 +190,20 @@ public actor FileSystemStorageBackend: StorageBackend {
         } else {
             // Install the marker before publishing the canonical path. A
             // crash can leave staging data, never an unmarked serving copy.
-            guard mkdir(directory, 0o750) == 0 else {
+            let writer = DurableFileWriter()
+            do {
+                try writer.createExclusiveDirectory(at: directory, permissions: 0o750)
+            } catch {
                 throw LiveMigrationError.notEligible("the destination disk directory is unavailable")
             }
             let staging = path + ".partial." + move.uuidString
-            let writer = DurableFileWriter()
-            do {
-                let result = try await runQemuImg(["create", "-f", disk.format.protocolValue, staging, "\(disk.size)"])
-                guard result.terminationStatus == 0 else {
-                    throw LiveMigrationError.notEligible("could not create the destination disk")
-                }
-                try writer.write(migrationIdentity(staging), to: marker)
-                try writer.publish(stagingPath: staging, to: path)
-                return attachment
-            } catch {
-                _ = unlink(staging)
-                _ = rmdir(directory)
-                throw error
+            let result = try await runQemuImg(["create", "-f", disk.format.protocolValue, staging, "\(disk.size)"])
+            guard result.terminationStatus == 0 else {
+                throw LiveMigrationError.notEligible("could not create the destination disk")
             }
+            try writer.write(migrationIdentity(staging), to: marker)
+            try writer.publish(stagingPath: staging, to: path)
+            return attachment
         }
         try DurableFileWriter().write(migrationIdentity(path), to: marker)
         return attachment
@@ -218,16 +214,42 @@ public actor FileSystemStorageBackend: StorageBackend {
         let path = volumePath(volumeId: disk.id.uuidString, format: disk.format)
         let marker = directory + "/.migration-" + move.uuidString
         var status = stat()
+        let writer = DurableFileWriter()
         guard lstat(directory, &status) == 0 else {
-            if errno == ENOENT { return }
+            if errno == ENOENT {
+                if remove { try writer.synchronizeRemoval(at: directory) }
+                return
+            }
             throw LiveMigrationError.notEligible("cannot inspect migration disk directory")
         }
         guard status.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) else {
             throw LiveMigrationError.notEligible("migration disk directory changed")
         }
+        let ownedDirectory = status.st_uid == geteuid()
         guard lstat(marker, &status) == 0 else {
             guard errno == ENOENT else {
                 throw LiveMigrationError.notEligible("cannot inspect migration disk marker")
+            }
+            if remove || source {
+                // Power loss during mkdir, qemu-img create, or the marker
+                // write. Never reclaim an unmarked canonical disk. The only
+                // private names are this attempt's partial and marker temp.
+                let descriptor = try OwnedFileCleanup.lockDirectory(directory)
+                defer { _ = close(descriptor) }
+                let partial = (path as NSString).lastPathComponent + ".partial." + move.uuidString
+                let name = (marker as NSString).lastPathComponent
+                try OwnedFileCleanup.removeFiles(
+                    in: directory, descriptor: descriptor, rejectUnsafeMatches: true
+                ) { (!source && $0 == partial) || OwnedFileCleanup.isStagingName($0, for: name) }
+                // rmdir cannot remove a directory holding another attempt,
+                // a serving disk, snapshots, or any operator files.
+                if remove && ownedDirectory {
+                    if rmdir(directory) == 0 {
+                        try writer.synchronizeRemoval(at: directory)
+                    } else if errno != ENOTEMPTY && errno != EEXIST {
+                        throw LiveMigrationError.manifestUnwritable
+                    }
+                }
             }
             // An unmarked destination may predate this move. On the
             // source, only a completed unlink may be acknowledged again.
@@ -237,7 +259,6 @@ public actor FileSystemStorageBackend: StorageBackend {
             return
         }
         guard status.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { throw LiveMigrationError.manifestUnwritable }
-        let writer = DurableFileWriter()
         if remove {
             let identity = try Data(contentsOf: URL(fileURLWithPath: marker))
             // A restart can fall between writing the marker and publishing.
@@ -254,7 +275,10 @@ public actor FileSystemStorageBackend: StorageBackend {
         }
         guard unlink(marker) == 0 else { throw LiveMigrationError.manifestUnwritable }
         try writer.synchronizeRemoval(at: marker)
-        if remove, rmdir(directory) == 0 { try writer.synchronizeRemoval(at: directory) }
+        if remove {
+            guard rmdir(directory) == 0 else { throw LiveMigrationError.manifestUnwritable }
+            try writer.synchronizeRemoval(at: directory)
+        }
     }
 
     // MARK: - Volume Creation
