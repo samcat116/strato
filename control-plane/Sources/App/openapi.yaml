@@ -20757,6 +20757,14 @@ components:
           description: >-
             The hypervisor binary's probed version; null for agents predating
             version probing or when the probe failed.
+        installedVersions:
+          type: array
+          nullable: true
+          items:
+            type: string
+          description: >-
+            Every installed version that can load a snapshot, `version`
+            included. Absent on agents that only use `version`.
 
     AgentHostInfo:
       type: object

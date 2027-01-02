@@ -68,58 +68,97 @@ public struct FirecrackerInstallations: Sendable {
     /// The Firecracker that can load a snapshot.
     ///
     /// - Parameters:
-    ///   - version: The one that took it, if that was written down.
+    ///   - version: The one that took it, if that was written down. A snapshot
+    ///     from another host comes without it.
     ///   - statePath: The microVM state file of the snapshot.
     /// - Throws: ``SandboxRuntimeError/snapshotNeedsFirecracker(version:installed:)``
     ///   when this host has none. Ask before the sandbox that runs now is stopped.
     public func loading(snapshotFrom version: String?, statePath: String) async throws -> FirecrackerInstallation {
         let wanted = version.map { $0.hasPrefix("v") ? String($0.dropFirst()) : $0 }
-        let others = otherInstallations()
+        let installations = [main] + otherInstallations()
         if let wanted {
-            for installation in [main] + others
+            for installation in installations
             where await HypervisorProbe.firecrackerVersion(binaryPath: installation.binaryPath) == wanted {
                 return installation
             }
         }
-        for installation in [main] + others where await Self.reads(statePath, with: installation.binaryPath) {
-            return installation
+        var isCertain = true
+        for installation in installations {
+            switch await Self.reads(statePath, with: installation.binaryPath) {
+            case true?: return installation
+            case false?: break
+            case nil: isCertain = false
+            }
         }
-        guard let wanted else { return main }
-        guard let installed = await HypervisorProbe.firecrackerVersion(binaryPath: main.binaryPath) else {
+        guard isCertain, let installed = await HypervisorProbe.firecrackerVersion(binaryPath: main.binaryPath) else {
             throw SandboxRuntimeError.hostCapabilityUnknown(
-                "could not read the Firecracker version, so whether it can load this snapshot is unknown")
+                "could not ask every Firecracker here whether it can load this snapshot")
         }
         throw SandboxRuntimeError.snapshotNeedsFirecracker(version: wanted, installed: installed)
     }
 
-    /// Jails are named after the program, so one with another name would look for
-    /// a sandbox in the wrong place.
-    private func otherInstallations() -> [FirecrackerInstallation] {
-        let name = (main.binaryPath as NSString).lastPathComponent
-        let directories = Self.versions(in: directory).map { "\(directory)/\($0)" } + hostDirectories
-        return directories.map(FirecrackerInstallation.init(directory:)).filter {
-            $0 != main && ($0.binaryPath as NSString).lastPathComponent == name
-                && FileManager.default.isExecutableFile(atPath: $0.binaryPath)
-                && FileManager.default.isExecutableFile(atPath: $0.jailerPath)
+    /// The version of every Firecracker here that can load a snapshot, the main
+    /// one first.
+    public func installedVersions() async -> [String] {
+        var versions: [String] = []
+        for installation in [main] + otherInstallations() {
+            if let version = await HypervisorProbe.firecrackerVersion(binaryPath: installation.binaryPath),
+                !versions.contains(version)
+            {
+                versions.append(version)
+            }
         }
+        return versions
     }
 
-    /// Whether a Firecracker has the state format of a snapshot. Firecracker can
-    /// only describe a state file that it can also read.
-    private static func reads(_ statePath: String, with binaryPath: String) async -> Bool {
-        guard let format = await output(binaryPath, ["--describe-snapshot", statePath]),
-            let own = await output(binaryPath, ["--snapshot-version"])
-        else { return false }
+    private func otherInstallations() -> [FirecrackerInstallation] {
+        let strato = Self.versions(in: directory).map { "\(directory)/\($0)" }
+        return
+            (strato.compactMap { installation(in: $0, mayAddName: true) }
+            + hostDirectories.compactMap { installation(in: $0, mayAddName: false) })
+            .filter { $0 != main }
+    }
+
+    /// Jails are named after the program, so one with another name would look for
+    /// a sandbox in the wrong place. When the main program has a name of its own,
+    /// the ones in Strato's folder get that name too. It has to be a hard link,
+    /// because the jailer follows a symbolic one to the old name.
+    private func installation(in directory: String, mayAddName: Bool) -> FirecrackerInstallation? {
+        let files = FileManager.default
+        let original = FirecrackerInstallation(directory: directory)
+        let named = FirecrackerInstallation(
+            binaryPath: "\(directory)/\((main.binaryPath as NSString).lastPathComponent)",
+            jailerPath: original.jailerPath)
+        guard named.binaryPath != named.jailerPath else { return nil }
+        if mayAddName, named != original, !files.contentsEqual(atPath: original.binaryPath, andPath: named.binaryPath) {
+            let link = "\(named.binaryPath).\(UUID().uuidString)"
+            try? files.linkItem(atPath: original.binaryPath, toPath: link)
+            _ = rename(link, named.binaryPath)
+            try? files.removeItem(atPath: link)
+        }
+        guard files.isExecutableFile(atPath: named.binaryPath), files.isExecutableFile(atPath: named.jailerPath)
+        else { return nil }
+        return named
+    }
+
+    /// Whether a Firecracker has the state format of a snapshot, or nil when it
+    /// couldn't be asked. Firecracker can only describe a state file that it can
+    /// also read.
+    private static func reads(_ statePath: String, with binaryPath: String) async -> Bool? {
+        func ask(_ arguments: [String]) async -> ProcessResult? {
+            try? await ProcessRunner.run(
+                executableURL: URL(fileURLWithPath: binaryPath), arguments: arguments,
+                timeout: HypervisorProbe.versionProbeTimeout)
+        }
+        guard let own = await ask(["--snapshot-version"]), let state = await ask(["--describe-snapshot", statePath])
+        else { return nil }
+        guard let own = format(in: own), let format = format(in: state) else { return false }
         return format.major == own.major && format <= own
     }
 
-    private static func output(_ binaryPath: String, _ arguments: [String]) async -> SoftwareVersion? {
-        guard
-            let result = try? await ProcessRunner.run(
-                executableURL: URL(fileURLWithPath: binaryPath), arguments: arguments,
-                timeout: HypervisorProbe.versionProbeTimeout),
-            result.terminationStatus == 0,
-            let line = String(decoding: result.standardOutput, as: UTF8.self).split(whereSeparator: \.isNewline).first
+    private static func format(in answer: ProcessResult) -> SoftwareVersion? {
+        guard answer.terminationStatus == 0,
+            let line = String(decoding: answer.standardOutput, as: UTF8.self).split(whereSeparator: \.isNewline).first
         else { return nil }
         return SoftwareVersion(parsing: String(line))
     }

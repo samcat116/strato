@@ -47,14 +47,13 @@ enum SandboxSnapshotCompatibility {
         guard let snapshotFirecracker = normalizedFirecrackerVersion(snapshot.firecrackerVersion) else {
             return "snapshot records no Firecracker version"
         }
-        let agentFirecracker = normalizedFirecrackerVersion(
-            agent.hypervisors.first { $0.type == .firecracker && $0.available }?.version)
-        guard let agentFirecracker else {
+        let installed = firecrackerVersions(on: agent)
+        guard !installed.isEmpty else {
             return "agent '\(agent.name)' reports no Firecracker version"
         }
-        guard agentFirecracker == snapshotFirecracker else {
+        guard installed.contains(snapshotFirecracker) else {
             return
-                "snapshot needs Firecracker \(snapshotFirecracker) but agent '\(agent.name)' runs \(agentFirecracker)"
+                "snapshot needs Firecracker \(snapshotFirecracker) but agent '\(agent.name)' has \(installed.formatted(.list(type: .and)))"
         }
         // Guest CPU surface: a template pins it; without one, only an
         // identical CPU model is known-safe.
@@ -83,14 +82,28 @@ enum SandboxSnapshotCompatibility {
     /// everywhere else in this type — and because the alternative is a
     /// permanent agent-side failure the caller only sees as a degraded
     /// sandbox.
-    static func networkedForkBlocker(target agent: Agent) -> String? {
-        let version = normalizedFirecrackerVersion(
-            agent.hypervisors.first { $0.type == .firecracker && $0.available }?.version)
+    static func networkedForkBlocker(snapshot: SandboxSnapshot, target agent: Agent) -> String? {
+        // The agent loads a snapshot in the version that took it, if it has that.
+        let installed = firecrackerVersions(on: agent)
+        let taken = normalizedFirecrackerVersion(snapshot.firecrackerVersion)
+        let version = installed.first { $0 == taken } ?? installed.first
         guard FirecrackerSnapshotFeatures.supportsNetworkOverrides(version) else {
             return
-                "agent '\(agent.name)' runs Firecracker \(version ?? "of unknown version"), which cannot point a restored network device at a new TAP (need >= \(FirecrackerSnapshotFeatures.networkOverridesMinimumVersion)); fork the snapshot without a network, or onto a newer host"
+                "agent '\(agent.name)' loads this in Firecracker \(version ?? "of unknown version"), which cannot point a restored network device at a new TAP (need >= \(FirecrackerSnapshotFeatures.networkOverridesMinimumVersion)); fork the snapshot without a network, or onto a newer host"
         }
         return nil
+    }
+
+    /// The versions that an agent can load snapshots with, the one of its new
+    /// sandboxes first. Versions sit side by side on a host (#1976); an agent from
+    /// before that only reports the one.
+    private static func firecrackerVersions(on agent: Agent) -> [String] {
+        guard let support = agent.hypervisors.first(where: { $0.type == .firecracker && $0.available }) else {
+            return []
+        }
+        let others = support.hasInstalledVersions ? support.installedVersions.values : []
+        return ([support.version] + others).compactMap(normalizedFirecrackerVersion)
+            .reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
     /// Firecracker prints "Firecracker v1.7.0" but reports `vmm_version`

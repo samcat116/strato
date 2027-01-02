@@ -448,9 +448,10 @@ public enum SandboxRuntimeError: Error, LocalizedError, ClassifiableError, Senda
     /// it can't be given random state of its own. Permanent: the guest is part of
     /// the checkpoint.
     case notForkable(String)
-    /// No Firecracker on this host reads the snapshot's format. Permanent: someone
-    /// has to put the version that took it back.
-    case snapshotNeedsFirecracker(version: String, installed: String)
+    /// No Firecracker on this host reads the snapshot's format. Blocked: someone
+    /// has to put the version that took it on the host, and then it works. The
+    /// version is nil when the snapshot doesn't say, as one from another host.
+    case snapshotNeedsFirecracker(version: String?, installed: String)
     /// Copying or moving snapshot artifacts failed host-side. Transient:
     /// disk pressure or an I/O hiccup a retry can clear.
     case snapshotIOFailed(String)
@@ -468,8 +469,10 @@ public enum SandboxRuntimeError: Error, LocalizedError, ClassifiableError, Senda
     public var failureClassification: FailureClassification {
         switch self {
         case .runtimeUnavailable, .unsupportedStep, .networkingUnsupported, .jailerRequiredUnavailable,
-            .jailIdentityUnavailable, .notSnapshottable, .notForkable, .snapshotNotFound, .snapshotNeedsFirecracker:
+            .jailIdentityUnavailable, .notSnapshottable, .notForkable, .snapshotNotFound:
             return .permanent
+        case .snapshotNeedsFirecracker:
+            return .blocked
         case .sandboxNotFound, .adoptionTargetGone, .execSessionNotFound, .jailSetupFailed,
             .checkpointInProgress, .snapshotIOFailed, .warmStartFailed, .hostCapabilityUnknown:
             return .transient
@@ -504,10 +507,13 @@ public enum SandboxRuntimeError: Error, LocalizedError, ClassifiableError, Senda
             return "sandbox cannot be checkpointed: \(reason)"
         case .notForkable(let reason):
             return "this snapshot cannot be forked: \(reason)"
-        case .snapshotNeedsFirecracker(let version, let installed):
+        case .snapshotNeedsFirecracker(let version?, let installed):
             return "this was saved by Firecracker \(version), and this host has \(installed), which can't load it. "
-                + "Put firecracker and jailer \(version) in "
-                + "\(FirecrackerInstallations.directory(ofVersion: version)), then try again"
+                + "Put firecracker and jailer \(version) in \(FirecrackerInstallations.directory(ofVersion: version))"
+        case .snapshotNeedsFirecracker(nil, let installed):
+            return "this was saved by another version of Firecracker than \(installed), which this host has. "
+                + "Put firecracker and jailer of the host that saved it in "
+                + FirecrackerInstallations.directory(ofVersion: "<its version>")
         case .snapshotIOFailed(let reason):
             return "snapshot artifact I/O failed: \(reason)"
         case .warmStartFailed(let reason):

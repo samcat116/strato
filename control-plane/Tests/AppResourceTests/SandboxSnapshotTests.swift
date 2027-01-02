@@ -504,6 +504,7 @@ final class SandboxSnapshotTests {
         app: Application,
         named name: String,
         firecrackerVersion: String? = "1.7.0",
+        installedVersions: [String]? = nil,
         cpuModel: String? = "TestCPU 3000",
         architecture: CPUArchitecture? = CPUArchitecture.current,
         protocolMajor: Int = Int(AgentProtocolCompatibility.major),
@@ -517,7 +518,7 @@ final class SandboxSnapshotTests {
             hypervisors: [
                 HypervisorSupport(
                     type: .firecracker, available: true, accelerated: true,
-                    version: firecrackerVersion)
+                    version: firecrackerVersion, installedVersions: installedVersions)
             ],
             protocolMajor: protocolMajor,
             protocolCapabilities: protocolCapabilities,
@@ -902,6 +903,32 @@ final class SandboxSnapshotTests {
             let stored = try await Sandbox.find(sandbox.id, on: app.db)
             #expect(stored?.restoreGeneration == 1)
             #expect(stored?.restoreSnapshotID == compatible.id)
+        }
+    }
+
+    @Test("A host that still has an older Firecracker restores a snapshot of that version from another host")
+    func crossAgentRestoreInOlderFirecracker() async throws {
+        try await withSnapshotTestApp { app, user, _, sandbox, token in
+            sandbox.hypervisorId = try await registerMobilityAgent(
+                app: app, named: "updated", firecrackerVersion: "1.19.0", installedVersions: ["1.19.0", "1.16.2"])
+            sandbox.setStatus(.stopped)
+            sandbox.observedGeneration = 1
+            sandbox.generation = 1
+            try await sandbox.save(on: app.db)
+
+            for (version, status) in [("1.17.0", HTTPStatus.conflict), ("v1.16.2", .accepted)] {
+                let snapshot = try await seedExportedSnapshot(
+                    app: app, user: user, sandbox: sandbox, agentId: "some-other-agent", firecrackerVersion: version)
+                try await app.test(
+                    .POST,
+                    "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)/restore"
+                ) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == status)
+                    if status == .conflict { #expect(res.body.string.contains("has 1.19.0 and 1.16.2")) }
+                }
+            }
         }
     }
 

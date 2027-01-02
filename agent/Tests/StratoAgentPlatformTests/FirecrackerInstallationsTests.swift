@@ -62,8 +62,9 @@ struct FirecrackerInstallationsTests {
     @Test("A snapshot that no version here can load is refused, with the version that it needs")
     func refuses() async throws {
         try await withHost { _, installations, state in
-            // 12.1.0 is newer than what 1.18.0 writes.
-            for (version, format) in [("1.20.0", "14.0.0"), ("1.18.3", "12.1.0")] {
+            // 12.1.0 is newer than what 1.18.0 writes. The last one came from
+            // another host, without its version.
+            for (version, format) in [("1.20.0", "14.0.0"), ("1.18.3", "12.1.0"), (nil, "14.0.0")] {
                 let path = try state(format)
                 await #expect {
                     try await installations.loading(snapshotFrom: version, statePath: path)
@@ -71,9 +72,48 @@ struct FirecrackerInstallationsTests {
                     guard case SandboxRuntimeError.snapshotNeedsFirecracker(version, "1.19.0") = error else {
                         return false
                     }
-                    return true
+                    // Goes on by itself once someone installs the version.
+                    return (error as? SandboxRuntimeError)?.failureClassification == .blocked
                 }
             }
+        }
+    }
+
+    @Test("A Firecracker that can't be asked doesn't count as one that can't load the snapshot")
+    func unknown() async throws {
+        try await withHost { root, installations, state in
+            try installScript("#!/nowhere/sh\n", at: "\(root)/1.16.2/firecracker")
+            let path = try state("11.0.0")
+            await #expect {
+                try await installations.loading(snapshotFrom: nil, statePath: path)
+            } throws: { error in
+                guard case SandboxRuntimeError.hostCapabilityUnknown = error else { return false }
+                return true
+            }
+        }
+    }
+
+    @Test("When the main Firecracker has a name of its own, the others load their snapshots under that name")
+    func ownName() async throws {
+        try await withHost { root, _, state in
+            try install("1.15.0", format: "9.0.0", in: "\(root)/own")
+            try FileManager.default.moveItem(atPath: "\(root)/own/firecracker", toPath: "\(root)/own/fc")
+            let installations = FirecrackerInstallations(
+                main: FirecrackerInstallation(binaryPath: "\(root)/own/fc", jailerPath: "\(root)/own/jailer"),
+                directory: root)
+            let old = FirecrackerInstallation(
+                binaryPath: "\(root)/1.16.2/fc", jailerPath: "\(root)/1.16.2/jailer")
+            let path = try state("11.0.0")
+            #expect(try await installations.loading(snapshotFrom: "1.16.2", statePath: path) == old)
+
+            // Someone put another build in the folder, so the name follows it.
+            try FileManager.default.removeItem(atPath: old.binaryPath)
+            try installScript("#!/bin/sh\nexit 1\n", at: old.binaryPath)
+            #expect(try await installations.loading(snapshotFrom: "1.16.2", statePath: path) == old)
+            #expect(
+                try FileManager.default.contentsOfDirectory(atPath: "\(root)/1.16.2").sorted()
+                    == ["fc", "firecracker", "jailer"])
+            #expect(await installations.installedVersions() == ["1.15.0", "1.19.0", "1.18.0", "1.16.2"])
         }
     }
 

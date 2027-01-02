@@ -278,11 +278,16 @@ extension Agent {
                     libvirt: libvirt, firecrackerBinaryPath: configuration.firecrackerBinaryPath))
             // Firecracker's binary version rides the registration (issue
             // #428): snapshot mobility keys cross-agent restore placement on
-            // version equality, so the control plane needs to know what each
-            // host would load snapshots with.
+            // version equality, so the control plane needs to know every version
+            // that a host can load snapshots with.
+            let firecrackers = FirecrackerInstallations(
+                main: FirecrackerInstallation(
+                    binaryPath: configuration.firecrackerBinaryPath,
+                    jailerPath: configuration.sandboxJailerBinaryPath))
             let versioned = HypervisorProbe.stampingFirecrackerVersion(
                 probed,
-                version: await HypervisorProbe.firecrackerVersion(binaryPath: configuration.firecrackerBinaryPath))
+                version: await HypervisorProbe.firecrackerVersion(binaryPath: configuration.firecrackerBinaryPath),
+                installedVersions: await firecrackers.installedVersions())
             burstableSupport.append(
                 .qemu(libvirtUsable: versioned.contains { $0.type == .qemu && $0.available }))
             let liveMigrationEndpoint = await refreshLiveMigrationEndpoint(

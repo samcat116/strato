@@ -404,8 +404,13 @@ newer Firecracker, the earlier folder stays:
   version until you recreate it.
 
 If the version that a snapshot needs isn't on the host, the agent refuses before
-it stops anything, and names the version. Put `firecracker` and `jailer` of that
-version in its folder and try again.
+it stops anything, and names the version if the snapshot has it. Put
+`firecracker` and `jailer` of that version in its folder, and the agent goes on by
+itself within a few minutes.
+
+An exported snapshot can go to any host that has its version, as the main one or
+beside it. The agent reports its versions when it connects, so restart it after
+you add one by hand.
 
 Strato never deletes an earlier version. You can, once no suspended sandbox or
 snapshot on the host needs it.

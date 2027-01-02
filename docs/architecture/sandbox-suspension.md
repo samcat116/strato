@@ -115,8 +115,10 @@ proves a checkpoint loads.
 the Firecracker that wrote it, and another format doesn't load. A host can have
 several versions side by side, so `FirecrackerInstallations` picks one for every
 restore, fork and wake: the version in the manifest, or else any that can read
-the state file (`firecracker --describe-snapshot`). If there is none, the restore
-is refused before the running VMM is destroyed.
+the state file (`firecracker --describe-snapshot`). An archive from another host
+has no manifest, so there only the state file counts. If there is none, the
+restore is refused before the running VMM is destroyed, as `blocked`: it goes on
+once the version is installed.
 
 ## Agent lifecycle
 

@@ -1318,8 +1318,10 @@ An exported snapshot unlocks:
 - **Cross-agent restore** — `.../restore` does not require the sandbox to
   sit on the snapshot's agent. The target must satisfy the recorded compat
   constraints (`SandboxSnapshotCompatibility`): same architecture,
-  the **same Firecracker version** (probed from `firecracker --version` at
-  registration and carried on `HypervisorSupport.version`), and a matching
+  the **same Firecracker version** among the ones installed side by side
+  (probed from `firecracker --version` at registration and carried on
+  `HypervisorSupport.installed_versions`; an agent without that field counts
+  with its `version` alone), and a matching
   guest CPU surface — either the snapshot records a CPU template, or the
   source and target hosts report identical CPU models. Missing information
   is always incompatible.
