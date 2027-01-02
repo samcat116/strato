@@ -75,12 +75,10 @@ function AgentUpdateFailure({ agent }: { agent: Agent }) {
 
 interface AgentTableProps {
   agents: Agent[];
-  /** The whole filtered list, when `agents` is one page of it. */
-  allItems?: Agent[];
   isLoading?: boolean;
 }
 
-export function AgentTable({ agents, allItems, isLoading }: AgentTableProps) {
+export function AgentTable({ agents, isLoading }: AgentTableProps) {
   const { organizations } = useOrganization();
   const { permissions } = usePermissions(
     agents.filter(agent => agent.isOnline && agent.updateAvailable).map(agent => ({
@@ -103,7 +101,7 @@ export function AgentTable({ agents, allItems, isLoading }: AgentTableProps) {
     return "—";
   };
 
-  const selection = useLabelSelection(agents, metadataTargets.agent, allItems);
+  const selection = useLabelSelection(agents, metadataTargets.agent);
 
   return (
     <ResourceTable

@@ -50,6 +50,13 @@ function useAgentListQuery<T>(
     // don't keep hitting a forbidden endpoint.
     refetchInterval: (query) =>
       isAgentsForbidden(query.state.error) ? false : 10000,
+    // Keep the rows on screen while another search, page or set of hosts
+    // loads, but never those of another organization.
+    placeholderData: (previous, query) =>
+      (query?.queryKey[1] as { orgId: string | null } | undefined)?.orgId ===
+      (organizationId ?? null)
+        ? previous
+        : undefined,
     retry: (failureCount, error) =>
       !isAgentsForbidden(error) && failureCount < 1,
   });

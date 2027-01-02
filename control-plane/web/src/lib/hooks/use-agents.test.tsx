@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -109,5 +109,38 @@ it("polls only the active agent page and waits for the organization", async () =
     client.clear();
     org.mockReset();
     vi.useRealTimers();
+  }
+});
+
+it("keeps the shown agents while another search loads, but not those of another organization", async () => {
+  const client = new QueryClient();
+  let answer: (page: Awaited<ReturnType<typeof agentsApi.page>>) => void = () => {};
+  vi.spyOn(agentsApi, "page").mockImplementation(
+    () => new Promise((resolve) => { answer = resolve; })
+  );
+  const context = { currentOrg: { id: "east" }, isLoading: false };
+  vi.mocked(useOrganization).mockImplementation(
+    () => context as ReturnType<typeof useOrganization>
+  );
+  const view = renderHook((query) => useAgentPage("", query, []), {
+    initialProps: "",
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  try {
+    const east = { items: [], limit: 25, nextCursor: "east" };
+    await act(async () => answer(east));
+    await waitFor(() => expect(view.result.current.data).toEqual(east));
+
+    view.rerender("edge");
+    expect(view.result.current.isPlaceholderData).toBe(true);
+    expect(view.result.current.data).toEqual(east);
+
+    context.currentOrg = { id: "west" };
+    view.rerender("edge");
+    expect(view.result.current.data).toBeUndefined();
+  } finally {
+    view.unmount();
+    client.clear();
+    vi.mocked(useOrganization).mockReset();
   }
 });
