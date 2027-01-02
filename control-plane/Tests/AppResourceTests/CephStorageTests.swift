@@ -821,6 +821,7 @@ final class CephStorageTests {
             let snapshot = try #require(desired.snapshots.values.first)
             #expect(desired.snapshots.values.count == 1)
             #expect(!snapshot.capture.hasAttachedVmID)
+            #expect(!snapshot.capture.liveBackup)
 
             try await fixture.app.test(.POST, "\(path)/clone") { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
@@ -837,6 +838,9 @@ final class CephStorageTests {
 
             // Unlike the copies, a restore replaces what the VM would be reading.
             let taken = try #require(await VolumeSnapshot.query(on: fixture.app.db).first())
+            #expect(SnapshotResponse(from: taken).consistency == nil)
+            taken.applyCapturedFacts(ObservedSnapshotFacts(sizeBytes: nil, storagePath: "rbd://pool/disk@snapshot"))
+            #expect(SnapshotResponse(from: taken).consistency == "crashConsistent")
             taken.status = .available
             try await taken.save(on: fixture.app.db)
             for status in [HTTPStatus.conflict, .accepted] {

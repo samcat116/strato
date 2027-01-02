@@ -28,6 +28,12 @@ private actor SubprocessRecorder {
     /// overlay over a live volume needs no `-U` of its own — only the format
     /// detection ahead of it does.
     private var imageIsHeldByAnotherProcess = false
+    private var snapshotBytes = qcow2Image
+    private var cancelAfterConversion = false
+
+    func truncateSnapshot() { snapshotBytes.removeLast() }
+    func cancelConversion() { cancelAfterConversion = true }
+
     private var replacement: (String, Data)?
 
     func replaceBeforeProbe(path: String, bytes: Data) { replacement = (path, bytes) }
@@ -78,8 +84,12 @@ private actor SubprocessRecorder {
                 ? (arguments.count >= 2 ? arguments[arguments.count - 2] : nil)
                 : arguments.last
             if let output {
-                FileManager.default.createFile(
-                    atPath: output, contents: Data("\(subcommand)d-bytes".utf8))
+                let snapshotCopy = subcommand == "convert" && arguments.contains { $0.contains("/snapshots/") }
+                let bytes = snapshotCopy ? snapshotBytes : Data("\(subcommand)d-bytes".utf8)
+                FileManager.default.createFile(atPath: output, contents: bytes)
+                if cancelAfterConversion && subcommand == "convert" {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
             }
         }
         return result
@@ -1007,7 +1017,7 @@ struct FileSystemStorageBackendTests {
             convert?.arguments
                 == ["convert", "-f", "raw", "-O", "qcow2", volumePath, convert?.arguments.last ?? ""])
         #expect(convert?.arguments.last?.hasPrefix(snapshotPath + ".partial.") == true)
-        #expect(FileManager.default.contents(atPath: snapshotPath) == Data("convertd-bytes".utf8))
+        #expect(FileManager.default.contents(atPath: snapshotPath) == qcow2Image)
         #expect(
             try FileManager.default.contentsOfDirectory(atPath: "\(root)/vol-1/snapshots") == ["snap-1.qcow2"])
     }
@@ -1079,10 +1089,10 @@ struct FileSystemStorageBackendTests {
         let snapshotPath = try await backend.createSnapshot(
             volumeId: "vol-1", snapshotId: "snap-1",
             attachment: .file(path: volumePath, format: DiskFormat(volumePath: volumePath)))
-        let originalPointInTime = Data("original-point-in-time".utf8)
+        let originalPointInTime = qcow2Image + Data("original-point-in-time".utf8)
         try originalPointInTime.write(to: URL(fileURLWithPath: snapshotPath))
 
-        let retriedPath = try await backend.createSnapshot(
+        let retriedPath = try await makeBackend(root: root, recorder: recorder).createSnapshot(
             volumeId: "vol-1", snapshotId: "snap-1",
             attachment: .file(path: volumePath, format: DiskFormat(volumePath: volumePath)))
 
@@ -1091,6 +1101,107 @@ struct FileSystemStorageBackendTests {
         let invocations = await recorder.invocations
         #expect(invocations.filter { $0.arguments.first == "info" }.count == 1)
         #expect(invocations.filter { $0.arguments.first == "convert" }.count == 1)
+    }
+
+    @Test(
+        "Restart never adopts, restores or exports a dependent or malformed snapshot",
+        arguments: ["overlay", "external", "truncated", "raw"])
+    func rejectInvalidSnapshot(kind: String) async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = SubprocessRecorder()
+        let directory = "\(root)/vol-1/snapshots"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let path = "\(directory)/snap-1.qcow2"
+        var bytes = qcow2Image
+        switch kind {
+        case "overlay": bytes[15] = 104
+        case "external": bytes[79] = 4
+        case "truncated": bytes.removeLast()
+        default: bytes = Data("raw".utf8)
+        }
+        try bytes.write(to: URL(fileURLWithPath: path))
+        let backend = makeBackend(root: root, recorder: recorder)
+        let volumePath = "\(root)/vol-1/volume.raw"
+        let original = Data("current disk".utf8)
+        try original.write(to: URL(fileURLWithPath: volumePath))
+        let disk = DiskAttachment.file(path: volumePath, format: .raw)
+
+        await #expect(throws: StorageBackendError.self) {
+            _ = try await backend.createSnapshot(volumeId: "vol-1", snapshotId: "snap-1", attachment: disk)
+        }
+        await #expect(throws: StorageBackendError.self) {
+            try await backend.restoreSnapshot(
+                volumeId: "vol-1", snapshotId: "snap-1", attachment: disk, sizeBytes: 4096, generation: 1)
+        }
+        await #expect(throws: StorageBackendError.self) {
+            _ = try await backend.exportSnapshot(volumeId: "vol-1", snapshotId: "snap-1", baseSnapshotId: nil) { _, _ in
+                Issue.record("Unexpected snapshot delivery")
+            }
+        }
+        #expect(await recorder.invocations.isEmpty)
+        #expect(try await backend.restoredGeneration(volumeId: "vol-1") == 0)
+        #expect(FileManager.default.contents(atPath: volumePath) == original)
+        #expect(FileManager.default.contents(atPath: path) == bytes)
+    }
+
+    @Test("A successful subprocess cannot publish a truncated snapshot header")
+    func rejectTruncatedConversion() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = SubprocessRecorder()
+        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "raw"))
+        await recorder.truncateSnapshot()
+        let backend = makeBackend(root: root, recorder: recorder)
+        await #expect(throws: StorageBackendError.self) {
+            _ = try await backend.createSnapshot(
+                volumeId: "vol-1", snapshotId: "snap-1",
+                attachment: .file(path: "\(root)/vol-1/volume.raw", format: .raw))
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: "\(root)/vol-1/snapshots").isEmpty)
+    }
+
+    @Test("Cancellation after conversion leaves no snapshot for a restart to adopt")
+    func cancelBeforeSnapshotPublication() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = SubprocessRecorder()
+        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "raw"))
+        await recorder.cancelConversion()
+        let backend = makeBackend(root: root, recorder: recorder)
+        let task = Task {
+            try await backend.createSnapshot(
+                volumeId: "vol-1", snapshotId: "snap-1",
+                attachment: .file(path: "\(root)/vol-1/volume.raw", format: .raw))
+        }
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: "\(root)/vol-1/snapshots").isEmpty)
+    }
+
+    @Test("Only a completed backup of the expected size is published and replay preserves its bytes")
+    func pushPublication() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = SubprocessRecorder()
+        let backend = makeBackend(root: root, recorder: recorder)
+        var job = VolumeBackup(snapshot: UUID(), volume: UUID(), vm: UUID(), domainID: 3, bytes: 4096)
+        let staging = try await backend.pushDestination(job, preparing: true)
+        try qcow2Image.write(to: URL(fileURLWithPath: staging))
+        let path = "\(root)/\(job.volume.uuidString)/snapshots/\(job.snapshot.uuidString).qcow2"
+        let submitting = job
+        await #expect(throws: StorageBackendError.self) { _ = try await backend.publishPush(submitting) }
+        job.phase = .completed
+        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2", virtualSize: 2048))
+        let completed = job
+        await #expect(throws: StorageBackendError.self) { _ = try await backend.publishPush(completed) }
+        #expect(!FileManager.default.fileExists(atPath: path))
+        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2", virtualSize: 4096))
+        #expect(try await backend.publishPush(completed) == path)
+        let restarted = makeBackend(root: root, recorder: recorder)
+        #expect(try await restarted.publishPush(completed) == path)
+        #expect(!FileManager.default.fileExists(atPath: staging))
+        #expect(FileManager.default.contents(atPath: path) == qcow2Image)
+        #expect(await recorder.invocations.allSatisfy { $0.arguments.first == "info" })
     }
 
     @Test func deleteSnapshotIsIdempotent() async throws {

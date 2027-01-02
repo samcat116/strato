@@ -1970,6 +1970,13 @@ extension Strato_Agent_V1_DesiredSnapshotCapture {
             if let newValue { attachedVmID = newValue } else { clearAttachedVmID() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalLiveBackup: Bool? {
+        get { hasLiveBackup ? liveBackup : nil }
+        set {
+            if let newValue { liveBackup = newValue } else { clearLiveBackup() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredSnapshotExport {

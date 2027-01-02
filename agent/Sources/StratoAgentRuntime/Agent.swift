@@ -294,6 +294,9 @@ actor Agent {
     let snapshotRecordStore: SnapshotRecordStore
     var snapshotRecords: [UUID: SnapshotRecord] = [:]
     var snapshotInventoryUnreadable = false
+    var drivingBackup: UUID?
+    var cancellingBackup: UUID?
+    var initialBackupReservation: UUID?
 
     // Sandbox exec/attach bridging and workload log shipping (issue #423).
     // The runtime's callbacks yield into these streams *synchronously*, so

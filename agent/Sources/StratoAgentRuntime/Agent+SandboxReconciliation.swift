@@ -1245,6 +1245,17 @@ extension Agent {
             }
         }
 
+        // After restart a push can outlive both the in-flight task and its
+        // desired entry. Omission would prematurely acknowledge deletion.
+        do {
+            if let job = try pendingBackup(), !reported.contains(job.snapshot.uuidString) {
+                observed.append(
+                    ObservedSnapshotState(
+                        snapshotId: job.snapshot, kind: .volumeSnapshot, parentId: job.volume,
+                        present: false, observedGeneration: 0, convergencePhase: "converging"))
+            }
+        } catch { return nil }
+
         return observed
     }
 

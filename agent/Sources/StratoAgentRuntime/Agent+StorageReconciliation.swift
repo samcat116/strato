@@ -92,7 +92,10 @@ extension Agent {
             // again because a level-triggered entry outlives the request that
             // made it, and the volume may have been attached since.
             // An RBD snapshot freezes one moment under a writing guest.
-            if desired.optionalVolumeStorage ?? .local == .local, desired.hasCapture, desired.capture.hasAttachedVmID {
+            let live = desired.hasCapture && desired.capture.liveBackup
+            if !live, desired.optionalVolumeStorage ?? .local == .local,
+                desired.hasCapture, desired.capture.hasAttachedVmID
+            {
                 let holderID = desired.capture.attachedVmID
                 guard let service = getHypervisorServiceForVM(vmId: holderID),
                     let status = try? await service.getVMStatus(vmId: holderID),
@@ -120,7 +123,11 @@ extension Agent {
                 ? max(0, try await backend.volumeInfo(attachment: disk).virtualSize)
                 : nil
             let claim: HostCapacityClaim?
-            if let reservedDiskBytes {
+            let pending = try pendingBackup()
+            if pending?.snapshot.uuidString == snapshotId && !live {
+                throw ConvergenceError.blocked("an outstanding live backup cannot become an offline copy")
+            }
+            if let reservedDiskBytes, pending?.snapshot.uuidString != snapshotId {
                 let reservation = HostReservation(diskBytes: reservedDiskBytes)
                 let raw = await rawHostCapacitySnapshot()
                 claim = try capacityAdmissionLedger.claim(
@@ -132,8 +139,19 @@ extension Agent {
                 claim = nil
             }
             defer { capacityAdmissionLedger.release(claim) }
-            let path = try await backend.createSnapshot(
-                volumeId: parentId, snapshotId: snapshotId, attachment: disk)
+            // Planning preceded lane acquisition and the storage probes above.
+            // A migration may have claimed the disk in the meantime.
+            guard await presenceIsComplete(), !(await liveMigrationFreeze()).coversVolumeCapture(desired) else {
+                throw ConvergenceError.blocked("volume snapshot is waiting for confirmed migration and host state")
+            }
+            let path: String
+            if live {
+                path = try await captureLiveVolume(
+                    desired, backend: backend, disk: disk, bytes: reservedDiskBytes ?? 0)
+            } else {
+                path = try await backend.createSnapshot(
+                    volumeId: parentId, snapshotId: snapshotId, attachment: disk)
+            }
             facts = ObservedSnapshotFacts(
                 sizeBytes: Self.fileSizeBytes(at: path),
                 storagePath: path,
@@ -185,6 +203,7 @@ extension Agent {
             snapshotRecords.removeValue(forKey: try UUID(protocolString: desired.snapshotID))
             throw ConvergenceError.sourceNotReady("could not durably record captured snapshot")
         }
+        if desired.hasCapture && desired.capture.liveBackup { _ = try pendingBackup() }
         logger.info(
             "Snapshot artifact captured",
             metadata: [

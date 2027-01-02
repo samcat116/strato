@@ -8,6 +8,17 @@ import Testing
 
 @Suite("Protocol registration attempt ownership")
 struct AgentProtocolRegistrationTests {
+    @Test("A simulation never offers live volume backup")
+    func liveBackupGate() {
+        let config = runtimeTestConfiguration(
+            path: FileManager.default.temporaryDirectory.path, simulation: SimulationConfig(enabled: true))
+        #expect(!config.protocolOffer.capabilities.contains(AgentProtocolCompatibility.liveVolumeBackup))
+        #if !STRATO_LAB_LIVE_BACKUP
+        let production = runtimeTestConfiguration(path: FileManager.default.temporaryDirectory.path)
+        #expect(!production.protocolOffer.capabilities.contains(AgentProtocolCompatibility.liveVolumeBackup))
+        #endif
+    }
+
     @Test("Only agents configured to export traces request trace context")
     func traceOffer() {
         var config = runtimeTestConfiguration(path: FileManager.default.temporaryDirectory.path)

@@ -422,9 +422,8 @@ extension Volume {
     /// In a Ceph pool, `rbd snap create` freezes one moment even while a guest
     /// writes the volume (STR-12). In a local pool a snapshot is a full,
     /// independent copy (STR-375), and a copy read while a guest writes the
-    /// volume is torn. Unlike a clone, capture does not hold the VM's lane, so
-    /// nothing would stop the VM starting mid-copy: an attached local volume
-    /// stays refused.
+    /// volume is torn. An explicitly negotiated libvirt push has separate
+    /// admission checks and never uses this offline copy path.
     func canSnapshot(in mode: StoragePoolMode) -> Bool {
         desiredStatus == .present && bytesAtRest && (mode == .ceph || $vm.id == nil)
     }

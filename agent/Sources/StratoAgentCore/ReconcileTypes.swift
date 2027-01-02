@@ -505,7 +505,15 @@ public struct ReconcileWorkItem: Sendable {
             // Exporting a volume snapshot can take hours, and only reads bytes
             // that never change. The volume stays usable meanwhile.
             if entry.kind == .volumeSnapshot, steps == [.export] { return [own] }
-            return [own, Self.lane(kind: entry.kind.parentKind, id: entry.parentID)]
+            var keys = [own, Self.lane(kind: entry.kind.parentKind, id: entry.parentID)]
+            // A capture inspects the holder before reading an attached local
+            // disk. Serialize that check and the copy with VM and disk work.
+            if entry.kind == .volumeSnapshot, steps.contains(.create),
+                entry.hasCapture, entry.capture.hasAttachedVmID
+            {
+                keys.append(Self.lane(kind: .vm, id: entry.capture.attachedVmID))
+            }
+            return keys
         case .unspecified, .UNRECOGNIZED:
             preconditionFailure("Reconciliation requires a validated workload kind")
         }

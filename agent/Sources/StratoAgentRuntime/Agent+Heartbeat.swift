@@ -564,6 +564,14 @@ extension Agent {
                 HostReservation(diskBytes: entry.spec.hasDiskBytes ? entry.spec.diskBytes : 0))
         }
 
+        // During the initial copy the admission ledger holds the reservation.
+        // Reconstruct it from the journal after a restart or interrupted poll.
+        do {
+            if let backup = try pendingBackup(), initialBackupReservation != backup.snapshot, backup.phase != .failed {
+                reserved = reserved.addingSaturating(HostReservation(diskBytes: backup.bytes))
+            }
+        } catch { diskInventoryKnown = false }
+
         // An external local qcow2 overlay can eventually consume its parent's
         // whole virtual size. Charge that bound rather than today's tiny file.
         if snapshotInventoryUnreadable {

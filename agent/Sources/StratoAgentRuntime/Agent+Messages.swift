@@ -206,6 +206,7 @@ extension Agent {
                 await verifyMissingInventories(using: message)
                 // Before the reconciler, which must already know which VMs a
                 // live migration owns (STR-13).
+                await reconcileBackupDeletion(message)
                 await applyLiveMigrations(message)
                 await reconciler?.apply(message)
                 if let healthSession, protocolAgreement?.inventorySessionID == healthSession,

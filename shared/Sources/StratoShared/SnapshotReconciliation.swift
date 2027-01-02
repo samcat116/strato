@@ -141,10 +141,11 @@ extension Strato_Agent_V1_DesiredSnapshotStatus: Codable {
 public typealias DesiredSnapshotCapture = Strato_Agent_V1_DesiredSnapshotCapture
 extension Strato_Agent_V1_DesiredSnapshotCapture {
 
-    public init(sandboxMode: SandboxSnapshotMode? = nil, attachedVMId: UUID? = nil) {
+    public init(sandboxMode: SandboxSnapshotMode? = nil, attachedVMId: UUID? = nil, liveBackup: Bool = false) {
         self.init()
         self._jsonSandboxMode = sandboxMode
         self._jsonAttachedVMId = attachedVMId
+        if liveBackup { self.liveBackup = true }
     }
 
 }

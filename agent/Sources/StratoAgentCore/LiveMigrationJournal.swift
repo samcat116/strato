@@ -151,9 +151,21 @@ public struct LiveMigrationFreeze: Sendable, Equatable {
 
     func covers(_ item: ReconcileWorkItem) -> Bool {
         if item.kind == .volume, contains(item.id, in: volumeIds) { return true }
+        if item.steps.contains(.create), let snapshot = item.desiredSnapshot, coversVolumeCapture(snapshot) {
+            return true
+        }
         // A volume or snapshot item that needs a VM to itself names that VM as
         // one of its lanes.
         return item.laneKeys.contains { contains($0, in: vmIds) }
+    }
+
+    /// A Ceph capture may have only a parent volume ID. A VM lane alone
+    /// cannot detect a migration of that disk.
+    public func coversVolumeCapture(_ snapshot: DesiredSnapshotState) -> Bool {
+        guard snapshot.kind == .volumeSnapshot else { return false }
+        if contains(snapshot.parentID, in: volumeIds) { return true }
+        return snapshot.hasCapture && snapshot.capture.hasAttachedVmID
+            && contains(snapshot.capture.attachedVmID, in: vmIds)
     }
 
     func covers(kind: WorkloadKind, id: String) -> Bool {

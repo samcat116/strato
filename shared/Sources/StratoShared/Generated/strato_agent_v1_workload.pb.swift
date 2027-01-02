@@ -7621,12 +7621,24 @@ public nonisolated struct Strato_Agent_V1_DesiredSnapshotCapture: Sendable {
   /// Clears the value of `attachedVmID`. Subsequent reads from it will return its default value.
   public mutating func clearAttachedVmID() {self._attachedVmID = nil}
 
+  /// Use an independent full libvirt push backup of the named running holder.
+  /// Optional:
+  public var liveBackup: Bool {
+    get {_liveBackup ?? false}
+    set {_liveBackup = newValue}
+  }
+  /// Returns true if `liveBackup` has been explicitly set.
+  public var hasLiveBackup: Bool {self._liveBackup != nil}
+  /// Clears the value of `liveBackup`. Subsequent reads from it will return its default value.
+  public mutating func clearLiveBackup() {self._liveBackup = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _sandboxMode: Strato_Agent_V1_SandboxSnapshotMode? = nil
   fileprivate var _attachedVmID: String? = nil
+  fileprivate var _liveBackup: Bool? = nil
 }
 
 /// "This artifact should also exist in the control plane's object store."
@@ -27758,7 +27770,7 @@ nonisolated extension Strato_Agent_V1_DesiredSecurityGroupRule: SwiftProtobuf.Me
 
 nonisolated extension Strato_Agent_V1_DesiredSnapshotCapture: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredSnapshotCapture"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}sandbox_mode\0\u{3}attached_vm_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}sandbox_mode\0\u{3}attached_vm_id\0\u{3}live_backup\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -27768,6 +27780,7 @@ nonisolated extension Strato_Agent_V1_DesiredSnapshotCapture: SwiftProtobuf.Mess
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularEnumField(value: &self._sandboxMode) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self._attachedVmID) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self._liveBackup) }()
       default: break
       }
     }
@@ -27784,12 +27797,16 @@ nonisolated extension Strato_Agent_V1_DesiredSnapshotCapture: SwiftProtobuf.Mess
     try { if let v = self._attachedVmID {
       try visitor.visitSingularStringField(value: v, fieldNumber: 2)
     } }()
+    try { if let v = self._liveBackup {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 3)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Strato_Agent_V1_DesiredSnapshotCapture, rhs: Strato_Agent_V1_DesiredSnapshotCapture) -> Bool {
     if lhs._sandboxMode != rhs._sandboxMode {return false}
     if lhs._attachedVmID != rhs._attachedVmID {return false}
+    if lhs._liveBackup != rhs._liveBackup {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

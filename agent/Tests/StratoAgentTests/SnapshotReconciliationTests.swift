@@ -28,6 +28,9 @@ struct SnapshotReconciliationTests {
         var artifacts: [String: SnapshotPresence]
         var sandboxes: [String: SandboxPresence] = [:]
         func setSandboxes(_ presence: [String: SandboxPresence]) { sandboxes = presence }
+        private var migration = LiveMigrationFreeze.none
+        func setMigration(_ freeze: LiveMigrationFreeze) { migration = freeze }
+        func liveMigrationFreeze() async -> LiveMigrationFreeze { migration }
         var inventoryReadable = true
         var presenceComplete = true
         var performed: [(ReconcileStep, String)] = []
@@ -362,6 +365,65 @@ struct SnapshotReconciliationTests {
             target: .snapshot(Self.entry(snapshotId, kind: .volumeSnapshot, parent: volumeId)))
         #expect(
             volumeItem.laneKeys == ["snapshot/" + snapshotId.uuidString, "volume/" + volumeId.uuidString])
+    }
+
+    @Test(
+        "Capture shares the holder lane and respects migration ownership even without a holder",
+        arguments: [false, true])
+    func volumeCaptureDuringMigration(namesHolder: Bool) throws {
+        let (snapshot, volume, holder) = (UUID(), UUID(), UUID())
+        let entry = DesiredSnapshotState(
+            snapshotId: snapshot, kind: .volumeSnapshot, parentId: volume, desiredStatus: .present, generation: 1,
+            capture: DesiredSnapshotCapture(attachedVMId: namesHolder ? holder : nil))
+        let plan = Reconciler.planSnapshots(desired: [entry], present: [:], lastApplied: [:])
+        let item = try #require(plan.items.first)
+        #expect(item.laneKeys.contains(holder.uuidString) == namesHolder)
+        #expect(item.laneKeys.contains("volume/" + volume.uuidString))
+        let movingDisk = LiveMigrationFreeze(volumeIds: [volume.uuidString])
+        let movingVM = LiveMigrationFreeze(vmIds: [holder.uuidString])
+        #expect(movingDisk.covers(item))
+        #expect(movingVM.covers(item) == namesHolder)
+        #expect(!LiveMigrationFreeze(vmIds: [UUID().uuidString], volumeIds: [UUID().uuidString]).covers(item))
+
+        // Export reads immutable bytes and must remain independent of the VM.
+        let export = ReconcileWorkItem(
+            kind: .volumeSnapshot, id: snapshot.uuidString, generation: 2, steps: [.export],
+            target: .snapshot(entry))
+        #expect(export.laneKeys == ["snapshot/" + snapshot.uuidString])
+        #expect(!movingDisk.covers(export))
+        #expect(!movingVM.covers(export))
+    }
+
+    @Test("Replaying desired state after restart waits for the journal to release the parent disk")
+    func replayCaptureAfterMigration() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent(LiveMigrationJournal.fileName).path
+        let logger = Logger(label: "test")
+        let volume = UUID()
+        let record = LiveMigrationRecord(
+            id: UUID(), vmId: UUID().uuidString, role: .source, peerSPIFFEID: "spiffe://strato.local/agent/b",
+            volumeIds: [volume.uuidString])
+        try LiveMigrationJournal(path: path, logger: logger).save([record])
+        guard case .loaded(let records) = LiveMigrationJournal(path: path, logger: logger).load() else {
+            Issue.record("Could not recover the migration journal")
+            return
+        }
+
+        let actuator = MockSnapshotActuator()
+        await actuator.setMigration(
+            LiveMigrationFreeze(vmIds: Set(records.map(\.vmId)), volumeIds: Set(records.flatMap(\.volumeIds))))
+        let reconciler = Self.reconciler(actuator)
+        let message = Self.sync([Self.entry(UUID(), kind: .volumeSnapshot, parent: volume)])
+        await reconciler.apply(message)
+        #expect(await reconciler.inFlightWorkloads(kind: .volumeSnapshot).isEmpty)
+        #expect(await actuator.performed.isEmpty)
+
+        await actuator.setMigration(.none)
+        await reconciler.apply(message)
+        await actuator.waitForReports(1)
+        #expect(await actuator.performed.map(\.0) == [.create])
     }
 
     /// The desired list is mixed-kind; each family is planned in its own

@@ -90,6 +90,14 @@ struct AgentRuntimeConfiguration: Sendable {
         if !exportsTraces {
             offer.capabilities.removeAll { $0 == AgentProtocolCompatibility.requestTraces }
         }
+        // Only a disposable Linux lab build can negotiate live disk capture.
+        #if os(Linux) && STRATO_LAB_LIVE_BACKUP
+        if hypervisorType != .qemu || simulation?.enabled == true {
+            offer.capabilities.removeAll { $0 == AgentProtocolCompatibility.liveVolumeBackup }
+        }
+        #else
+        offer.capabilities.removeAll { $0 == AgentProtocolCompatibility.liveVolumeBackup }
+        #endif
         return offer
     }
 }
