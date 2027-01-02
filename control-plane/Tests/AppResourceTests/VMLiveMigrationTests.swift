@@ -351,6 +351,32 @@ final class VMLiveMigrationTests {
         }
     }
 
+    @Test("The API refuses resize and snapshot requests while the volume moves")
+    func movingDiskRefusesWrites() async throws {
+        try await withLab { lab in
+            _ = try await lab.start()
+            let volume = try await lab.currentVolume()
+            let id = try volume.requireID()
+            for operation in ["resize", "snapshot"] {
+                try await lab.app.test(.POST, "/api/volumes/\(id)/\(operation)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: lab.fixture.token)
+                    if operation == "resize" {
+                        try req.content.encode(ResizeVolumeRequest(sizeGB: Int(volume.sizeGB) + 1))
+                    } else {
+                        try req.content.encode(CreateSnapshotRequest(name: "busy", description: "", ttlSeconds: nil))
+                    }
+                } afterResponse: { response in
+                    #expect(response.status == .conflict, "\(operation): \(response.body.string)")
+                    #expect(response.body.string.contains("being moved"), "\(operation): \(response.body.string)")
+                }
+            }
+            let after = try await lab.currentVolume()
+            #expect(after.size == volume.size)
+            #expect(after.generation == volume.generation)
+            #expect(try await VolumeSnapshot.query(on: lab.app.db).filter(\.$volume.$id == id).count() == 0)
+        }
+    }
+
     @Test("Other changes to a moving VM are refused through the API")
     func mutationsAreRefused() async throws {
         try await withLab { lab in

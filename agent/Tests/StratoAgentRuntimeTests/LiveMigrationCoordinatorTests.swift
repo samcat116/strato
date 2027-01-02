@@ -271,10 +271,34 @@ struct LiveMigrationCoordinatorTests {
                 await pair.source.observed.first?.hasLastError == true
             }
             #expect(!pair.world.events.contains(.prepared))
-            #expect(!pair.sourceHost.current.aborted)
+            #expect(pair.world.guest(on: .source) == .sending)
             pair.world.place(.running, on: .source)
             await pair.applyTarget(.cancel)
             #expect(try await pair.settled() == .init(source: .retained, target: .absent))
+        }
+    }
+
+    @Test("A transfer journal does not identify the current domain job after restart")
+    func staleTransferDoesNotAbortAnotherJob() async throws {
+        try await withPair { pair in
+            var record = LiveMigrationRecord(
+                id: pair.migrationId, vmId: pair.vmId.uuidString, role: .source,
+                peerSPIFFEID: "spiffe://strato.local/agent/rogue")
+            record.phase = .transferring
+            let journal = LiveMigrationJournal(
+                path: pair.directory(.source) + "/" + LiveMigrationJournal.fileName,
+                logger: Logger(label: "test.stale-transfer"))
+            try journal.save([record])
+            pair.world.place(.sending, on: .source)
+            try await pair.restartSource()
+            await pair.applySource(.cancel)
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(await pair.source.observed.first?.phase == .transferring)
+            #expect(pair.world.guest(on: .source) == .sending)
+            pair.world.place(.running, on: .source)
+            try await pair.wait("the unrelated job to finish") {
+                await pair.source.observed.first?.phase == .retained
+            }
         }
     }
 
@@ -737,7 +761,6 @@ private final class FakeHost: LiveMigrationHost {
         var closingFails = false
         var discardingFails = false
         var discardAttempts = 0
-        var aborted = false
     }
 
     let world: FakeWorld
@@ -753,8 +776,8 @@ private final class FakeHost: LiveMigrationHost {
         self.socket = socket
     }
 
-    var current: (sendFails: Bool, sendStalls: Bool, startFails: Bool, startStalls: Bool, aborted: Bool) {
-        faults.withLock { ($0.sendFails, $0.sendStalls, $0.startFails, $0.startStalls, $0.aborted) }
+    var current: (sendFails: Bool, sendStalls: Bool, startFails: Bool, startStalls: Bool) {
+        faults.withLock { ($0.sendFails, $0.sendStalls, $0.startFails, $0.startStalls) }
     }
     func failPreparation(_ reason: String) { faults.withLock { $0.preparation = reason } }
     func onPrepare(_ body: @escaping @Sendable () async -> Void) { faults.withLock { $0.onPrepare = body } }
@@ -783,7 +806,6 @@ private final class FakeHost: LiveMigrationHost {
                     hypervisorType: .qemu, spec: VMSpec(cpus: 1, memoryBytes: 1 << 30, boot: .disk(firmware: nil))),
                 seedISO: nil))
     }
-    func abortOutgoing(_ vmId: String) async { faults.withLock { $0.aborted = true } }
     func resumeGuest(_ vmId: String) async throws { world.place(.running, on: side) }
     func releaseGuest(_ vmId: String) async throws {
         world.place(.absent, on: side)
@@ -844,7 +866,6 @@ private struct FakeOutgoing: OutgoingMigration {
                 // libvirt's call is not cancellable; it ends with the job or
                 // with the socket.
                 while host.current.sendStalls {
-                    if host.current.aborted { throw FakeFailure(text: "job aborted") }
                     guard channel.channel.isActive else { throw FakeFailure(text: "socket closed") }
                     try? await Task.sleep(for: .milliseconds(5))
                     if Task.isCancelled { await Task.yield() }

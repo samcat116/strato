@@ -105,8 +105,6 @@ extension Agent: LiveMigrationHost {
         }
     }
 
-    func abortOutgoing(_ vmId: String) async { await libvirtService?.abortMigration(vmId: vmId) }
-
     func resumeGuest(_ vmId: String) async throws {
         try await requireLibvirt().resumeVM(vmId: vmId)
         await sendVMLog(

@@ -60,6 +60,7 @@ actor LiveMigrationCoordinator {
     /// The source's attempt, separate from its worker so that a cancel can end
     /// the attempt and leave the worker to find out what became of the guest.
     private var attempts: [UUID: Task<Void, any Error>] = [:]
+    private var closeRelays: [UUID: @Sendable () -> Void] = [:]
     private var incoming: [UUID: any IncomingMigration] = [:]
     private var listener: Task<Void, Never>?
     /// What `listener` listens on.
@@ -201,7 +202,7 @@ actor LiveMigrationCoordinator {
                 case .preparing: attempt.cancel()
                 // Let the hypervisor call end by itself: its answer is the
                 // best evidence there is of where the guest went.
-                case .transferring: Task { await host.abortOutgoing(record.vmId) }
+                case .transferring: closeRelays[id]?()
                 default: break
                 }
             }
@@ -265,8 +266,8 @@ actor LiveMigrationCoordinator {
             try await release(id)
             return true
         }
-        // A restarted agent may find the hypervisor still sending.
-        if record.phase == .transferring { await host.abortOutgoing(record.vmId) }
+        // A journal entry cannot identify the domain's current job. After a
+        // restart our relay is gone. Wait for any remaining job to settle.
         switch try await host.guestPresence(record.vmId) {
         case .sending:
             // Until the hypervisor has given up, the guest may still leave.
@@ -444,6 +445,13 @@ actor LiveMigrationCoordinator {
         }
     }
 
+    /// Close only this migration's data connection on cancellation. A
+    /// domain-wide abort could race a new job even after checking job stats.
+    private func registerRelay(_ close: @escaping @Sendable () -> Void, for id: UUID) throws {
+        guard directive(id) == .run else { throw LiveMigrationError.cancelled }
+        closeRelays[id] = close
+    }
+
     /// Runs the source hypervisor's send and the relay that carries it.
     private func send(
         _ record: LiveMigrationRecord, endpoint: PeerEndpoint, outgoing: any OutgoingMigration,
@@ -465,7 +473,10 @@ actor LiveMigrationCoordinator {
                 }
             }
         }
-        defer { watcher.cancel() }
+        defer {
+            watcher.cancel()
+            closeRelays[record.id] = nil
+        }
         return try await withThrowingTaskGroup(of: Step.self) { tasks in
             tasks.addTask {
                 defer { signal.finish() }
@@ -476,6 +487,7 @@ actor LiveMigrationCoordinator {
                     guard case .streamReady = try await Self.reply(on: stream, within: timing.reply) else {
                         throw LiveMigrationError.unexpectedMessage
                     }
+                    try await self.registerRelay(stream.closeConnection, for: record.id)
                     try await SPIFFEPeerLink.relayAccepted(
                         at: outgoing.socketPath, peer: stream, on: group, listening: { signal.yield() })
                 }

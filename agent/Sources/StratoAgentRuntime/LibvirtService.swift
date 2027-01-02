@@ -724,23 +724,6 @@ actor LibvirtService: HypervisorService {
         return job == 0 ? .running : .sending
     }
 
-    /// Asks the daemon to stop sending. The guest keeps running here if it had
-    /// not left yet; the presence afterwards says which.
-    func abortMigration(vmId: String) async {
-        do {
-            let dom = try await domain(vmId)
-            try await call("libvirt-abort-job", vmId: vmId) { client, deadline in
-                try await client.domainAbortJob(dom: dom, deadline: deadline)
-            }
-        } catch let error where LibvirtFailure.isOperationInvalid(error) || LibvirtFailure.isDomainMissing(error) {
-            // Nothing was being sent any more.
-        } catch {
-            logger.warning(
-                "Could not abort a live migration",
-                metadata: ["strato.vm.id": .string(vmId), "error": .string(error.localizedDescription)])
-        }
-    }
-
     // MARK: - Domain lookup
 
     /// The domain for `vmId`. `DomainXMLBuilder` writes the VM id into
