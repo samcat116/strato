@@ -52,6 +52,8 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
     /// The Firecracker binary the shared client spawns — the jail layout keys
     /// on its basename, so create/adopt/teardown derive identical chroots.
     let firecrackerBinaryPath: String
+    /// This one and the others on this host, for snapshots that it can't load.
+    let firecrackers: FirecrackerInstallations
     /// Jailer settings (issue #425). Always present: even when new sandboxes
     /// run unjailed (`jailNewSandboxes == false`), the *layout* is what lets
     /// jailed orphans from a previous agent life be re-adopted and torn down
@@ -328,6 +330,7 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         sandboxStoragePath: String,
         guestImagePath: String,
         firecrackerBinaryPath: String,
+        firecrackers: FirecrackerInstallations? = nil,
         jailer: SandboxJailerConfig,
         jailUIDAllocator: SandboxJailUIDAllocator,
         legacyJailerUIDBase: UInt32,
@@ -363,6 +366,11 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         self.sandboxStoragePath = sandboxStoragePath
         self.guestImagePath = guestImagePath
         self.firecrackerBinaryPath = firecrackerBinaryPath
+        self.firecrackers =
+            firecrackers
+            ?? FirecrackerInstallations(
+                main: FirecrackerInstallation(
+                    binaryPath: firecrackerBinaryPath, jailerPath: jailer.jailerBinaryPath))
         self.jailerConfig = jailer
         self.jailUIDs = jailUIDAllocator
         self.legacyJailerUIDBase = legacyJailerUIDBase

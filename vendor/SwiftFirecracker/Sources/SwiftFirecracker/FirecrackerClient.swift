@@ -262,8 +262,10 @@ public actor FirecrackerClient {
     public func createVM(
         vmId: String, jail: JailerOptions?,
         httpAPIMaxPayloadSize: Int? = nil,
-        validateCgroup: (@Sendable (Int32, String) throws -> Void)? = nil
+        validateCgroup: (@Sendable (Int32, String) throws -> Void)? = nil,
+        binaryPath: String? = nil
     ) async throws -> FirecrackerManager {
+        let firecrackerBinaryPath = binaryPath ?? self.firecrackerBinaryPath
         guard !destroyingVMIds.contains(vmId) else {
             throw FirecrackerError.vmTeardownInProgress(vmId)
         }
@@ -276,6 +278,15 @@ public actor FirecrackerClient {
         // chmod problem surface later as an opaque spawn failure.
         guard FileManager.default.isExecutableFile(atPath: firecrackerBinaryPath) else {
             throw FirecrackerError.binaryNotFound(firecrackerBinaryPath)
+        }
+        // The jailer names the jail and its cgroup after the program, and this
+        // client looks for them under its own program's name.
+        guard
+            URL(fileURLWithPath: firecrackerBinaryPath).lastPathComponent
+                == URL(fileURLWithPath: self.firecrackerBinaryPath).lastPathComponent
+        else {
+            throw FirecrackerError.processSpawnFailed(
+                "\(firecrackerBinaryPath) has another name than \(self.firecrackerBinaryPath)")
         }
         if let jail {
             guard FileManager.default.isExecutableFile(atPath: jail.jailerBinaryPath) else {
@@ -501,11 +512,17 @@ public actor FirecrackerClient {
     /// file at the paths recorded in the vmstate (in-jail paths for a jailed
     /// VM, with a jail root laid out exactly as at snapshot time). A load
     /// failure tears the spawned process back down so a retry starts clean.
+    ///
+    /// - Parameter binaryPath: The Firecracker that loads it, when that isn't this
+    ///   client's own: a snapshot only loads in a version with the same format.
+    ///   It needs the same file name, and `jail` its release's jailer.
     public func restoreVM(
         vmId: String, jail: JailerOptions?, snapshot: SnapshotLoadConfig,
-        validateCgroup: (@Sendable (Int32, String) throws -> Void)? = nil
+        validateCgroup: (@Sendable (Int32, String) throws -> Void)? = nil,
+        binaryPath: String? = nil
     ) async throws -> FirecrackerManager {
-        let manager = try await createVM(vmId: vmId, jail: jail, validateCgroup: validateCgroup)
+        let manager = try await createVM(
+            vmId: vmId, jail: jail, validateCgroup: validateCgroup, binaryPath: binaryPath)
         do {
             try await manager.loadSnapshot(snapshot)
         } catch {

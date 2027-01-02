@@ -99,6 +99,8 @@ public struct HostSetupOptions: Equatable, Sendable {
     var configuresLibvirt: Bool { isYes(.libvirtConfig, otherwise: true) }
     var usesSystemd: Bool { isYes(.systemd, otherwise: true) }
     var isCephClusterHost: Bool { isYes(.cephCluster, otherwise: false) }
+    /// Whether this host runs sandboxes.
+    var hasSandboxes: Bool { isYes(.sandboxGuest, otherwise: false) }
     /// Telemetry reads journald and runs as services, so it takes systemd.
     var hasTelemetry: Bool { usesSystemd && isYes(.telemetry, otherwise: true) }
     /// The release that last set this host up, or nil when it is not known.

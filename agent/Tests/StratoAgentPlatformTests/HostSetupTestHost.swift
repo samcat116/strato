@@ -97,7 +97,7 @@ struct HostSetupTestHost {
         let name = (path as NSString).lastPathComponent
         let assets = [
             HostSoftwareCatalog.tayga, HostSoftwareCatalog.coredns, HostSoftwareCatalog.alloy,
-            HostSoftwareCatalog.spireAgent,
+            HostSoftwareCatalog.spireAgent, HostSoftwareCatalog.firecracker,
         ]
         .flatMap { $0.release?.assets ?? [] }
         guard !state.withLockedValue({ $0.replacesReleases }),
@@ -196,20 +196,27 @@ struct HostSetupTestHost {
             return try sums.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
         }
         let version = url.deletingLastPathComponent().lastPathComponent
-        let member =
-            name.hasPrefix("spire") ? "spire-\(version.dropFirst())/bin/spire-agent" : String(name.prefix { $0 != "_" })
+        let members =
+            if name.hasPrefix("firecracker") {
+                ["firecracker", "jailer"].map { "release-\(version)-x86_64/\($0)-\(version)-x86_64" }
+            } else if name.hasPrefix("spire") {
+                ["spire-\(version.dropFirst())/bin/spire-agent"]
+            } else {
+                [String(name.prefix { $0 != "_" })]
+            }
         let build = try makeTempDir(prefix: "release")
         defer { try? files.removeItem(atPath: build) }
-        let program = "\(build)/\(member)"
-        try files.createDirectory(
-            atPath: (program as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        try installScript("#!/bin/sh\necho \(version)\n", at: program)
+        for program in members.map({ "\(build)/\($0)" }) {
+            try files.createDirectory(
+                atPath: (program as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try installScript("#!/bin/sh\necho \(version)\n", at: program)
+        }
         try? files.createDirectory(atPath: releases, withIntermediateDirectories: true)
         try? files.removeItem(atPath: "\(releases)/\(name)")
         if name.hasSuffix(".zip") || name.hasPrefix("tayga-") {
-            try files.copyItem(atPath: program, toPath: "\(releases)/\(name)")
+            try files.copyItem(atPath: "\(build)/\(members[0])", toPath: "\(releases)/\(name)")
         } else {
-            try await run("/usr/bin/tar", ["-czf", "\(releases)/\(name)", "-C", build, member])
+            try await run("/usr/bin/tar", ["-czf", "\(releases)/\(name)", "-C", build] + members)
         }
         try files.copyItem(atPath: "\(releases)/\(name)", toPath: path)
     }

@@ -9,6 +9,7 @@ public enum HostSoftwareCatalog {
         case x86_64, arm64
 
         var go: String { self == .x86_64 ? "amd64" : "arm64" }
+        var gnu: String { self == .x86_64 ? "x86_64" : "aarch64" }
     }
 
     enum InstallWhen: String, Encodable, Sendable {
@@ -245,7 +246,8 @@ public enum HostSoftwareCatalog {
     )
 
     static let firecracker = Entry(
-        "firecracker", software: "Firecracker", installWhen: .external, provisioning: .external, ownership: .sharedHost,
+        "firecracker", software: "Firecracker", installWhen: .sandboxGuest, provisioning: .pinnedRelease,
+        ownership: .strato, release: firecrackerRelease("1.19.0"),
         binaries: ["firecracker", "jailer"],
         configurationKeys: ["firecracker_binary_path", "sandbox_jailer_binary_path"],
         check:
@@ -257,7 +259,7 @@ public enum HostSoftwareCatalog {
                 message: "The host can't reach a sandbox again after it was stopped and started. 1.16.2 fixes this")
         ],
         notes:
-            "Not installed by install.sh; never assume a managed release until a KVM snapshot/restore-tested pin exists."
+            "Each version gets its own folder in /usr/local/lib/strato/firecracker, and earlier ones stay: a snapshot loads only in a version with the same state format. A Firecracker that the host already has is used instead and never replaced. Before a new pin, run the sandbox tests with snapshots from the previous one."
     )
 
     static let spireAgent = Entry(
@@ -347,7 +349,7 @@ public enum HostSoftwareCatalog {
     }()
 
     /// What was in the releases when they were chosen (downloaded and hashed
-    /// 2026-12-30). A checksum from beside a download says nothing once somebody
+    /// 2026-12-30, Firecracker 2027-01-01). A checksum from beside a download says nothing once somebody
     /// has replaced both, so Strato installs only these by itself. A new version
     /// needs new ones.
     private static let reviewedDigests = [
@@ -355,6 +357,10 @@ public enum HostSoftwareCatalog {
             "c835bd5e9ba9a98df9631e5a3f0effc60f03ccb9c687c91ae2c85ebf7ab1fc34",
         "v1.12.0/coredns_1.12.0_linux_arm64.tgz":
             "4946f3110fee46e53acfaef51ebc1a5a844b50411974fd652fa6935128f56271",
+        "v1.19.0/firecracker-v1.19.0-x86_64.tgz":
+            "400ed33374acad0ab938d0462bfcc4b86a972ea0ae36c8caaab2cf9dc9df5d4a",
+        "v1.19.0/firecracker-v1.19.0-aarch64.tgz":
+            "73ff6d342a3a318c8c233325dbcbc422ee40713ea174d53c190bf76cd2f6d19d",
         "v1.16.1/spire-1.16.1-linux-amd64-musl.tar.gz":
             "ee687fa253b43deab0c559390478a3973003ddbf95332eb2a32865ad83263bbd",
         "v1.16.1/spire-1.16.1-linux-arm64-musl.tar.gz":
@@ -376,6 +382,15 @@ public enum HostSoftwareCatalog {
                 "\(asset).tar.gz",
                 checksum(of: "v\(version)/\(asset).tar.gz", else: .manifest("\(asset)_sha256sum.txt"))
             )
+        }
+    }
+
+    private static func firecrackerRelease(_ version: String) -> Release {
+        Release(
+            repository: "https://github.com/firecracker-microvm/firecracker", version: version, tag: "v\(version)"
+        ) {
+            let asset = "firecracker-v\(version)-\($0.gnu).tgz"
+            return (asset, checksum(of: "v\(version)/\(asset)", else: .file("\(asset).sha256.txt")))
         }
     }
 
@@ -485,7 +500,7 @@ public enum HostSoftwareCatalog {
             check:
                 "SandboxGuestImageDependencyModule: guest image directory presence; runtime validates required artifacts",
             notes:
-                "Guest assets are published only for version-tagged releases, not main prereleases. Requires externally supplied Firecracker and KVM."
+                "Guest assets are published only for version-tagged releases, not main prereleases. Requires Firecracker and KVM."
         ),
         .init(
             "linux-kernel", software: "Linux virtualization kernel interfaces", installWhen: .external,

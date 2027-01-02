@@ -391,10 +391,10 @@ extension FirecrackerSandboxRuntime {
         var durableOwner = false
         defer { if !durableOwner { restoreAdmission.release(permit) } }
         guard managed.jail != nil else { throw SandboxSuspensionGuard.GateError.stale }
-        let version = await HypervisorProbe.firecrackerVersion(binaryPath: firecrackerBinaryPath)
-        guard version == checkpoint.firecrackerVersion else {
-            throw SandboxRuntimeError.notSnapshottable("checkpoint Firecracker version does not match this host")
-        }
+        let archive = suspensionArchive(sandboxId: sandboxId, snapshotId: checkpoint.snapshotId)
+        // The sandbox can run in an older version than new ones do.
+        let firecracker = try await firecrackers.loading(
+            snapshotFrom: checkpoint.firecrackerVersion, statePath: archive + "/" + SnapshotFile.vmstate)
         // Reuse the existing crash-swept temporary UID ownership mechanism.
         let id = UUID()
         let proofId = "warm-template-suspend-proof-" + id.uuidString.lowercased()
@@ -418,9 +418,9 @@ extension FirecrackerSandboxRuntime {
                 templateId: proofId, nicCount: !managed.spec.hasNetwork ? 0 : 1)
             if attachments.isEmpty { try await createNetns(plan.netnsName) }
             let overrides = try await requiredNetworkOverrides(
-                forTAP: try sandboxTAPName(attachments), operation: "validating a suspension checkpoint")
+                forTAP: try sandboxTAPName(attachments), operation: "validating a suspension checkpoint",
+                loadedBy: firecracker)
             try FileManager.default.createDirectory(atPath: plan.jailRoot + "/run", withIntermediateDirectories: true)
-            let archive = suspensionArchive(sandboxId: sandboxId, snapshotId: checkpoint.snapshotId)
             let files = [
                 (SnapshotFile.rootfs, SandboxJailPlan.rootfsPathInJail),
                 (SnapshotFile.configImage, SandboxJailPlan.configPathInJail),
@@ -442,13 +442,13 @@ extension FirecrackerSandboxRuntime {
             // No guest memory, and so no resource class either: the ceiling is
             // the VMM allowance reserved above. Pages of the mapped memory file
             // count toward it, but the kernel reclaims those at the limit.
-            let options = try makeJailerOptions(plan: plan, guestMemoryBytes: 0)
+            let options = try makeJailerOptions(plan: plan, guestMemoryBytes: 0, firecracker: firecracker)
             let manager = try await client.restoreVM(
                 vmId: proofId, jail: options,
                 snapshot: SnapshotLoadConfig(
                     snapshotPath: SandboxJailPlan.snapshotVmstatePathInJail,
-                    memFilePath: SandboxJailPlan.snapshotMemoryPathInJail, resumeVM: false, networkOverrides: overrides)
-            )
+                    memFilePath: SandboxJailPlan.snapshotMemoryPathInJail, resumeVM: false, networkOverrides: overrides),
+                binaryPath: firecracker.binaryPath)
             let info = try await manager.getInstanceInfo()
             guard info.state == .paused else { throw SandboxSuspensionGuard.GateError.stale }
         } catch {

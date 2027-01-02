@@ -360,7 +360,8 @@ actor WorkloadPlacementService {
                 if forkNeedsNetworkRemap, let pinnedUUID = UUID(uuidString: pinnedAgentID),
                     let pinnedRow = try await Agent.find(pinnedUUID, on: db)
                 {
-                    pinnedBlocker = SandboxSnapshotCompatibility.networkedForkBlocker(target: pinnedRow)
+                    pinnedBlocker = SandboxSnapshotCompatibility.networkedForkBlocker(
+                        snapshot: snapshot, target: pinnedRow)
                 }
                 if let pinnedBlocker {
                     networkRemapBlocker = pinnedBlocker
@@ -382,7 +383,8 @@ actor WorkloadPlacementService {
                         rows.filter {
                             SandboxSnapshotCompatibility.restoreBlocker(snapshot: snapshot, target: $0) == nil
                                 && (!forkNeedsNetworkRemap
-                                    || SandboxSnapshotCompatibility.networkedForkBlocker(target: $0) == nil)
+                                    || SandboxSnapshotCompatibility.networkedForkBlocker(
+                                        snapshot: snapshot, target: $0) == nil)
                         }.compactMap { $0.id?.uuidString })
                     candidates += schedulableAgents.filter { compatibleIDs.contains($0.id) }
                 }

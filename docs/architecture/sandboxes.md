@@ -144,7 +144,8 @@ on agents that do. The flag comes from `SandboxRuntimeProbe`, which requires:
 - the runtime driver in the build,
 
 - a usable Firecracker: binary and KVM, including working `pidfd_open` and
-  `pidfd_send_signal` process supervision,
+  `pidfd_send_signal` process supervision
+  ([which one](../deployment/agents.md#sandboxes-and-firecracker)),
 - the sandbox guest image at `sandbox_guest_image_path` (default
   `/var/lib/strato/sandbox/guest`),
 - and, with `sandbox_jailer_mode = "required"`, a usable
@@ -319,7 +320,7 @@ capability. The build/publish pipeline (`.github/workflows/sandbox-guest.yaml`)
 builds both arches on a release tag and, only after the guest validation job
 and both architecture builds pass, uploads the tarballs + `.sha256` sidecars +
 a `sandbox-guest-manifest.json`; `deploy/agent/install.sh --sandbox-guest`
-installs them onto a host.
+installs them onto a host, with Firecracker.
 
 ### Jailer hardening
 
@@ -1317,8 +1318,10 @@ An exported snapshot unlocks:
 - **Cross-agent restore** — `.../restore` does not require the sandbox to
   sit on the snapshot's agent. The target must satisfy the recorded compat
   constraints (`SandboxSnapshotCompatibility`): same architecture,
-  the **same Firecracker version** (probed from `firecracker --version` at
-  registration and carried on `HypervisorSupport.version`), and a matching
+  the **same Firecracker version** among the ones installed side by side
+  (probed from `firecracker --version` at registration and carried on
+  `HypervisorSupport.installed_versions`; an agent without that field counts
+  with its `version` alone), and a matching
   guest CPU surface — either the snapshot records a CPU template, or the
   source and target hosts report identical CPU models. Missing information
   is always incompatible.

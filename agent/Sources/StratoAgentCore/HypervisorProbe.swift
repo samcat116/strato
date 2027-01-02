@@ -190,11 +190,11 @@ public enum HypervisorProbe {
         return version.isEmpty ? nil : version
     }
 
-    /// Returns `hypervisors` with `version` stamped onto the Firecracker
+    /// Returns `hypervisors` with the versions stamped onto the Firecracker
     /// entry. Separate from `probeAll` because reading the version spawns a
     /// subprocess (async), while the availability probes are synchronous.
     public static func stampingFirecrackerVersion(
-        _ hypervisors: [HypervisorSupport], version: String?
+        _ hypervisors: [HypervisorSupport], version: String?, installedVersions: [String] = []
     ) -> [HypervisorSupport] {
         guard let version else { return hypervisors }
         return hypervisors.map { support in
@@ -208,7 +208,8 @@ public enum HypervisorProbe {
                 supportsVsock: support.supportsVsock,
                 supportsGuestExec: support.supportsGuestExec,
                 supportsVolumeIOLimits: support.supportsVolumeIoLimits,
-                version: version
+                version: version,
+                installedVersions: installedVersions.isEmpty ? nil : installedVersions
             )
         }
     }

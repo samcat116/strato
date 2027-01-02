@@ -23,6 +23,8 @@ public struct SoftwareVersion: Sendable, Comparable, CustomStringConvertible, En
         try container.encode(description)
     }
 
+    var major: Int { numbers[0] }
+
     public static func == (lhs: Self, rhs: Self) -> Bool { !(lhs < rhs) && !(rhs < lhs) }
 
     public static func < (lhs: Self, rhs: Self) -> Bool {

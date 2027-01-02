@@ -34,6 +34,7 @@ struct HostSoftwareCatalogTests {
             (HostSoftwareCatalog.spiffeHelper, "SPIFFE_HELPER_VERSION", "install_spiffe_helper", "tarball"),
             (HostSoftwareCatalog.tayga, "TAYGA_VERSION", "install_tayga", "asset"),
             (HostSoftwareCatalog.coredns, "COREDNS_VERSION", "install_coredns", "tarball"),
+            (HostSoftwareCatalog.firecracker, "FIRECRACKER_VERSION", "install_firecracker", "tarball"),
         ] {
             let release = try #require(entry.release)
             #expect(try assignments(variable, in: script) == [release.version])
@@ -41,7 +42,11 @@ struct HostSoftwareCatalogTests {
             let template = try #require(try assignments(assetVariable, in: body).first)
             #expect(Set(release.assets.map(\.architecture)) == Set(HostSoftwareCatalog.Architecture.allCases))
             for asset in release.assets {
-                let filename = template.replacingOccurrences(of: "${\(variable)}", with: release.version)
+                let filename =
+                    template
+                    .replacingOccurrences(of: "${release}", with: "v${\(variable)}-${garch}")
+                    .replacingOccurrences(of: "${garch}", with: asset.architecture.gnu)
+                    .replacingOccurrences(of: "${\(variable)}", with: release.version)
                     .replacingOccurrences(of: "${GOARCH}", with: asset.architecture.go)
                     .replacingOccurrences(of: "${ARCH}", with: asset.architecture.rawValue)
                 // SPIRE's filename variable omits the .tar.gz suffix.
@@ -56,6 +61,10 @@ struct HostSoftwareCatalogTests {
                 case "alloy":
                     #expect(body.contains("${base}/SHA256SUMS"))
                 case "tayga": #expect(body.contains(digest))
+                case "firecracker":
+                    #expect(
+                        body.split(whereSeparator: \.isWhitespace).joined(separator: " ").contains(
+                            "\(asset.architecture.go)) garch=\(asset.architecture.gnu) expected=\(digest)"))
                 case "coredns":
                     #expect(body.contains("${base}/${tarball}.sha256"))
                 case "spiffe-helper":
@@ -67,8 +76,11 @@ struct HostSoftwareCatalogTests {
                 }
             }
         }
-        #expect(HostSoftwareCatalog.firecracker.release == nil)
-        #expect(HostSoftwareCatalog.firecracker.installWhen == .external)
+        #expect(try assignments("FIRECRACKER_DIR", in: script) == [FirecrackerInstallations.stratoDirectory])
+        #expect(
+            try assignments("HOST_FIRECRACKERS", in: script) == [
+                FirecrackerInstallations.hostDirectories.map { "\($0)/firecracker" }.joined(separator: " ")
+            ])
     }
 
     @Test("The complete apt request set matches the installer on both architectures and every option combination")

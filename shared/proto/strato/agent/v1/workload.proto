@@ -4202,6 +4202,12 @@ message HypervisorSupport {
   // `VMSpec.cpu_type`, so it must be treated as `host` only.
   // Optional:
   HypervisorSupportCpuTypesSection cpu_types = 14;
+  // Every installed version that can load a snapshot, `version` included.
+  // Firecracker versions sit side by side, and a snapshot loads in the one
+  // that took it (#1976). Absence comes from an agent that only uses
+  // `version`, so it must be treated as that one alone.
+  // Optional:
+  HypervisorSupportInstalledVersionsSection installed_versions = 15;
 }
 
 // Identity of a VM backend *driver*, not of the accelerator behind it.
@@ -7441,6 +7447,13 @@ message VMSpecSshAuthorizedKeysSection {
 // Collection presence is separate from its contents; the enclosing field
 // defines whether absence is permitted.
 message HypervisorSupportCpuTypesSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated string values = 1;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message HypervisorSupportInstalledVersionsSection {
   // Collection contents; the enclosing field carries presence.
   repeated string values = 1;
 }

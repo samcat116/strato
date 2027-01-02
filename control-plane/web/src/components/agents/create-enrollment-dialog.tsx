@@ -11,6 +11,7 @@ import { errorMessage } from "@/lib/errors";
 import { useEffect,
   useState } from "react";
 import { Button } from "@/components/ui/button";
+import { CheckboxField } from "@/components/ui/checkbox-field";
 import {
   Dialog,
   DialogContent,
@@ -55,6 +56,7 @@ export function CreateEnrollmentDialog({
   const [siteId, setSiteId] = useState("");
   const [expirationHours, setExpirationHours] = useState("24");
   const [enrollment, setEnrollment] = useState<AgentEnrollment | null>(null);
+  const [runsSandboxes, setRunsSandboxes] = useState(false);
 
   // Every org has at least a default site, so the common case is a single
   // option — preselect it so the operator only has to name the agent. With
@@ -110,6 +112,7 @@ export function CreateEnrollmentDialog({
       setSiteId("");
       setExpirationHours("24");
       setEnrollment(null);
+      setRunsSandboxes(false);
     }, 200);
   };
 
@@ -131,9 +134,19 @@ export function CreateEnrollmentDialog({
 
         {enrollment ? (
           <div className="space-y-4 py-4 min-w-0">
+            <CheckboxField
+              id="runsSandboxes"
+              label="Run sandboxes on this host"
+              info="Also installs Firecracker and the sandbox guest image. The host needs KVM. Without this, it runs VMs only. You can add sandboxes later by running the installer again with --sandbox-guest."
+              checked={runsSandboxes}
+              onCheckedChange={setRunsSandboxes}
+            />
             <CopyableCode
               label="This command installs the agent and connects the host:"
-              value={enrollment.bootstrapCommand}
+              value={
+                enrollment.bootstrapCommand +
+                (runsSandboxes ? " --sandbox-guest" : "")
+              }
               copyLabel="Copy bootstrap command"
               toastMessage="Bootstrap command copied to clipboard"
               wrap
