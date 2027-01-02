@@ -233,12 +233,18 @@ struct WaitingReportTests {
             old = new.settingSequence(1)
             #expect(new.saysEverything(in: old), "\(outcome)")
         }
-        for outcome in [Outcome.vm, .volume, .snapshotFailure] {
+        for outcome in [Outcome.vm, .volume, .snapshotFailure, .sandboxExit, .loadBalancer] {
             var (old, new) = Self.reports(with: outcome)
             outcome.add(to: &new)
             #expect(new.saysEverything(in: old), "\(outcome)")
             for index in old.vms.values.indices { old.vms.values[index].guestInfo = .init() }
             for index in old.volumes.values.indices { old.volumes.values[index].sizeBytes = 1 }
+            for index in old.sandboxes.values.indices {
+                old.sandboxes.values[index].suspensionStorageEstimateBytes = 1
+            }
+            for index in old.loadBalancers.values.indices {
+                old.loadBalancers.values[index].backends.values = [.with { $0.id = Self.vmID.uuidString }]
+            }
             for index in old.snapshots.values.indices {
                 old.snapshots.values[index].facts = .with { $0.currentSizeBytes = 1 }
                 new.snapshots.values[index].facts = .with { $0.sizeBytes = 1 }
@@ -246,6 +252,12 @@ struct WaitingReportTests {
             #expect(!new.saysEverything(in: old), "\(outcome)")
             for index in new.vms.values.indices { new.vms.values[index].guestInfo = .init() }
             for index in new.volumes.values.indices { new.volumes.values[index].sizeBytes = 2 }
+            for index in new.sandboxes.values.indices {
+                new.sandboxes.values[index].suspensionStorageEstimateBytes = 2
+            }
+            for index in new.loadBalancers.values.indices {
+                new.loadBalancers.values[index].backends = old.loadBalancers.values[index].backends
+            }
             for index in new.snapshots.values.indices { new.snapshots.values[index].facts.currentSizeBytes = 2 }
             #expect(new.saysEverything(in: old), "\(outcome)")
         }
@@ -335,6 +347,9 @@ struct WaitingReportTests {
             let (reconnect, last) = try await InventorySessionFence.withLock(
                 agentID: blockedID, on: app.db, logger: app.logger
             ) { _ in
+                // One report is being applied, and stuck, before the others come in.
+                _ = try await send(blocked, blockedKey, first, freeCPU: 1)
+                while await service.waitingReports[blockedKey] != nil { await Task.yield() }
                 for index in 0..<40 { _ = try await send(blocked, blockedKey, first, freeCPU: 1 + index % 10) }
                 let waiting = try #require(await service.waitingReports[blockedKey])
                 #expect(waiting.reports.count == 1)

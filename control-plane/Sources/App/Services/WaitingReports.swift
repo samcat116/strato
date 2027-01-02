@@ -99,7 +99,12 @@ extension ObservedStateReport {
             && Self.covers(old.sandboxes.values, by: sandboxes.values, id: \.sandboxID) { old, new in
                 new.outcome.keeps(old.outcome) && (new.status != .unknown || old.status == .unknown)
                     && (!old.hasExitCode || new.optionalExitCode == old.exitCode)
-                    && Self.hasFacts(of: old, new, [\.hasResourceTelemetry, \.hasIdleActivity, \.hasSuspension])
+                    && Self.hasFacts(
+                        of: old, new,
+                        [
+                            \.hasResourceTelemetry, \.hasIdleActivity, \.hasSuspension,
+                            \.hasSuspensionStorageReservedBytes, \.hasSuspensionStorageEstimateBytes,
+                        ])
             }
             && Self.covers(old.volumes.values, by: volumes.values, id: \.volumeID) { old, new in
                 new.outcome.keeps(old.outcome)
@@ -122,7 +127,9 @@ extension ObservedStateReport {
                         ])
             }
             // A health report only lists the load balancers that changed.
-            && Self.covers(old.loadBalancers.values, by: loadBalancers.values, id: \.id)
+            && Self.covers(old.loadBalancers.values, by: loadBalancers.values, id: \.id) {
+                Self.covers($0.backends.values, by: $1.backends.values, id: \.id)
+            }
             && Self.covers(old.networks.values, by: networks.values, id: \.id) {
                 Self.hasFacts(of: $0, $1, [\.hasUplinkSwitch])
             }
