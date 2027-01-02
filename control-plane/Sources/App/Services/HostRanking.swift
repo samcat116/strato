@@ -107,7 +107,9 @@ struct HostRanking: Sendable {
         ]
         if !read.isEmpty { conditions.append("agents.id <> ALL(\(bind: read))") }
         if let storageHosts { conditions.append("agents.id = ANY(\(bind: storageHosts))") }
-        if let siteID = requirements.siteID { conditions.append("agents.site_id = \(bind: siteID)") }
+        if let siteID = requirements.siteID ?? requirements.resourceClass.flatMap({ UUID(uuidString: $0.siteID) }) {
+            conditions.append("agents.site_id = \(bind: siteID)")
+        }
         if let architecture = requirements.architecture {
             conditions.append("agents.architecture = \(bind: architecture.protocolValue)")
         }
