@@ -20,6 +20,25 @@ struct DatabaseTransactionRetryTests {
         }
     }
 
+    @Test("PostgreSQL soon drops the sessions of a replica that vanished")
+    func noticesLostReplica() async throws {
+        try await withTestApp { app in
+            let settings = try await app.db.withConnection { connection in
+                try await DatabaseSessionTimeouts.defaults.apply(on: connection).get()
+                return try await connection.requireSQL().raw(
+                    "SELECT name, setting::int AS value FROM pg_settings WHERE name LIKE 'tcp_%'"
+                ).all().reduce(into: [String: Int]()) {
+                    $0[try $1.decode(column: "name", as: String.self)] = try $1.decode(column: "value", as: Int.self)
+                }
+            }
+            let idle = try #require(settings["tcp_keepalives_idle"])
+            let interval = try #require(settings["tcp_keepalives_interval"])
+            let count = try #require(settings["tcp_keepalives_count"])
+            #expect(idle > 0 && interval > 0 && count > 0)
+            #expect(idle + interval * count <= DatabaseSessionTimeouts.silenceLimitSeconds)
+        }
+    }
+
     @Test("Real PostgreSQL deadlock victim retries its entire transaction exactly once")
     func deadlockRecovery() async throws {
         let app = try await Application.makeForTesting(maxConnectionsPerEventLoop: 4)
