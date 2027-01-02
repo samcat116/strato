@@ -71,6 +71,9 @@ extension FirecrackerSandboxRuntime {
         guard let managed = sandboxes[sandboxId], managed.jail != nil else {
             throw SandboxRuntimeError.notSnapshottable("suspension requires a jailed sandbox")
         }
+        // Found out here and not by a checkpoint, which would pause the guest for
+        // nothing at every attempt.
+        if let obstacle = await checkpointObstacle(sandboxId: sandboxId) { throw obstacle }
         func size(_ path: String) throws -> Int64 {
             let attributes = try FileManager.default.attributesOfItem(atPath: path)
             guard let size = (attributes[.size] as? NSNumber)?.int64Value, size > 0 else {
@@ -86,6 +89,24 @@ extension FirecrackerSandboxRuntime {
                 diskOccupiedBytes: SnapshotFootprint.allocatedBytes(at: managed.rootfsPath) ?? diskSize)
         else { throw SandboxSuspensionGuard.GateError.stale }
         return storage
+    }
+
+    /// Why this host couldn't load a checkpoint of a sandbox again: the
+    /// Firecracker that it runs in may be gone from the host.
+    private func checkpointObstacle(sandboxId: String) async -> SandboxRuntimeError? {
+        if let managed = sandboxes[sandboxId], managed.firecrackerVersion == nil,
+            let info = try? await managed.manager.getInstanceInfo(), sandboxes[sandboxId]?.manager === managed.manager
+        {
+            sandboxes[sandboxId]?.firecrackerVersion = info.vmlinuxVersion
+        }
+        guard let version = sandboxes[sandboxId]?.firecrackerVersion else { return nil }
+        // Every report asks this for every sandbox, and an answer runs programs.
+        if let known = checkpointObstacles[version], known.since.duration(to: .now) < .seconds(60) {
+            return known.obstacle
+        }
+        let obstacle = await firecrackers.obstacle(toLoadingFrom: version)
+        checkpointObstacles[version] = (.now, obstacle)
+        return obstacle
     }
 
     func resumeSuspension(sandboxId: String, networkAttachments: [ResolvedNetworkAttachment]) async throws {

@@ -69,6 +69,20 @@ enum SandboxSnapshotCompatibility {
         return nil
     }
 
+    /// Why a sandbox on `agent` can't be restored where it is, or nil. The agent
+    /// would refuse as well, but it tries again until the sandbox's deadline, and
+    /// the sandbox can't be used in that time.
+    static func inPlaceRestoreBlocker(snapshot: SandboxSnapshot, target agent: Agent) -> String? {
+        let installed = firecrackerVersions(on: agent)
+        guard let taken = normalizedFirecrackerVersion(snapshot.firecrackerVersion),
+            FirecrackerSnapshotFeatures.canLoad(snapshotFrom: taken, with: installed) == false
+        else { return nil }
+        return "This snapshot needs Firecracker \(taken), and agent '\(agent.name)' has "
+            + "\(installed.formatted(.list(type: .and))). "
+            + "Put firecracker and jailer \(taken) in /usr/local/lib/strato/firecracker/\(taken) on the host "
+            + "and restart its agent"
+    }
+
     /// Why `agent` cannot restore a checkpoint whose device set includes a NIC
     /// into a *different* sandbox — a fork (STR-104) — or nil when it can.
     ///

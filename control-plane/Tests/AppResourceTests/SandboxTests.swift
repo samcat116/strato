@@ -2344,6 +2344,33 @@ final class SandboxTests {
         }
     }
 
+    @Test("A plain stop pauses once the host says that it couldn't load a checkpoint")
+    func stopWithoutLoadableCheckpoint() async throws {
+        try await withSandboxTestApp { app, _, _, sandbox, token in
+            _ = try await self.registerAgent(app: app, sandbox: sandbox)
+            sandbox.status = .running
+            sandbox.desiredStatus = .running
+            sandbox.observedGeneration = 1
+            sandbox.generation = 1
+            sandbox.suspensionStorageEstimateBytes = 512
+            try await sandbox.save(on: app.db)
+            let report = ObservedSandboxState(
+                sandboxId: try sandbox.requireID(), status: .running, observedGeneration: 1,
+                suspensionStorageEstimateBytes: 0)
+            try await app.db.transaction { db in
+                #expect(try await SandboxSuspensionService.apply(report, to: sandbox, on: db))
+                try await sandbox.save(on: db)
+            }
+            try await app.testing().test(
+                .POST, "/api/sandboxes/\(sandbox.id!)/stop",
+                beforeRequest: { req in req.headers.bearerAuthorization = .init(token: token) },
+                afterResponse: { response in #expect(response.status == .accepted) })
+            let reopened = try #require(try await Sandbox.find(sandbox.id, on: app.db))
+            #expect(reopened.desiredStatus == .stopped)
+            #expect(reopened.suspensionStorageBytes == 0)
+        }
+    }
+
     @Test(
         "A pending suspension gets more storage as the guest writes, within the quota",
         arguments: [

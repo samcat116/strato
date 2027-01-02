@@ -54,6 +54,9 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
     let firecrackerBinaryPath: String
     /// This one and the others on this host, for snapshots that it can't load.
     let firecrackers: FirecrackerInstallations
+    /// Why checkpoints of each Firecracker version can't be loaded here, and when
+    /// the host was asked.
+    var checkpointObstacles: [String: (since: ContinuousClock.Instant, obstacle: SandboxRuntimeError?)] = [:]
     /// Jailer settings (issue #425). Always present: even when new sandboxes
     /// run unjailed (`jailNewSandboxes == false`), the *layout* is what lets
     /// jailed orphans from a previous agent life be re-adopted and torn down
@@ -205,8 +208,13 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         var warmHeldIdentity: (templateId: String, templateNonce: String)? = nil
         /// The Firecracker session. It answers nothing once the process is gone.
         var manager: FirecrackerManager {
-            didSet { processConfirmedGone = false }
+            didSet {
+                processConfirmedGone = false
+                firecrackerVersion = nil
+            }
         }
+        /// The version that the microVM runs in, once it has answered.
+        var firecrackerVersion: String?
         /// The workload's exit code once it has ended, cached so it survives a
         /// guest that later stops answering.
         var lastExitCode: Int?

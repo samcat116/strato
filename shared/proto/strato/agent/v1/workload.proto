@@ -5180,6 +5180,7 @@ message ObservedSandboxState {
   // Optional:
   optional int64 suspension_storage_reserved_bytes = 12;
   // Next capture estimate, based on actual local files; absence means unsupported/unavailable.
+  // 0 means that this host could not load the checkpoint again, so nothing may ask for one.
   // Optional:
   optional int64 suspension_storage_estimate_bytes = 13;
   // Amount included in this report’s coherent host resource snapshot, including provisional claims.

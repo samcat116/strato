@@ -99,6 +99,12 @@ enum SandboxSuspensionService {
         try normalized.normalizeProtocolValues()
         let observed = normalized
         var changed = false
+        if observed.optionalSuspensionStorageEstimateBytes == 0, sandbox.suspensionStorageEstimateBytes != nil {
+            // The host lacks the Firecracker that could load a checkpoint. The
+            // next stop pauses instead.
+            sandbox.suspensionStorageEstimateBytes = nil
+            changed = true
+        }
         if let estimate = observed.optionalSuspensionStorageEstimateBytes,
             estimate > 0,
             estimate != sandbox.suspensionStorageEstimateBytes

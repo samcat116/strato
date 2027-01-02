@@ -97,6 +97,21 @@ public struct FirecrackerInstallations: Sendable {
         throw SandboxRuntimeError.snapshotNeedsFirecracker(version: wanted, installed: installed)
     }
 
+    /// Why this host couldn't load what Firecracker `version` saves. Nil also when
+    /// that isn't certain: ``loading(snapshotFrom:statePath:)`` decides once there
+    /// is a snapshot.
+    public func obstacle(toLoadingFrom version: String) async -> SandboxRuntimeError? {
+        var installed: [String] = []
+        for installation in [main] + otherInstallations() {
+            guard let found = await HypervisorProbe.firecrackerVersion(binaryPath: installation.binaryPath)
+            else { return nil }
+            if found == version { return nil }
+            installed.append(found)
+        }
+        guard FirecrackerSnapshotFeatures.canLoad(snapshotFrom: version, with: installed) == false else { return nil }
+        return .snapshotNeedsFirecracker(version: version, installed: installed[0])
+    }
+
     /// The version of every Firecracker here that can load a snapshot, the main
     /// one first.
     public func installedVersions() async -> [String] {

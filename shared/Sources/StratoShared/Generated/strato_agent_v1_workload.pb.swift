@@ -17956,6 +17956,7 @@ public nonisolated struct Strato_Agent_V1_ObservedSandboxState: @unchecked Senda
   public mutating func clearSuspensionStorageReservedBytes() {_uniqueStorage()._suspensionStorageReservedBytes = nil}
 
   /// Next capture estimate, based on actual local files; absence means unsupported/unavailable.
+  /// 0 means that this host could not load the checkpoint again, so nothing may ask for one.
   /// Optional:
   public var suspensionStorageEstimateBytes: Int64 {
     get {_storage._suspensionStorageEstimateBytes ?? 0}
