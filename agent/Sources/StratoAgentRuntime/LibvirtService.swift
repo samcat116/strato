@@ -3258,6 +3258,18 @@ extension LibvirtService {
             path: source, format: format, destination: destination)
     }
 
+    /// A stopped persistent domain has lost its numeric ID and cannot have
+    /// a live QEMU writer. Never infer shutdown from a failed lookup.
+    func backupWriterStopped(_ job: VolumeBackup) async throws -> Bool {
+        let id = job.vm.uuidString
+        let dom = try await domain(id)
+        guard dom.id == -1 else { return false }
+        let xml = try await domainXML(dom, vmId: id)
+        let state = try await state(of: dom, vmId: id)
+        return try DomainVolumeBackup.confirmsStoppedWriter(
+            vm: job.vm, domainID: dom.id, shutoff: state == LibvirtDomain.State.shutoff.rawValue, domainXML: xml)
+    }
+
     func requireBackupIdle(_ job: VolumeBackup, plan: DomainVolumeBackup) async throws {
         let id = job.vm.uuidString
         let dom = try await domain(id)

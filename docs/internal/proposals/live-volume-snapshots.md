@@ -190,3 +190,13 @@ progress and restored bytes for each case.
    while ownership is held. Include unknown and foreign jobs. Require exactly
    one owner, no unrelated abort, no premature release and successful re-drive
    only after the prior operation is settled.
+
+### Guest shutdown during push
+
+In the disposable lab, shut the guest down during a push, restart the agent,
+then request snapshot deletion. Verify the same persistent domain UUID is
+inactive (ID -1) and shut off. Only then may deletion discard the attempt and
+release the journal without the original running ID. Verify the snapshot row
+is finally reaped and VM start becomes available. Repeat with paused, missing,
+unreadable and replacement domains. None of these permits stopped-writer
+cleanup. Never publish bytes on this recovery path.

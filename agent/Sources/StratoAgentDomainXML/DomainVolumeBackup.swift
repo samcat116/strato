@@ -45,6 +45,17 @@ public struct DomainVolumeBackup: Sendable {
         ).render()
     }
 
+    /// Cleanup only. A paused, crashing or replaced guest can still own a
+    /// writer. An inactive, shut-off definition must match the journal UUID.
+    public static func confirmsStoppedWriter(
+        vm: UUID, domainID: Int32, shutoff: Bool, domainXML: String
+    ) throws -> Bool {
+        guard domainID == -1, shutoff else { return false }
+        let root = try DomainXMLNode.parse(domainXML)
+        return root.name == "domain" && root.children.filter { $0.name == "uuid" }.count == 1
+            && root.child(named: "uuid")?.text.flatMap(UUID.init(uuidString:)) == vm
+    }
+
     public func owns(_ activeXML: String) throws -> Bool {
         let root = try DomainXMLNode.parse(activeXML)
         guard root.name == "domainbackup", root.attribute("mode") == "push",

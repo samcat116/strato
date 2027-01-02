@@ -76,6 +76,21 @@ struct VolumeBackupTests {
         #expect(!job.conflicts(with: capture(UUID(), UUID(), UUID())))
     }
 
+    @Test("Cancellation after shutdown requires an inactive matching domain and positive shutoff")
+    func stoppedWriter() throws {
+        let vm = UUID()
+        func stopped(_ id: Int32, _ shutoff: Bool, _ identity: UUID) throws -> Bool {
+            try DomainVolumeBackup.confirmsStoppedWriter(
+                vm: vm, domainID: id, shutoff: shutoff, domainXML: "<domain><uuid>\(identity)</uuid></domain>")
+        }
+        #expect(try stopped(-1, true, vm))
+        #expect(try !stopped(4, true, vm))
+        #expect(try !stopped(-1, false, vm))
+        #expect(try !stopped(-1, true, UUID()))
+        #expect(try !DomainVolumeBackup.confirmsStoppedWriter(
+            vm: vm, domainID: -1, shutoff: true, domainXML: "<domain/>"))
+    }
+
     @Test("Restart preserves the attempt and stale completions cannot release a replacement")
     func restart() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

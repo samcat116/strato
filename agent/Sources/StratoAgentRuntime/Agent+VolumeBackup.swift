@@ -140,8 +140,14 @@ extension Agent {
             let backend = try await requireStorageBackend(volumeId: job.volume.uuidString, volumeStorage: .local)
             guard let local = backend as? FileSystemStorageBackend else { return }
             if job.phase == .copying || job.phase == .submitting {
-                guard let service = libvirtService,
-                    let disk = try await local.inspectVolume(volumeId: job.volume.uuidString),
+                guard let service = libvirtService else { return }
+                if try await service.backupWriterStopped(job) {
+                    try await local.discardPush(job)
+                    try backupJournal.replace(job, with: nil)
+                    cancellingBackup = nil
+                    return
+                }
+                guard let disk = try await local.inspectVolume(volumeId: job.volume.uuidString),
                     case .file(let file) = disk.value
                 else { return }
                 let destination = try await local.pushDestination(job, preparing: false)
