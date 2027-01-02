@@ -141,6 +141,17 @@ actor LiveMigrationCoordinator {
             }.map(\.vmId))
     }
 
+    /// Only the current target's durable running verdict can stand in for
+    /// adoption while the migration still freezes normal reconciliation.
+    func localArrival(for vmId: String) -> LiveMigrationRecord? {
+        guard !journalUnreadable else { return nil }
+        let current = records.values.filter { $0.vmId == vmId && $0.supersededBy == nil }
+        guard current.count == 1, let record = current.first,
+            record.role == .target, record.phase == .arrived, record.localDisk != nil
+        else { return nil }
+        return record
+    }
+
     var observed: [ObservedVMMigration] {
         records.values.sorted { $0.id.uuidString < $1.id.uuidString }.map(\.observed)
     }

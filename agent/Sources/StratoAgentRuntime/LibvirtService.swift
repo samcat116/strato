@@ -1365,6 +1365,18 @@ actor LibvirtService: HypervisorService {
         VMDirectoryLayout.removeDirectory(vmStoragePath: vmStoragePath, vmId: vmId, logger: logger)
     }
 
+    func arrivalInventory(_ vmId: String) async throws -> MigrationArrivalInventory {
+        let dom = try await domain(vmId)
+        let raw = try await state(of: dom, vmId: vmId)
+        let persistent = try await inactiveDomainXML(dom, vmId: vmId)
+        let current = try await domainXML(dom, vmId: vmId)
+        let after = try await domain(vmId)
+        guard dom.id == after.id, try await state(of: after, vmId: vmId) == raw else {
+            throw LiveMigrationError.notEligible("the arriving domain changed during inventory")
+        }
+        return MigrationArrivalInventory(rawState: raw, persistent: persistent, current: current)
+    }
+
     func getVMStatus(vmId: String) async throws -> VMStatus {
         // A domain libvirtd does not have means this host does not manage the
         // VM. Reported honestly rather than as `.shutdown`, because the control

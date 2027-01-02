@@ -167,6 +167,15 @@ public actor FileSystemStorageBackend: StorageBackend {
         return Data("\(info.st_dev):\(info.st_ino)".utf8)
     }
 
+    /// A matching path alone does not identify the file this move published.
+    package func ownsMigrationDisk(_ disk: MigrationDisk, move: UUID, attachment: DiskAttachment) throws -> Bool {
+        let path = volumePath(volumeId: disk.id.uuidString, format: disk.format)
+        let marker = volumeDirectory(volumeId: disk.id.uuidString) + "/.migration-" + move.uuidString
+        guard attachment == .file(path: path, format: disk.format) else { return false }
+        _ = try migrationIdentity(marker)
+        return try Data(contentsOf: URL(fileURLWithPath: marker)) == migrationIdentity(path)
+    }
+
     public func stageMigrationDisk(_ disk: MigrationDisk, move: UUID, source: DiskAttachment?) async throws
         -> DiskAttachment
     {

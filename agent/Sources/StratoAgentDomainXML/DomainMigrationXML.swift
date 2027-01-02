@@ -60,8 +60,9 @@ public enum DomainMigrationXML {
 
     /// Only a single managed writable virtio file may be mirrored. Neither
     /// the peer's file name nor the guest device index selects the volume.
-    public static func copyTarget(in xml: String, volume: VolumeSpec) throws -> String {
+    public static func copyTarget(in xml: String, volume: VolumeSpec, vmId: String? = nil) throws -> String {
         let domain = try DomainXMLNode.parse(xml)
+        if let vmId { try checkIdentity(domain, vmId: vmId) }
         guard let devices = domain.child(named: "devices"),
             case .file(let expected) = volume.attachment.value
         else { throw refusal("the local disk is missing") }

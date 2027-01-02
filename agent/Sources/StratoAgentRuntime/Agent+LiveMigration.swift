@@ -6,6 +6,12 @@ import StratoAgentKit
 import StratoAgentSPIFFE
 import StratoShared
 
+struct MigrationArrivalInventory: Sendable {
+    let rawState: Int32
+    let persistent: String
+    let current: String
+}
+
 /// This host's side of a live migration (STR-13): what `LiveMigrationCoordinator`
 /// decides, carried out against the hypervisor, the network, the storage client
 /// and the manifest.
@@ -84,6 +90,35 @@ extension Agent: LiveMigrationHost {
 
     private func migratingEntry(_ vmId: String) -> VMManifestEntry? { managedVMs[vmId] ?? orphanedVMs[vmId] }
 
+    /// Normal adoption is frozen until ownership commits. Observe the
+    /// recovered target without adopting, starting or releasing either copy.
+    func recoveredArrivalStatus(
+        _ vmId: String, probe: (String) async throws -> MigrationArrivalInventory?
+    ) async -> VMStatus {
+        guard let moves = liveMigrations, let record = await moves.localArrival(for: vmId),
+            let disk = record.localDisk, let backend = storageBackend as? FileSystemStorageBackend,
+            manifestReadFailure == nil, quarantinedWorkloads[vmId] == nil,
+            let entry = orphanedVMs[vmId], entry.hypervisorType == .qemu,
+            let volume = entry.spec.volumes.values.first(where: { $0.volumeID == disk.id.uuidString })
+        else { return .unknown }
+        let holders = (Array(managedVMs.values) + Array(orphanedVMs.values))
+            .flatMap(\.spec.volumes.values).filter { $0.volumeID == disk.id.uuidString }
+        guard holders.count == 1 else { return .unknown }
+        do {
+            guard let inventory = try await probe(vmId),
+                let state = LibvirtDomain.State(rawValue: inventory.rawState),
+                state == .running || state == .blocked || state == .shutoff,
+                try DomainMigrationXML.copyTarget(in: inventory.current, volume: volume, vmId: vmId)
+                    == DomainMigrationXML.copyTarget(in: inventory.persistent, volume: volume, vmId: vmId),
+                try await backend.ownsMigrationDisk(disk, move: record.id, attachment: volume.attachment),
+                await moves.localArrival(for: vmId)?.id == record.id
+            else { return .unknown }
+            return state.vmStatus
+        } catch {
+            return .unknown
+        }
+    }
+
     // MARK: Source
 
     func prepareLocalSource(_ disk: MigrationDisk, vmId: String, move: UUID) async throws {
@@ -126,7 +161,8 @@ extension Agent: LiveMigrationHost {
             throw LiveMigrationError.notEligible("local disks differ from the migration assignment")
         }
         return try await requireLibvirt().beginOutgoingMigration(
-            vmId: vmId, move: migrationId, local: local.first) { domainXML, persistentXML, cookie in
+            vmId: vmId, move: migrationId, local: local.first
+        ) { domainXML, persistentXML, cookie in
             LiveMigrationOffer(
                 migrationId: migrationId, vmId: vmId, domainXML: domainXML, persistentXML: persistentXML,
                 cookie: cookie, vmDirectory: vmDirectory, chassisName: chassisName, cpuFeatures: cpuFeatures,
