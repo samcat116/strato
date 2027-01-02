@@ -148,14 +148,10 @@ extension NetworkServiceLinux {
     /// are cleaned up too, and rows other networks own are never touched.
     func removeDHCPOptions(networkId: UUID, networkName: String) async throws {
         guard let ovnManager else { return }
-        let ownedID = DHCPRowIdentity.externalIDs(networkId: networkId, networkName: networkName)[
-            DHCPRowIdentity.networkIDKey]
-        for row in try await ovnManager.getDHCPOptions() {
-            // Rows this network owns at any CIDR.
-            let owned =
-                row.external_ids?[DHCPRowIdentity.managedKey] == DHCPRowIdentity.managedValue
-                && row.external_ids?[DHCPRowIdentity.networkIDKey] == ownedID
-            guard owned, let uuid = row.uuid else { continue }
+        // Rows this network owns at any CIDR.
+        for row in try await dhcpRows(of: networkId, unless: \.isEmpty) {
+            guard let uuid = row.uuid else { continue }
+            defer { forgetPassRead(\.dhcpOptions) }
             try await ovnManager.deleteDHCPOptions(uuid: uuid)
             logger.info(
                 "Removed DHCP options for network with DHCP disabled",
@@ -200,13 +196,15 @@ extension NetworkServiceLinux {
         let externalIDs = DHCPRowIdentity.externalIDs(networkId: networkId, networkName: networkName)
         let dhcp = OVNDHCPOptions(cidr: subnet, options: options, external_ids: externalIDs)
 
-        if let existing = Self.ownDHCPRow(
-            in: try await ovnManager.getDHCPOptions(), networkId: networkId, cidr: subnet),
-            let uuid = existing.uuid
-        {
+        let rows = try await dhcpRows(of: networkId) { known in
+            let own = Self.ownDHCPRow(in: known, networkId: networkId, cidr: subnet)
+            return own?.options == options && own?.external_ids == externalIDs
+        }
+        if let existing = Self.ownDHCPRow(in: rows, networkId: networkId, cidr: subnet), let uuid = existing.uuid {
             // The external-ids are part of what converges, not just the
             // external ids: a renamed network needs its label refreshed.
             if existing.options != options || existing.external_ids != externalIDs {
+                defer { forgetPassRead(\.dhcpOptions) }
                 try await ovnManager.updateDHCPOptions(uuid: uuid, dhcp)
             }
             return uuid
@@ -231,11 +229,13 @@ extension NetworkServiceLinux {
         let externalIDs = DHCPRowIdentity.externalIDs(networkId: networkId, networkName: networkName)
         let dhcp = OVNDHCPOptions(cidr: subnet6, options: options, external_ids: externalIDs)
 
-        if let existing = Self.ownDHCPRow(
-            in: try await ovnManager.getDHCPOptions(), networkId: networkId, cidr: subnet6),
-            let uuid = existing.uuid
-        {
+        let rows = try await dhcpRows(of: networkId) { known in
+            let own = Self.ownDHCPRow(in: known, networkId: networkId, cidr: subnet6)
+            return own?.options == options && own?.external_ids == externalIDs
+        }
+        if let existing = Self.ownDHCPRow(in: rows, networkId: networkId, cidr: subnet6), let uuid = existing.uuid {
             if existing.options != options || existing.external_ids != externalIDs {
+                defer { forgetPassRead(\.dhcpOptions) }
                 try await ovnManager.updateDHCPOptions(uuid: uuid, dhcp)
             }
             return uuid

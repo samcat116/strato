@@ -186,6 +186,12 @@ re-designated.
   entries, so topology is level-triggered from desired state, not a side effect of
   VM placement. The agent plans with the pure `NetworkReconciler`
   (`StratoAgentCore`) and applies through `NetworkServiceLinux`.
+- **Reads during a pass.** The northbound client can fetch a whole table or one row
+  by name. Where a pass has to look up a row by its UUID or its network, it keeps
+  the table it read (`NorthboundPassReads`), so that the work grows with the number
+  of networks and not with its square. A kept table only confirms that a row needs
+  no change. Anything else reads the table again first. Code that changes such a row
+  in place has to call `forgetPassRead`.
 - **Routers.** Networks of a project share one logical router, identified by
   `routerKey` (`project-<id>`), which gives cross-switch east-west routing and
   keeps two tenants off one router, so two projects may use the same subnet.

@@ -146,12 +146,16 @@ extension NetworkServiceLinux {
         let pass: AuthoritativeTopologyPass
         switch await admitTopologyWriter(networkController) {
         case .unfenced:
-            pass = await reconcileAuthoritativeTopology(
-                current: current, stale: stale, securityGroups: securityGroups, dnsZones: dnsZones)
-        case .fenced(let epoch):
-            pass = await withTopologyFence(epoch) {
+            pass = await withSharedPassReads {
                 await reconcileAuthoritativeTopology(
                     current: current, stale: stale, securityGroups: securityGroups, dnsZones: dnsZones)
+            }
+        case .fenced(let epoch):
+            pass = await withTopologyFence(epoch) {
+                await withSharedPassReads {
+                    await reconcileAuthoritativeTopology(
+                        current: current, stale: stale, securityGroups: securityGroups, dnsZones: dnsZones)
+                }
             }
         case .refused(let failure):
             // Not this agent's database to write this pass: no topology, DHCP,

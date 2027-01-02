@@ -28,6 +28,8 @@ final class OVNUplinkSwitchTests {
     struct Uplink: NetworkActuator {
         let agent: NetworkServiceLinux
         var physnet = "physnet-strato"
+        /// Also binds the gateway to this host and sets the default route.
+        var gatewayHost: String?
 
         func ensureUplink(for router: DesiredRouter) async throws -> UplinkState {
             let (uplink, _) = try OVNUplinkConfig(externalCIDR: "203.0.113.2/24").addressed(for: router)
@@ -35,6 +37,11 @@ final class OVNUplinkSwitchTests {
             let mac = try #require(OVNNaming.routerPortMAC(gateway: externalIP))
             try await agent.ensureExternalSwitch(for: router, physnet: physnet)
             try await agent.ensureGatewayPort(for: router, mac: mac, cidrs: [uplink.externalCIDR])
+            if let gatewayHost {
+                try await agent.ensureGatewayChassis(for: router, networkController: gatewayHost)
+                try await agent.ensureDefaultRoute(router: router.name, nextHop: "203.0.113.1", family: .v4)
+                try await agent.removeManagedDefaultRoute(router: router.name, family: .v6)
+            }
             return .ready
         }
 

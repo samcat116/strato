@@ -45,10 +45,12 @@ public struct ReconcileStepFailure: Sendable, Equatable {
 
 /// Runs a best-effort step while returning the failure instead of reducing it
 /// to a log line. Used by reconcilers whose caller publishes observed state.
+/// `affectedNetworkIds` is only worked out for a step that failed, because
+/// finding them goes through every network of the site.
 public func observeAttempt(
     _ logger: Logger,
     _ step: String,
-    affectedNetworkIds: Set<UUID>? = nil,
+    affectedNetworkIds: @autoclosure () -> Set<UUID>? = nil,
     _ body: () async throws -> Void
 ) async -> ReconcileStepFailure? {
     do {
@@ -64,6 +66,6 @@ public func observeAttempt(
         return ReconcileStepFailure(
             message: "\(step): \(error.localizedDescription)",
             classification: (error as? any ClassifiableError)?.failureClassification ?? .transient,
-            affectedNetworkIds: affectedNetworkIds)
+            affectedNetworkIds: affectedNetworkIds())
     }
 }

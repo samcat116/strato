@@ -29,25 +29,27 @@ extension NetworkServiceLinux {
             external_ids: ["strato-managed": "true"])
         // OVN has no unique index on router names, and the list includes routers
         // that Strato doesn't manage, so two rows can share a name (#1877).
-        let routers = try await ovnManager.getLogicalRouters()
-        let sameName = routers.filter { $0.name == router }
+        let existing = try await ovnManager.getLogicalRouterPort(named: name)
+        let routers = try await passRead(
+            \.routers,
+            unless: { known in
+                guard let uuid = existing?.uuid else { return false }
+                return known.uuids[router]?.count == 1 && known.hasPort(uuid, onlyOn: router)
+            }, read: { .init(try await ovnManager.getLogicalRouters()) })
+        let sameName = routers.uuids[router] ?? []
         guard sameName.count <= 1 else {
             // A port is attached by its router's name, so it would end up on
             // every one of them. Which row to keep is not ours to guess.
             throw NetworkError.ovnError(
                 "\(sameName.count) logical routers are named \(router) "
-                    + "(\(sameName.compactMap(\.uuid).sorted().joined(separator: ", "))); "
+                    + "(\(sameName.sorted().joined(separator: ", "))); "
                     + "remove the extra ones from the OVN northbound database")
         }
-        if let existing = try await ovnManager.getLogicalRouterPort(named: name) {
+        if let existing {
             guard let existingUUID = existing.uuid else {
                 throw NetworkError.ovnError("Logical router port \(name) has no UUID")
             }
-            if Self.routerPortNeedsReparent(
-                portUUID: existingUUID,
-                desiredRouter: router,
-                routers: routers.map { ($0.name, Set($0.ports ?? [])) })
-            {
+            if !routers.hasPort(existingUUID, onlyOn: router) {
                 // The port name is stable across an external-access change,
                 // but its parent router is not. Delete-detach followed by the
                 // atomic create-attach repairs both stale and multiple parent
@@ -91,14 +93,9 @@ extension NetworkServiceLinux {
     /// The SNAT/DNAT rules attached to a router, resolved from its `nat` refs.
     func snatRules(onRouter routerName: String) async throws -> [OVNNAT] {
         guard let ovnManager,
-            let router = try await ovnManager.getLogicalRouter(named: routerName),
-            let natUUIDs = router.nat
+            let router = try await ovnManager.getLogicalRouter(named: routerName)
         else { return [] }
-        let byUUID = Dictionary(
-            uniqueKeysWithValues: try await ovnManager.getNATRules().compactMap { nat in
-                nat.uuid.map { ($0, nat) }
-            })
-        return natUUIDs.compactMap { byUUID[$0] }
+        return try await passRows(\.natRules, router.nat, uuid: \.uuid) { try await ovnManager.getNATRules() }
     }
 
     /// Ensure the bridge-named internal `Port`/`Interface` pair exists.
@@ -287,14 +284,10 @@ extension NetworkServiceLinux {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
-        guard let routeUUIDs = try await ovnManager.getLogicalRouter(named: routerName)?.static_routes,
-            !routeUUIDs.isEmpty
-        else { return [] }
-        let byUUID = Dictionary(
-            uniqueKeysWithValues: try await ovnManager.getStaticRoutes().compactMap { route in
-                route.uuid.map { ($0, route) }
-            })
-        return routeUUIDs.compactMap { byUUID[$0] }
+        let router = try await ovnManager.getLogicalRouter(named: routerName)
+        return try await passRows(\.staticRoutes, router?.static_routes, uuid: \.uuid) {
+            try await ovnManager.getStaticRoutes()
+        }
     }
 }
 #endif

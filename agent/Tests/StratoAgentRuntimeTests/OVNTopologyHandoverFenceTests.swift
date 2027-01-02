@@ -455,6 +455,7 @@ final class RealNorthbound: @unchecked Sendable {
     private var managers: [OVNManager] = []
 
     var socketPath: String { directory.appendingPathComponent("nb.sock").path }
+    var logPath: String { directory.appendingPathComponent("log").path }
     private var databasePath: String { directory.appendingPathComponent("nb.db").path }
 
     /// Runs `body` with a server, and stops it whether or not `body` throws.
@@ -501,7 +502,7 @@ final class RealNorthbound: @unchecked Sendable {
         process.arguments = [
             "--remote=punix:\(socketPath)",
             "--unixctl=\(directory.appendingPathComponent("ctl").path)",
-            "--log-file=\(directory.appendingPathComponent("log").path)",
+            "--log-file=\(logPath)",
             "-vfile:info", "-vconsole:off",
             databasePath,
         ]
@@ -566,6 +567,12 @@ final class RealNorthbound: @unchecked Sendable {
     func transact(_ operation: String) async throws {
         try await Self.run(
             "/usr/bin/ovsdb-client", ["transact", "unix:\(socketPath)", #"["OVN_Northbound",\#(operation)]"#])
+    }
+
+    /// One command for the running server.
+    func control(_ command: [String]) async throws {
+        try await Self.run(
+            "/usr/bin/ovs-appctl", ["-t", directory.appendingPathComponent("ctl").path] + command)
     }
 
     private func shutDown() async {
