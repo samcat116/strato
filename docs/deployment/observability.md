@@ -320,6 +320,10 @@ FROM hashed;
 | `strato_agent_dependency_remediation_count` | gauge | `agent`, `dependency` | How often the agent tried to repair it |
 | `strato_agent_dependency_restart_count` | gauge | `agent`, `dependency` | How often it was restarted |
 | `strato_agent_heartbeat_staleness_seconds` | gauge | `agent` = agent name | Seconds since the agent's last heartbeat, recorded each ~30s cycle **while connected**. Secondary "heartbeats slowing" signal; stops updating once the agent is swept |
+| `strato_observed_reports_waiting` | gauge | — | Reports of agents that this replica has accepted and not yet started to apply. A few are normal. About one for every connected agent means that the replica or PostgreSQL can't keep up |
+| `strato_observed_reports_waiting_bytes` | gauge | — | Their size as they came in. Agents are disconnected at 256 MiB |
+| `strato_observed_reports_oldest_waiting_seconds` | gauge | — | How long the oldest of them has waited. Recorded whenever a report comes in or starts |
+| `strato_observed_reports_overload_total` | counter | `action` = `merged` \| `refused` | A report came in while an older one of the agent was still waiting. `merged`: it replaced the older one, which it covers. `refused`: there was no room, and the agent was disconnected and has to report again |
 | `control_plane_clock_offset_seconds` | gauge | — | Signed PostgreSQL-minus-replica wall-clock offset, emitted by every replica each maintenance tick. Warn beyond an absolute value of 1 second; destructive sweeps are fenced beyond 30 seconds |
 | `strato_volume_io_configured_limit_total` | gauge | `agent`, `dimension` = `iops` \| `bytes_per_second` | Sum of configured per-volume ceilings on the agent. Compare with the applied total; a mismatch means desired policy is not in force |
 | `strato_volume_io_applied_limit_total` | gauge | `agent`, `dimension` = `iops` \| `bytes_per_second` | Sum of ceilings the agent read back from libvirt |
