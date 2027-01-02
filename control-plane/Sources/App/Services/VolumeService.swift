@@ -120,9 +120,15 @@ enum VolumeService {
 
     /// The SQL condition on `volumes d` for what `volumes(onAgent:)` returns, for
     /// reads that run with every report and need only a few columns.
+    ///
+    /// The array of candidates comes first so that PostgreSQL finds them by index.
+    /// From the rules alone, which an OR joins, it reads every volume there is.
     static func isPlaced(onAgent agentId: String) -> SQLQueryString {
         """
-        (EXISTS (
+        d.id = ANY (ARRAY(
+                SELECT volume_id FROM volume_replicas WHERE agent_id = \(bind: agentId)
+                UNION ALL SELECT id FROM volumes WHERE reconciler_agent_id = \(bind: agentId)))
+            AND (EXISTS (
                 SELECT 1 FROM volume_replicas placed WHERE placed.volume_id = d.id AND placed.agent_id = \(bind: agentId)
                     AND (d.desired_status = \(bind: DesiredVolumeStatus.absent.protocolValue)
                         OR placed.state IN (\(binds: authoritativeReplicaStates.map(\.rawValue)))))
