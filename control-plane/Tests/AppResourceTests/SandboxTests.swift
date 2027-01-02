@@ -396,7 +396,11 @@ final class SandboxTests {
                 }
             }
             app.coordination = CoordinationService(store: store, logger: app.logger)
-            let full = try await registerAgent(app: app, named: "filling-agent", sandboxCapable: true)
+            // Only this host can apply a disk size. The next one must not inherit
+            // the default that the first attempt chose.
+            let full = try await registerAgent(
+                app: app, named: "filling-agent", sandboxCapable: true,
+                protocolCapabilities: [AgentProtocolCompatibility.sandboxDiskSize])
             let other = try await registerAgent(app: app, named: "other-agent", sandboxCapable: true)
             let agent = try #require(try await Agent.find(UUID(uuidString: full), on: app.db))
             let busier = try #require(try await Agent.find(UUID(uuidString: other), on: app.db))
@@ -407,7 +411,9 @@ final class SandboxTests {
             try await app.workloadPlacement.createSandbox(sandbox: sandbox, db: app.db)
 
             #expect(filling.withLockedValue { $0 == nil })
-            #expect(try await Sandbox.find(sandbox.id, on: app.db)?.hypervisorId == other)
+            let placed = try #require(try await Sandbox.find(sandbox.id, on: app.db))
+            #expect(placed.hypervisorId == other)
+            #expect(placed.disk == nil)
             #expect(await app.coordination.activeReservations(agentIds: [full])[full] == .zero)
         }
     }
@@ -2404,12 +2410,71 @@ final class SandboxTests {
         }
     }
 
+    @Test("A plain stop pauses once the host says that it couldn't load a checkpoint")
+    func stopWithoutLoadableCheckpoint() async throws {
+        try await withSandboxTestApp { app, _, _, sandbox, token in
+            _ = try await self.registerAgent(app: app, sandbox: sandbox)
+            sandbox.status = .running
+            sandbox.desiredStatus = .running
+            sandbox.observedGeneration = 1
+            sandbox.generation = 1
+            sandbox.suspensionStorageEstimateBytes = 512
+            try await sandbox.save(on: app.db)
+            let report = ObservedSandboxState(
+                sandboxId: try sandbox.requireID(), status: .running, observedGeneration: 1,
+                suspensionStorageEstimateBytes: 0)
+            try await app.db.transaction { db in
+                #expect(try await SandboxSuspensionService.apply(report, to: sandbox, on: db))
+                try await sandbox.save(on: db)
+            }
+            try await app.testing().test(
+                .POST, "/api/sandboxes/\(sandbox.id!)/stop",
+                beforeRequest: { req in req.headers.bearerAuthorization = .init(token: token) },
+                afterResponse: { response in #expect(response.status == .accepted) })
+            let reopened = try #require(try await Sandbox.find(sandbox.id, on: app.db))
+            #expect(reopened.desiredStatus == .stopped)
+            #expect(reopened.suspensionStorageBytes == 0)
+        }
+    }
+
+    @Test("A plain stop pauses after a refused suspension, also while an earlier checkpoint is held")
+    func stopAfterRefusedSuspension() async throws {
+        try await withSandboxTestApp { app, _, _, sandbox, token in
+            _ = try await self.registerAgent(app: app, sandbox: sandbox)
+            sandbox.status = .running
+            sandbox.desiredStatus = .suspended
+            sandbox.generation = 4
+            sandbox.observedGeneration = 3
+            // An earlier checkpoint of 100 bytes is still held.
+            sandbox.suspensionStorageBytes = 612
+            sandbox.suspensionStorageEstimateBytes = 512
+            try await sandbox.save(on: app.db)
+            let report = ObservedSandboxState(
+                sandboxId: try sandbox.requireID(), status: .running, observedGeneration: 3,
+                lastError: "needs Firecracker 1.16.2", failedGeneration: 4, failureClassification: .blocked,
+                suspensionStorageReservedBytes: 100, suspensionStorageEstimateBytes: 0)
+            try await app.db.transaction { db in
+                #expect(try await SandboxSuspensionService.apply(report, to: sandbox, on: db))
+                try await sandbox.save(on: db)
+            }
+            try await app.testing().test(
+                .POST, "/api/sandboxes/\(sandbox.id!)/stop",
+                beforeRequest: { req in req.headers.bearerAuthorization = .init(token: token) },
+                afterResponse: { response in #expect(response.status == .accepted) })
+            let reopened = try #require(try await Sandbox.find(sandbox.id, on: app.db))
+            #expect(reopened.desiredStatus == .stopped)
+            #expect(reopened.suspensionStorageBytes == 100)
+        }
+    }
+
     @Test(
         "A pending suspension gets more storage as the guest writes, within the quota",
         arguments: [
             (reported: 700, status: .running, estimate: 700, budget: 800),
             (reported: 700, status: .stopped, estimate: 700, budget: 800),
             (reported: 400, status: .running, estimate: 500, budget: 600),
+            // The Firecracker for the checkpoint is gone, and may come back.
+            (reported: 0, status: .running, estimate: 500, budget: 600),
             (reported: 2 << 30, status: .running, estimate: 500, budget: 600),
             (reported: 700, status: .suspended, estimate: 700, budget: 600),
         ] as [(reported: Int64, status: SandboxStatus, estimate: Int64, budget: Int64)])

@@ -419,5 +419,7 @@ extension Application {
         // #2222: when each address of a network was given back.
         migrations.add(RecordReleasedAddresses())
         migrations.add(AddGatewayHandoff())
+        // #2274: which agents have proven a version.
+        migrations.add(AddAgentVerifiedVersion())
     }
 }

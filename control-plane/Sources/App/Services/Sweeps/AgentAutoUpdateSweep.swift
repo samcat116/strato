@@ -20,16 +20,16 @@ extension AgentMaintenanceLoop {
     /// allows it. Alloy alone is a download of more than 100 MB.
     static let hostSetupBudgetSeconds: TimeInterval = 1800
 
-    /// Advances the fleet's declarative agent updates one agent at a time
-    /// (issue #434). Cluster-singleton via the sweep lock; all rollout state
-    /// lives on the agent rows, so any replica can pick up where another
-    /// stopped.
+    /// Advances the fleet's declarative agent updates (issue #434), one agent at
+    /// a time unless an administrator allows more (#2274, `AgentUpdateWindow`).
+    /// Cluster-singleton via the sweep lock; all rollout state lives on the agent
+    /// rows, so any replica can pick up where another stopped.
     ///
     /// Per tick, each *assigned* agent is classified — an operator's "update
     /// now" writes the same assignment (STR-145), so it is tracked, budgeted,
     /// and reported exactly like a rollout one, and an in-flight manual update
-    /// holds the fleet rollout for the same reason a rollout assignment does:
-    /// one agent restarts at a time.
+    /// takes a place in the fleet rollout for the same reason a rollout
+    /// assignment does: its agent restarts too.
     /// - **converged** — fresh target-version health sustained for the verification interval.
     /// - **stale** — a *rollout* assignment whose version the deployment target
     ///   has moved past: reset, including failures, so an old halt never blocks
@@ -47,15 +47,15 @@ extension AgentMaintenanceLoop {
     ///   Firecracker VMs): the assignment stays, level-triggered, so the
     ///   agent converges whenever its blocker clears — but advancement stops
     ///   waiting on it. Parked is marked by a nil `updateAttemptedAt`.
-    /// - **waiting** — within budget: the rollout holds.
+    /// - **waiting** — within budget: the agent keeps its place in the rollout.
     ///
     /// The agent with the assignment may also change its host, as far as nobody
     /// notices that (`Agent.hostSetupPermission`). It hasn't converged before
     /// that is done, so a host that can't be set up stops the rollout too.
     ///
-    /// Only when nothing is failed or waiting does the sweep assign the next
-    /// eligible *enrolled* agent (deterministic name order), after proving the
-    /// release actually publishes an artifact for that agent's platform.
+    /// Only when nothing is failed and a place is free does the sweep assign the
+    /// next eligible *enrolled* agent (deterministic name order), after proving
+    /// the release actually publishes an artifact for that agent's platform.
     func sweepAgentAutoUpdates(
         at instant: ClusterInstant,
         currentInstant: @escaping @Sendable (any Database) async throws -> ClusterInstant = {
@@ -105,7 +105,7 @@ extension AgentMaintenanceLoop {
                         current.updateAssignmentSource == candidate.updateAssignmentSource,
                         current.updateAttemptedAt == candidate.updateAttemptedAt,
                         current.updateHealthBaseline?.assignedAt == candidate.updateHealthBaseline?.assignedAt
-                    else { return (.wait, false) }
+                    else { return (.hold, false) }
                     // Reports can commit while this sweep waits for the row.
                     // Sample after reload so their receipts cannot look future-dated.
                     let evaluationInstant = try await currentInstant(transaction)
@@ -122,8 +122,9 @@ extension AgentMaintenanceLoop {
                     // A superseded assignment can be replaced in this tick.
                     // The assignment transaction still rechecks eligibility.
                     candidate.clearUpdateAssignment()
-                case .wait: canAdvance = false
-                case .skip: break
+                case .hold: canAdvance = false
+                // It is in the window that is read below.
+                case .wait, .skip: break
                 case .parked: hasParked = true
                 }
             }
@@ -138,12 +139,13 @@ extension AgentMaintenanceLoop {
                 return
             }
 
-            // Nothing in flight and nothing failed: assign the next agent.
+            // Nothing failed: assign the next agents, as far as there is room.
             // Eligibility mirrors the update endpoint's checks, minus the
             // hosted-workload guard — that precondition is evaluated live on
             // the agent, which is the only side that actually knows.
             let eligibilityInstant = try await currentInstant(db)
-            let next = candidates.first { agent in
+            var window = try await AgentUpdateWindow.load(target: target, limits: autoUpdateLimits, on: db)
+            var eligible = candidates.filter { agent in
                 agent.autoUpdate
                     && agent.updateDesiredVersion == nil
                     && AgentVersionTarget.updateAvailable(agentVersion: agent.version, target: target)
@@ -151,67 +153,101 @@ extension AgentMaintenanceLoop {
                     && agent.hostOperatingSystem != nil
                     && agent.cpuArchitecture != nil
             }
-            guard let next, let nextId = next.id else {
+            guard var next = window.next(among: eligible) else {
+                guard eligible.isEmpty, window.inFlight.isEmpty else {
+                    try await shareHostSetupTurn(assigning: false)
+                    return
+                }
                 try await assignHostSetup(
                     among: candidates, target: target, at: eligibilityInstant, currentInstant: currentInstant)
                 return
             }
 
-            // Prove the release serves this agent's platform before assigning
-            // — an unresolvable artifact would leave the agent silently
-            // unconverged until the budget halted the whole rollout.
-            do {
-                _ = try await app.agentArtifactResolver.resolve(
-                    version: target,
-                    operatingSystem: next.hostOperatingSystem ?? .linux,
-                    architecture: next.cpuArchitecture ?? .arm64
-                )
-            } catch {
-                app.logger.warning(
-                    "Agent auto-update artifact unresolvable; not assigning (retries next sweep)",
-                    metadata: [
-                        "strato.agent.name": .string(next.name),
-                        "targetVersion": .string(target),
-                        "error": .string(String(describing: error)),
-                    ])
-                return
+            var hasSharedTurn = false
+            while true {
+                guard
+                    try await assignRollout(
+                        to: next, target: target, hasSharedTurn: &hasSharedTurn, currentInstant: currentInstant)
+                else { return }
+                try window.start(next)
+                eligible.removeAll { $0.id == next.id }
+                guard let following = window.next(among: eligible) else { return }
+                next = following
             }
-
-            guard try await shareHostSetupTurn(assigning: true) else { return }
-
-            // Artifact resolution suspends while operator actions and reports
-            // keep committing. Lock and reload before assigning: fresh time
-            // alone cannot make the candidate snapshot current again.
-            let assigned = try await db.transaction { transaction -> Agent? in
-                let sql = try transaction.requireSQL()
-                try await sql.raw("SELECT id FROM agents WHERE id = \(bind: nextId) FOR UPDATE").run()
-                guard let current = try await Agent.find(nextId, on: transaction) else { return nil }
-                let assignmentInstant = try await currentInstant(transaction)
-                guard current.autoUpdate, current.updateDesiredVersion == nil,
-                    current.isOnline(at: assignmentInstant),
-                    AgentVersionTarget.updateAvailable(agentVersion: current.version, target: target),
-                    current.hostOperatingSystem == next.hostOperatingSystem,
-                    current.cpuArchitecture == next.cpuArchitecture
-                else { return nil }
-                current.assignUpdate(version: target, source: .rollout, at: assignmentInstant)
-                try await current.save(on: transaction)
-                return current
-            }
-            guard let assigned else { return }
-            Telemetry.agentAutoUpdateAssigned()
-            app.logger.notice(
-                "Agent auto-update assigned",
-                metadata: [
-                    "strato.agent.name": .string(assigned.name),
-                    "currentVersion": .string(assigned.version),
-                    "targetVersion": .string(target),
-                ])
-            // Ring now for low latency; the agent's unconditional refetch is
-            // the correctness backstop.
-            await app.agentService.ringDesiredStateDoorbell(agentId: nextId.uuidString)
         } catch {
             app.logger.error("Agent auto-update sweep failed: \(error)")
         }
+    }
+
+    /// Gives one agent its update.
+    ///
+    /// - Returns: Whether it has it now. If not, the next sweep goes on.
+    private func assignRollout(
+        to next: Agent, target: String, hasSharedTurn: inout Bool,
+        currentInstant: @escaping @Sendable (any Database) async throws -> ClusterInstant
+    ) async throws -> Bool {
+        let id = try next.requireID()
+        // Prove the release serves this agent's platform before assigning
+        // — an unresolvable artifact would leave the agent silently
+        // unconverged until the budget halted the whole rollout.
+        do {
+            _ = try await app.agentArtifactResolver.resolve(
+                version: target,
+                operatingSystem: next.hostOperatingSystem ?? .linux,
+                architecture: next.cpuArchitecture ?? .arm64
+            )
+        } catch {
+            app.logger.warning(
+                "Agent auto-update artifact unresolvable; not assigning (retries next sweep)",
+                metadata: [
+                    "strato.agent.name": .string(next.name),
+                    "targetVersion": .string(target),
+                    "error": .string(String(describing: error)),
+                ])
+            return false
+        }
+
+        if !hasSharedTurn {
+            guard try await shareHostSetupTurn(assigning: true) else { return false }
+            hasSharedTurn = true
+        }
+
+        // Artifact resolution suspends while operator actions and reports
+        // keep committing, and without Valkey another replica may sweep too.
+        // Lock and reload before assigning: fresh time alone cannot make the
+        // candidate snapshot current again.
+        let limits = autoUpdateLimits
+        let assigned = try await app.db.transaction { transaction -> (agent: Agent, inFlight: Int)? in
+            try await AdvisoryLock.acquireTransactionLock(.singleton(.agentUpdate), on: transaction)
+            let window = try await AgentUpdateWindow.load(target: target, limits: limits, on: transaction)
+            let sql = try transaction.requireSQL()
+            try await sql.raw("SELECT id FROM agents WHERE id = \(bind: id) FOR UPDATE").run()
+            guard let current = try await Agent.find(id, on: transaction) else { return nil }
+            let assignmentInstant = try await currentInstant(transaction)
+            guard current.autoUpdate, current.updateDesiredVersion == nil, window.permits(current),
+                current.isOnline(at: assignmentInstant),
+                AgentVersionTarget.updateAvailable(agentVersion: current.version, target: target),
+                current.hostOperatingSystem == next.hostOperatingSystem,
+                current.cpuArchitecture == next.cpuArchitecture
+            else { return nil }
+            current.assignUpdate(version: target, source: .rollout, at: assignmentInstant)
+            try await current.save(on: transaction)
+            return (current, window.inFlight.count + 1)
+        }
+        guard let assigned else { return false }
+        Telemetry.agentAutoUpdateAssigned()
+        app.logger.notice(
+            "Agent auto-update assigned",
+            metadata: [
+                "strato.agent.name": .string(assigned.agent.name),
+                "currentVersion": .string(assigned.agent.version),
+                "targetVersion": .string(target),
+                "hostsUpdating": .stringConvertible(assigned.inFlight),
+            ])
+        // Ring now for low latency; the agent's unconditional refetch is
+        // the correctness backstop.
+        await app.agentService.ringDesiredStateDoorbell(agentId: id.uuidString)
+        return true
     }
 
     /// Once every agent runs the target version, gives a host its turn that is
@@ -295,7 +331,8 @@ extension AgentMaintenanceLoop {
         return canAssign
     }
 
-    private enum UpdateDisposition { case cleared, wait, skip, parked }
+    /// `hold` stops the rollout for this sweep, `wait` only takes a place in it.
+    private enum UpdateDisposition { case cleared, wait, hold, skip, parked }
 
     /// Classify the locked row so every write, including parking and starting
     /// verification, uses the latest report and the same assignment.
@@ -312,7 +349,7 @@ extension AgentMaintenanceLoop {
 
         // Manual failures hold only their own assignment. Rollout failures
         // halt the fleet until an operator intervenes.
-        let failure: UpdateDisposition = manual ? .skip : .wait
+        let failure: UpdateDisposition = manual ? .skip : .hold
         guard agent.updateFailureReason == nil else { return failure }
         let now = instant.date
         if !AgentVersionTarget.updateAvailable(agentVersion: agent.version, target: assigned) {
@@ -366,6 +403,8 @@ extension AgentMaintenanceLoop {
                     min(inventoryAt, dependenciesAt).timeIntervalSince(startedAt) >= autoUpdateVerificationSeconds,
                     attemptedAt.map({ max(inventoryAt, dependenciesAt).timeIntervalSince($0) <= budget }) ?? true
                 {
+                    // An artifact that an operator chose proves nothing about the release's.
+                    if agent.updateArtifactOverride == nil { agent.updateVerifiedVersion = agent.version }
                     agent.clearUpdateAssignment()
                     try await agent.save(on: db)
                     Telemetry.agentAutoUpdateConverged()

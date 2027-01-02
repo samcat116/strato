@@ -17,6 +17,8 @@ struct HostSetupTestHost {
     var libvirtVersion = "11.6.0"
     /// What `apt-get --simulate` prints, or nil when it fails.
     var aptPlan: String? = "Inst swtpm (0.10 Ubuntu:26.04 [amd64])\n"
+    /// The users that files belong to, by path. Root has the others.
+    var owners: [String: Int] = [:]
     private let state = NIOLockedValueBox(State())
 
     private struct State {
@@ -88,7 +90,8 @@ struct HostSetupTestHost {
     var host: HostSetupHost {
         HostSetupHost(
             root: root, output: { [self] in await output($0, $1) }, run: { [self] in try await run($0, $1) },
-            download: { [self] in try await download($0, to: $1) }, sha256: { [self] in try sha256($0) })
+            download: { [self] in try await download($0, to: $1) }, sha256: { [self] in try sha256($0) },
+            owner: { [root, owners] path in owners[String(path.dropFirst(root.count))] ?? 0 })
     }
 
     /// The checksum of the real release for the made up one, unless somebody
@@ -216,7 +219,13 @@ struct HostSetupTestHost {
         if name.hasSuffix(".zip") || name.hasPrefix("tayga-") {
             try files.copyItem(atPath: "\(build)/\(members[0])", toPath: "\(releases)/\(name)")
         } else {
-            try await run("/usr/bin/tar", ["-czf", "\(releases)/\(name)", "-C", build] + members)
+            #if os(Linux)
+            // As Firecracker's releases have it.
+            let owner = ["--owner=14133424", "--group=100", "--numeric-owner"]
+            #else
+            let owner: [String] = []
+            #endif
+            try await run("/usr/bin/tar", owner + ["-czf", "\(releases)/\(name)", "-C", build] + members)
         }
         try files.copyItem(atPath: "\(releases)/\(name)", toPath: path)
     }

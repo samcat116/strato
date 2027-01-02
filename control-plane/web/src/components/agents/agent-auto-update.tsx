@@ -18,10 +18,10 @@ interface AgentAutoUpdateProps {
 
 /**
  * Auto-update enrollment and rollout status (issue #434). Enrolled agents are
- * updated by the control plane one at a time: the fleet rollout assigns the
- * target version, the agent converges when its own preconditions allow (no
- * in-flight work, not containerized), and the next agent follows only once
- * this one re-registers healthy.
+ * updated by the control plane, by default one at a time: the fleet rollout
+ * assigns the target version, the agent converges when its own preconditions
+ * allow (no in-flight work, not containerized), and the next agent follows only
+ * once this one re-registers healthy.
  *
  * The in-flight/blocked/failed status below is shown for manually requested
  * updates too — since STR-145 the Update button assigns the same field.
@@ -69,7 +69,7 @@ export function AgentAutoUpdate({ agent }: AgentAutoUpdateProps) {
           )}
         </>
       }
-      info="Strato updates agents one at a time, and waits until each is healthy again before the next. VMs keep running. An agent with operations in progress waits, and one in a container isn't updated. Strato also makes the changes to the host that nobody notices, such as a newer CoreDNS."
+      info="Strato updates agents one at a time, or a few at once if your administrator allows it, and stops if one isn't healthy again afterwards. VMs keep running. An agent with operations in progress waits, and one in a container isn't updated. Strato also makes the changes to the host that nobody notices, such as a newer CoreDNS."
       actions={
         <Button
           variant="outline"

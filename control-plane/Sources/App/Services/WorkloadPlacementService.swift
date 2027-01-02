@@ -421,6 +421,7 @@ actor WorkloadPlacementService {
         let placementCandidates = restoreHosts
         let placementArchitecture = requiredArchitecture
         let reservedAgent = NIOLockedValueBox<String?>(nil)
+        let requestedDisk = sandbox.disk
         let agentId: String?
         do {
             agentId = try await db.transaction { tx -> String? in
@@ -494,6 +495,9 @@ actor WorkloadPlacementService {
                     throw AgentServiceError.schedulingFailed("Host capacity changed during placement")
                 }
                 Telemetry.recordPlacementRetry(reason: "inputs_changed")
+                // The rolled back attempt may have set the default, which only
+                // some hosts can apply. `lockAndRefresh` doesn't reload it.
+                sandbox.disk = requestedDisk
                 return try await placeSandbox(sandbox, db: db, attemptsRemaining: attemptsRemaining - 1)
             }
             if let scheduling = error as? SchedulerError {

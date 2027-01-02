@@ -905,6 +905,43 @@ final class SiteTests {
         }
     }
 
+    @Test("Registrations at a site with a controller don't wait for each other")
+    func registrationTakesNoExclusiveLock() async throws {
+        try await withSiteTestApp { app, _, _, _ in
+            let siteID = try await self.makeSite(app: app, name: "dc-shared").requireID()
+            let controller = try await self.registerAgent(app: app, named: "shared-first", siteID: siteID)
+
+            // Another registration is at the same step.
+            try await app.db.transaction { tx in
+                #expect(try await Site.hasNetworkController(siteID, on: tx))
+                _ = try await TestDataBuilder(db: app.db).registerAgent(
+                    on: app, named: "shared-second", siteID: siteID)
+            }
+            let site = try #require(try await Site.find(siteID, on: app.db))
+            #expect(site.$networkControllerAgent.id?.uuidString == controller)
+        }
+    }
+
+    @Test("Of several nodes that join an empty site at once, exactly one becomes its controller")
+    func concurrentRegistrationsDesignateOnce() async throws {
+        try await withSiteTestApp { app, _, _, _ in
+            let siteID = try await self.makeSite(app: app, name: "dc-race").requireID()
+            let ids = try await withThrowingTaskGroup(of: String.self) { group in
+                for index in 0..<6 {
+                    group.addTask {
+                        try await TestDataBuilder(db: app.db).registerAgent(
+                            on: app, named: "race-\(index)", siteID: siteID)
+                    }
+                }
+                return try await group.reduce(into: Set<String>()) { $0.insert($1) }
+            }
+            #expect(ids.count == 6)
+            let site = try #require(try await Site.find(siteID, on: app.db))
+            let controller = try #require(site.$networkControllerAgent.id?.uuidString)
+            #expect(ids.contains(controller))
+        }
+    }
+
     @Test("A node the sync path would ignore is never auto-designated")
     func ineligibleMembersAreNotDesignated() async throws {
         try await withSiteTestApp { app, _, _, _ in

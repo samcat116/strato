@@ -130,6 +130,30 @@ struct ResourceEnforcementProducerTests {
         #expect(!ResourceEnforcementProducer.canAcknowledge(valid, application: try application()))
     }
 
+    @Test("A report confirms each workload by its own kind and generation, and only if it names it once")
+    func acknowledgeableApplications() throws {
+        let sandboxKey = ResourceEnforcementProducer.Key(kind: .sandbox, id: key.id)
+        let staleKey = ResourceEnforcementProducer.Key(kind: .vm, id: UUID())
+        let twiceKey = ResourceEnforcementProducer.Key(kind: .vm, id: UUID())
+        let missingKey = ResourceEnforcementProducer.Key(kind: .vm, id: UUID())
+        let applications = try [key, sandboxKey, staleKey, twiceKey, missingKey].map { try application(key: $0) }
+        let generation = applications[0].generation
+        func vm(_ id: UUID, _ generation: Int64) -> ObservedVMState {
+            ObservedVMState(vmId: id, status: .running, observedGeneration: generation)
+        }
+        // The second naming of a workload may differ in letter case and state.
+        var lowercased = vm(twiceKey.id, generation - 1)
+        lowercased.vmID = lowercased.vmID.lowercased()
+        let vms = [vm(key.id, generation), vm(staleKey.id, generation - 1), vm(twiceKey.id, generation), lowercased]
+
+        #expect(
+            ResourceEnforcementProducer.acknowledgeable(
+                applications, vms: vms,
+                sandboxes: [ObservedSandboxState(sandboxId: key.id, status: .running, observedGeneration: generation)])
+                == [key, sandboxKey])
+        #expect(ResourceEnforcementProducer.acknowledgeable(applications, vms: vms, sandboxes: []) == [key])
+    }
+
     @Test("An absent negative limit observation cannot authorize enforcement")
     func missingLimitFlagIsNotFalse() throws {
         let application = try application()

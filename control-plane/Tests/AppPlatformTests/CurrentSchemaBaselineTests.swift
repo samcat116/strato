@@ -211,8 +211,10 @@ struct CurrentSchemaBaselineTests {
             // #2249 adds an object_storage_roles column.
             // #2222 adds one table (three columns, primary key), and four triggers
             // with two functions that fill and empty it.
+            // #2330 adds three columns.
+            // #2274 adds one agents column.
             #expect(upgradedCounts.tables == 109)
-            #expect(upgradedCounts.columns == 1463)
+            #expect(upgradedCounts.columns == 1464)
             #expect(upgradedCounts.constraints == 564)
             #expect(upgradedCounts.indexes == 392)
             #expect(upgradedCounts.enums == baselineCounts.enums)

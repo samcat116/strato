@@ -627,13 +627,51 @@ have changed nothing when the versions were read.
 - **Sandboxes, and VMs with a guest configuration, always take the ordinary
   path.** Their reports carry evidence that is recorded each time.
 
+## Reports that have to wait
+
+Reports of one agent are applied one after the other, in the order they came
+in. If a replica or PostgreSQL falls behind, agents go on reporting, so what
+waits needs a limit (`WaitingReports`):
+
+- A new report takes the place of the last one that still waits, because it is
+  the complete newer picture. So a busy replica has less to do, and the lag
+  doesn't grow with every report.
+- A report is only replaced by one of the same session that says everything it
+  says. A failure, the exit of a sandbox, a confirmed deletion, an
+  acknowledgement, a step of a migration, or anything listed there that the
+  newer one doesn't list keeps the older one waiting. So does a status or an
+  optional fact that the newer one couldn't read. The same goes for a report
+  that something else waits behind, such as the start of a new session.
+- If a report can't replace another and the agent already has 16 reports or
+  32 MiB waiting, or the replica 256 MiB, the control plane closes that agent's
+  connection. An agent starts its next session with a complete report, and
+  repeats a failure for as long as it lasts. As with any broken connection, a
+  failure that was overcome before then shows up as the success it became.
+
+Bytes are counted as they came over the wire, and take several times as much
+memory. Heartbeats, consoles and guest commands don't wait behind reports. Metrics:
+`strato_observed_reports_waiting` and the others in
+[observability](../deployment/observability.md#agent-lifecycle-vm-health). If a
+report gets a new field whose loss would matter, add it to
+`ObservedStateReport.saysEverything(in:)`.
+
 ## Background work
 
-`AgentMaintenanceLoop` ticks every 30 seconds (injectable for tests). Each
-tick reads one instant from PostgreSQL, so a replica's wall clock cannot
-expire data early, then runs:
+`AgentMaintenanceLoop` runs two loops on every replica, each with a pass every
+30 seconds (injectable for tests), counted from the start of the last pass. One
+watches the agents: stale-agent detection (60-second heartbeat threshold) and
+fleet metrics. It never waits for the other, so a slow sweep doesn't keep a
+silent agent online.
 
-- stale-agent detection (60-second heartbeat threshold) and fleet metrics;
+Silent agents are looked up and marked 50 at a time. If Valkey doesn't answer,
+the pass stops asking and goes by the heartbeats in PostgreSQL. The write checks
+each heartbeat again against the database clock, so an agent that was heard in
+the meantime stays online. It skips rows that are locked, leaving them to the
+next pass, and only the replica whose write hit reports the loss.
+
+The other loop reads one instant from PostgreSQL per pass, so a replica's wall
+clock cannot expire data early, then runs:
+
 - pub/sub subscription re-arming;
 - the sweeps: stuck convergence, steady-state divergence, stranded volume
   attachments, Ceph image bases, live-migration deadlines, hosts that are
@@ -1050,8 +1088,12 @@ agent identity, and a 128-byte per-entry allowance. Overflow evicts oldest;
 an entry larger than the budget is rejected without evicting useful lines.
 These are lossy workload logs: shedding never closes the authenticated agent
 socket or affects exec/console sessions. Cached negative ownership answers are
-rejected before enqueue. Cache misses are checked by one serial worker, with a
-hard 1,024-pair cache bound and a 30-second TTL. Resource IDs over
+rejected before enqueue. One serial worker checks all cache misses of a batch
+together: one query for the workloads, and one for agents that no longer have a
+socket on this replica. Answers live 30 seconds. The cache holds at most 1,024
+pairs; when it is full, a new pair replaces an expired or else a random one, so
+somewhat more active pairs than that still mostly hit. A check that fails drops
+the lines it was for, but isn't cached as an answer. Resource IDs over
 256 UTF-8 bytes or agent keys over 1,024 bytes are rejected before retaining
 cache keys; ordinary UUID IDs and authenticated identities fit these limits.
 
@@ -1071,8 +1113,8 @@ Replica-local metrics use bounded kind/reason labels:
 `strato_workload_log_queue_depth`, `strato_workload_log_queue_bytes`,
 `strato_workload_log_dropped_total`, `strato_workload_log_push_failures_total`,
 and `strato_workload_log_batch_duration_seconds`. Aggregate queue gauges by sum
-across replicas. Drop reasons distinguish overflow, unowned, backend unavailable,
-failed push, and shutdown. Payload estimates bound retained queue data rather
-than claiming an exact allocator/RSS measurement. A non-cooperative injected
-push closure can retain one active batch until it returns; production uses the
-HTTP client's deadline and task cancellation.
+across replicas. Drop reasons distinguish overflow, unowned, failed ownership
+check, backend unavailable, failed push, and shutdown. Payload estimates bound
+retained queue data rather than claiming an exact allocator/RSS measurement. A
+non-cooperative injected push closure can retain one active batch until it
+returns; production uses the HTTP client's deadline and task cancellation.

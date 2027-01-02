@@ -99,6 +99,20 @@ enum SandboxSuspensionService {
         try normalized.normalizeProtocolValues()
         let observed = normalized
         var changed = false
+        let refusedCurrentGeneration =
+            !observed.hasConvergencePhase && observed.hasFailedGeneration
+            && observed.failedGeneration == sandbox.generation
+        if observed.optionalSuspensionStorageEstimateBytes == 0, sandbox.suspensionStorageEstimateBytes != nil,
+            refusedCurrentGeneration || !awaitsCapture(sandbox, observed: observed)
+        {
+            // The host lacks the Firecracker that could load a checkpoint. The
+            // next stop pauses instead. A pending suspension keeps its estimate,
+            // from which its growth is counted once that Firecracker is back,
+            // until the host refuses it: its storage is then given back below,
+            // and what an earlier checkpoint holds doesn't make it pending.
+            sandbox.suspensionStorageEstimateBytes = nil
+            changed = true
+        }
         if let estimate = observed.optionalSuspensionStorageEstimateBytes,
             estimate > 0,
             estimate != sandbox.suspensionStorageEstimateBytes
@@ -110,8 +124,7 @@ enum SandboxSuspensionService {
                 changed = true
             }
         }
-        if !observed.hasConvergencePhase, observed.hasFailedGeneration, observed.failedGeneration == sandbox.generation,
-            observed.status == .running,
+        if refusedCurrentGeneration, observed.status == .running,
             let retained = observed.optionalSuspensionStorageReservedBytes,
             retained >= 0, retained < sandbox.suspensionStorageBytes
         {

@@ -153,7 +153,7 @@ extension Application {
             return SandboxExecLogIngestor(
                 logger: logger,
                 // The session manager already matched the agent to the session.
-                checkOwnership: { _, _ in true },
+                checkOwnership: { Set($0) },
                 push: { try await lokiService.pushSandboxExecLogs($0) })
         }
     }

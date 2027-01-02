@@ -276,7 +276,7 @@ extension NetworkServiceLinux {
                     "port group \(group) does not exist yet; waiting for the site's network controller to realize it"
                 )
             }
-            guard Self.hasMembershipACLs(portGroup) else {
+            guard try await Self.hasMembershipACLs(portGroup, acls: { try await ovnManager.getACLs() }) else {
                 throw ConvergenceError.sourceNotReady(
                     "port group \(group) exists but its ACLs are not realized yet; waiting for the site's network controller"
                 )

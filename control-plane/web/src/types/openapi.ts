@@ -11337,7 +11337,7 @@ export interface components {
             liveMigrationEndpoint?: string | null;
             /** @description The hypervisor binary's probed version; null for agents predating version probing or when the probe failed. */
             version?: string | null;
-            /** @description Every installed version that can load a snapshot, `version` included. Absent on agents that only use `version`. */
+            /** @description Every installed version that can load a snapshot, `version` included. Absent on agents that only use `version`. `unknown` stands for one that didn't say its version when the agent asked. */
             installedVersions?: string[] | null;
         };
         /** @description Descriptive hardware/platform details for operator display. Purely informational, best-effort, and every field may be absent. */

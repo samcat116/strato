@@ -1,5 +1,6 @@
 import Fluent
 import Foundation
+import SQLKit
 import Testing
 import Vapor
 import VaporTesting
@@ -89,6 +90,43 @@ final class EntitySliceLoaderTests {
                 userID: user.id!, node: IAMNode(type: .network, id: network.id!), on: app.db)
             let networkUID = CedarEntityUID(type: .network, id: network.id!)
             #expect(entity(networkSlice, networkUID)?.parents == [projectUID])
+        }
+    }
+
+    @Test("An agent leads to the folder or organization it belongs to, and brings its labels")
+    func agentScopes() async throws {
+        try await withApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let tree = try await buildTree(builder, prefix: "Agents")
+            let inFolder = try await builder.createAgent(
+                named: "in-folder", organizationScope: .organizationalUnit(try tree.childOU.requireID()))
+            inFolder.labels = ["rack": "a1"]
+            try await inFolder.save(on: app.db)
+            let inOrganization = try await builder.createAgent(
+                named: "in-organization", organizationScope: .organization(try tree.org.requireID()))
+            let nodes = try [inFolder, inOrganization].map { IAMNode(type: .agent, id: try $0.requireID()) }
+
+            let resolved = try await IAMResourceTree.resolve(nodes, on: app.db)
+            let folders = try [tree.childOU, tree.ou].map {
+                IAMNode(type: .organizationalUnit, id: try $0.requireID())
+            }
+            #expect(resolved[nodes[0]]?.chain == [nodes[0]] + folders + [tree.orgNode])
+            #expect(resolved[nodes[0]]?.leaf == IAMLeafFacts(labels: ["rack": "a1"]))
+            #expect(resolved[nodes[1]]?.chain == [nodes[1], tree.orgNode])
+            #expect(resolved[nodes[1]]?.leaf == IAMLeafFacts(labels: [:]))
+        }
+    }
+
+    @Test("A check fails for a VM whose environment is missing, so that no block for it is skipped")
+    func missingEnvironmentFailsClosed() async throws {
+        try await withApp { app in
+            let tree = try await buildTree(TestDataBuilder(db: app.db), prefix: "Missing")
+            try await app.db.requireSQL().raw(
+                "UPDATE vms SET environment = NULL WHERE id = \(bind: tree.vm.requireID())"
+            ).run()
+            await #expect(throws: (any Error).self) {
+                try await IAMResourceTree.resolve(tree.vmNode, on: app.db)
+            }
         }
     }
 

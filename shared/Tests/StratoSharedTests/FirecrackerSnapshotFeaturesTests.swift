@@ -48,4 +48,19 @@ struct FirecrackerSnapshotFeaturesTests {
         #expect(FirecrackerSnapshotFeatures.compare("1.12.0", "1.12.0") == .orderedSame)
         #expect(FirecrackerSnapshotFeatures.compare("1.12.1", "1.12.0") == .orderedDescending)
     }
+
+    @Test(
+        "Whether a host can load a snapshot is only said when it is certain",
+        arguments: [
+            ("1.16.2", ["1.19.0", "1.16.2"], true), ("1.16.2", ["1.19.0", "1.16.3"], true),
+            ("1.17.0", ["1.18.0"], true), ("1.16.2", ["1.19.0", "1.18.0"], false),
+            // A host's own build, releases that nobody looked at yet, and no answer.
+            ("1.16.2", ["1.19.0-dev"], nil), ("1.99.0", ["1.19.0"], nil), ("1.16.2", ["1.19.0", "1.99.0"], nil),
+            // An agent reports this for a program that didn't answer.
+            ("1.16.2", ["1.19.0", "unknown"], nil),
+            ("1.16.2", [], nil), (nil, ["1.19.0"], nil), ("1.99.0", ["1.99.0"], true),
+        ] as [(String?, [String], Bool?)])
+    func canLoad(version: String?, installed: [String], expected: Bool?) {
+        #expect(FirecrackerSnapshotFeatures.canLoad(snapshotFrom: version, with: installed) == expected)
+    }
 }

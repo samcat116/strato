@@ -73,7 +73,7 @@ public struct HostSetupPlanner {
 
     /// Everything that makes the host differ, in the order in which it is done.
     func steps() async -> [HostSetupStep] {
-        var steps = protectionSteps()
+        var steps = protectionSteps() + ownershipSteps()
         steps += await packageSteps()
         let updates = await packageUpdateSteps()
         steps += updates
@@ -166,6 +166,40 @@ public struct HostSetupPlanner {
                     id: "service-protection",
                     summary: "Keep automatic Ubuntu updates from restarting the agent and the VMs' network."),
                 group: .protection, actions: files.map { .write($0.1, to: $0.0) })
+        ]
+    }
+
+    /// Gives programs that root runs, and the sandbox guest image, back to root.
+    /// Earlier releases left them with the user ID from the archive they came in,
+    /// and a user of this host with that ID could have replaced them.
+    private func ownershipSteps() -> [HostSetupStep] {
+        var files = ["strato-agent", "spire-agent", "spiffe-helper", "coredns", "tayga"]
+            .map { "\(options.binDirectory)/\($0)" }
+        files.append(HostSetupPaths.alloy)
+        let firecrackers = FirecrackerInstallations.stratoDirectory
+        for version in host.entries(of: firecrackers) {
+            files += ["firecracker", "jailer"].map { "\(firecrackers)/\(version)/\($0)" }
+        }
+        // An update that goes wrong puts the earlier program back.
+        files += files.map { $0 + ".prev" }
+        let guest = (HostSetupPaths.sandboxGuest as NSString).deletingLastPathComponent
+        files += host.entries(of: guest).map { "\(guest)/\($0)" }
+        files = files.filter { host.isRegularFile($0) && host.owner(host.root + $0).map { $0 != 0 } ?? false }
+        guard !files.isEmpty else { return [] }
+        let names = Set(
+            files.map { file in
+                file.hasPrefix(guest)
+                    ? "the sandbox guest image"
+                    : (file as NSString).lastPathComponent.replacingOccurrences(of: ".prev", with: "")
+            }
+        ).sorted()
+        return [
+            HostSetupStep(
+                change: HostSetupChange(
+                    id: "program-owners",
+                    summary: "Give these files back to root, because another user ID owns them: "
+                        + names.joined(separator: ", ") + "."),
+                group: .protection, actions: [.run("/usr/bin/chown", ["root:root"] + files)])
         ]
     }
 

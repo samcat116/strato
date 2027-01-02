@@ -5,13 +5,22 @@ import SQLKit
 import StratoShared
 import Vapor
 
+/// What every replica does on a timer.
+///
+/// Two loops share the actor. Watching the agents' heartbeats has a schedule of
+/// its own, so that an agent is missed in time however long the sweeps take.
 actor AgentMaintenanceLoop {
+    private enum Schedule: String, CaseIterable {
+        case liveness, sweeps
+    }
+
     let app: Application
     private let interval: Duration
-    private var task: Task<Void, Never>?
+    private var tasks: [Schedule: Task<Void, Never>] = [:]
     var isShutDown = false
     var idleSuspensionCursor: UUID?
     private var autoUpdateTargetOverride: String?
+    private var autoUpdateLimitsOverride: AgentUpdateLimits?
     private var organizationsWithTrustBundles: Set<UUID> = []
     private var agentsWithPresence: Set<String> = []
     private var sitesWithControllerHealth: Set<String> = []
@@ -19,25 +28,37 @@ actor AgentMaintenanceLoop {
     /// An agent that hasn't been heard for longer than this is offline.
     static let staleHeartbeatSeconds = 60
 
+    /// Silent agents that are looked up and marked together. A replica that dies
+    /// loses the events of one batch at most.
+    static let staleAgentBatchSize = 50
+
     init(app: Application, interval: Duration) {
         self.app = app
         self.interval = interval
     }
 
     func start() {
-        guard !isShutDown, task == nil, !app.didShutdown else { return }
+        guard !isShutDown, tasks.isEmpty, !app.didShutdown else { return }
         startHeartbeatMonitoring()
     }
 
     func shutdown() async {
         isShutDown = true
-        task?.cancel()
-        if let task { await task.value }
-        task = nil
+        for task in tasks.values { task.cancel() }
+        for task in tasks.values { await task.value }
+        tasks = [:]
     }
 
     func setAutoUpdateTargetForTesting(_ target: String?) {
         autoUpdateTargetOverride = target
+    }
+
+    func setAutoUpdateLimitsForTesting(_ limits: AgentUpdateLimits) {
+        autoUpdateLimitsOverride = limits
+    }
+
+    var autoUpdateLimits: AgentUpdateLimits {
+        autoUpdateLimitsOverride ?? AgentUpdateLimits(configuration: app.controlPlaneConfiguration)
     }
 
     var autoUpdateTarget: String? {
@@ -47,21 +68,37 @@ actor AgentMaintenanceLoop {
 
     // MARK: - Heartbeat Monitoring
 
-    /// Whether the heartbeat loop is currently armed. Test seam for verifying that
-    /// the shutdown hook tears it down.
+    /// Whether the loops are currently armed. Test seam for verifying that
+    /// the shutdown hook tears them down.
     var isHeartbeatActive: Bool {
-        task != nil
+        !tasks.isEmpty
     }
 
     private func startHeartbeatMonitoring() {
         // Don't (re)arm the loop if shutdown already raced ahead of init.
         guard !isShutDown else { return }
-        task = Task {
+        repeating(.liveness) { [self] _ in
+            try await withBackgroundSpan("agent liveness") { try await checkLiveness() }
+        }
+        repeating(.sweeps) { [self] tick in
+            try await withBackgroundSpan("maintenance") { try await runSweeps(number: tick) }
+        }
+    }
+
+    /// Starts a pass every `interval`, counted from the start of the last one. A
+    /// pass that takes longer is followed by the next at once, and the ones it
+    /// missed are left out.
+    private func repeating(_ schedule: Schedule, _ pass: @escaping (_ tick: Int) async throws -> Void) {
+        tasks[schedule] = Task {
             var tick = 0
+            var due = ContinuousClock.now.advanced(by: interval)
             while !Task.isCancelled {
                 do {
-                    try await Task.sleep(for: interval)
+                    try await Task.sleep(until: due)
                     tick &+= 1
+                    let started = ContinuousClock.now
+                    Telemetry.recordMaintenanceDelay(schedule: schedule.rawValue, late: due.duration(to: started))
+                    due = started.advanced(by: interval)
 
                     // Shutdown cancels mid-tick and awaits the loop; checking
                     // between steps keeps the remaining app-touching work (and
@@ -71,10 +108,10 @@ actor AgentMaintenanceLoop {
                     // app.db or app storage, which is a process-killing fatal
                     // error (not a throw) after core teardown.
                     try self.checkTickPreconditions()
-                    try await withBackgroundSpan("maintenance") { try await runTick(number: tick) }
+                    try await pass(tick)
                 } catch {
                     if !Task.isCancelled {
-                        app.logger.error("Error in heartbeat monitoring task: \(error)")
+                        app.logger.error("Error in the \(schedule.rawValue) loop: \(error)")
                     }
                     // A dead application never comes back: exit rather than
                     // spin on a loop whose every step would be skipped.
@@ -84,11 +121,41 @@ actor AgentMaintenanceLoop {
         }
     }
 
-    /// Runs one maintenance pass against one PostgreSQL-sourced instant. The
+    /// One pass of both loops, one after the other. The loops themselves never
+    /// wait for each other.
+    func runTick(
+        number tick: Int,
+        metricsFactory: (any MetricsFactory)? = nil,
+        localTime: @Sendable () -> Date = { Date() }
+    ) async throws {
+        try await checkLiveness(metricsFactory: metricsFactory)
+        try checkTickPreconditions()
+        try await runSweeps(number: tick, metricsFactory: metricsFactory, localTime: localTime)
+    }
+
+    /// Runs one step of a pass and records how long it took.
+    private func stage(
+        _ name: String, factory: (any MetricsFactory)?, _ work: () async throws -> Void
+    ) async throws {
+        try checkTickPreconditions()
+        let started = ContinuousClock.now
+        defer {
+            Telemetry.recordMaintenanceStage(name, took: started.duration(to: .now), factory: factory)
+        }
+        try await work()
+    }
+
+    /// Marks silent agents offline and exports which ones are up.
+    private func checkLiveness(metricsFactory: (any MetricsFactory)? = nil) async throws {
+        try await stage("stale_agents", factory: metricsFactory) { await checkStaleAgents() }
+        try await stage("fleet_state", factory: metricsFactory) { await recordFleetState(factory: metricsFactory) }
+        try await stage("quiet_agents", factory: metricsFactory) { await app.agentService.forgetQuietAgentReports() }
+    }
+
+    /// Runs every sweep against one PostgreSQL-sourced instant. The
     /// database query is deliberately above every sweep so another replica's
     /// wall clock can neither fail a healthy mutation nor expire data early.
-    /// Heartbeats are the exception: see `instantAfterReading`.
-    func runTick(
+    private func runSweeps(
         number tick: Int,
         metricsFactory: (any MetricsFactory)? = nil,
         localTime: @Sendable () -> Date = { Date() }
@@ -107,48 +174,29 @@ actor AgentMaintenanceLoop {
                 ])
         }
 
-        await checkStaleAgents()
-        try checkTickPreconditions()
-        await recordFleetState(factory: metricsFactory)
-        try checkTickPreconditions()
-        await app.agentService.forgetQuietAgentReports()
-        try checkTickPreconditions()
-        await recordGuestTrustBundles()
-        try checkTickPreconditions()
-        await app.replicaBridge.verifySubscriptions()
-        try checkTickPreconditions()
-        await sweepStuckConvergence(at: instant)
-        try checkTickPreconditions()
-        await sweepSteadyStateDivergence(at: instant)
-        try checkTickPreconditions()
-        await sweepStrandedVolumeAttachments()
-        try checkTickPreconditions()
-        await sweepUnplacedCephVolumes()
-        try checkTickPreconditions()
-        await CephImageBaseService(app: app).sweep()
-        try checkTickPreconditions()
-        await ObjectStorageAuthority.sweep(app: app, at: instant)
-        try checkTickPreconditions()
-        await VMMigrationService(app: app).sweep(at: instant)
-        try checkTickPreconditions()
-        await AgentDrainService(app: app).sweep()
-        try checkTickPreconditions()
-        await sweepOrphanedTerminatingResources(at: instant)
-        try checkTickPreconditions()
-        await sweepIdleSandboxes(at: instant)
-        try checkTickPreconditions()
-        await sweepExpiredSandboxes(at: instant)
-        try checkTickPreconditions()
-        await SnapshotRetentionSweep.run(app: app, at: instant)
-        try checkTickPreconditions()
-        await VolumeSnapshotExportService.sweep(app: app)
-        try checkTickPreconditions()
+        func stage(_ name: String, _ work: () async throws -> Void) async throws {
+            try await self.stage(name, factory: metricsFactory, work)
+        }
+        try await stage("trust_bundles") { await recordGuestTrustBundles() }
+        try await stage("subscriptions") { await app.replicaBridge.verifySubscriptions() }
+        try await stage("stuck_convergence") { await sweepStuckConvergence(at: instant) }
+        try await stage("divergence") { await sweepSteadyStateDivergence(at: instant) }
+        try await stage("volume_attachments") { await sweepStrandedVolumeAttachments() }
+        try await stage("ceph_volumes") { await sweepUnplacedCephVolumes() }
+        try await stage("ceph_image_bases") { await CephImageBaseService(app: app).sweep() }
+        try await stage("object_storage") { await ObjectStorageAuthority.sweep(app: app, at: instant) }
+        try await stage("migrations") { await VMMigrationService(app: app).sweep(at: instant) }
+        try await stage("drains") { await AgentDrainService(app: app).sweep() }
+        try await stage("orphaned_deletes") { await sweepOrphanedTerminatingResources(at: instant) }
+        try await stage("idle_sandboxes") { await sweepIdleSandboxes(at: instant) }
+        try await stage("expired_sandboxes") { await sweepExpiredSandboxes(at: instant) }
+        try await stage("snapshot_retention") { await SnapshotRetentionSweep.run(app: app, at: instant) }
+        try await stage("snapshot_exports") { await VolumeSnapshotExportService.sweep(app: app) }
         // Image storage durability (STR-367, STR-369). Both judge time only
         // by PostgreSQL's `now()` and claim rows atomically, so every replica
         // runs them without a sweep lock.
-        await ImageObjectCleanup.sweep(app: app)
-        try checkTickPreconditions()
-        await ImageImportLease.recoverAbandoned(app: app)
+        try await stage("image_objects") { await ImageObjectCleanup.sweep(app: app) }
+        try await stage("image_imports") { await ImageImportLease.recoverAbandoned(app: app) }
         try checkTickPreconditions()
 
         // Prune expired idempotency keys every 120 ticks. Its predicate uses
@@ -184,8 +232,7 @@ actor AgentMaintenanceLoop {
             }
         }
 
-        try checkTickPreconditions()
-        await sweepAgentAutoUpdates(at: instant)
+        try await stage("agent_updates") { await sweepAgentAutoUpdates(at: instant) }
         try checkTickPreconditions()
         do { try await VMExecSessionLimits.prune(on: app.db) } catch {
             app.logger.warning("Could not prune expired VM exec presence: \(error)")
@@ -320,16 +367,17 @@ actor AgentMaintenanceLoop {
         let staleThreshold = TimeInterval(Self.staleHeartbeatSeconds)
 
         do {
-            let onlineAgents = try await Agent.query(on: app.db)
-                .filter(\.$status == .online)
-                .all()
+            let sql = try app.db.requireSQL()
+            let heartbeats = try await sql.raw(
+                "SELECT id, trust_domain, name, last_heartbeat FROM agents WHERE status = 'online'"
+            ).all(decoding: HeartbeatRow.self)
             let now = try await instantAfterReading(fixedInstant).date
 
             // Export per-agent heartbeat staleness as a gauge every cycle so
             // alerting can watch an agent go quiet before the sweep removes
             // it. Every heartbeat lands in the database regardless of which
             // replica received it, so `last_heartbeat` is the cluster view.
-            for agent in onlineAgents {
+            for agent in heartbeats {
                 guard let lastHeartbeat = agent.lastHeartbeat else { continue }
                 Telemetry.recordHeartbeatStaleness(
                     agentName: agent.name,
@@ -337,91 +385,123 @@ actor AgentMaintenanceLoop {
                 )
             }
 
-            // Not gated on a sweep lock even though the state is shared: the
-            // offline write is idempotent, and the presence check keeps
-            // replicas from disagreeing — an agent heartbeating through any
-            // replica keeps a live presence key and is skipped.
-            for agent in onlineAgents {
+            let silent = heartbeats.filter { agent in
                 let heartbeatAge = agent.lastHeartbeat.map { now.timeIntervalSince($0) } ?? .infinity
                 // A future heartbeat was stamped by a legacy replica's local
                 // clock. It is not evidence of current liveness and must fail
                 // closed until a cluster-clock heartbeat replaces it.
-                guard heartbeatAge < 0 || heartbeatAge > staleThreshold else { continue }
+                return heartbeatAge < 0 || heartbeatAge > staleThreshold
+            }
+
+            // Not gated on a sweep lock even though the state is shared: the
+            // offline write is idempotent, and the presence check keeps
+            // replicas from disagreeing — an agent heartbeating through any
+            // replica keeps a live presence key and is skipped.
+            var presenceStoreAnswers = true
+            for start in stride(from: 0, to: silent.count, by: Self.staleAgentBatchSize) {
+                guard !Task.isCancelled, !isShutDown, !app.didShutdown else { return }
+                var batch = Array(silent[start..<min(start + Self.staleAgentBatchSize, silent.count)])
 
                 // A live presence key means *some* replica is hearing from
                 // the agent even though the row hasn't been touched — e.g. a
                 // write raced this read. When the store can't answer, fall
-                // back to the heartbeat-age verdict alone.
-                if await app.coordination.isAgentPresent(agentKey: agent.identity.key) == true {
-                    app.logger.debug(
-                        "Agent heartbeat is stale in the database but presence key is live; skipping",
-                        metadata: ["strato.agent.name": .string(agent.name)])
-                    continue
+                // back to the heartbeat-age verdict alone, for the rest of the
+                // pass too: each further question could cost its whole deadline.
+                if presenceStoreAnswers {
+                    if let present = await app.coordination.agentPresence(agentKeys: batch.map(\.identity.key)) {
+                        batch = zip(batch, present).filter { !$0.1 }.map(\.0)
+                    } else {
+                        presenceStoreAnswers = false
+                    }
                 }
+                guard !batch.isEmpty else { continue }
 
                 // Only one replica may report the loss: subscribers get an event
                 // for it. A heartbeat that landed since the read wins, too.
-                guard try await Self.claimStale(agent, on: app.db) else { continue }
-                agent.status = .offline
-                Telemetry.recordDependenciesUnavailable(
-                    agentName: agent.name,
-                    observations: agent.dependencyObservations,
-                    factory: dependencyMetricsFactory)
+                let claimed = try await Self.claimStale(batch.map(\.id), on: sql)
+                guard !claimed.isEmpty else { continue }
+                for agent in try await Agent.query(on: app.db).filter(\.$id ~~ claimed).all() {
+                    Telemetry.recordDependenciesUnavailable(
+                        agentName: agent.name,
+                        observations: agent.dependencyObservations,
+                        factory: dependencyMetricsFactory)
 
-                Telemetry.agentDisconnected(reason: "stale")
-                await WebhookEvents.emitAgentPresence(
-                    agent: agent, connected: false, reason: "stale", on: app.db, logger: app.logger)
-                app.logger.info(
-                    "Agent heartbeat stale past threshold; marked offline",
-                    metadata: ["strato.agent.name": .string(agent.name)])
-                await warnIfSiteNetworkController(agent)
+                    Telemetry.agentDisconnected(reason: "stale")
+                    await WebhookEvents.emitAgentPresence(
+                        agent: agent, connected: false, reason: "stale", on: app.db, logger: app.logger)
+                    app.logger.info(
+                        "Agent heartbeat stale past threshold; marked offline",
+                        metadata: ["strato.agent.name": .string(agent.name)])
+                }
+                await warnAboutSiteNetworkControllers(among: claimed)
             }
         } catch {
             app.logger.error("Stale-agent sweep failed: \(error)")
         }
     }
 
-    /// Marks the agent offline, unless another replica just did or a newer
-    /// heartbeat arrived. Returns whether this call did it.
+    private struct HeartbeatRow: Decodable {
+        let id: UUID
+        let trustDomain: String
+        let name: String
+        let lastHeartbeat: Date?
+
+        var identity: AgentIdentity { AgentIdentity(trustDomain: trustDomain, name: name) }
+
+        enum CodingKeys: String, CodingKey {
+            case id, name
+            case trustDomain = "trust_domain"
+            case lastHeartbeat = "last_heartbeat"
+        }
+    }
+
+    private struct ClaimedAgent: Decodable { let id: UUID }
+
+    /// Marks these agents offline, except those that another replica just did or
+    /// that sent a newer heartbeat. Returns the ones this call marked.
     ///
     /// Compares with the clock at the time of the write. By then the sweep may
     /// have waited for other agents, and against any earlier instant a heartbeat
     /// that arrived meanwhile would look like one from the future.
-    private static func claimStale(_ agent: Agent, on db: any Database) async throws -> Bool {
-        let sql = try db.requireSQL()
-        return try await sql.raw(
+    ///
+    /// A row that somebody else holds is left for the next pass: it is another
+    /// replica's claim or a sign of life, and waiting for it would hold up the
+    /// rest of the batch.
+    private static func claimStale(_ ids: [UUID], on sql: any SQLDatabase) async throws -> [UUID] {
+        try await sql.raw(
             """
             UPDATE agents SET status = 'offline', updated_at = now()
-            WHERE id = \(bind: agent.requireID()) AND status = 'online'
-              AND (last_heartbeat IS NULL OR last_heartbeat > clock_timestamp()
-                   OR last_heartbeat < clock_timestamp() - \(bind: staleHeartbeatSeconds) * interval '1 second')
+            WHERE id IN (
+                SELECT id FROM agents
+                WHERE id = ANY(\(bind: ids)) AND status = 'online'
+                  AND (last_heartbeat IS NULL OR last_heartbeat > clock_timestamp()
+                       OR last_heartbeat < clock_timestamp() - \(bind: staleHeartbeatSeconds) * interval '1 second')
+                FOR NO KEY UPDATE SKIP LOCKED)
             RETURNING id
             """
-        ).first() != nil
+        ).all(decoding: ClaimedAgent.self).map(\.id)
     }
 
-    /// Warns when a stale agent owns a site's shared network topology.
-    private func warnIfSiteNetworkController(_ agent: Agent) async {
-        guard let agentID = agent.id else { return }
+    /// Warns when stale agents own a site's shared network topology.
+    private func warnAboutSiteNetworkControllers(among agentIDs: [UUID]) async {
         let offlineGrace = app.controlPlaneConfiguration.double(
             .siteControllerOfflineGraceSeconds)
         do {
             let controlled = try await Site.query(on: app.db)
-                .filter(\.$networkControllerAgent.$id == agentID)
+                .filter(\.$networkControllerAgent.$id ~~ agentIDs)
+                .with(\.$networkControllerAgent)
                 .all()
             for site in controlled {
                 app.logger.warning(
                     "Site network controller went offline; nothing authors the site's network topology until it returns",
                     metadata: [
-                        "strato.agent.name": .string(agent.name),
+                        "strato.agent.name": .string(site.networkControllerAgent?.name ?? ""),
                         "site": .string(site.name),
                         "graceSeconds": .stringConvertible(offlineGrace),
                     ])
             }
         } catch {
-            app.logger.warning(
-                "Failed to check whether the stale agent is a site's network controller",
-                metadata: ["strato.agent.name": .string(agent.name), "error": .string("\(error)")])
+            app.logger.warning("Failed to check whether stale agents are network controllers of their site: \(error)")
         }
     }
 

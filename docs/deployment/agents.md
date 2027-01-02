@@ -365,6 +365,9 @@ so that a problem stays on that host.
 - The steps are those of the program you run. To see what a new version would
   change before you update, run `sudo ./strato-agent host setup --dry-run` with a
   downloaded one.
+- Strato's programs and the sandbox guest image belong to root. Earlier versions
+  left some of them with the user ID from the archive they came in, and the command
+  gives those back to root.
 - The last changes are recorded in `/var/lib/strato/host-setup.json`. A
   replaced `spire-agent` stays beside the new one, as `spire-agent.prev`.
 
@@ -406,7 +409,10 @@ newer Firecracker, the earlier folder stays:
 If the version that a snapshot needs isn't on the host, the agent refuses before
 it stops anything, and names the version if the snapshot has it. Put
 `firecracker` and `jailer` of that version in its folder, and the agent goes on by
-itself within a few minutes.
+itself within a few minutes. A request to restore a sandbox in place is refused at
+once instead: restart the agent once the version is there, and ask again. A
+running sandbox whose version is gone can't be suspended, so
+[stopping it](../architecture/sandbox-suspension.md) pauses it.
 
 An exported snapshot can go to any host that has its version, as the main one or
 beside it. The agent reports its versions when it connects, so restart it after
@@ -799,7 +805,16 @@ sudo systemctl restart strato-agent
 
 A manual update and the
 [auto-update rollout](../architecture/agent-updates.md) share one assignment per
-agent, so neither starts while the other is in flight.
+agent. The rollout counts manual updates that are in flight, and by default waits
+for them.
+
+Automatic updates restart one host at a time and take 2 to 2.5 minutes each. For a
+large fleet, set `AGENT_UPDATE_HOSTS_AT_ONCE` on the control plane (Helm:
+`strato.agentUpdates.hostsAtOnce`). One host then tries each version out before the
+others follow, at most 10% of a site's hosts restart together
+(`AGENT_UPDATE_SITE_PERCENT`, Helm: `strato.agentUpdates.sitePercent`), and a failed
+update stops the rollout until you cancel it. See
+[Several hosts at once](../architecture/agent-updates.md#several-hosts-at-once).
 
 If an update can never land — a bad artifact, or a host that died mid-swap —
 withdraw the assignment rather than waiting it out:

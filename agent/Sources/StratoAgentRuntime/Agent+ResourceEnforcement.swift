@@ -100,23 +100,11 @@ extension Agent {
         let ledgerBefore = capacityAdmissionLedger.revision
         let before = await rawHostCapacitySnapshot()
         var evidence: [ResourceEnforcementProducer.Key: WorkloadResourceLimitsEvidence] = [:]
+        let acknowledgeable = ResourceEnforcementProducer.acknowledgeable(
+            capture.applications.values, vms: observedVMs, sandboxes: observedSandboxes)
         for application in capture.applications.values {
             let id = application.key.id.uuidString
-            let observedGeneration: Int64?
-            if application.key.kind == .vm {
-                let records = observedVMs.filter { UUID(uuidString: $0.vmID) == application.key.id }
-                observedGeneration =
-                    records.count == 1
-                        && ResourceEnforcementProducer.canAcknowledge(records[0], application: application)
-                    ? records[0].observedGeneration : nil
-            } else {
-                let records = observedSandboxes.filter { UUID(uuidString: $0.sandboxID) == application.key.id }
-                observedGeneration =
-                    records.count == 1
-                        && ResourceEnforcementProducer.canAcknowledge(records[0], application: application)
-                    ? records[0].observedGeneration : nil
-            }
-            guard observedGeneration == application.generation,
+            guard acknowledgeable.contains(application.key),
                 let limits = try? BurstableResourceLimits.plan(
                     resourceClass: application.resourceClass,
                     guestGrantBytes: application.guestBytes,

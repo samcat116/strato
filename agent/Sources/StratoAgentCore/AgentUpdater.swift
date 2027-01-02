@@ -335,7 +335,8 @@ public struct AgentUpdater: Sendable {
             do {
                 result = try await runSubprocess(
                     URL(fileURLWithPath: "/usr/bin/tar"),
-                    ["-xzf", artifactPath, "-C", workspace, member],
+                    // Root's tar would give the agent to whoever built the release.
+                    ["--no-same-owner", "-xzf", artifactPath, "-C", workspace, member],
                     .imageWork(bytes: SubprocessBudget.fileBytes(artifactPath)))
             } catch {
                 retainWorkspace = SubprocessBudget.preserveStaging(after: error)

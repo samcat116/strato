@@ -14,6 +14,10 @@ struct HostSetupHost: Sendable {
     /// The checksum of a download. Replaced only in tests, whose releases aren't
     /// the real ones.
     var sha256: @Sendable (_ path: String) throws -> String = { try FileHashing.sha256Hex(ofFileAt: $0) }
+    /// The user that a file belongs to. Replaced only in tests, which don't run as root.
+    var owner: @Sendable (_ path: String) -> Int? = { path in
+        ((try? FileManager.default.attributesOfItem(atPath: path))?[.ownerAccountID] as? NSNumber)?.intValue
+    }
 
     static let current = HostSetupHost(
         output: { executable, arguments in
@@ -73,6 +77,11 @@ struct HostSetupHost: Sendable {
     /// Whether `path` is a link, which something else put there.
     func isLink(_ path: String) -> Bool {
         (try? FileManager.default.destinationOfSymbolicLink(atPath: root + path)) != nil
+    }
+
+    /// The names of what is in a directory. Empty when it isn't there.
+    func entries(of directory: String) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: root + directory)) ?? []).sorted()
     }
 
     /// The names of the installed packages, and the names they stand in for:
