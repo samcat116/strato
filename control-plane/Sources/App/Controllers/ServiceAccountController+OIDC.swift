@@ -1,6 +1,5 @@
 import Fluent
 import Foundation
-import StratoShared
 import Vapor
 
 extension ServiceAccountController {
@@ -28,9 +27,6 @@ extension ServiceAccountController {
             row.subject = try exact(subject ?? "", "subject")
             row.audience = try exact(
                 audience ?? OAuthController.publicOrigin(configuration: configuration), "audience")
-            guard row.audience != InstanceBucketAccess.audience else {
-                throw Abort(.badRequest, reason: "This audience is reserved for object storage")
-            }
             let conditions = claims ?? [:]
             guard conditions.count <= 16 else {
                 throw Abort(.badRequest, reason: "Specify at most 16 extra claims")

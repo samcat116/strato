@@ -19328,7 +19328,7 @@ components:
           type: string
           minLength: 1
           maxLength: 4096
-          description: Required token audience. Defaults to the control plane's public origin. strato-object-storage is reserved.
+          description: Required token audience. Defaults to the control plane's public origin.
         subject:
           type: string
           minLength: 1

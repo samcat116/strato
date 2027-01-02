@@ -94,6 +94,17 @@ struct JWTSVIDAuthenticationTests {
         #expect(verified.spiffeID.uri == "spiffe://strato.local/ci/builder")
     }
 
+    @Test("A JWT-SVID can name the API alongside object storage")
+    func mixedAudience() async throws {
+        let signer = try TestJWTSVIDSigner()
+        let subject = "spiffe://strato.local/ci/builder"
+        let token = try await signer.sign(subject: subject, audience: [Self.audience, "strato-object-storage"])
+        let verified = try await signer.verifiers().verify(
+            token, header: try JWTSVIDVerification.decodeHeader(token),
+            audience: Self.audience, trustDomain: Self.trustDomain)
+        #expect(verified.spiffeID.uri == subject)
+    }
+
     @Test("Rejects a token that isn't a current one, signed with a known key, for us and our trust domain")
     func rejectsInvalidTokens() async throws {
         let signer = try TestJWTSVIDSigner()
@@ -104,10 +115,7 @@ struct JWTSVIDAuthenticationTests {
                 "another relying party",
                 try await signer.sign(subject: subject, audience: ["spiffe://strato.local/some-other-service"])
             ),
-            (
-                "also addressed to object storage",
-                try await signer.sign(subject: subject, audience: [Self.audience, "strato-object-storage"])
-            ),
+            ("storage only", try await signer.sign(subject: subject, audience: ["strato-object-storage"])),
             // Signed by *our* authorities but naming another domain's identity:
             // one domain's keys must never speak for another's namespace.
             (

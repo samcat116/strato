@@ -86,13 +86,16 @@ extension ObjectGatewayClient {
 
     // MARK: Issuers
 
-    /// Reconcile once per account. Reconciling each role separately would
-    /// remove the providers still needed by other roles.
-    func reconcileIssuers(
+    /// A provider ARN identifies an issuer, not who registered it. Only add
+    /// missing providers. Revoke access through the role, never by pruning
+    /// a shared provider. Return only creations confirmed by this call.
+    @discardableResult
+    func ensureIssuers(
         _ issuers: Set<String>, in account: DesiredObjectAccount, as manager: S3Credentials
-    ) async throws {
-        let wanted = Set(issuers.map { Self.providerARN($0, in: account) })
-        let known = try await forgetIssuers(except: wanted, as: manager)
+    ) async throws -> Set<String> {
+        guard !issuers.isEmpty else { return [] }
+        let known = try await providerARNs(as: manager)
+        var added: Set<String> = []
         for issuer in issuers.sorted() where !known.contains(Self.providerARN(issuer, in: account)) {
             // Strato publishes bare keys. This placeholder does not authorize
             // certificate-bearing keys from an external provider.
@@ -102,26 +105,19 @@ extension ObjectGatewayClient {
                     "Url": issuer, "ClientIDList.member.1": InstanceBucketAccess.audience,
                     "ThumbprintList.member.1": String(repeating: "0", count: 40),
                 ], as: manager)
-            guard created.status == 200 || Self.errorCode(created) == "EntityAlreadyExists" else {
+            if created.status == 200 {
+                added.insert(Self.providerARN(issuer, in: account))
+            } else if Self.errorCode(created) != "EntityAlreadyExists" {
                 throw refusal(created, to: "trust the identity tokens' issuer")
             }
         }
+        return added
     }
 
-    /// Returns the provider ARNs that were kept.
-    @discardableResult
-    func forgetIssuers(except providers: Set<String> = [], as manager: S3Credentials) async throws -> Set<String> {
+    func providerARNs(as manager: S3Credentials) async throws -> Set<String> {
         let response = try await iam("ListOpenIDConnectProviders", [:], as: manager)
         guard response.status == 200 else { throw refusal(response, to: "list identity providers") }
-        let known = Set(Self.values(of: "Arn", in: response))
-        for other in known.subtracting(providers).sorted() {
-            let response = try await iam(
-                "DeleteOpenIDConnectProvider", ["OpenIDConnectProviderArn": other], as: manager)
-            guard response.status == 200 || Self.errorCode(response) == "NoSuchEntity" else {
-                throw refusal(response, to: "forget an identity provider")
-            }
-        }
-        return known.intersection(providers)
+        return Set(Self.values(of: "Arn", in: response))
     }
 
     /// Finds out whether the gateway gives out temporary credentials, and takes

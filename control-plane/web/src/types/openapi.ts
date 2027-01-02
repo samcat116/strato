@@ -10590,7 +10590,7 @@ export interface components {
             name: string;
             /** @description Exact HTTPS issuer URL on an operator-allowed host, without credentials, query or fragment. */
             issuer: string;
-            /** @description Required token audience. Defaults to the control plane's public origin. strato-object-storage is reserved. */
+            /** @description Required token audience. Defaults to the control plane's public origin. */
             audience?: string;
             /** @description Exact subject. GitHub Actions requires numeric owner and repository IDs in the subject (`repo:owner@123/repo@456:ref:refs/heads/main`) or a numeric `repository_id` condition in claims. */
             subject: string;

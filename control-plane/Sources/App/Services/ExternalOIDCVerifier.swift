@@ -1,7 +1,6 @@
 import Fluent
 import Foundation
 import JWT
-import StratoShared
 import Vapor
 
 /// Verifies an outside identity for one account. Only the database selects a
@@ -78,8 +77,6 @@ struct ExternalOIDCVerifier: Sendable {
         // same row, never a subject from one row and an audience from another.
         let subjects = trusts.filter { $0.subject.utf8.elementsEqual(claims.sub.utf8) }
         guard !subjects.isEmpty else { throw Refusal.subject }
-        // Also covers existing trusts and tokens addressed to both services.
-        guard !claims.aud.values.contains(InstanceBucketAccess.audience) else { throw Refusal.audience }
         let audiences = subjects.filter { trust in
             claims.aud.values.contains { $0.utf8.elementsEqual(trust.audience.utf8) }
         }

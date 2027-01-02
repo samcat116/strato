@@ -78,14 +78,18 @@ struct ObjectStorageRoleTests {
         _ = try await report(manager, [role()])
         #expect(Set(gateway.state.withLock { $0.roles }.keys) == [name, "somebody"])
         let issuers = gateway.state.withLock { $0.issuers }
-        #expect(issuers.count == 1 && issuers.first?.hasSuffix("/strato.example.com/api/public/identity") == true)
+        #expect(issuers.count == 2)
+        #expect(issuers.contains("arn:aws:iam::RGW00000000000000001:oidc-provider/old.example.com"))
+        let account = try #require(DesiredObjectStorage.test().accounts.values.first)
+        #expect(issuers.contains(ObjectGatewayClient.providerARN(Self.issuer, in: account)))
         // The VM is gone.
         _ = try await report(manager, [])
         #expect(Array(gateway.state.withLock { $0.roles }.keys) == ["somebody"])
+        #expect(gateway.state.withLock { $0.issuers } == issuers)
         await manager.stop()
     }
 
-    @Test("Removing one provider preserves every provider still in use")
+    @Test("A smaller issuer set leaves existing registrations alone")
     func sharedProviders() async throws {
         let gateway = BucketGateway()
         let settings = DesiredObjectStorage.test()
@@ -96,16 +100,16 @@ struct ObjectStorageRoleTests {
             transport: gateway)
         let second = "https://strato.example.com/api/public/identity-v2"
         let both: Set<String> = [Self.issuer, second]
-        try await client.reconcileIssuers(both, in: account, as: manager)
+        let added = try await client.ensureIssuers(both, in: account, as: manager)
         let providers = Set(both.map { ObjectGatewayClient.providerARN($0, in: account) })
+        #expect(added == providers)
+        let repeated = try await client.ensureIssuers(both, in: account, as: manager)
+        #expect(repeated.isEmpty)
+        try await client.ensureIssuers([Self.issuer], in: account, as: manager)
+        try await client.ensureIssuers([], in: account, as: manager)
         #expect(gateway.state.withLock { $0.issuers } == providers)
-        try await client.reconcileIssuers(both, in: account, as: manager)
-        try await client.reconcileIssuers([Self.issuer], in: account, as: manager)
-        let kept = ObjectGatewayClient.providerARN(Self.issuer, in: account)
-        #expect(gateway.state.withLock { $0.issuers } == [kept])
         let changes = gateway.state.withLock { $0.changes }
-        #expect(
-            changes == ["CreateOpenIDConnectProvider", "CreateOpenIDConnectProvider", "DeleteOpenIDConnectProvider"])
+        #expect(changes == ["CreateOpenIDConnectProvider", "CreateOpenIDConnectProvider"])
     }
 
     @Test("A VM without an identity can't use its role")
@@ -114,7 +118,7 @@ struct ObjectStorageRoleTests {
         let manager = ObjectStorageManager(gateway, clock: clock)
         _ = try await report(manager, [role()])
         _ = try await report(manager, [role(spiffeID: nil)])
-        #expect(gateway.state.withLock { $0.roles.isEmpty && $0.issuers.isEmpty })
+        #expect(gateway.state.withLock { $0.roles.isEmpty && $0.issuers.count == 1 })
         _ = try await report(manager, [role()])
         #expect(gateway.state.withLock { $0.roles.count == 1 && $0.issuers.count == 1 })
         await manager.stop()
@@ -141,14 +145,26 @@ struct ObjectStorageRoleTests {
         await manager.stop()
     }
 
-    @Test("An account goes with its roles")
+    @Test("Account deletion revokes VM roles and waits for provider ownership review")
     func accountDeleted() async throws {
         let gateway = BucketGateway()
+        let other = "arn:aws:iam::RGW00000000000000001:oidc-provider/other.example.org"
+        gateway.state.withLock { $0.issuers = [other] }
         let manager = ObjectStorageManager(gateway, clock: clock)
         _ = try await report(manager, [role()])
-        let report = try await report(manager, [], accountDeleted: true)
-        #expect(!report.hasLastError)
-        #expect(gateway.state.withLock { $0.roles.isEmpty && $0.issuers.isEmpty && $0.users.isEmpty })
+        let before = gateway.state.withLock { $0.issuers }
+        #expect(before.count == 2 && before.contains(other))
+        let held = try await report(manager, [], accountDeleted: true)
+        #expect(held.lastError.contains("OIDC providers"))
+        #expect(gateway.state.withLock { $0.roles.isEmpty && $0.issuers == before && !$0.users.isEmpty })
+        #expect(gateway.state.withLock { !$0.changes.contains("DeleteOpenIDConnectProvider") })
+
+        // Simulate the operator resolving ownership outside Strato.
+        gateway.state.withLock { $0.issuers = [] }
+        clock.advance(by: ObjectStorageManager.interval)
+        let deleted = try await report(manager, [], accountDeleted: true)
+        #expect(!deleted.hasLastError)
+        #expect(gateway.state.withLock { $0.users.isEmpty })
         await manager.stop()
     }
 }
@@ -482,9 +498,8 @@ struct RealRoleTests {
             }
             for bucket in buckets { try await client.realize(bucket, in: account, as: manager) }
             try await client.checkTemporaryCredentials(as: manager)
-            let old = "https://old.example.com/api/public/identity"
-            try await client.reconcileIssuers([old, issuer.url], in: account, as: manager)
-            for _ in 0..<2 { try await client.reconcileIssuers([issuer.url], in: account, as: manager) }
+            let added = try await client.ensureIssuers([issuer.url], in: account, as: manager)
+            for _ in 0..<2 { try await client.ensureIssuers([issuer.url], in: account, as: manager) }
 
             let (id, vm) = (UUID(), "spiffe://strato.local/vm/\(UUID().uuidString.lowercased())")
             func realize(reads: [Int], writes: [Int], as spiffeID: String? = vm) async throws {
@@ -523,7 +538,7 @@ struct RealRoleTests {
 
             // Nobody else gets in.
             for token in [
-                try issuer.token(for: vm + "0"), try issuer.token(for: vm, audience: "another"),
+                try issuer.token(for: vm + "0"), try issuer.token(for: vm, audience: "https://strato.example"),
                 try Issuer().token(for: vm, from: issuer.url),
             ] {
                 await #expect(throws: ObjectGatewayError.self) { _ = try await session(token) }
@@ -581,6 +596,12 @@ struct RealRoleTests {
             for index in buckets.indices {
                 buckets[index].isDeleted = true
                 try await client.realize(buckets[index], in: account, as: manager)
+            }
+            // Only this disposable fixture knows which registrations it just made.
+            for arn in added {
+                let removed = try await client.iam(
+                    "DeleteOpenIDConnectProvider", ["OpenIDConnectProviderArn": arn], as: manager)
+                #expect(removed.status == 200)
             }
         }
         try await issuer.stop()

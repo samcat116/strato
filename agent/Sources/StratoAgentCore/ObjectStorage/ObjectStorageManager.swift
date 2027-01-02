@@ -387,11 +387,7 @@ public actor ObjectStorageManager {
             do {
                 let manager = try await manager(of: account, client)
                 try await client.deleteRoles(except: roleIDs, as: manager)
-                // A bucket-only account may have unrelated providers. Only
-                // manage providers when managing roles, as before.
-                if !roles.isEmpty, issuer != nil {
-                    try await client.reconcileIssuers(issuers, in: account, as: manager)
-                }
+                try await client.ensureIssuers(issuers, in: account, as: manager)
                 if desired == settings { tidiedRoles[account.accountID] = (roleIDs, issuers, now()) }
             } catch {
                 problem = error
