@@ -1,7 +1,7 @@
 import Foundation
 
 /// Checks untrusted import metadata without opening any referenced files.
-/// Owned volume/snapshot chains do not pass through this import-only gate.
+/// Local volume snapshots reuse the prefix check because they also must stand alone.
 public enum ImportedDiskImageValidation {
     /// QEMU supports clusters up to 2 MiB. Header extensions live in the first
     /// cluster, so this bounds both streaming retention and parser work.

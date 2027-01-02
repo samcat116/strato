@@ -502,6 +502,24 @@ public actor FileSystemStorageBackend: StorageBackend {
 
     // MARK: - Snapshots
 
+    /// Old capture implementations left overlays at the same canonical path.
+    /// Never let a retry adopt one or a restore/export read through to today's
+    /// volume. Check the header before opening the image with QEMU. This tests
+    /// independence, not whether a backup job finished or a guest was frozen.
+    private func requireIndependentSnapshot(at path: String, failure: (String) -> StorageBackendError) throws {
+        do {
+            let file = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
+            defer { try? file.close() }
+            let prefix = Array(try file.read(upToCount: ImportedDiskImageValidation.probeLength) ?? Data())
+            guard ImportedDiskImageValidation.Format(prefix: prefix) == .qcow2 else {
+                throw failure("Expected a qcow2 volume snapshot")
+            }
+            try ImportedDiskImageValidation.validate(prefix: prefix)
+        } catch let error as ImportedDiskImageValidation.InvalidImage {
+            throw failure("Volume snapshot is not an independent qcow2 image: \(error.reason)")
+        }
+    }
+
     /// Captures a snapshot as an independent, flattened qcow2 copy of the
     /// volume (STR-375).
     ///
@@ -538,6 +556,7 @@ public actor FileSystemStorageBackend: StorageBackend {
         // unchanged on retry. It is independent of the volume, so the volume
         // having been written since publication does not change it either.
         if FileManager.default.fileExists(atPath: snapshotPath) {
+            try requireIndependentSnapshot(at: snapshotPath, failure: StorageBackendError.snapshotFailed)
             logger.debug(
                 "Snapshot already exists",
                 metadata: [
@@ -593,6 +612,13 @@ public actor FileSystemStorageBackend: StorageBackend {
                     output: output, context: "qemu-img convert snapshot",
                     fallback: StorageBackendError.snapshotFailed)
             }
+            try self.requireIndependentSnapshot(at: stagingPath, failure: StorageBackendError.snapshotFailed)
+            // Unlike cancellation inside runQemuImg, the writer has exited.
+            // The general publication helper preserves staging on cancellation.
+            if Task.isCancelled {
+                try? FileManager.default.removeItem(atPath: stagingPath)
+                throw CancellationError()
+            }
         }
 
         logger.info(
@@ -646,6 +672,7 @@ public actor FileSystemStorageBackend: StorageBackend {
         guard FileManager.default.fileExists(atPath: snapshotPath) else {
             throw StorageBackendError.restoreFailed("snapshot \(snapshotId) is not on this host")
         }
+        try requireIndependentSnapshot(at: snapshotPath, failure: StorageBackendError.restoreFailed)
         logger.info(
             "Restoring snapshot",
             metadata: ["volumeId": .string(volumeId), "snapshotId": .string(snapshotId)])
@@ -700,6 +727,7 @@ public actor FileSystemStorageBackend: StorageBackend {
         guard FileManager.default.fileExists(atPath: snapshotPath) else {
             throw StorageBackendError.exportFailed("snapshot \(snapshotId) is not on this host")
         }
+        try requireIndependentSnapshot(at: snapshotPath, failure: StorageBackendError.exportFailed)
         let staging = "\(volumeDirectory(volumeId: volumeId))/.export-\(snapshotId)"
         return try await withStagingDirectory(staging) { directory in
             let snapshot = try await self.queryImageInfo(path: snapshotPath, format: "qcow2")

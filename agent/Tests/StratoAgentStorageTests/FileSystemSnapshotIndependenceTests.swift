@@ -79,6 +79,31 @@ struct FileSystemSnapshotIndependenceTests {
         #expect(QemuTools.reads(restored, format: format.protocolValue, pattern: 0x00, at: "2M"))
     }
 
+    @Test("Restoring a legacy overlay cannot replace the current volume")
+    func refuseLegacyOverlay() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let backend = makeBackend(root: root)
+        let volume = try await makeMarkedVolume(backend, format: .raw)
+        let directory = "\(root)/\(volume.id)/snapshots"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let overlay = "\(directory)/legacy.qcow2"
+        try QemuTools.run(
+            QemuTools.qemuImg, ["create", "-f", "qcow2", "-F", "raw", "-b", volume.path, overlay])
+        try QemuTools.io(overlay, format: "qcow2", "write -P 0xee 0 64k")
+        try QemuTools.io(volume.path, format: "raw", "write -P 0xbb 1M 64k")
+        #expect(QemuTools.reads(overlay, pattern: 0xBB, at: "1M"))
+
+        await #expect(throws: StorageBackendError.self) {
+            try await backend.restoreSnapshot(
+                volumeId: volume.id, snapshotId: "legacy", attachment: volume.attachment,
+                sizeBytes: Self.volumeBytes, generation: 1)
+        }
+        #expect(try await backend.restoredGeneration(volumeId: volume.id) == 0)
+        #expect(QemuTools.reads(volume.path, format: "raw", pattern: 0xAA, at: "0"))
+        #expect(QemuTools.reads(volume.path, format: "raw", pattern: 0xBB, at: "1M"))
+    }
+
     @Test("Each snapshot keeps its own point in time, and deleting one spares the rest")
     func multipleSnapshotsAndDeletion() async throws {
         let root = try makeTempDir()

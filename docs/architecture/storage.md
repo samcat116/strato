@@ -231,8 +231,11 @@ files, and truncated or unsupported headers. Agents copy an import into private 
 validate those exact bytes, so a concurrent cache publication cannot replace the validated input.
 Upload validation runs before the object is published.
 
-The check applies to imported artifacts only. Volumes and snapshots that Strato owns keep their
-backing files.
+Local volume snapshots also use this header check before publication, on capture retry, and
+before restore or export. A legacy overlay can read newer data from its backing volume. The agent
+refuses it and leaves the file in place. Flattening it later cannot recover the original point in
+time. This check establishes no guarantee about guest filesystem consistency or job completion.
+The source volume itself may still have a backing file.
 
 ### Inspecting an image in use
 
