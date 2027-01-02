@@ -231,10 +231,19 @@ final class LoadBalancerBackend: Model, @unchecked Sendable {
     @OptionalField(key: "offline_generation")
     var offlineGeneration: Int64?
 
+    @OptionalField(key: "offline_controller_epoch")
+    var offlineControllerEpoch: Int64?
+
+    // A rolling upgrade can still have an older replica updating health
+    // without maintaining the offline window. Its sample breaks the streak.
+    @OptionalField(key: "offline_through")
+    var offlineThrough: Date?
+
     /// Count only the span between actual samples. Waiting on one old offline
     /// result cannot finish a retirement, even after a controller restart.
-    func offlineStart(for generation: Int64, sample: Date) -> Date {
+    func offlineStart(for generation: Int64, epoch: Int64, sample: Date) -> Date {
         guard healthStatus == .offline, offlineGeneration == generation,
+            offlineControllerEpoch == epoch, offlineThrough == lastHealthCheckAt,
             let offlineSince, let lastHealthCheckAt, offlineSince <= lastHealthCheckAt,
             (0...Agent.dependencyObservationStaleAfter).contains(sample.timeIntervalSince(lastHealthCheckAt))
         else { return sample }

@@ -289,7 +289,8 @@ extension DoubleFireRequest {
                   observed_state = 'active', health_check_enabled = true WHERE id = '{loadBalancer}';
                 UPDATE load_balancer_backends SET address = NULL, interface_id = '{runningVMInterface}',
                   health_status = 'offline', offline_since = now() - interval '10 seconds',
-                  offline_generation = 8, last_health_check_at = now() WHERE id = '{backend}';
+                  offline_controller_epoch = (SELECT network_controller_epoch FROM sites WHERE id = '{site}'),
+                  offline_generation = 8, offline_through = now(), last_health_check_at = now() WHERE id = '{backend}';
                 INSERT INTO load_balancer_backends (id, load_balancer_id, interface_id, health_status, last_health_check_at)
                   VALUES ('00000000-0000-4000-a000-000000002244', '{loadBalancer}', '{pausedVMInterface}', 'online', now())
                 """),

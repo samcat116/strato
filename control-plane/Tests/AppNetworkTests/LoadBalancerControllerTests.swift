@@ -367,10 +367,25 @@ final class LoadBalancerControllerTests {
             }
             try await attempt(.conflict)
             try await attempt(.accepted, generation: 2)
-            try await sample(10, generation: 2)
+            try await sample(19, generation: 2)
+            try await attempt(.accepted, generation: 2)
+            try await sample(13, generation: 2)
+            site.$networkControllerAgent.id = nil
+            try await site.save(on: app.db)
+            site.$networkControllerAgent.id = try controller.requireID()
+            try await site.save(on: app.db)
+            try await attempt(.accepted, generation: 2)  // same agent, new tenure
+            try await sample(12, generation: 2)
+            try await attempt(.accepted, generation: 2)
+            try await sample(6, generation: 2)
+            // A replica from before the migration can only update the old columns.
+            try await LoadBalancerBackend.query(on: app.db).filter(\.$loadBalancer.$id == id)
+                .set(\.$lastHealthCheckAt, to: now.addingTimeInterval(-5)).update()
+            try await attempt(.accepted, generation: 2)
+            try await sample(4, generation: 2)
             try await attempt(.accepted, generation: 2)
             try await sample(1, generation: 2)
-            try await attempt(.noContent, generation: 2)
+            try await attempt(.noContent, generation: 2, grace: 2)
             try await attempt(.conflict, generation: 2)
             let current = try #require(try await LoadBalancer.find(id, on: app.db))
             #expect(current.generation == 3)

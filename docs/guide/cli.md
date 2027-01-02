@@ -333,7 +333,7 @@ checks detect the closed listener and forwarding rules converge.
 
 The grace (1–3600 seconds) measures observed offline time, including time
 already offline. It takes at least two reports. A recovery, missing verdict,
-or stale gap restarts the interval. Any configuration generation change
+controller handoff, or stale gap restarts the interval. Any configuration generation change
 stops this command. A timeout stops polling without scheduling a deletion.
 Check membership after an interrupted request because the last attempt may
 have committed. On older servers the command fails without falling back to

@@ -1,4 +1,5 @@
 import Fluent
+import SQLKit
 import Vapor
 
 /// Project-scoped native OVN L4 load balancers (STR-28). The resource and its
@@ -373,7 +374,8 @@ struct LoadBalancerController: RouteCollection {
             }
             guard current.observedGeneration == generation, current.observedState == .active,
                 current.lastError == nil, target.offlineGeneration == generation,
-                let start = target.offlineSince, let end = target.lastHealthCheckAt,
+                let epoch = target.offlineControllerEpoch,
+                let start = target.offlineSince, let end = target.lastHealthCheckAt, target.offlineThrough == end,
                 end <= Date(), end.timeIntervalSince(start) >= Double(grace),
                 try LoadBalancerBackendResponse(from: target, currentGeneration: true).healthStatus == .offline,
                 let peer = try backends.first(where: { peer in
@@ -384,6 +386,18 @@ struct LoadBalancerController: RouteCollection {
                 }),
                 try await LoadBalancerBackend.keepRow(peer.requireID(), on: db)
             else { return false }
+
+            // A controller handoff invalidates evidence even before the
+            // successor delivers its first report. Hold the designation through commit.
+            let sql = try db.requireSQL()
+            guard try await sql.raw(
+                """
+                SELECT s.id FROM sites s JOIN logical_networks n ON n.site_id = s.id
+                WHERE n.id = \(bind: current.$logicalNetwork.id) AND s.network_controller_epoch = \(bind: epoch)
+                  AND s.network_controller_agent_id IS NOT NULL
+                FOR SHARE OF s
+                """
+            ).first() != nil else { return false }
 
             try await Self.markPendingAndBump(id, on: db)
             try await target.delete(on: db)

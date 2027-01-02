@@ -8,8 +8,9 @@ unrecognized options and immediately remove the backend.
 [OVN's northbound schema](https://www.ovn.org/support/dist-docs/ovn-nb.5.html)
 describes VIP endpoint selection and optional CT flushing on backend changes.
 It gives no timed per-backend drain or guarantee of sending a TCP RST to a
-client with an established connection. Strato therefore offers cooperative retirement only. A stale monitor or a successful row write cannot
-prove that a connection survived.
+client with an established connection. Strato offers cooperative retirement
+only. A stale monitor or a successful row write cannot prove that a
+connection survived.
 
 ## Disposable lab only
 
