@@ -12,6 +12,13 @@ enum LiveVolumeGrowth {
         }
     }
 
+    /// A sleeping guest still owns its disk. Confirm a cold cache from the live
+    /// device, but never select a resize path based on this read-only probe.
+    static func needsLiveCapacity(_ state: Int32) throws -> Bool {
+        if LibvirtDomain.State(rawValue: state) == .pmSuspended { return true }
+        return try isLive(state)
+    }
+
     static func target(
         volumeId: String, attachment: DiskAttachment, disks: [DomainDisk], requireWritable: Bool = true
     ) throws -> String {
@@ -43,8 +50,8 @@ enum LiveVolumeGrowth {
         return backing
     }
 
-    /// The caller holds both reconciliation lanes. On older daemons the
-    /// comparison is the only shrink guard. Never retry with weaker flags.
+    /// The reconciliation lanes cannot exclude a separate libvirt client.
+    /// Require the daemon to enforce grow-only semantics at the write itself.
     static func grow(
         requested: Int64, backing: Int64, version: UInt64, domainJob: Int32, blockJob: Int32,
         capacity: () async throws -> UInt64, resize: (UInt64, UInt32) async throws -> Void
@@ -61,8 +68,12 @@ enum LiveVolumeGrowth {
         }
         _ = try confirmedSize(backing: backing, live: current)
         if current == bytes { return }
-        // VIR_DOMAIN_BLOCK_RESIZE_BYTES, plus EXTEND from libvirt 12.3.
-        try await resize(bytes, version >= 12_003_000 ? 5 : 1)
+        guard version >= 12_003_000 else {
+            throw ConvergenceError.blocked(
+                "live growth requires libvirt 12.3 or later to prevent shrinking; stop the VM or detach the disk")
+        }
+        // VIR_DOMAIN_BLOCK_RESIZE_BYTES | VIR_DOMAIN_BLOCK_RESIZE_EXTEND
+        try await resize(bytes, 5)
         guard try await capacity() == bytes else {
             throw ConvergenceError.blocked("libvirt has not confirmed the requested disk capacity")
         }

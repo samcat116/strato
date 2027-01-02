@@ -18,6 +18,17 @@ struct LiveVolumeGrowthTests {
         }
     }
 
+    @Test("S3 sleep allows live size confirmation without enabling a resize")
+    func sleepingGuest() throws {
+        let sleeping = LibvirtDomain.State.pmSuspended.rawValue
+        #expect(try LiveVolumeGrowth.needsLiveCapacity(sleeping))
+        #expect(throws: ConvergenceError.self) { try LiveVolumeGrowth.isLive(sleeping) }
+        #expect(try !LiveVolumeGrowth.needsLiveCapacity(5))
+        for state: Int32 in [0, 4, 6, 99] {
+            #expect(throws: ConvergenceError.self) { try LiveVolumeGrowth.needsLiveCapacity(state) }
+        }
+    }
+
     @Test("Boot and hotplug targets come from the live serial and matching source")
     func targets() throws {
         let id = UUID().uuidString
@@ -40,24 +51,49 @@ struct LiveVolumeGrowthTests {
         }
     }
 
-    @Test("A lost reply retries as a read, including on pre-EXTEND daemons")
+    @Test("A stale capacity read cannot authorize a shrink on a daemon without EXTEND")
+    func legacyResize() async throws {
+        var size: UInt64 = 1024
+        var writes = 0
+        do {
+            try await LiveVolumeGrowth.grow(
+                requested: 4096, backing: 1024, version: 12_002_999, domainJob: 0, blockJob: 0,
+                capacity: {
+                    let observed = size
+                    // Another writer extends the image before the RPC arrives.
+                    size = 8192
+                    return observed
+                },
+                resize: { bytes, _ in
+                    writes += 1
+                    size = bytes
+                })
+            Issue.record("a pre-EXTEND daemon accepted the resize")
+        } catch ConvergenceError.blocked {}
+        #expect(writes == 0)
+        #expect(size == 8192)
+        // A previous write already completed. No mutating RPC is needed.
+        try await LiveVolumeGrowth.grow(
+            requested: 8192, backing: 8192, version: 12_000_000, domainJob: 0, blockJob: 0,
+            capacity: { 8192 }, resize: { _, _ in Issue.record("unexpected replay write") })
+    }
+
+    @Test("A lost reply retries as a read with no second write")
     func replay() async throws {
-        for version: UInt64 in [12_000_000, 12_003_000] {
-            var size: UInt64 = 1024
-            var writes = 0
-            for _ in 0..<2 {
-                try await LiveVolumeGrowth.grow(
-                    requested: 4096, backing: Int64(size), version: version, domainJob: 0, blockJob: 0,
-                    capacity: { size },
-                    resize: { bytes, flags in
-                        #expect(bytes == 4096)
-                        #expect(flags == (version == 12_000_000 ? 1 : 5))
-                        size = bytes
-                        writes += 1
-                    })
-            }
-            #expect(writes == 1)
+        var size: UInt64 = 1024
+        var writes = 0
+        for _ in 0..<2 {
+            try await LiveVolumeGrowth.grow(
+                requested: 4096, backing: Int64(size), version: 12_003_000, domainJob: 0, blockJob: 0,
+                capacity: { size },
+                resize: { bytes, flags in
+                    #expect(bytes == 4096)
+                    #expect(flags == 5)
+                    size = bytes
+                    writes += 1
+                })
         }
+        #expect(writes == 1)
     }
 
     @Test("Conflicting or unknown jobs, stale sizes and unreadable capacity never write")
@@ -69,7 +105,7 @@ struct LiveVolumeGrowthTests {
         for (domain, block, backing, capacity) in cases {
             await #expect(throws: ConvergenceError.self) {
                 try await LiveVolumeGrowth.grow(
-                    requested: 2, backing: backing, version: 12_000_000, domainJob: domain, blockJob: block,
+                    requested: 2, backing: backing, version: 12_003_000, domainJob: domain, blockJob: block,
                     capacity: { capacity }, resize: { _, _ in Issue.record("unsafe resize") })
             }
         }
@@ -85,7 +121,7 @@ struct LiveVolumeGrowthTests {
     func unconfirmed() async {
         await #expect(throws: ConvergenceError.self) {
             try await LiveVolumeGrowth.grow(
-                requested: 2, backing: 1, version: 12_000_000, domainJob: 0, blockJob: 0,
+                requested: 2, backing: 1, version: 12_003_000, domainJob: 0, blockJob: 0,
                 capacity: { 1 }, resize: { _, _ in })
         }
     }

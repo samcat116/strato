@@ -1972,7 +1972,7 @@ actor LibvirtService: HypervisorService {
         async throws -> Int64
     {
         let dom = try await domain(vmId)
-        guard try LiveVolumeGrowth.isLive(try await state(of: dom, vmId: vmId)) else { return backing }
+        guard try LiveVolumeGrowth.needsLiveCapacity(try await state(of: dom, vmId: vmId)) else { return backing }
         let target = try LiveVolumeGrowth.target(
             volumeId: volumeId, attachment: attachment,
             disks: try await domainDisks(dom, vmId: vmId), requireWritable: false)

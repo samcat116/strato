@@ -324,8 +324,10 @@ Resize is grow-only.
   boot disks. The agent matches the live disk serial and source, checks for domain and block
   jobs, and compares the backing size with the live capacity. It passes the new total in bytes
   to [libvirt](https://libvirt.org/html/libvirt-libvirt-domain.html#virDomainBlockResize),
-  adding the extend-only flag on libvirt 12.3 and later. On older versions the comparison relies
-  on Strato having exclusive control of the disk. Do not resize it concurrently outside Strato.
+  with the extend-only flag. Live growth requires libvirt 12.3 or later so the daemon can
+  reject a shrink even if another writer changes the size after the agent reads it. With
+  older versions, stop the VM or detach the disk to complete a pending grow.
+  A guest in S3 sleep allows read-only capacity checks. Growth waits for it to wake or stop.
   [QEMU's RBD driver](https://github.com/qemu/qemu/blob/master/block/rbd.c) resizes the image
   itself. The agent never runs an offline resize command alongside QEMU.
 - **Competing work** waits on the volume and VM queues, including volume snapshots and VM

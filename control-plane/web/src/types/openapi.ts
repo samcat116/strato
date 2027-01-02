@@ -1722,7 +1722,7 @@ export interface paths {
          *
          *     Growing the block device does **not** grow the filesystem on it. Expand the guest filesystem yourself afterwards (`resize2fs`, `xfs_growfs`, or the Windows equivalent); some guests also need a device rescan before they notice the new capacity.
          *
-         *     Supported QEMU disks grow online through libvirt. Other drivers may require shutdown or detach. Refetch the volume until its `conditions` converge and check `observedSize` before growing the guest filesystem.
+         *     Online growth requires a supported QEMU disk and libvirt 12.3 or later. Other setups may require shutdown or detach. Refetch the volume until its `conditions` converge and check `observedSize` before growing the guest filesystem.
          */
         post: operations["resizeVolume"];
         delete?: never;

@@ -92,7 +92,7 @@ export function ResizeVolumeDialog({
           <DialogDescription className="text-muted-foreground">
             {sizeSummary} Volumes can only grow.
             {volume.vmId &&
-              " Supported QEMU disks can grow while the VM runs. Other disks may need the VM to stop."}
+              " Online growth requires a supported QEMU disk and libvirt 12.3 or later. Other setups may need the VM to stop."}
             {" "}After the disk grows, expand the partition if needed and grow
             the filesystem inside the VM.
           </DialogDescription>

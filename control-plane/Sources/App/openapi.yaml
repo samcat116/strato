@@ -2902,7 +2902,7 @@ paths:
         they notice the new capacity.
 
 
-        Supported QEMU disks grow online through libvirt. Other drivers may
+        Online growth requires a supported QEMU disk and libvirt 12.3 or later. Other setups may
         require shutdown or detach. Refetch the volume until its
         `conditions` converge and check `observedSize` before growing the
         guest filesystem.
