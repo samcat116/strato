@@ -91,7 +91,8 @@ struct HostSoftwareDownload: Equatable, Sendable {
             let (tool, arguments) =
                 asset.name.hasSuffix(".zip")
                 ? ("/usr/bin/unzip", ["-o", "-q", archive, asset.member, "-d", directory])
-                : ("/usr/bin/tar", ["-xzf", archive, "-C", directory, asset.member])
+                // Root's tar would give the program to whoever built the release.
+                : ("/usr/bin/tar", ["--no-same-owner", "-xzf", archive, "-C", directory, asset.member])
             do {
                 try await host.run(tool, arguments)
             } catch {
