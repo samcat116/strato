@@ -330,7 +330,6 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         sandboxStoragePath: String,
         guestImagePath: String,
         firecrackerBinaryPath: String,
-        firecrackers: FirecrackerInstallations? = nil,
         jailer: SandboxJailerConfig,
         jailUIDAllocator: SandboxJailUIDAllocator,
         legacyJailerUIDBase: UInt32,
@@ -366,11 +365,9 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         self.sandboxStoragePath = sandboxStoragePath
         self.guestImagePath = guestImagePath
         self.firecrackerBinaryPath = firecrackerBinaryPath
-        self.firecrackers =
-            firecrackers
-            ?? FirecrackerInstallations(
-                main: FirecrackerInstallation(
-                    binaryPath: firecrackerBinaryPath, jailerPath: jailer.jailerBinaryPath))
+        self.firecrackers = FirecrackerInstallations(
+            main: FirecrackerInstallation(
+                binaryPath: firecrackerBinaryPath, jailerPath: jailer.jailerBinaryPath))
         self.jailerConfig = jailer
         self.jailUIDs = jailUIDAllocator
         self.legacyJailerUIDBase = legacyJailerUIDBase

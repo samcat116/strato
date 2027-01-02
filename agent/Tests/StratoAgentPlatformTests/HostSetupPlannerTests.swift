@@ -167,9 +167,11 @@ struct HostSetupPlannerTests {
         #expect(!change.needsOperator && change.optionalConflict == nil && change.optionalInterrupts == nil)
         #expect(change.summary.hasPrefix("Install Firecracker 1.19.0 for sandboxes."))
 
-        try setup.write("", to: "/usr/local/bin/firecracker")
-        #expect(try await report(setup).changes.isEmpty)
-        try setup.delete("/usr/local/bin/firecracker")
+        for path in ["/usr/local/bin/firecracker", "/root/.local/bin/firecracker"] {
+            try setup.write("", to: path)
+            #expect(try await report(setup).changes.isEmpty)
+            try setup.delete(path)
+        }
 
         let config = try setup.text(HostSetupPaths.agentConfig)
         try setup.write("firecracker_binary_path = \"/opt/fc/firecracker\"\n" + config, to: HostSetupPaths.agentConfig)
