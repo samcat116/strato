@@ -80,10 +80,13 @@ extension NetworkServiceLinux {
         let local = try await localChassisSystemID()
         try await ensureGatewayProbe(hosts: hosts.union([local]))
         guard gatewayWatchTask == nil else { return }
-        gatewayWatchTask = Task { [weak self] in
-            while !Task.isCancelled {
-                await self?.checkGateways(networkController: local)
-                try? await Task.sleep(for: .seconds(1))
+        // It decides from rows as they are now, not as the pass that starts it read them.
+        gatewayWatchTask = NorthboundPassReads.$currentPass.withValue(nil) {
+            Task { [weak self] in
+                while !Task.isCancelled {
+                    await self?.checkGateways(networkController: local)
+                    try? await Task.sleep(for: .seconds(1))
+                }
             }
         }
     }

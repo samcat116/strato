@@ -146,12 +146,16 @@ extension NetworkServiceLinux {
         let pass: AuthoritativeTopologyPass
         switch await admitTopologyWriter(networkController) {
         case .unfenced:
-            pass = await reconcileAuthoritativeTopology(
-                current: current, stale: stale, securityGroups: securityGroups, dnsZones: dnsZones)
-        case .fenced(let epoch):
-            pass = await withTopologyFence(epoch) {
+            pass = await withSharedPassReads {
                 await reconcileAuthoritativeTopology(
                     current: current, stale: stale, securityGroups: securityGroups, dnsZones: dnsZones)
+            }
+        case .fenced(let epoch):
+            pass = await withTopologyFence(epoch) {
+                await withSharedPassReads {
+                    await reconcileAuthoritativeTopology(
+                        current: current, stale: stale, securityGroups: securityGroups, dnsZones: dnsZones)
+                }
             }
         case .refused(let failure):
             // Not this agent's database to write this pass: no topology, DHCP,
@@ -857,6 +861,28 @@ extension NetworkServiceLinux {
     }
     #endif
 
+    /// Converges the DHCP rows of every network. A VM's start on any host can add
+    /// or change one, and nothing but the table tells. So the networks with DHCP
+    /// on share a read from just now, and so do those with DHCP off.
+    func convergeDHCP(for networks: [DesiredNetworkState]) async -> [ReconcileStepFailure] {
+        var failures: [ReconcileStepFailure] = []
+        for dhcpEnabled in [true, false] {
+            #if os(Linux)
+            forgetPassRead(\.dhcpOptions)
+            #endif
+            for network in networks where network.dhcpEnabled == dhcpEnabled {
+                if let failure = await attemptDHCPConvergence(for: network, dhcpEnabled: dhcpEnabled) {
+                    failures.append(
+                        ReconcileStepFailure(
+                            message: failure.message,
+                            classification: failure.classification,
+                            affectedNetworkIds: [validatedProtocolUUID(network.networkID)]))
+                }
+            }
+        }
+        return failures
+    }
+
     /// Best-effort per-network DHCP row convergence; a failing network is
     /// logged and left for the next full desired-state payload, like other
     /// reconcile steps.
@@ -1029,17 +1055,7 @@ extension NetworkServiceLinux {
         // createVMNetwork, so this is the path that reaches a live network
         // whose DHCP config changed — including deleting its rows when DHCP is
         // turned off (their weak refs clear every port's binding).
-        for network in current {
-            if let failure = await attemptDHCPConvergence(
-                for: network, dhcpEnabled: network.dhcpEnabled)
-            {
-                networkFailures.append(
-                    ReconcileStepFailure(
-                        message: failure.message,
-                        classification: failure.classification,
-                        affectedNetworkIds: [validatedProtocolUUID(network.networkID)]))
-            }
-        }
+        networkFailures.append(contentsOf: await convergeDHCP(for: current))
 
         // DNS zones (STR-39), converged here for the DHCP rows' reason and on
         // the same terms: records change when a VM anywhere in the site is
