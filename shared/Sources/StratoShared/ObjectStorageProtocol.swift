@@ -237,7 +237,9 @@ extension Strato_Agent_V1_DesiredObjectRole {
             let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
             url.query == nil, url.fragment == nil, url.path.hasSuffix("/api/public/identity")
         else { return false }
-        return issuer.wholeMatch(of: #/https://[A-Za-z0-9._:/-]+/#) != nil
+        // Allow RFC 3986 unreserved characters in the path. The literal issuer
+        // also forms the IAM provider ARN and condition keys, so exclude wildcards.
+        return issuer.wholeMatch(of: #/https://[A-Za-z0-9._:-]+/[A-Za-z0-9._~:/-]+/#) != nil
     }
 
     public static let maxServiceSubjects = 20
