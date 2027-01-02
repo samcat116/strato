@@ -866,13 +866,10 @@ struct ObservedStateApplier {
                     guard current == (try observed.securityGroupIds.values.map { try UUID(protocolString: $0) }) else {
                         return
                     }
-                    if isWaitingForPort(observed) {
-                        nic.securityGroupStatus = "pending"
-                        nic.securityGroupLastError = nil
-                        nic.securityGroupLastErrorAt = nil
-                    } else {
-                        recordMembership(observed, at: instant, on: nic)
-                    }
+                    let membership = PortMembership(observed, readsPortBack: true)
+                    nic.securityGroupStatus = membership.status
+                    nic.securityGroupLastError = membership.lastError
+                    nic.securityGroupLastErrorAt = membership.lastError == nil ? nil : instant.date
                     try await nic.save(on: tx)
                     // The reporting agent re-fetches on applied NIC evidence.
                     // This observation does not change desired state or its ETag.
@@ -892,19 +889,33 @@ struct ObservedStateApplier {
                     guard current == (try observed.securityGroupIds.values.map { try UUID(protocolString: $0) }) else {
                         return
                     }
-                    recordMembership(observed, at: instant, on: nic)
+                    let membership = PortMembership(observed, readsPortBack: false)
+                    nic.securityGroupStatus = membership.status
+                    nic.securityGroupLastError = membership.lastError
+                    nic.securityGroupLastErrorAt = membership.lastError == nil ? nil : instant.date
                     try await nic.save(on: tx)
                 }
             }
         }
     }
 
-    /// A blocked readback has no actuator error. Recognize the old agent's
-    /// cached pre-create diagnostic too.
-    private func isWaitingForPort(_ observed: ObservedPortMembershipState) -> Bool {
-        observed.status == .error && observed.optionalFailureClassification == .blocked
-            && (!observed.hasLastError
-                || observed.lastError == "logical switch port \(observed.portName) does not exist yet")
+    /// What an interface's row says after a membership observation was recorded.
+    private struct PortMembership: Equatable {
+        var status: String
+        var lastError: String?
+
+        init(status: String) { self.status = status }
+
+        /// A VM's agent reads its port back. A blocked readback has no actuator
+        /// error. Recognize the old agent's cached pre-create diagnostic too.
+        init(_ observed: ObservedPortMembershipState, readsPortBack: Bool) {
+            let isWaiting =
+                readsPortBack && observed.status == .error && observed.optionalFailureClassification == .blocked
+                && (!observed.hasLastError
+                    || observed.lastError == "logical switch port \(observed.portName) does not exist yet")
+            status = isWaiting ? "pending" : observed.status.protocolValue
+            lastError = isWaiting ? nil : observed.optionalLastError
+        }
     }
 
     /// Leaves out the observations that are on their interface's row already.
@@ -932,37 +943,9 @@ struct ObservedStateApplier {
         var sandboxStatus: [UUID: String] = [:]
         for nic in sandboxInterfaces { sandboxStatus[try nic.requireID()] = nic.securityGroupStatus }
         return zip(ids, observations).compactMap { id, observed in
-            if let status = vmStatus[id] {
-                let waiting = isWaitingForPort(observed)
-                let known =
-                    waiting ? status == "pending" : !observed.hasLastError && status == observed.status.protocolValue
-                return known ? nil : observed
-            }
-            if let status = sandboxStatus[id], !observed.hasLastError, status == observed.status.protocolValue {
-                return nil
-            }
-            return observed
+            let recorded = (vmStatus[id] ?? sandboxStatus[id]).map(PortMembership.init(status:))
+            return recorded == PortMembership(observed, readsPortBack: vmStatus[id] != nil) ? nil : observed
         }
-    }
-
-    private func recordMembership(
-        _ observed: ObservedPortMembershipState,
-        at instant: ClusterInstant,
-        on nic: VMNetworkInterface
-    ) {
-        nic.securityGroupStatus = observed.status.protocolValue
-        nic.securityGroupLastError = observed.optionalLastError
-        nic.securityGroupLastErrorAt = !observed.hasLastError ? nil : instant.date
-    }
-
-    private func recordMembership(
-        _ observed: ObservedPortMembershipState,
-        at instant: ClusterInstant,
-        on nic: SandboxNetworkInterface
-    ) {
-        nic.securityGroupStatus = observed.status.protocolValue
-        nic.securityGroupLastError = observed.optionalLastError
-        nic.securityGroupLastErrorAt = !observed.hasLastError ? nil : instant.date
     }
 
     // MARK: - Unrecognized workloads (STR-98)

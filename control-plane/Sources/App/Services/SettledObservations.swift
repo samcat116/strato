@@ -161,9 +161,7 @@ struct InventoryVersions: Sendable {
                         LEFT JOIN ceph_project_accesses a ON a.id = p.ceph_project_access_id
                         WHERE p.id = d.pool_id), '')),
                 d.vm_id
-            FROM volumes d
-            WHERE d.id IN (SELECT volume_id FROM volume_replicas WHERE agent_id = \(bind: agentID))
-                OR d.reconciler_agent_id = \(bind: agentID)
+            FROM volumes d WHERE \(VolumeService.isPlaced(onAgent: agentID))
             UNION ALL
             SELECT 'volume_snapshot', s.id, s.xmin::text, '', NULL
             FROM volume_snapshots s WHERE s.agent_id = \(bind: agentID)
@@ -207,7 +205,7 @@ struct InventoryVersions: Sendable {
 /// anything for its convergence, as the row holds it.
 struct VMTelemetry: Sendable {
     private var resources: WorkloadResourceTelemetry?
-    private var memory: VMMemoryStats?
+    private var memory: Memory
     private var guestAgent: GuestAgentObservation?
     private var guestIdentity: GuestIdentityObservation?
     private let guestAgentEnabled: Bool
@@ -219,15 +217,26 @@ struct VMTelemetry: Sendable {
         guestIdentity = vm.guestIdentityObservation
         guestAgentEnabled = vm.guestAgentEnabled
         guestIdentityEnabled = vm.guestIdentityEnabled
-        guard
-            vm.guestMemoryTotalBytes != nil || vm.guestMemoryAvailableBytes != nil
-                || vm.guestMemoryBalloonActualBytes != nil
-        else { return }
-        var stats = VMMemoryStats()
-        stats.optionalTotalBytes = vm.guestMemoryTotalBytes
-        stats.optionalAvailableBytes = vm.guestMemoryAvailableBytes
-        stats.optionalBalloonActualBytes = vm.guestMemoryBalloonActualBytes
-        memory = stats
+        memory = Memory(vm)
+    }
+
+    /// The balloon statistics as the row holds them.
+    struct Memory: Encodable, Equatable, Sendable {
+        let total: Int64?
+        let available: Int64?
+        let balloon: Int64?
+
+        init(_ vm: VM) {
+            total = vm.guestMemoryTotalBytes
+            available = vm.guestMemoryAvailableBytes
+            balloon = vm.guestMemoryBalloonActualBytes
+        }
+
+        init(_ stats: VMMemoryStats) {
+            total = stats.optionalTotalBytes
+            available = stats.optionalAvailableBytes
+            balloon = stats.optionalBalloonActualBytes
+        }
     }
 
     /// One VM's new telemetry. What is nil stays as it is in the row.
@@ -238,12 +247,6 @@ struct VMTelemetry: Sendable {
         var memory: Memory?
         var guestAgent: GuestAgentObservation?
         var guestIdentity: GuestIdentityObservation?
-
-        struct Memory: Encodable, Sendable {
-            let total: Int64?
-            let available: Int64?
-            let balloon: Int64?
-        }
 
         var isEmpty: Bool { resources == nil && memory == nil && guestAgent == nil && guestIdentity == nil }
     }
@@ -256,18 +259,12 @@ struct VMTelemetry: Sendable {
             resources = new
             change.resources = new
         }
-        if let new = observed.optionalMemoryStats,
-            new.optionalTotalBytes != memory?.optionalTotalBytes
-                || new.optionalAvailableBytes != memory?.optionalAvailableBytes
-                || new.optionalBalloonActualBytes != memory?.optionalBalloonActualBytes
-        {
+        if let new = observed.optionalMemoryStats.map(Memory.init), new != memory {
             memory = new
-            change.memory = .init(
-                total: new.optionalTotalBytes, available: new.optionalAvailableBytes,
-                balloon: new.optionalBalloonActualBytes)
+            change.memory = new
         }
         if guestAgentEnabled, observed.status == .running, let new = observed.optionalGuestAgentObservation,
-            new.checkedAt.date > (guestAgent?.checkedAt.date ?? .distantPast)
+            ObservedStateApplier.replaces(guestAgent, with: new)
         {
             guestAgent = new
             change.guestAgent = new

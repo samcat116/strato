@@ -118,25 +118,28 @@ enum VolumeService {
                     .map(\.$volume.id)))
     }
 
-    /// The configured I/O limits of the volumes that `volumes(onAgent:)`
-    /// returns, without loading them: every report asks for these.
+    /// The SQL condition on `volumes d` for what `volumes(onAgent:)` returns, for
+    /// reads that run with every report and need only a few columns.
+    static func isPlaced(onAgent agentId: String) -> SQLQueryString {
+        """
+        (EXISTS (
+                SELECT 1 FROM volume_replicas placed WHERE placed.volume_id = d.id AND placed.agent_id = \(bind: agentId)
+                    AND (d.desired_status = \(bind: DesiredVolumeStatus.absent.protocolValue)
+                        OR placed.state IN (\(binds: authoritativeReplicaStates.map(\.rawValue)))))
+            OR (d.reconciler_agent_id = \(bind: agentId)
+                AND d.pool_id IN (SELECT id FROM storage_pools WHERE mode = \(bind: StoragePoolMode.ceph.rawValue))))
+        """
+    }
+
+    /// The configured I/O limits of an agent's volumes.
     static func ioLimits(onAgent agentId: String, on db: any Database) async throws -> [UUID: VolumeIOLimits?] {
         struct Record: Decodable {
             let id: UUID
             let iops_total: Int64?
             let bps_total: Int64?
         }
-        let authoritative = authoritativeReplicaStates.map(\.rawValue)
         let records = try await db.requireSQL().raw(
-            """
-            SELECT v.id, v.iops_total, v.bps_total FROM volumes v
-            WHERE EXISTS (
-                    SELECT 1 FROM volume_replicas r WHERE r.volume_id = v.id AND r.agent_id = \(bind: agentId)
-                        AND (v.desired_status = \(bind: DesiredVolumeStatus.absent.protocolValue)
-                            OR r.state IN (\(binds: authoritative))))
-                OR (v.reconciler_agent_id = \(bind: agentId)
-                    AND v.pool_id IN (SELECT id FROM storage_pools WHERE mode = \(bind: StoragePoolMode.ceph.rawValue)))
-            """
+            "SELECT d.id, d.iops_total, d.bps_total FROM volumes d WHERE \(isPlaced(onAgent: agentId))"
         ).all(decoding: Record.self)
         return Dictionary(
             records.map { ($0.id, VolumeIOLimits.normalized(iopsTotal: $0.iops_total, bpsTotal: $0.bps_total)) },

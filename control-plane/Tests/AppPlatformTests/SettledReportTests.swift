@@ -435,8 +435,8 @@ struct SettledReportTests {
         }
     }
 
-    @Test("The I/O limits for the metrics come from the same volumes as the reconciliation")
-    func ioLimitsCoverPlacedVolumes() async throws {
+    @Test("The versions and the I/O limits cover the same volumes as the reconciliation")
+    func shortReadsCoverPlacedVolumes() async throws {
         try await withHost { host in
             let limited = try #require(try await Volume.find(host.guests[0].volumeID, on: host.app.db))
             limited.iopsTotal = 500
@@ -451,6 +451,15 @@ struct SettledReportTests {
             let volumes = try await VolumeService.volumes(onAgent: host.agentID, on: host.app.db)
             #expect(Set(limits.keys) == Set(volumes.compactMap(\.id)))
             #expect(limits.count == 2)
+            let versions = try await InventoryVersions.read(onAgent: host.agentID, on: host.app.db)
+            #expect(versions.ids(.volume) == Set(limits.keys))
+
+            // Deleting a volume also covers its copies that are out of use.
+            let deleted = try #require(try await Volume.find(host.guests[1].volumeID, on: host.app.db))
+            deleted.setFixtureDesiredStatus(.absent)
+            try await deleted.save(on: host.app.db)
+            #expect(try await VolumeService.ioLimits(onAgent: host.agentID, on: host.app.db).count == 3)
+            #expect(try await VolumeService.volumes(onAgent: host.agentID, on: host.app.db).count == 3)
             #expect(limits[host.guests[0].volumeID] == VolumeIOLimits(iopsTotal: 500, bpsTotal: nil))
         }
     }
