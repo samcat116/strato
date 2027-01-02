@@ -132,6 +132,11 @@ extension Agent {
                 claim = nil
             }
             defer { capacityAdmissionLedger.release(claim) }
+            // Planning preceded lane acquisition and the storage probes above.
+            // A migration may have claimed the disk in the meantime.
+            guard await presenceIsComplete(), !(await liveMigrationFreeze()).coversVolumeCapture(desired) else {
+                throw ConvergenceError.blocked("volume snapshot is waiting for confirmed migration and host state")
+            }
             let path = try await backend.createSnapshot(
                 volumeId: parentId, snapshotId: snapshotId, attachment: disk)
             facts = ObservedSnapshotFacts(
