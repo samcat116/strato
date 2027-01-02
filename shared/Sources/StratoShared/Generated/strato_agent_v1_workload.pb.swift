@@ -15895,7 +15895,8 @@ public nonisolated struct Strato_Agent_V1_HypervisorSupport: Sendable {
   /// Every installed version that can load a snapshot, `version` included.
   /// Firecracker versions sit side by side, and a snapshot loads in the one
   /// that took it (#1976). Absence comes from an agent that only uses
-  /// `version`, so it must be treated as that one alone.
+  /// `version`, so it must be treated as that one alone. `unknown` stands for a
+  /// program that did not say its version when it was asked.
   /// Optional:
   public var installedVersions: Strato_Agent_V1_HypervisorSupportInstalledVersionsSection {
     get {_installedVersions ?? Strato_Agent_V1_HypervisorSupportInstalledVersionsSection()}
@@ -17956,6 +17957,7 @@ public nonisolated struct Strato_Agent_V1_ObservedSandboxState: @unchecked Senda
   public mutating func clearSuspensionStorageReservedBytes() {_uniqueStorage()._suspensionStorageReservedBytes = nil}
 
   /// Next capture estimate, based on actual local files; absence means unsupported/unavailable.
+  /// 0 means that this host could not load the checkpoint again, so nothing may ask for one.
   /// Optional:
   public var suspensionStorageEstimateBytes: Int64 {
     get {_storage._suspensionStorageEstimateBytes ?? 0}

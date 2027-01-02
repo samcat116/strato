@@ -93,6 +93,11 @@ struct HostSetupInstallerTests {
                 == ["firecracker", "jailer"])
         #expect(await setup.host.version(of: "\(directory)/firecracker") == "1.19.0")
         #expect(await setup.host.version(of: "\(directory)/jailer") == "1.19.0")
+        // Root runs them, so they don't belong to the user from the archive.
+        for program in ["firecracker", "jailer"] {
+            let attributes = try FileManager.default.attributesOfItem(atPath: "\(setup.root)\(directory)/\(program)")
+            #expect((attributes[.ownerAccountID] as? NSNumber)?.uint32Value == geteuid())
+        }
         #expect(try setup.text("\(earlier)/firecracker") == "earlier")
         // The agent and its VMs go on as they are.
         #expect(setup.commands.isEmpty)

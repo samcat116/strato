@@ -184,6 +184,36 @@ struct HostSetupPlannerTests {
         #expect(try await report(setup).changes.isEmpty)
     }
 
+    @Test("Programs and guest files that belong to another user go back to root")
+    func owners() async throws {
+        var setup = try upToDateHost()
+        defer { setup.remove() }
+        let directory = FirecrackerInstallations.directory(ofVersion: "1.16.2")
+        let files = [
+            "/usr/local/bin/strato-agent", "\(directory)/firecracker", "\(directory)/jailer",
+            "/usr/local/bin/strato-agent.prev", "/var/lib/strato/sandbox/guest/vmlinux",
+        ]
+        for file in files { try setup.write("", to: file) }
+        #expect(try await report(setup).changes.isEmpty)
+
+        for file in files { setup.owners[file] = 14_133_424 }
+        // Something else put this one there.
+        try FileManager.default.createSymbolicLink(
+            atPath: setup.root + "/usr/local/bin/coredns", withDestinationPath: "/opt/coredns")
+        setup.owners["/usr/local/bin/coredns"] = 1000
+        let planner = try #require(
+            try await HostSetupPlanner.planner(for: setup.host, architecture: .x86_64))
+        let step = try #require(await planner.steps().first)
+        #expect(step.change.id == "program-owners")
+        #expect(
+            step.change.summary
+                == "Give these files back to root, because another user ID owns them: "
+                + "firecracker, jailer, strato-agent, the sandbox guest image.")
+        // VMs notice nothing, so Strato may do it by itself.
+        #expect(!step.change.needsOperator && step.change.optionalInterrupts == nil)
+        #expect(step.actions == [.run("/usr/bin/chown", ["root:root"] + files)])
+    }
+
     @Test("CoreDNS from a path in the agent's config is the operator's")
     func ownCoreDNS() async throws {
         var setup = try upToDateHost()

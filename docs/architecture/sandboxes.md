@@ -930,7 +930,11 @@ checkpoint back over a live microVM is an edge rather than a state, so it is
 counted: `DesiredSandboxState.restore` carries a monotonic generation and the
 snapshot to load, and the agent applies it once against the record it keeps in
 its own durable manifest — a dropped or replayed sync converges rather than
-rewinding the guest twice. Restore pins to the snapshot's agent —
+rewinding the guest twice. A restore is refused with a `409` when the host's agent
+reports no Firecracker version that can load the snapshot. If the agent refuses or
+fails one later and the sandbox runs on, the next stop or restart withdraws it: the
+entry no longer names a restore, and the counter stays. A restore that is still under
+way is never withdrawn. Restore pins to the snapshot's agent —
 until the snapshot is exported (see
 [Snapshot mobility](#snapshot-mobility)) — and flips desired state to
 `running` in the same transaction (IPAM allocations stay held while

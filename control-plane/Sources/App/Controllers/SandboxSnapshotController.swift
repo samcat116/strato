@@ -332,6 +332,10 @@ extension SandboxController {
             guard (try snapshot.exportedArtifactDescriptors()) != nil else {
                 throw Abort(.conflict, reason: "Snapshot's exported copy is incomplete; re-export it")
             }
+        } else if let blocker = SandboxSnapshotCompatibility.inPlaceRestoreBlocker(
+            snapshot: snapshot, target: targetAgent)
+        {
+            throw Abort(.conflict, reason: blocker)
         }
 
         let accepted = try await req.resourceMutation.accept(

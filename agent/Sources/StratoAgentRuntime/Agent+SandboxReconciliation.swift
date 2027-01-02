@@ -1041,7 +1041,15 @@ extension Agent {
                     exitCode = await runtime.exitCode(sandboxId: sandboxId)
                 }
             }
-            let storage = try? await sandboxRuntime?.suspensionStorage(sandboxId: sandboxId)
+            let storageEstimate: Int64?
+            do {
+                storageEstimate = try await sandboxRuntime?.suspensionStorage(sandboxId: sandboxId).requestedBytes
+            } catch SandboxRuntimeError.snapshotNeedsFirecracker {
+                // Says so, or the control plane would go by the last estimate.
+                storageEstimate = 0
+            } catch {
+                storageEstimate = nil
+            }
             // Facts first: the record must be at least as new as the generation
             // its evidence is reported for.
             let facts = await reconciler.facts(for: sandboxId, kind: .sandbox)
@@ -1063,7 +1071,7 @@ extension Agent {
                     suspensionStorageReservedBytes: record.map {
                         max($0.checkpointBytes, $0.storageReservationBytes ?? 0)
                     } ?? 0,
-                    suspensionStorageEstimateBytes: storage?.requestedBytes
+                    suspensionStorageEstimateBytes: storageEstimate
                 ))
             reported.insert(sandboxId)
         }

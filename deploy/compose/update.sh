@@ -258,13 +258,13 @@ download_files() { # VERSION DIR
   mkdir -p "$2"
   if [[ "$1" == main-* ]]; then
     url="https://codeload.github.com/$REPOSITORY/tar.gz/refs/tags/$1"
-    curl -fsSL "$url" | tar -xzf - -C "$2" --strip-components=3 "strato-$1/deploy/compose" || return 1
+    curl -fsSL "$url" | tar --no-same-owner -xzf - -C "$2" --strip-components=3 "strato-$1/deploy/compose" || return 1
     # As a release does, so that the next update knows whose files these are.
     sed "s/STRATO_VERSION:-main}/STRATO_VERSION:-$1}/g" "$2/docker-compose.yml" > "$2/docker-compose.yml.new"
     mv "$2/docker-compose.yml.new" "$2/docker-compose.yml"
   else
     url="https://github.com/$REPOSITORY/releases/download/$1/strato-${1#v}-compose.tar.gz"
-    curl -fsSL "$url" | tar -xzf - -C "$2" --strip-components=1 || return 1
+    curl -fsSL "$url" | tar --no-same-owner -xzf - -C "$2" --strip-components=1 || return 1
   fi
 }
 

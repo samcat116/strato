@@ -22,6 +22,10 @@ image has.
 | `{"suspend": true}` | Requires suspension. Returns the refusal instead of pausing: `409` without an estimate, `403` over quota |
 | `{"suspend": false}` | Always pauses |
 
+The agent reports an estimate of 0 for a sandbox whose checkpoint it couldn't load
+again, because the [Firecracker version](../deployment/agents.md#sandboxes-and-firecracker)
+that the sandbox runs in is gone from the host. That counts as no estimate.
+
 The agent makes the final capacity decision. If the host filled up since its last
 report, or `{"suspend": true}` skipped the check, the agent's refusal shows on
 the sandbox, and the agent tries again until the stop's convergence deadline.

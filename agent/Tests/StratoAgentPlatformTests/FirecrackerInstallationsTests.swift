@@ -1,5 +1,6 @@
 import Foundation
 import StratoAgentTestSupport
+import StratoShared
 import Testing
 
 @testable import StratoAgentCore
@@ -151,5 +152,32 @@ struct FirecrackerInstallationsTests {
             )
             #expect(FirecrackerInstallations.installedBinary(preferring: "1.20.0", in: "\(root)/none") == nil)
         }
+    }
+
+    @Test("A host says before a checkpoint whether it could load that again")
+    func obstacle() async throws {
+        try await withHost { root, installations, _ in
+            for version in ["1.19.0", "1.16.2", "1.17.0", "1.99.0"] {
+                #expect(await installations.obstacle(toLoadingFrom: version) == nil)
+            }
+            try FileManager.default.removeItem(atPath: "\(root)/1.16.2")
+            guard
+                case .snapshotNeedsFirecracker("1.16.2", "1.19.0") =
+                    await installations.obstacle(toLoadingFrom: "1.16.2")
+            else {
+                Issue.record("1.16.2 is gone")
+                return
+            }
+            // A program that doesn't answer may be the right one.
+            try installScript("#!/bin/sh\nexit 1\n", at: "\(root)/1.18.0/firecracker")
+            #expect(await installations.obstacle(toLoadingFrom: "1.16.2") == nil)
+            #expect(await installations.installedVersions() == ["1.19.0", "unknown"])
+        }
+    }
+
+    @Test("The state format of the version that Strato installs is known")
+    func pinnedFormat() throws {
+        let version = try #require(HostSoftwareCatalog.firecracker.release?.version)
+        #expect(FirecrackerSnapshotFeatures.canLoad(snapshotFrom: "1.16.2", with: [version]) != nil)
     }
 }

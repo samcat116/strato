@@ -254,9 +254,14 @@ struct AgentUpdaterTests {
         try write("new build", to: stage + "/strato-agent", executable: true)
         try write("not the agent", to: stage + "/strato-control-plane", executable: true)
         let tarball = dir + "/strato-test.tar.gz"
+        #if os(Linux)
+        let owner = ["--owner=14133424", "--group=100", "--numeric-owner"]
+        #else
+        let owner: [String] = []
+        #endif
         let tar = try await ProcessRunner.run(
             executableURL: URL(fileURLWithPath: "/usr/bin/tar"),
-            arguments: ["-czf", tarball, "-C", stage, "strato-agent", "strato-control-plane"]
+            arguments: owner + ["-czf", tarball, "-C", stage, "strato-agent", "strato-control-plane"]
         )
         #expect(tar.terminationStatus == 0)
         let tarballDigest = try AgentUpdater.sha256Hex(ofFileAt: tarball)
@@ -280,6 +285,9 @@ struct AgentUpdaterTests {
         #expect(swappedBinary == "new build")
         let preservedBinary = try String(contentsOfFile: outcome.previousBinaryPath, encoding: .utf8)
         #expect(preservedBinary == "old build")
+        // Not the user that the archive names, who could replace what root runs.
+        let attributes = try FileManager.default.attributesOfItem(atPath: outcome.binaryPath)
+        #expect((attributes[.ownerAccountID] as? NSNumber)?.uint32Value == geteuid())
     }
 
     @Test("Tarball missing the agent member fails cleanly")

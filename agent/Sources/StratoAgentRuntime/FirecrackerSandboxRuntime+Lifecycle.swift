@@ -1518,6 +1518,9 @@ extension FirecrackerSandboxRuntime {
             guard await confirmMicroVMLost(sandboxId: sandboxId) else { return .unknown }
             return sandboxes[sandboxId]?.lastExitCode != nil ? .exited : .stopped
         }
+        if sandboxes[sandboxId]?.manager === managed.manager {
+            sandboxes[sandboxId]?.firecrackerVersion = info.vmlinuxVersion
+        }
         return await mappedStatus(instance: info.state, udsPath: managed.vsockUdsPath, sandboxId: sandboxId)
     }
 

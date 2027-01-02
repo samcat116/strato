@@ -1071,7 +1071,8 @@ install_sandbox_guest() {
   fi
 
   install -d "$SANDBOX_GUEST_DIR"
-  tar xzf "${tmp}/${asset}" -C "$SANDBOX_GUEST_DIR" \
+  # Root's tar would give the files to whoever built the release.
+  tar --no-same-owner -xzf "${tmp}/${asset}" -C "$SANDBOX_GUEST_DIR" \
     || die "failed to extract ${asset} into ${SANDBOX_GUEST_DIR}"
   log "Installed sandbox guest image to ${SANDBOX_GUEST_DIR}"
 }

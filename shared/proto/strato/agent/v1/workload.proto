@@ -4205,7 +4205,8 @@ message HypervisorSupport {
   // Every installed version that can load a snapshot, `version` included.
   // Firecracker versions sit side by side, and a snapshot loads in the one
   // that took it (#1976). Absence comes from an agent that only uses
-  // `version`, so it must be treated as that one alone.
+  // `version`, so it must be treated as that one alone. `unknown` stands for a
+  // program that did not say its version when it was asked.
   // Optional:
   HypervisorSupportInstalledVersionsSection installed_versions = 15;
 }
@@ -5180,6 +5181,7 @@ message ObservedSandboxState {
   // Optional:
   optional int64 suspension_storage_reserved_bytes = 12;
   // Next capture estimate, based on actual local files; absence means unsupported/unavailable.
+  // 0 means that this host could not load the checkpoint again, so nothing may ask for one.
   // Optional:
   optional int64 suspension_storage_estimate_bytes = 13;
   // Amount included in this report’s coherent host resource snapshot, including provisional claims.
