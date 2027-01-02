@@ -233,15 +233,20 @@ struct WaitingReportTests {
             old = new.settingSequence(1)
             #expect(new.saysEverything(in: old), "\(outcome)")
         }
-        for outcome in [Outcome.vm, .volume] {
+        for outcome in [Outcome.vm, .volume, .snapshotFailure] {
             var (old, new) = Self.reports(with: outcome)
             outcome.add(to: &new)
             #expect(new.saysEverything(in: old), "\(outcome)")
             for index in old.vms.values.indices { old.vms.values[index].guestInfo = .init() }
             for index in old.volumes.values.indices { old.volumes.values[index].sizeBytes = 1 }
+            for index in old.snapshots.values.indices {
+                old.snapshots.values[index].facts = .with { $0.currentSizeBytes = 1 }
+                new.snapshots.values[index].facts = .with { $0.sizeBytes = 1 }
+            }
             #expect(!new.saysEverything(in: old), "\(outcome)")
             for index in new.vms.values.indices { new.vms.values[index].guestInfo = .init() }
             for index in new.volumes.values.indices { new.volumes.values[index].sizeBytes = 2 }
+            for index in new.snapshots.values.indices { new.snapshots.values[index].facts.currentSizeBytes = 2 }
             #expect(new.saysEverything(in: old), "\(outcome)")
         }
     }

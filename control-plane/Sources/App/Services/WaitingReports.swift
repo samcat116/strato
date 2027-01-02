@@ -110,7 +110,15 @@ extension ObservedStateReport {
                         ])
             }
             && Self.covers(old.snapshots.values, by: snapshots.values, id: \.snapshotID) { old, new in
-                new.outcome.keeps(old.outcome) && Self.hasFacts(of: old, new, [\.hasFacts])
+                new.outcome.keeps(old.outcome)
+                    && Self.hasFacts(
+                        of: old, new,
+                        [
+                            \.hasFacts, \.facts.hasSizeBytes, \.facts.hasCurrentSizeBytes, \.facts.hasStoragePath,
+                            \.facts.hasArchitecture, \.facts.hasQemuVersion, \.facts.hasFirecrackerVersion,
+                            \.facts.hasGuestControlProtocolVersion, \.facts.hasForkLayoutVersion,
+                            \.facts.hasCpuTemplate, \.facts.hasGuestCredentialNotAfter, \.facts.hasExportSizeBytes,
+                        ])
             }
             // A health report only lists the load balancers that changed.
             && Self.covers(old.loadBalancers.values, by: loadBalancers.values, id: \.id)
