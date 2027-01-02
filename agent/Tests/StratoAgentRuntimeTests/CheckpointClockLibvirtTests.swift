@@ -28,7 +28,8 @@ struct CheckpointClockLibvirtTests {
         _ = try await service.checkpointVM(vmId: domain, snapshotId: snapshot)
         do {
             try await Task.sleep(for: .seconds(8))
-            #expect(try await service.restoreVM(vmId: domain, snapshotId: snapshot) == .set)
+            try await service.restoreVM(vmId: domain, snapshotId: snapshot)
+            #expect(await service.setGuestClock(vmId: domain) == .set)
         } catch {
             try? await service.deleteVMCheckpoint(vmId: domain, snapshotId: snapshot)
             throw error

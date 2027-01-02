@@ -2729,7 +2729,7 @@ actor LibvirtService: HypervisorService {
     /// before it has anywhere to load into: reverting a `SHUTOFF` domain to a
     /// system checkpoint starts it, so "checkpoint → stop → restart the agent →
     /// restore" needs nothing remembered here either.
-    func restoreVM(vmId: String, snapshotId: String) async throws -> GuestClockSync.Outcome {
+    func restoreVM(vmId: String, snapshotId: String) async throws {
         try await perform("restore", vmId: vmId) {
             let dom = try await domain(vmId)
             let definition = try await inactiveDomainXML(dom, vmId: vmId)
@@ -2792,26 +2792,41 @@ actor LibvirtService: HypervisorService {
                 "libvirt domain restored from checkpoint",
                 metadata: ["strato.vm.id": .string(vmId), "snapshotId": .string(snapshotId)])
         }
-        // The guest runs by now, so nothing here makes the restore fail: trying it
-        // again would rewind the guest a second time.
-        return await GuestClockSync.run {
+    }
+
+    /// Sets a running guest's clock through its QEMU guest agent.
+    func setGuestClock(vmId: String) async -> GuestClockSync.Outcome {
+        await GuestClockSync.run {
             let dom = try await domain(vmId)
-            try await call(
-                "libvirt-set-guest-time", vmId: vmId, seconds: StageBudget.guestClockSeconds
-            ) { client, deadline in
-                let now = Date().timeIntervalSince1970
-                try await client.domainSetTime(
-                    dom: dom, seconds: Int64(now), nseconds: UInt32(now.truncatingRemainder(dividingBy: 1) * 1e9),
-                    flags: 0, deadline: deadline)
+            try await GuestClockSync.setThroughQEMUAgent {
+                try await call(
+                    "libvirt-set-guest-time", vmId: vmId, seconds: StageBudget.guestClockSeconds
+                ) { client, deadline in
+                    let now = Date().timeIntervalSince1970
+                    try await client.domainSetTime(
+                        dom: dom, seconds: Int64(now), nseconds: UInt32(now.truncatingRemainder(dividingBy: 1) * 1e9),
+                        flags: 0, deadline: deadline)
+                }
+            } guestTime: {
+                let time = try await call(
+                    "libvirt-get-guest-time", vmId: vmId, seconds: StageBudget.guestClockSeconds
+                ) { client, deadline in
+                    try await client.domainGetTime(dom: dom, flags: 0, deadline: deadline)
+                }
+                return Date(timeIntervalSince1970: TimeInterval(time.seconds) + TimeInterval(time.nseconds) / 1e9)
+            } runCommand: { argv in
+                try await GuestCommand.runThroughQEMUAgent(
+                    argv, timeout: .seconds(StageBudget.guestAgentSeconds)
+                ) { command in
+                    try await call(
+                        "libvirt-guest-agent-command", vmId: vmId, seconds: StageBudget.guestClockSeconds
+                    ) { client, deadline in
+                        try await client.qemuDomainAgentCommand(
+                            dom: dom, cmd: command, timeout: Int32(StageBudget.guestAgentSeconds), flags: 0,
+                            deadline: deadline)
+                    }
+                }
             }
-        } guestTime: {
-            let dom = try await domain(vmId)
-            let time = try await call(
-                "libvirt-get-guest-time", vmId: vmId, seconds: StageBudget.guestClockSeconds
-            ) { client, deadline in
-                try await client.domainGetTime(dom: dom, flags: 0, deadline: deadline)
-            }
-            return Date(timeIntervalSince1970: TimeInterval(time.seconds) + TimeInterval(time.nseconds) / 1e9)
         }
     }
 

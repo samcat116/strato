@@ -37,8 +37,6 @@ struct GuestClockSyncTests {
         let outcome = await GuestClockSync.run(on: clock) {
             calls += 1
             if calls < 4 { throw libvirtError(.agentUnresponsive) }
-        } guestTime: {
-            .distantPast
         }
         #expect(outcome == .set)
         #expect(calls == 4)
@@ -49,13 +47,8 @@ struct GuestClockSyncTests {
         let clock = ManualClock()
         let outcome = await GuestClockSync.run(on: clock) {
             throw libvirtError(.agentUnresponsive)
-        } guestTime: {
-            throw libvirtError(.agentUnresponsive)
         }
-        guard case .notSet = outcome else {
-            Issue.record("the clock can't have been set")
-            return
-        }
+        #expect(outcome == .notSet("from the daemon"))
         #expect(clock.now.offset <= GuestClockSync.window + GuestClockSync.pause)
     }
 
@@ -66,8 +59,6 @@ struct GuestClockSyncTests {
         let outcome = await GuestClockSync.run(on: clock) {
             calls += 1
             if calls == 1 { clock.advance(by: .seconds(4)) }
-        } guestTime: {
-            .distantPast
         }
         #expect(outcome == .set)
         #expect(calls == 2)
@@ -79,25 +70,47 @@ struct GuestClockSyncTests {
         let outcome = await GuestClockSync.run(on: ManualClock()) {
             calls += 1
             throw libvirtError(.operationInvalid)
-        } guestTime: {
-            .now
         }
-        #expect(outcome != .set)
+        #expect(outcome == .notSet("from the daemon"))
         #expect(calls == 1)
     }
 
     @Test(
-        "An agent that sets the clock and then fails for want of hwclock has set it",
-        arguments: [(TimeInterval(0), true), (-34, false)])
-    func noHardwareClock(offset: TimeInterval, isSet: Bool) async {
-        var calls = 0
-        let outcome = await GuestClockSync.run(on: ManualClock()) {
-            calls += 1
+        "An agent without hwclock that refuses runs date, and one that set the clock anyway doesn't",
+        arguments: [(TimeInterval(0), false), (-34, true)])
+    func noHardwareClock(offset: TimeInterval, runsCommand: Bool) async throws {
+        var commands: [[String]] = []
+        try await GuestClockSync.setThroughQEMUAgent {
             throw libvirtError(.agentCommandFailed)
         } guestTime: {
             Date(timeIntervalSinceNow: offset)
+        } runCommand: {
+            commands.append($0)
         }
-        #expect((outcome == .set) == isSet)
-        #expect(calls == 1)
+        #expect(commands.count == (runsCommand ? 1 : 0))
+        if let time = commands.first?.last {
+            #expect(abs(try #require(TimeInterval(time.dropFirst())) - Date().timeIntervalSince1970) < 5)
+        }
+    }
+
+    @Test("A guest that refuses both says why")
+    func refusesBoth() async {
+        let outcome = await GuestClockSync.run(on: ManualClock()) {
+            try await GuestClockSync.setThroughQEMUAgent {
+                throw libvirtError(.agentCommandFailed)
+            } guestTime: {
+                .distantPast
+            } runCommand: { _ in
+                throw GuestCommand.Failure.exit(command: "date", code: 1)
+            }
+        }
+        #expect(outcome == .notSet("from the daemon; 'date' ended with exit code 1"))
+    }
+
+    @Test("The command gives the time in UTC, whatever the guest's settings")
+    func command() {
+        #expect(
+            GuestClockSync.command(for: Date(timeIntervalSince1970: 1_700_000_000.25))
+                == ["date", "-u", "-s", "@1700000000.250"])
     }
 }

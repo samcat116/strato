@@ -1069,19 +1069,36 @@ extension Agent: ReconcileActuator {
         guard let desired = item.desired, desired.hasRestore else {
             throw HypervisorServiceError.invalidConfiguration("restore work item without a restore nonce")
         }
-        let clock = try await reconcileService(for: item.id).restoreVM(
-            vmId: item.id, snapshotId: desired.restore.snapshotID)
+        let service = try reconcileService(for: item.id)
+        try await service.restoreVM(vmId: item.id, snapshotId: desired.restore.snapshotID)
         await sendVMLog(
             vmId: item.id, level: .info, eventType: .operation,
             message: "VM restored from checkpoint \(desired.restore.snapshotID)",
             operation: "restore")
-        if case .notSet(let reason) = clock {
+        // The guest runs by now, so nothing here makes the restore fail: trying it
+        // again would rewind the guest a second time.
+        if case .notSet(let reason) = await setGuestClock(vmId: item.id, service: service) {
             await sendVMLog(
                 vmId: item.id, level: .warning, eventType: .operation,
-                message: "The VM's clock still shows the time of the checkpoint, because its guest agent couldn't "
-                    + "set it (\(reason)). It stays behind until the guest synchronizes its time",
+                message: "The VM's clock still shows the time of the checkpoint, because no guest agent could set "
+                    + "it (\(reason)). It stays behind until the guest synchronizes its time",
                 operation: "restore")
         }
+    }
+
+    /// The Strato guest agent comes first: where a VM should have one it answers at
+    /// once, and it can set the clock in every guest. QEMU's can't in all of them.
+    private func setGuestClock(vmId: String, service: any HypervisorService) async -> GuestClockSync.Outcome {
+        guard let placement = try? VMGuestExecPlacement.resolve(vmId: vmId, managedVMs: managedVMs) else {
+            return await service.setGuestClock(vmId: vmId)
+        }
+        let strato = await GuestClockSync.run(window: GuestClockSync.stratoAgentWindow) {
+            try await GuestCommand.run(
+                GuestClockSync.command(for: Date()), in: placement, timeout: 3, logger: logger)
+        }
+        guard case .notSet(let first) = strato else { return .set }
+        guard case .notSet(let second) = await service.setGuestClock(vmId: vmId) else { return .set }
+        return .notSet("\(first); QEMU guest agent: \(second)")
     }
 
     func convergenceDidChange() async {
