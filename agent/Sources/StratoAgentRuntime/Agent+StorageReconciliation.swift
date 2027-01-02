@@ -611,8 +611,7 @@ extension Agent {
             throw ConvergenceError.blocked("volume growth is waiting for live migration")
         }
         let live: (service: LibvirtService, vmId: String)?
-        if let holder = recordedVolumeAttachments()[item.id] {
-            let vmId = holder.vmId
+        if let vmId = try resizeHolder(of: item.id) {
             guard item.laneKeys.contains(vmId), let service = getHypervisorServiceForVM(vmId: vmId) else {
                 throw ConvergenceError.blocked("cannot confirm the owner of volume \(item.id)")
             }
@@ -679,14 +678,49 @@ extension Agent {
                 vmId: live.vmId, volumeId: item.id, attachment: disk,
                 backing: current, requested: desired.sizeBytes, willWrite: willWrite)
         } else {
+            let previous = volumeCommittedSizes[item.id] ?? current
             await willWrite()
-            try await backend.resizeVolume(attachment: disk, newSizeBytes: desired.sizeBytes)
+            do {
+                try await backend.resizeVolume(attachment: disk, newSizeBytes: desired.sizeBytes)
+            } catch let error as StorageBackendError {
+                // Only a finished offline command and an independent read of the
+                // unchanged disk can release this attempt's additional promise.
+                // A timeout, cancellation or failed probe leaves it charged.
+                switch error {
+                case .resizeFailed, .insufficientDiskSpace, .hostMisconfiguration:
+                    if desired.storage == .local, previous < desired.sizeBytes,
+                        !Task.isCancelled, (try? await backend.volumeInfo(attachment: disk).virtualSize) == current,
+                        !Task.isCancelled, volumeCommittedSizes[item.id] == desired.sizeBytes
+                    {
+                        volumeCommittedSizes[item.id] = previous
+                    }
+                default: break
+                }
+                throw error
+            }
         }
         let observed = try await backend.volumeInfo(attachment: disk).virtualSize
         volumeSizes[item.id] = observed
         guard observed == desired.sizeBytes else {
             throw ConvergenceError.blocked("volume \(item.id) has not reached its requested size")
         }
+    }
+
+    /// The inventory map can represent just one holder. Never choose between
+    /// conflicting manifests when deciding whether to write an image offline.
+    private func resizeHolder(of volumeId: String) throws -> String? {
+        var holder: String?
+        for entries in [managedVMs, orphanedVMs] {
+            for (vmId, entry) in entries {
+                for volume in entry.spec.volumes.values where volume.volumeID.lowercased() == volumeId.lowercased() {
+                    guard holder == nil else {
+                        throw ConvergenceError.blocked("multiple attachments claim volume \(volumeId)")
+                    }
+                    holder = vmId
+                }
+            }
+        }
+        return holder
     }
 
     private func commitVolumeGrowth(_ id: String, bytes: Int64) {

@@ -23,10 +23,12 @@ enum LiveVolumeGrowth {
             throw ConvergenceError.blocked("cannot identify an eligible disk for volume \(volumeId)")
         }
         switch attachment.value {
-        case .file(let file) where disk.type == "file" && disk.sourceFile == file.path
+        case .file(let file)
+        where disk.type == "file" && disk.sourceFile == file.path
             && disk.driverType == file.format.protocolValue:
             return disk.target
-        case .rbd(let rbd) where disk.type == "network" && disk.sourceProtocol == "rbd"
+        case .rbd(let rbd)
+        where disk.type == "network" && disk.sourceProtocol == "rbd"
             && disk.sourceName == "\(rbd.pool)/\(rbd.namespace)/\(rbd.image)" && disk.driverType == "raw":
             return disk.target
         default:

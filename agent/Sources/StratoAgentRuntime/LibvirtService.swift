@@ -2004,7 +2004,8 @@ actor LibvirtService: HypervisorService {
                     domainJob: job.type, blockJob: blockJob.found,
                     capacity: {
                         try await client.domainGetBlockInfo(
-                            dom: dom, path: target, flags: 0, deadline: deadline).capacity
+                            dom: dom, path: target, flags: 0, deadline: deadline
+                        ).capacity
                     },
                     resize: { bytes, flags in
                         await willWrite()
