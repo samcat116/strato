@@ -85,7 +85,11 @@ export function useCreateServiceAccountRegistration(accountId: string) {
   return useInvalidatingMutation(
     (spiffeId: string) =>
       serviceAccountsApi.createRegistration(accountId, spiffeId),
-    () => [["service-account-registrations", accountId], ["workload-identities"]]
+    () => [
+      ["service-account-registrations", accountId],
+      ["service-account-buckets", accountId],
+      ["workload-identities"],
+    ]
   );
 }
 
@@ -93,7 +97,11 @@ export function useDeleteServiceAccountRegistration(accountId: string) {
   return useInvalidatingMutation(
     (registrationId: string) =>
       serviceAccountsApi.deleteRegistration(accountId, registrationId),
-    () => [["service-account-registrations", accountId], ["workload-identities"]]
+    () => [
+      ["service-account-registrations", accountId],
+      ["service-account-buckets", accountId],
+      ["workload-identities"],
+    ]
   );
 }
 

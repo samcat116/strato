@@ -9,7 +9,7 @@ struct ServiceAccountCommand: AsyncParsableCommand {
         subcommands: [
             List.self, Create.self, Get.self, Update.self, Delete.self, Registrations.self,
             Register.self, Unregister.self, LabelsCommand<ServiceAccountMetadataTarget>.self,
-            OIDCTrusts.self, AddOIDCTrust.self, RemoveOIDCTrust.self,
+            Buckets.self, OIDCTrusts.self, AddOIDCTrust.self, RemoveOIDCTrust.self,
         ])
 
     struct List: APIResultCommand {
@@ -86,7 +86,12 @@ struct ServiceAccountCommand: AsyncParsableCommand {
 
     struct Register: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "register", abstract: "Register a SPIFFE identity to a service account.")
+            commandName: "register", abstract: "Register a SPIFFE identity to a service account.",
+            discussion: """
+                Changing an eligible local registration rotates the account's bucket role ARNs.
+                Run 'strato service-account buckets show' with the account ID and refresh AWS_ROLE_ARN
+                for affected workloads once their site is ready.
+                """)
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Service account id.") var serviceAccount: String
         @Option(
@@ -101,7 +106,12 @@ struct ServiceAccountCommand: AsyncParsableCommand {
 
     struct Unregister: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "unregister", abstract: "Remove a SPIFFE identity registration from a service account.")
+            commandName: "unregister", abstract: "Remove a SPIFFE identity registration from a service account.",
+            discussion: """
+                Changing an eligible local registration rotates the account's bucket role ARNs.
+                Run 'strato service-account buckets show' with the account ID and refresh AWS_ROLE_ARN
+                for affected workloads once their site is ready.
+                """)
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Service account id.") var serviceAccount: String
         @Argument(help: "Registration id.") var registration: String

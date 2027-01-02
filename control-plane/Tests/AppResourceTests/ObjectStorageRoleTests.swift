@@ -15,7 +15,7 @@ struct ObjectStorageRoleTests {
     private static let issuer = "https://strato.example.com/api/public/identity"
 
     private func withVM(_ test: (ObjectStorageSpace, VM) async throws -> Void) async throws {
-        try await withObjectStorageSpace { space in
+        try await withObjectStorageSpace(serviceRoles: true) { space in
             let app = space.fixture.app
             app.identityTokenIssuer = try IdentityTokenIssuer(
                 issuer: Self.issuer, source: StaticJWTAuthoritySource(), logger: app.logger)
@@ -64,6 +64,181 @@ struct ObjectStorageRoleTests {
             .assemble(agentId: (host ?? space.agent).uuidString)
         let metadata = try #require(message.vms.values.first { $0.vmID == vm.id?.uuidString }?.metadata)
         return metadata.hasBucketAccess ? metadata.bucketAccess : nil
+    }
+
+    @Test("Rolling upgrades deliver VM changes and require a capable session to confirm service revocation")
+    func rollingUpgrade() async throws {
+        try await withVM { space, vm in
+            let fixture = space.fixture
+            let db = fixture.app.db
+            let bucket = try await space.made()
+            let account = ServiceAccount(name: "ci", projectID: try fixture.project.requireID())
+            try await account.create(on: db)
+            let id = try account.requireID()
+            let path = "/api/service-accounts/\(id)"
+            let grantPath = "\(path)/buckets/\(bucket.id)"
+            let body = #"{"access":"read"}"#
+            #expect(try await space.send(.PUT, grantPath, body).status == .conflict)
+            let domain = fixture.app.controlPlaneConfiguration.requiredString(.spireTrustDomain)
+            let subject = "spiffe://\(domain)/ci/build"
+            let registration = WorkloadRegistration(spiffeID: subject, kind: .serviceAccount, serviceAccountID: id)
+            try await registration.create(on: db)
+            let v5 = ["storage/object-storage-v5"]
+            let both = v5 + [AgentProtocolCompatibility.serviceBucketRoles]
+            func reconnect(_ offer: [String], _ agreement: [String]) async throws {
+                try await db.requireSQL().raw(
+                    """
+                    UPDATE agents SET protocol_capabilities = to_jsonb(\(bind: offer)::text[]),
+                        protocol_agreed_capabilities = to_jsonb(\(bind: agreement)::text[])
+                    WHERE id = \(bind: space.agent)
+                    """
+                ).run()
+            }
+            _ = try decoded(try await grant(to: bucket.id, for: vm, space))
+            try await reconnect(v5, v5)
+            let legacy = try await space.desired()
+            #expect(!legacy.hasManagesServiceRoles)
+            #expect(try await wanted(space).first?.hasSpiffeID == true)
+            try await space.report(legacy)
+            #expect(try await current(vm, space).status == .ready)
+            #expect(try await space.send(.PUT, grantPath, body).status == .conflict)
+            _ = try decoded(try await space.send(.DELETE, try self.path(vm, bucket.id)))
+            try await reconnect(both, v5)
+            #expect(try await space.send(.PUT, grantPath, body).status == .conflict)
+            #expect(try await wanted(space).first?.reads.values == [])
+            try await space.report(space.desired())
+            #expect(try await current(vm, space).status == nil)
+
+            try await reconnect(both, both)
+            #expect(try await space.send(.PUT, grantPath, body).status == .ok)
+            let full = try await space.desired()
+            #expect(full.managesServiceRoles)
+            #expect(try await wanted(space).first?.serviceAccountSubjects.values == [subject])
+            try await space.report(full)
+            typealias Site = ServiceAccountController.BucketSite
+            func sites() async throws -> [Site] {
+                try await space.send(.GET, "\(path)/buckets").content.decode([Site].self)
+            }
+            #expect(try await sites().first?.status == .ready)
+            let bucketPath = "/api/buckets/\(bucket.id)"
+            #expect(try await space.send(.DELETE, bucketPath).status == .conflict)
+            try await reconnect(v5, v5)
+            #expect(try await sites().first?.status == .error)
+            #expect(try await wanted(space).isEmpty)
+            #expect(try await space.send(.DELETE, grantPath).status == .ok)
+            #expect(try await sites().first?.lastError == ServiceBucketRoles.upgradeRequired)
+            #expect(try await space.send(.DELETE, path).status == .conflict)
+            #expect(try await space.send(.DELETE, bucketPath).status == .conflict)
+            try await reconnect(both, both)
+            let cleanup = try await space.desired()
+            #expect(cleanup.managesServiceRoles)
+            try await reconnect(both, v5)
+            try await space.report(cleanup)
+            try await reconnect(both, both)
+            #expect(try await sites().first?.status == .deleting)
+            try await space.report(cleanup)
+            #expect(try await sites().isEmpty)
+            #expect(try await space.send(.DELETE, bucketPath).status == .accepted)
+            #expect(try await space.send(.DELETE, path).status == .noContent)
+        }
+    }
+
+    @Test("Service grants isolate projects, rotate after identity removal and ignore earlier reports")
+    func serviceGrants() async throws {
+        try await withVM { space, vm in
+            let fixture = space.fixture
+            let db = fixture.app.db
+            let bucket = try await space.made()
+            let account = ServiceAccount(name: "ci", projectID: try fixture.project.requireID())
+            try await account.create(on: db)
+            let id = try account.requireID()
+            let path = "/api/service-accounts/\(id)"
+            let grantPath = "\(path)/buckets/\(bucket.id)"
+            let body = #"{"access":"read"}"#
+            #expect(try await space.send(.PUT, grantPath, body).status == .conflict)
+            let domain = fixture.app.controlPlaneConfiguration.requiredString(.spireTrustDomain)
+            let subject = "spiffe://\(domain)/ci/build"
+            let registration = WorkloadRegistration(spiffeID: subject, kind: .serviceAccount, serviceAccountID: id)
+            try await registration.create(on: db)
+            let foreign = WorkloadRegistration(
+                spiffeID: "spiffe://other.invalid/ci/build", kind: .serviceAccount, serviceAccountID: id)
+            try await foreign.create(on: db)
+            #expect(try await space.send(.PUT, grantPath, body, token: fixture.memberToken).status == .forbidden)
+            let organization = try #require(try await Organization.find(fixture.project.$organization.id, on: db))
+            let other = try await fixture.builder.createProject(
+                name: "other", description: "", organization: organization)
+            let stranger = ServiceAccount(name: "other", projectID: try other.requireID())
+            try await stranger.create(on: db)
+            let wrong = "/api/service-accounts/\(try stranger.requireID())/buckets/\(bucket.id)"
+            #expect(try await space.send(.PUT, wrong, body).status == .notFound)
+
+            typealias Site = ServiceAccountController.BucketSite
+            let granted = try await space.send(.PUT, grantPath, body)
+            #expect(granted.status == .ok, "\(granted.body.string)")
+            let site = try #require(try granted.content.decode([Site].self).first)
+            #expect(site.status == .pending && site.endpoint == "https://s3.example.com")
+            #expect(site.roleArn.contains(":role/strato-sa-"))
+            #expect(site.buckets.first?.access == .read)
+            _ = try decoded(try await grant(to: bucket.id, for: vm, space))
+            let desired = try await space.desired()
+            let roles = desired.accounts.values.flatMap(\.roles.values)
+            let role = try #require(roles.first { $0.hasServiceAccountSubjects })
+            #expect(role.serviceAccountSubjects.values == [subject])
+            #expect(role.reads.values == [bucket.name] && role.writes.values.isEmpty)
+            #expect(roles.contains { $0.hasSpiffeID && !$0.hasServiceAccountSubjects })
+            try await space.report(desired)
+            let ready = try await space.send(.GET, "\(path)/buckets")
+            #expect(try ready.content.decode([Site].self).first?.status == .ready)
+
+            // An API-only registration cannot change which local workloads use the site role.
+            let foreignPath = "\(path)/registrations/\(try foreign.requireID())"
+            #expect(try await space.send(.DELETE, foreignPath).status == .noContent)
+            let unchanged = try await space.send(.GET, "\(path)/buckets").content.decode([Site].self)
+            #expect(unchanged.first?.roleArn == site.roleArn)
+            #expect(unchanged.first?.status == .ready)
+
+            let removal = "\(path)/registrations/\(try registration.requireID())"
+            #expect(try await space.send(.DELETE, removal).status == .noContent)
+            try await space.report(desired)
+            let rotated = try #require(try await wanted(space).first { $0.hasServiceAccountSubjects })
+            #expect(rotated.roleID != role.roleID && rotated.serviceAccountSubjects.values.isEmpty)
+            let blocked = try await space.send(.GET, "\(path)/buckets")
+            #expect(try blocked.content.decode([Site].self).first?.status == .error)
+
+            #expect(try await space.send(.DELETE, grantPath).status == .ok)
+            try await space.report(space.desired())
+            let empty = try await space.send(.GET, "\(path)/buckets")
+            #expect(try empty.content.decode([Site].self).isEmpty)
+            #expect(try await wanted(space).count == 1)
+        }
+    }
+
+    @Test("Excess SPIFFE registrations cannot take down an active service role")
+    func serviceRegistrationLimit() async throws {
+        try await withVM { space, _ in
+            let fixture = space.fixture
+            let db = fixture.app.db
+            let bucket = try await space.made()
+            let owner = ServiceAccount(name: "ci", projectID: try fixture.project.requireID())
+            try await owner.create(on: db)
+            let id = try owner.requireID()
+            let domain = fixture.app.controlPlaneConfiguration.requiredString(.spireTrustDomain)
+            for index in 1...DesiredObjectRole.maxServiceSubjects {
+                try await WorkloadRegistration(
+                    spiffeID: "spiffe://\(domain)/ci/job-\(index)", kind: .serviceAccount, serviceAccountID: id
+                ).create(on: db)
+            }
+            let path = "/api/service-accounts/\(id)"
+            let grant = try await space.send(.PUT, "\(path)/buckets/\(bucket.id)", #"{"access":"readWrite"}"#)
+            #expect(grant.status == .ok)
+            let before = try await wanted(space)
+            #expect(before.first?.writes.values == [bucket.name])
+            let extra = #"{"spiffeId":"spiffe://\#(domain)/ci/extra"}"#
+            #expect(try await space.send(.POST, "\(path)/registrations", extra).status == .conflict)
+            #expect(try await wanted(space) == before)
+            let count = try await WorkloadRegistration.query(on: db).filter(\.$serviceAccount.$id == id).count()
+            #expect(count == DesiredObjectRole.maxServiceSubjects)
+        }
     }
 
     @Test("A VM gets a role for its buckets, and its host hands out credentials once the gateway has it")
@@ -335,6 +510,65 @@ struct ObjectStorageRoleTests {
             try await VM.query(on: database).filter(\.$id == vm.requireID())
                 .set(\.$hypervisorId, to: old.uuidString).update()
             #expect(try await current(vm, space).issue?.contains("too old") == true)
+        }
+    }
+
+    @Test("Independent gateway roles ignore stale and cross-site reports")
+    func serviceRoleSites() async throws {
+        try await withVM { a, _ in
+            let f = a.fixture
+            let db = f.app.db
+            let site = try await f.builder.createSite(
+                name: "Another site", organizationScope: .organization(try #require(f.project.$organization.id)))
+            let second = ManagedCephFixture(
+                app: f.app, builder: f.builder, site: site, project: f.project, token: f.token,
+                memberToken: f.memberToken)
+            let agent = try await second.addAgent(
+                "b",
+                capabilities: [AgentProtocolCompatibility.objectStorage, AgentProtocolCompatibility.serviceBucketRoles])
+            let b = ObjectStorageSpace(fixture: second, agent: agent)
+            let gateway = #"{"endpoint":"https://b.example.com","accessKey":"admin","secretKey":"secret"}"#
+            #expect(try await b.send(.PUT, "/api/sites/\(try site.requireID())/object-storage", gateway).status == .ok)
+            try await b.reserve(for: f.project)
+            let one = try await a.made("test-one")
+            let two = try await b.made("test-two")
+            let owner = ServiceAccount(name: "ci", projectID: try f.project.requireID())
+            try await owner.create(on: db)
+            let id = try owner.requireID()
+            let domain = f.app.controlPlaneConfiguration.requiredString(.spireTrustDomain)
+            try await WorkloadRegistration(
+                spiffeID: "spiffe://\(domain)/ci/build", kind: .serviceAccount, serviceAccountID: id
+            ).create(on: db)
+            let path = "/api/service-accounts/\(id)/buckets"
+            typealias Entry = ServiceAccountController.BucketSite
+            func at(_ s: ObjectStorageSpace) async throws -> Entry {
+                let list = try await a.send(.GET, path).content.decode([Entry].self)
+                return try #require(list.first { $0.siteId == s.fixture.site.id })
+            }
+            for bucket in [one, two] {
+                #expect(try await a.send(.PUT, "\(path)/\(bucket.id)", #"{"access":"read"}"#).status == .ok)
+            }
+            let old = try await a.desired()
+            let other = try await b.desired()
+            let roleA = try #require(try await wanted(a).first)
+            let roleB = try #require(try await wanted(b).first)
+            #expect(roleA.reads.values == [one.name])
+            #expect(roleB.reads.values == [two.name])
+            #expect(roleA.roleID != roleB.roleID)
+            try await b.report(old)
+            #expect(try await at(a).status == .pending)
+            try await b.report(other)
+            let readyB = try await at(b)
+            #expect(readyB.status == .ready)
+            #expect(try await a.send(.PUT, "\(path)/\(one.id)", #"{"access":"readWrite"}"#).status == .ok)
+            try await a.report(old)
+            #expect(try await at(a).status == .pending)
+            try await a.report(a.desired())
+            #expect(try await at(a).status == .ready)
+            #expect(try await a.send(.DELETE, "\(path)/\(one.id)").status == .ok)
+            #expect(try await at(a).status == .deleting)
+            #expect(try await at(b).roleArn == readyB.roleArn)
+            #expect(try await at(b).status == .ready)
         }
     }
 }

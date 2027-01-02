@@ -660,8 +660,8 @@ A site can have one S3 gateway (`object_storage_gateways`): a Ceph Object Gatewa
 [runs](#gateways-that-strato-runs). Projects get accounts on it, which own their buckets.
 
 One agent of the site manages the gateway, over HTTP alone, so it needs no Ceph software.
-`ObjectStorageAuthority` picks it among those that offer `storage/object-storage-v5`. The number
-goes up whenever agents are asked for more, because one that doesn't know of it would say nothing.
+`ObjectStorageAuthority` picks it among those that offer `storage/object-storage-v5`.
+Accounts, buckets, keys and VM roles continue to use v5 during rolling upgrades.
 Only this agent's desired state carries the administrator's key. It looks at the gateway every minute, and
 its report becomes the gateway's `health`, which is `unknown` once the last look is 15 minutes old.
 
@@ -790,6 +790,43 @@ A VM's access to buckets (`object_storage_roles`, with a row for each bucket in
 - **Reused names** work as with keys: no new bucket before all roles are as wanted.
 - **History.** `object_storage.vm_access_granted` and `object_storage.vm_access_revoked` in the audit
   log.
+
+### Service account bucket roles
+
+`service_bucket_roles` maps a service account and a project gateway account to
+one `strato-sa-<uuid>` role. `service_bucket_grants` records its buckets. Both
+role kinds share the 1,000-role limit under the gateway account lock.
+`GET /api/service-accounts/{serviceAccountID}/buckets` lists sites. Append
+`/{bucketId}` for PUT with `{"access":"read"}` or `{"access":"readWrite"}`, or
+DELETE to revoke. Changes record `object_storage.service_account_granted` and
+`object_storage.service_account_revoked`.
+
+Service roles also require `storage/service-bucket-roles-v1` in both the
+manager's offer and the agreement for its current inventory session. A
+control plane sends `manages_service_roles` with the authoritative inventory,
+including outstanding deletions. An older replica can omit the field even on a
+new connection. Omission gives no authority to prune service roles. Only a
+capable manager can confirm a service role generation.
+
+The service account subjects section distinguishes a service role from a VM,
+including when empty. Only the configured HTTPS SPIFFE issuer is eligible.
+Each of up to 20 registered local identities gets an exact issuer, subject
+and storage audience statement. Unsupported paths, foreign domains and
+external API trusts provide no statements. Losing all eligible identities
+removes the role. Changing issuer or domain requires removing grants and
+granting them again. Gateway providers are shared and never pruned by ARN.
+
+Changing an eligible SPIFFE registration rotates the affected role IDs and
+cascades them to the grants in the same transaction. Removing a grant also rotates that site's
+role. Reports must match the new ID, account and generation. A failed
+cleanup blocks publishing a replacement. This does not rely on enforcement
+of a session time cutoff. Verify prior sessions, immediate regrant, restart
+and bucket name reuse on a disposable gateway before relying on revocation.
+
+Before adding external issuers, verify scheme and claim handling, audience
+arrays, certificate thumbprints and rotation against each supported gateway.
+Every condition must hold on one statement. Never drop an unsupported
+condition, use an API trust's audience, or disable TLS or JWKS checks.
 
 ## Subprocess budgets
 

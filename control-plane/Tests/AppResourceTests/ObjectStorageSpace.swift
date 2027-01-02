@@ -95,9 +95,12 @@ struct ObjectStorageSpace {
     }
 }
 
-func withObjectStorageSpace(_ test: (ObjectStorageSpace) async throws -> Void) async throws {
+func withObjectStorageSpace(serviceRoles: Bool = false, _ test: (ObjectStorageSpace) async throws -> Void) async throws
+{
     try await withManagedCephFixture { fixture in
-        let agent = try await fixture.addAgent("a", capabilities: [AgentProtocolCompatibility.objectStorage])
+        var capabilities = [AgentProtocolCompatibility.objectStorage]
+        if serviceRoles { capabilities.append(AgentProtocolCompatibility.serviceBucketRoles) }
+        let agent = try await fixture.addAgent("a", capabilities: capabilities)
         let space = ObjectStorageSpace(fixture: fixture, agent: agent)
         let gateway = #"{"endpoint":"https://s3.example.com","accessKey":"admin","secretKey":"secret"}"#
         let path = "/api/sites/\(try fixture.site.requireID())/object-storage"

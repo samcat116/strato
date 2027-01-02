@@ -62,7 +62,11 @@ extension ObjectGatewayClient {
         // it.
         if let manager = try await manager(of: account, orMake: false) {
             try await deleteRoles(as: manager)
-            try await forgetIssuers(as: manager)
+            // Ordinary RGW account deletion requires an empty provider list.
+            // Keep the manager available for retries until ownership is resolved.
+            guard try await providerARNs(as: manager).isEmpty else {
+                throw ObjectGatewayError.providersRemain(account.accountID)
+            }
         }
         try await deleteManager(of: account)
         let response = try await admin("DELETE", "/account", ["id": account.accountID])

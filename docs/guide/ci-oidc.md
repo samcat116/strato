@@ -15,6 +15,87 @@ on your workstation and sign in as a project policy administrator before setup.
 The UI has the same trust controls under **Project integrations → Service
 accounts → Identities**.
 
+Outside OIDC trusts are for the Strato API. They do not create an S3 role.
+The API accepts a token whose audiences include the configured one. Request
+separate tokens for each service.
+
+## Use a bucket from a SPIFFE workload
+
+A workload registered to a service account can call its site's S3 gateway
+directly. The gateway needs HTTPS access to Strato's discovery document and
+signing keys, with the same issuer URL configured in SPIRE and Strato. The
+job needs HTTPS access to the gateway for both S3 and STS. Use a gateway
+with temporary credentials enabled and RSA signing keys. Use the configured
+trust chain for private CAs.
+
+**Upgrade before granting access.** Accounts, keys, buckets and VM roles use
+`storage/object-storage-v5` in either upgrade order. Before the first service
+grant, upgrade all control-plane replicas and all potential gateway managers.
+Reconnect managers to negotiate `storage/service-bucket-roles-v1` alongside v5.
+A grant or access change returns HTTP 409 without a capable manager. Earlier
+development builds offering only v6 need a coordinated update of both peers.
+
+**Before rollback**, revoke all service grants while both peers support them.
+Wait until each site disappears from `strato service-account buckets show`
+and verify removal on the gateway. Older control planes cannot track these
+roles or registration changes. If a manager downgrades unexpectedly, restore
+the upgraded peers immediately. The upgraded API reports an error for affected
+sites and queues revocations. Old policies can still grant access until cleanup
+succeeds. Keep the service account and gateway under management until then.
+Remove grants for a bucket before deleting it. To prevent reuse of a name still
+in an old policy, deletion waits for service role changes in that gateway
+account to settle.
+
+In **Project integrations → Service accounts → Identities**, register the
+workload's SPIFFE ID. Under **Bucket access**, choose a bucket and set its
+access. All supported local SPIFFE registrations of this account, including
+later additions, share the grant. GitHub Actions and GitLab OIDC tokens
+cannot assume these roles. Use a dedicated account for each workload.
+
+A caller needs `iam:setPolicy` on the project, read access to the service
+account, and the same bucket permissions as for creating an access key.
+System administrator accounts retain their additional protection.
+
+```sh
+strato service-account buckets grant "$SERVICE_ACCOUNT" "$BUCKET_ID"
+# Add --write to allow writes and deletes too.
+strato service-account buckets show "$SERVICE_ACCOUNT"
+```
+
+Each site has its own role ARN and endpoint. Wait for `ready`, then copy
+the AWS environment from that site. Configure the workload's SPIFFE client
+to keep a file containing the raw JWT-SVID for audience
+`strato-object-storage` up to date. Restrict it to the job. In a clean
+environment with no static AWS credentials, an SDK with web identity and
+service endpoint support can use these variables directly.
+
+```sh
+export AWS_ROLE_ARN="$ROLE_ARN"
+export AWS_WEB_IDENTITY_TOKEN_FILE=/run/secrets/storage.jwt
+export AWS_ENDPOINT_URL_STS="$SITE_ENDPOINT"
+export AWS_ENDPOINT_URL_S3="$SITE_ENDPOINT"
+export AWS_REGION=us-east-1
+aws s3api list-objects-v2 --bucket "$BUCKET_NAME"
+```
+
+Use an S3 request to check access. RGW 20.2.6 does not provide
+`GetCallerIdentity`. A tool that requires that call can fail before trying S3.
+
+```sh
+strato service-account buckets revoke "$SERVICE_ACCOUNT" "$BUCKET_ID"
+```
+
+Adding or removing an eligible local SPIFFE identity changes the role ARN
+at every affected site. Removing a bucket grant changes the ARN at that
+site, including for workloads using its other buckets. Run
+`strato service-account buckets show "$SERVICE_ACCOUNT"` again. Once a site
+is ready, update `AWS_ROLE_ARN` and restart clients that read it only at startup.
+Changing the JWT-SVID file alone cannot update the configured ARN.
+The agent removes superseded roles during reconciliation.
+A disconnected gateway may still accept calls. Treat issued credentials as
+potentially usable through expiry until revocation has been verified on the
+deployed gateway.
+
 ## GitHub Actions
 
 1. Create a repository and protect its `main` branch in GitHub. In Strato,

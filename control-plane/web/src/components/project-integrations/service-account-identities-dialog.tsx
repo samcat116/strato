@@ -28,6 +28,7 @@ import {
   useServiceAccountRegistrations,
 } from "@/lib/hooks/use-project-integrations";
 import { confirmAction } from "@/providers/confirmation-provider";
+import { ServiceAccountBuckets } from "./service-account-buckets";
 import { ServiceAccountOIDCTrusts } from "./service-account-oidc-trusts";
 
 /** Which SPIFFE IDs may act as a service account. */
@@ -50,6 +51,7 @@ export function ServiceAccountIdentitiesDialog({
           <DialogDescription>Manage the identities that can act as this service account.</DialogDescription>
         </DialogHeader>
         <Registrations accountId={account.id} canManage={canManage} />
+        <ServiceAccountBuckets account={account} canManage={canManage} />
         <ServiceAccountOIDCTrusts accountId={account.id} canManage={canManage} />
       </DialogContent>
     </Dialog>

@@ -22,6 +22,9 @@ struct ServiceAccountController: RouteCollection {
         accounts.get(use: read)
         accounts.patch(use: update)
         accounts.delete(use: delete)
+        accounts.get("buckets", use: buckets)
+        accounts.put("buckets", ":bucketId", use: grantBucket)
+        accounts.delete("buckets", ":bucketId", use: revokeBucket)
         accounts.get("registrations", use: listRegistrations)
         accounts.post("registrations", use: createRegistration)
         accounts.delete("registrations", ":registrationID", use: deleteRegistration)
@@ -224,6 +227,7 @@ struct ServiceAccountController: RouteCollection {
             try await RoleBindingService.revokeAll(nodeType: .serviceAccount, nodeID: accountID, on: db)
             try await RoleBindingService.revokeAll(
                 principalType: .serviceAccount, principalID: accountID, on: db)
+            try await ServiceBucketRoles.requireDrained(owner: accountID, on: db)
             try await account.delete(on: db)
         }
         return .noContent
@@ -274,6 +278,7 @@ struct ServiceAccountController: RouteCollection {
             try await req.db.transaction { db in
                 try await change.confirm(on: db)
                 try await registration.save(on: db)
+                try await ServiceBucketRoles.identityAdded(spiffeID, to: accountID, on: db)
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             // One identity, one principal: the registry is a function.
@@ -281,6 +286,7 @@ struct ServiceAccountController: RouteCollection {
         }
 
         let response = Response(status: .created)
+        await ServiceBucketRoles.notify(accountID, req)
         try response.content.encode(try WorkloadRegistrationResponse(registration))
         return response
     }
@@ -305,7 +311,9 @@ struct ServiceAccountController: RouteCollection {
         try await req.db.transaction { db in
             try await change.confirm(on: db)
             try await registration.delete(on: db)
+            try await ServiceBucketRoles.identityChanged(registration.spiffeID, for: accountID, on: db)
         }
+        await ServiceBucketRoles.notify(accountID, req)
         return .noContent
     }
 

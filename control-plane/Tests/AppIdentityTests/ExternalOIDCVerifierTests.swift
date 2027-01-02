@@ -360,6 +360,28 @@ struct ExternalOIDCVerifierTests {
         }
     }
 
+    @Test("API exchange still follows the configured audience when a token names object storage")
+    func storageAudience() async throws {
+        try await withIssuer { f in
+            var token = f.token
+            token.aud = .init(values: ["strato", "strato-object-storage"])
+            let mixed = try await f.exchange(try await f.signer.sign(token))
+            #expect(mixed.0 == .ok)
+
+            token.aud = "strato-object-storage"
+            let storageOnly = try await f.signer.sign(token)
+            let mismatch = try await f.exchange(storageOnly)
+            #expect(mismatch.0 == .badRequest)
+            #expect(try JSONDecoder().decode(OAuthErrorResponse.self, from: mismatch.1).error == "invalid_grant")
+
+            // An explicit API trust may already use this audience. It grants no S3 role.
+            try await ServiceAccountOIDCTrust.query(on: f.app.db).filter(\.$id == f.trustID)
+                .set(\.$audience, to: "strato-object-storage").update()
+            let matching = try await f.exchange(storageOnly)
+            #expect(matching.0 == .ok)
+        }
+    }
+
     @Test("Unknown accounts and every failed trust match give the same OAuth error")
     func exchangeRefusals() async throws {
         try await withIssuer { f in

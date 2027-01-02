@@ -230,6 +230,39 @@ extension Strato_Agent_V1_DesiredObjectRole {
         self.writes.values = writes
     }
 
+    /// Only the installation's HTTPS discovery endpoint and registered SPIFFE
+    /// paths are supported. Never infer an issuer from a subject or API trust.
+    public static func supportsIssuer(_ issuer: String) -> Bool {
+        guard let url = URLComponents(string: issuer), url.scheme == "https",
+            let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+            url.query == nil, url.fragment == nil, url.path.hasSuffix("/api/public/identity")
+        else { return false }
+        // Allow RFC 3986 unreserved characters in the path. The literal issuer
+        // also forms the IAM provider ARN and condition keys, so exclude wildcards.
+        return issuer.wholeMatch(of: #/https://[A-Za-z0-9._:-]+/[A-Za-z0-9._~:/-]+/#) != nil
+    }
+
+    public static let maxServiceSubjects = 20
+
+    public static func supportsSubject(_ subject: String) -> Bool {
+        guard subject.utf8.count <= 512,
+            subject.wholeMatch(of: #/spiffe://[a-z0-9._-]+(/[a-zA-Z0-9._-]+)+/#) != nil
+        else { return false }
+        let parts = subject.dropFirst("spiffe://".count).split(separator: "/")
+        return !["vm", "agent", "sandbox"].contains(String(parts[1]))
+            && !parts.contains(".") && !parts.contains("..")
+    }
+
+    public var gatewayName: String {
+        hasServiceAccountSubjects ? Self.serviceName(roleId: roleID) : Self.name(roleId: roleID)
+    }
+
+    public static func serviceName(roleId: String) -> String { "strato-sa-\(roleId.lowercased())" }
+
+    public static func serviceARN(roleId: UUID, accountId: String) -> String {
+        "arn:aws:iam::\(accountId):role/\(serviceName(roleId: roleId.uuidString))"
+    }
+
     /// The role's name in the account.
     public static func name(roleId: String) -> String { "vm-\(roleId.lowercased())" }
 

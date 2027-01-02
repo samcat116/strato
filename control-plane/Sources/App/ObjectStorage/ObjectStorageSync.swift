@@ -9,7 +9,7 @@ enum ObjectStorageSync {
     /// The gateway that `agent` manages. Nil for every other agent of its site,
     /// because the message carries the administrator's key.
     static func desired(
-        for agent: Agent, secrets: SecretsEncryptionService, issuer: String?, on db: any Database
+        for agent: Agent, secrets: SecretsEncryptionService, issuer: String?, domain: String, on db: any Database
     ) async throws -> DesiredObjectStorage? {
         let agentID = try agent.requireID()
         guard
@@ -35,9 +35,13 @@ enum ObjectStorageSync {
             grouping: try await ObjectStorageRole.query(on: db)
                 .filter(\.$account.$id ~~ accounts.compactMap(\.id)).with(\.$grants, { $0.with(\.$bucket) })
                 .sort(\.$id).all(), by: \.$account.id)
+        let capable = try await ServiceBucketRoles.supported(manager: agentID, site: agent.$site.id, on: db)
+        let serviceRoles =
+            capable
+            ? try await ServiceBucketRoles.desired(gateway: gatewayID, issuer: issuer, domain: domain, on: db) : [:]
         let identities = try await GuestIdentity.registrations(
             forVMs: roles.values.flatMap { $0.map(\.$vm.id) }, on: db)
-        return DesiredObjectStorage(
+        var desired = DesiredObjectStorage(
             gatewayId: gatewayID, generation: gateway.generation, endpoint: gateway.endpoint,
             adminEndpoint: gateway.adminEndpoint,
             caCertificates: gateway.caCertificates, accessKey: gateway.accessKey,
@@ -53,8 +57,10 @@ enum ObjectStorageSync {
                     keys: try keys[$0.requireID(), default: []].map { try $0.desired(secrets) },
                     roles: try roles[$0.requireID(), default: []].map {
                         try $0.desired(spiffeID: identities[$0.$vm.id]?.spiffeID)
-                    })
+                    } + serviceRoles[$0.requireID(), default: []])
             }, identityIssuer: issuer)
+        if !serviceRoles.isEmpty { desired.managesServiceRoles = true }
+        return desired
     }
 
     /// Returns the agents that have to hear of it at once. `agent` makes no accounts
@@ -74,7 +80,12 @@ enum ObjectStorageSync {
             let isNewCluster = gateway.clusterID == nil && report.hasClusterID
             if isNewCluster { gateway.clusterID = report.clusterID }
             try await gateway.save(on: db)
-            return (try await record(report.accounts.values, on: id, at: instant, in: db), isNewCluster)
+            let capable = try await ServiceBucketRoles.supported(
+                manager: agent.id, site: gateway.$site.id, on: db)
+            return (
+                try await record(report.accounts.values, on: id, serviceRoles: capable, at: instant, in: db),
+                isNewCluster
+            )
         }
         // These start with the project's lock, which comes before the gateway's row.
         for account in settled.gone {
@@ -107,7 +118,8 @@ enum ObjectStorageSync {
     }
 
     private static func record(
-        _ reports: [ObservedObjectAccount], on gatewayID: UUID, at instant: ClusterInstant, in db: any Database
+        _ reports: [ObservedObjectAccount], on gatewayID: UUID, serviceRoles: Bool, at instant: ClusterInstant,
+        in db: any Database
     ) async throws -> Settled {
         var settled = Settled()
         let reports = Dictionary(reports.map { ($0.accountID, $0) }) { $1 }
@@ -120,6 +132,9 @@ enum ObjectStorageSync {
             guard let report = reports[account.accountID] else { continue }
             try await ObjectStorageBuckets.record(report.buckets.values, of: account.requireID(), in: db)
             try await ObjectStorageKeys.record(report.keys.values, of: account.requireID(), in: db)
+            if serviceRoles {
+                try await ServiceBucketRoles.record(report.roles.values, account: account.requireID(), on: db)
+            }
             settled.newRoles += try await ObjectStorageRoles.record(
                 report.roles.values, of: account.requireID(), in: db)
             try await ObjectStorageUsage.record(report, of: account, at: instant, in: db)

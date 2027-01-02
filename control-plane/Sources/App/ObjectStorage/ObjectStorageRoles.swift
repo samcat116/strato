@@ -59,15 +59,7 @@ enum ObjectStorageRoles {
             // would let in credentials from before the access was taken away.
             try await role.delete(on: db)
         }
-        guard
-            try await ObjectStorageRole.query(on: db).filter(\.$account.$id == accountID).count()
-                < ObjectStorageRole.maxPerAccount
-        else {
-            throw Abort(
-                .conflict,
-                reason: "\(ObjectStorageRole.maxPerAccount) VMs of a project can have access to buckets of a site, "
-                    + "and that many have")
-        }
+        try await ServiceBucketRoles.requireCapacity(accountID, on: db)
         let role = ObjectStorageRole(vmID: vmID, accountID: accountID)
         try await role.create(on: db)
         return role

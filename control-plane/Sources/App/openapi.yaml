@@ -9171,6 +9171,62 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/service-accounts/{serviceAccountID}/buckets:
+    parameters:
+      - $ref: "#/components/parameters/ServiceAccountID"
+    get:
+      operationId: getServiceAccountBucketAccess
+      summary: List service account bucket grants by site
+      tags: [Service Accounts]
+      responses:
+        "200":
+          description: Bucket grants by site.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/ServiceAccountBucketAccess" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/service-accounts/{serviceAccountID}/buckets/{bucketId}:
+    parameters:
+      - $ref: "#/components/parameters/ServiceAccountID"
+      - $ref: "#/components/parameters/BucketID"
+    put:
+      operationId: setServiceAccountBucketAccess
+      summary: Grant a service account access to a bucket
+      tags: [Service Accounts]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetServiceAccountBucketAccessRequest" }
+      responses:
+        "200":
+          description: Bucket grants by site.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/ServiceAccountBucketAccess" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+    delete:
+      operationId: removeServiceAccountBucketAccess
+      summary: Revoke a service account bucket grant
+      tags: [Service Accounts]
+      responses:
+        "200":
+          description: Bucket grants by site.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/ServiceAccountBucketAccess" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/service-accounts/{serviceAccountID}/oidc-trusts:
     parameters:
       - $ref: "#/components/parameters/ServiceAccountID"
@@ -21492,6 +21548,29 @@ components:
           maximum: 1048576
           description: How much the project may store, in GiB.
 
+    SetServiceAccountBucketAccessRequest:
+      type: object
+      required: [access]
+      properties:
+        access: { $ref: "#/components/schemas/ObjectStorageKeyAccess" }
+    ServiceAccountBucketAccess:
+      type: object
+      required: [siteId, endpoint, roleArn, status, buckets]
+      properties:
+        siteId: { type: string, format: uuid }
+        endpoint: { type: string }
+        roleArn: { type: string }
+        status: { type: string, enum: [pending, ready, error, deleting] }
+        lastError: { type: string }
+        buckets:
+          type: array
+          items:
+            type: object
+            required: [id, access]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              access: { $ref: "#/components/schemas/ObjectStorageKeyAccess" }
     SetVMBucketAccessRequest:
       type: object
       required: [access]

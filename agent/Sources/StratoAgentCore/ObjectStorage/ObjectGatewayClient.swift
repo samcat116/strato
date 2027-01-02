@@ -12,6 +12,7 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
     case notAGateway(String)
     case otherCluster(String)
     case foreignAccount(String)
+    case providersRemain(String)
     case foreignUser(String)
     case foreignBucket(String)
     case otherObjectLock(String)
@@ -19,6 +20,7 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
     case keysFirst
     case noTemporaryCredentials
     case noIssuer
+    case noServiceIdentity
     case tokenWithoutRSA(String)
     case tokenRefused(issuer: String)
     case holdsObjects
@@ -47,6 +49,8 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
         case .otherCluster(let id):
             "The gateway belongs to another Ceph cluster, \(id), than the one with the projects' data"
         case .foreignAccount(let id): "The gateway already has an account \(id) that Strato didn't make"
+        case .providersRemain(let id):
+            "Account \(id) still has OIDC providers. Review their ownership before removing them on the gateway"
         case .foreignUser(let id): "The gateway already has a user \(id) that belongs to another account"
         case .foreignBucket(let name):
             "The gateway already has a bucket '\(name)' in this organization that Strato didn't make"
@@ -58,6 +62,7 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
         case .noTemporaryCredentials:
             "The gateway gives out no temporary credentials, which VMs need. Set 'rgw_sts_key' to 16 characters of "
                 + "your own and 'rgw_s3_auth_use_sts' to true, and restart it"
+        case .noServiceIdentity: "The role needs an HTTPS issuer and 1 to 20 registered local SPIFFE identities"
         case .noIssuer: "This installation publishes no keys for identity tokens, so VMs can't use buckets"
         case .tokenWithoutRSA(let algorithm):
             "Strato signs identity tokens with a key for \(algorithm), and the gateway takes only RSA keys. Change the "
@@ -92,6 +97,7 @@ struct ObjectGatewayClient: Sendable {
     let adminEndpoint: String
     let administrator: S3Credentials
     let transport: any ObjectGatewayTransport
+    var managesServiceRoles = false
     var now: @Sendable () -> Date = { Date() }
     /// Whether this agent may still change anything, asked before every change.
     var mayChange: @Sendable () async -> Bool = { true }

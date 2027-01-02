@@ -10576,6 +10576,17 @@ public nonisolated struct Strato_Agent_V1_DesiredObjectStorage: Sendable {
   /// Clears the value of `identityIssuer`. Subsequent reads from it will return its default value.
   public mutating func clearIdentityIssuer() {self._identityIssuer = nil}
 
+  /// Only with storage/service-bucket-roles-v1. Absence leaves service roles untouched.
+  /// Optional:
+  public var managesServiceRoles: Bool {
+    get {_managesServiceRoles ?? false}
+    set {_managesServiceRoles = newValue}
+  }
+  /// Returns true if `managesServiceRoles` has been explicitly set.
+  public var hasManagesServiceRoles: Bool {self._managesServiceRoles != nil}
+  /// Clears the value of `managesServiceRoles`. Subsequent reads from it will return its default value.
+  public mutating func clearManagesServiceRoles() {self._managesServiceRoles = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -10590,6 +10601,7 @@ public nonisolated struct Strato_Agent_V1_DesiredObjectStorage: Sendable {
   fileprivate var _clusterID: String? = nil
   fileprivate var _accounts: Strato_Agent_V1_DesiredObjectStorageAccountsSection? = nil
   fileprivate var _identityIssuer: String? = nil
+  fileprivate var _managesServiceRoles: Bool? = nil
 }
 
 /// Collection presence is separate from its contents; the enclosing field
@@ -10803,6 +10815,17 @@ public nonisolated struct Strato_Agent_V1_DesiredObjectRole: Sendable {
   /// Clears the value of `writes`. Subsequent reads from it will return its default value.
   public mutating func clearWrites() {self._writes = nil}
 
+  /// Presence selects a service account role. Only exact local SPIFFE subjects.
+  /// Optional:
+  public var serviceAccountSubjects: Strato_Agent_V1_DesiredObjectRoleServiceAccountSubjectsSection {
+    get {_serviceAccountSubjects ?? Strato_Agent_V1_DesiredObjectRoleServiceAccountSubjectsSection()}
+    set {_serviceAccountSubjects = newValue}
+  }
+  /// Returns true if `serviceAccountSubjects` has been explicitly set.
+  public var hasServiceAccountSubjects: Bool {self._serviceAccountSubjects != nil}
+  /// Clears the value of `serviceAccountSubjects`. Subsequent reads from it will return its default value.
+  public mutating func clearServiceAccountSubjects() {self._serviceAccountSubjects = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -10812,6 +10835,22 @@ public nonisolated struct Strato_Agent_V1_DesiredObjectRole: Sendable {
   fileprivate var _spiffeID: String? = nil
   fileprivate var _reads: Strato_Agent_V1_DesiredObjectRoleReadsSection? = nil
   fileprivate var _writes: Strato_Agent_V1_DesiredObjectRoleWritesSection? = nil
+  fileprivate var _serviceAccountSubjects: Strato_Agent_V1_DesiredObjectRoleServiceAccountSubjectsSection? = nil
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_DesiredObjectRoleServiceAccountSubjectsSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [String] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 /// Collection presence is separate from its contents; the enclosing field
@@ -30413,7 +30452,7 @@ nonisolated extension Strato_Agent_V1_DesiredPrivateObjectStorageNetworkIdsSecti
 
 nonisolated extension Strato_Agent_V1_DesiredObjectStorage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredObjectStorage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}gateway_id\0\u{1}endpoint\0\u{3}admin_endpoint\0\u{3}ca_certificates\0\u{3}access_key\0\u{3}secret_key\0\u{1}generation\0\u{3}cluster_id\0\u{1}accounts\0\u{3}identity_issuer\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}gateway_id\0\u{1}endpoint\0\u{3}admin_endpoint\0\u{3}ca_certificates\0\u{3}access_key\0\u{3}secret_key\0\u{1}generation\0\u{3}cluster_id\0\u{1}accounts\0\u{3}identity_issuer\0\u{3}manages_service_roles\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -30431,6 +30470,7 @@ nonisolated extension Strato_Agent_V1_DesiredObjectStorage: SwiftProtobuf.Messag
       case 8: try { try decoder.decodeSingularStringField(value: &self._clusterID) }()
       case 9: try { try decoder.decodeSingularMessageField(value: &self._accounts) }()
       case 10: try { try decoder.decodeSingularStringField(value: &self._identityIssuer) }()
+      case 11: try { try decoder.decodeSingularBoolField(value: &self._managesServiceRoles) }()
       default: break
       }
     }
@@ -30471,6 +30511,9 @@ nonisolated extension Strato_Agent_V1_DesiredObjectStorage: SwiftProtobuf.Messag
     try { if let v = self._identityIssuer {
       try visitor.visitSingularStringField(value: v, fieldNumber: 10)
     } }()
+    try { if let v = self._managesServiceRoles {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 11)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -30485,6 +30528,7 @@ nonisolated extension Strato_Agent_V1_DesiredObjectStorage: SwiftProtobuf.Messag
     if lhs._clusterID != rhs._clusterID {return false}
     if lhs._accounts != rhs._accounts {return false}
     if lhs._identityIssuer != rhs._identityIssuer {return false}
+    if lhs._managesServiceRoles != rhs._managesServiceRoles {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -30626,7 +30670,7 @@ nonisolated extension Strato_Agent_V1_DesiredObjectAccountRolesSection: SwiftPro
 
 nonisolated extension Strato_Agent_V1_DesiredObjectRole: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredObjectRole"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}role_id\0\u{1}generation\0\u{3}spiffe_id\0\u{1}reads\0\u{1}writes\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}role_id\0\u{1}generation\0\u{3}spiffe_id\0\u{1}reads\0\u{1}writes\0\u{3}service_account_subjects\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -30639,6 +30683,7 @@ nonisolated extension Strato_Agent_V1_DesiredObjectRole: SwiftProtobuf.Message, 
       case 3: try { try decoder.decodeSingularStringField(value: &self._spiffeID) }()
       case 4: try { try decoder.decodeSingularMessageField(value: &self._reads) }()
       case 5: try { try decoder.decodeSingularMessageField(value: &self._writes) }()
+      case 6: try { try decoder.decodeSingularMessageField(value: &self._serviceAccountSubjects) }()
       default: break
       }
     }
@@ -30664,6 +30709,9 @@ nonisolated extension Strato_Agent_V1_DesiredObjectRole: SwiftProtobuf.Message, 
     try { if let v = self._writes {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
     } }()
+    try { if let v = self._serviceAccountSubjects {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 6)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -30673,6 +30721,37 @@ nonisolated extension Strato_Agent_V1_DesiredObjectRole: SwiftProtobuf.Message, 
     if lhs._spiffeID != rhs._spiffeID {return false}
     if lhs._reads != rhs._reads {return false}
     if lhs._writes != rhs._writes {return false}
+    if lhs._serviceAccountSubjects != rhs._serviceAccountSubjects {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredObjectRoleServiceAccountSubjectsSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredObjectRoleServiceAccountSubjectsSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredObjectRoleServiceAccountSubjectsSection, rhs: Strato_Agent_V1_DesiredObjectRoleServiceAccountSubjectsSection) -> Bool {
+    if lhs.values != rhs.values {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

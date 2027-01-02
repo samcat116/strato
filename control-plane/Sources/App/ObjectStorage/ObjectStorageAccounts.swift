@@ -70,6 +70,7 @@ enum ObjectStorageAccounts {
         // A bucket that is being made holds this row.
         guard try await ObjectStorageAccount.lockRow(account.requireID(), on: db) else { throw missing }
         guard account.deletionRequestedAt == nil else { return account }
+        try await ServiceBucketRoles.requireDrained(account: account.requireID(), on: db)
         guard try await ObjectStorageBucket.query(on: db).filter(\.$account.$id == account.requireID()).count() == 0
         else { throw Abort(.conflict, reason: "The project still has buckets on this site. Delete them first") }
         // The gateway keeps an account that still has users.
@@ -86,6 +87,7 @@ enum ObjectStorageAccounts {
     static func forget(_ id: UUID, projectID: UUID, in db: any Database) async throws {
         try await QuotaEnforcementService.lockProjectNetworkMutations(projectID: projectID, on: db)
         guard try await ObjectStorageAccount.lockRow(id, on: db) else { return }
+        try await ServiceBucketRoles.requireDrained(account: id, on: db)
         // Only a gateway that is given up still has some.
         try await ObjectStorageKeys.forgetAll(of: id, in: db)
         try await ObjectStorageBuckets.forget(

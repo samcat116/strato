@@ -189,6 +189,12 @@ gateway has deleted the account. It is refused while there are buckets. A projec
 moved to another organization, while it has object storage. Within the organization
 it takes its space along, if the site serves the new place and the quotas there allow it.
 
+If the account still has OIDC providers, release waits for operator review. This can
+include the provider used by VMs. The agent removes VM roles but cannot tell who
+owns a provider from its ARN. Check which roles depend on each provider and
+confirm ownership before removing unused registrations on the gateway.
+Strato retries the release once the account is clear.
+
 With the CLI: `strato object-storage reserve`, `get`, `list` and `release`.
 
 ### See how much is in use

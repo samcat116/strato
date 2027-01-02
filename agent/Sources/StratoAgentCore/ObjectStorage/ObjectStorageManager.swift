@@ -39,8 +39,8 @@ public actor ObjectStorageManager {
     private var realizedBuckets: [String: (bucket: DesiredObjectBucket, at: ContinuousClock.Instant)] = [:]
     private var realizedKeys: [String: (key: DesiredObjectKey, at: ContinuousClock.Instant)] = [:]
     private var realizedRoles: [String: (role: DesiredObjectRole, at: ContinuousClock.Instant)] = [:]
-    /// The accounts that have just these roles.
-    private var tidiedRoles: [String: (roleIDs: [String], at: ContinuousClock.Instant)] = [:]
+    /// A role can lose its identity without changing its ID.
+    private var tidiedRoles: [String: (roleNames: [String], issuers: Set<String>, at: ContinuousClock.Instant)] = [:]
     /// Since when the gateway is known to give out temporary credentials.
     private var temporaryCredentialsAt: ContinuousClock.Instant?
     private var emptying: [String: Emptying] = [:]
@@ -172,7 +172,7 @@ public actor ObjectStorageManager {
             let client = ObjectGatewayClient(
                 endpoint: settings.endpoint, adminEndpoint: settings.adminEndpoint,
                 administrator: S3Credentials(accessKey: settings.accessKey, secretKey: settings.secretKey),
-                transport: transport,
+                transport: transport, managesServiceRoles: settings.managesServiceRoles,
                 mayChange: { [weak self] in await self?.isCurrent(settings) ?? false })
             let outcome: Result<ObservedObjectStorage, any Error>
             do { outcome = .success(try await manage(settings, client)) } catch { outcome = .failure(error) }
@@ -373,16 +373,24 @@ public actor ObjectStorageManager {
     ) async -> (reports: [ObservedObjectRole], areRight: Bool) {
         let isOld = { (at: ContinuousClock.Instant) in self.now() >= at + Self.accountInterval }
         let issuer = settings.optionalIdentityIssuer
-        let roleIDs = roles.map(\.roleID).sorted()
+        let roleNames = roles.map(\.gatewayName).sorted()
+        var issuers: Set<String> = []
+        if let issuer,
+            roles.contains(where: {
+                $0.hasUsableIdentity(issuer: issuer) && (!$0.reads.values.isEmpty || !$0.writes.values.isEmpty)
+            })
+        {
+            issuers.insert(issuer)
+        }
         let last = tidiedRoles[account.accountID]
         var problem: (any Error)?
-        if last?.roleIDs != roleIDs || last.map({ isOld($0.at) }) ?? true {
+        if last?.roleNames != roleNames || last?.issuers != issuers || last.map({ isOld($0.at) }) ?? true {
             tidiedRoles[account.accountID] = nil
             do {
                 let manager = try await manager(of: account, client)
-                try await client.deleteRoles(except: roleIDs, as: manager)
-                if let issuer, !roles.isEmpty { try await client.trust(issuer, in: account, as: manager) }
-                if desired == settings { tidiedRoles[account.accountID] = (roleIDs, now()) }
+                try await client.deleteRoles(except: roleNames, as: manager)
+                try await client.ensureIssuers(issuers, in: account, as: manager)
+                if desired == settings { tidiedRoles[account.accountID] = (roleNames, issuers, now()) }
             } catch {
                 problem = error
             }
@@ -393,6 +401,8 @@ public actor ObjectStorageManager {
             guard isCurrent(settings) else { return (reports, false) }
             var report = ObservedObjectRole(roleId: role.roleID, generation: role.generation)
             do {
+                // Never publish a replacement before retiring the previous role.
+                if role.hasServiceAccountSubjects, let problem { throw problem }
                 let last = realizedRoles[role.roleID]
                 if last?.role != role || last.map({ isOld($0.at) }) ?? true {
                     realizedRoles[role.roleID] = nil
@@ -402,7 +412,10 @@ public actor ObjectStorageManager {
                 // Without these the role is right, but of no use.
                 if !role.reads.values.isEmpty || !role.writes.values.isEmpty {
                     if let problem { throw problem }
-                    if issuer == nil { throw ObjectGatewayError.noIssuer }
+                    guard let issuer else { throw ObjectGatewayError.noIssuer }
+                    if role.hasServiceAccountSubjects, !role.hasUsableIdentity(issuer: issuer) {
+                        throw ObjectGatewayError.noServiceIdentity
+                    }
                     if temporaryCredentialsAt.map(isOld) ?? true {
                         temporaryCredentialsAt = nil
                         try await client.checkTemporaryCredentials(as: manager(of: account, client))

@@ -76,6 +76,7 @@ ID, not an ordered version.
 | `storage/ceph-observer-v1` | looks at a cluster that an operator connected, as `ceph_observer` asks | is never sent the field |
 | `storage/ceph-object-gateway-v1` | as a cluster's storage controller, runs the S3 gateway in `ceph_cluster`'s `object_gateway` | ignores the field; the control plane sets up no gateway while the storage controller is such an agent, and doesn't make one the storage controller of a cluster that has or had a gateway |
 | `storage/object-storage-v5` | manages its site's S3 gateway, as `object_storage` asks, and reports the same field | is never chosen to manage one |
+| `storage/service-bucket-roles-v1` | with v5 and `manages_service_roles`, reconciles service roles including removals | receives no service subjects and cannot confirm service role changes |
 
 The control plane sends `ceph_cluster`, `ceph_observer` and `object_storage` only
 to agents that have the capability. `ceph_observer` and `object_storage` carry

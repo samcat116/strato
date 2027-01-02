@@ -2496,6 +2496,9 @@ message DesiredObjectStorage {
   // reads the keys from there. Absent if the installation publishes none.
   // Optional:
   optional string identity_issuer = 10;
+  // Only with storage/service-bucket-roles-v1. Absence leaves service roles untouched.
+  // Optional:
+  optional bool manages_service_roles = 11;
 }
 
 // Collection presence is separate from its contents; the enclosing field
@@ -2560,6 +2563,16 @@ message DesiredObjectRole {
   // The names of the buckets of which it may also change them.
   // Required:
   DesiredObjectRoleWritesSection writes = 5;
+  // Presence selects a service account role. Only exact local SPIFFE subjects.
+  // Optional:
+  DesiredObjectRoleServiceAccountSubjectsSection service_account_subjects = 6;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message DesiredObjectRoleServiceAccountSubjectsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated string values = 1;
 }
 
 // Collection presence is separate from its contents; the enclosing field
