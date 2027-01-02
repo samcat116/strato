@@ -262,7 +262,8 @@ enum IPAMService {
         }
     }
 
-    /// The lowest free address of a subnet, separated for testability.
+    /// The lowest free address of a subnet. Only floating IPs take it: NICs use
+    /// never-used and longest-free addresses first.
     static func allocateIP(
         networkName: String, subnet: String, gateway: String?, used: Set<UInt32>
     ) throws -> Allocation {
@@ -327,8 +328,8 @@ enum IPAMService {
         }
     }
 
-    /// Pure IPv6 allocation core. A /64 has 2^64 hosts, so the v4 lowest-free
-    /// linear scan cannot work; instead interface IDs are handed out
+    /// Pure IPv6 allocation core. A /64 has 2^64 hosts, so a linear scan
+    /// like v4's cannot work; instead interface IDs are handed out
     /// sequentially past the highest one in use, starting at ::100 (keeping
     /// addresses short and recognizably control-plane-assigned). The database's
     /// unique (network, address) index is the backstop against concurrent
@@ -369,7 +370,7 @@ enum IPAMService {
     }
 
     /// Allocates the lowest free floating address in `pool`'s CIDR (issue
-    /// #344). Same shape as NIC allocation: the used set is the pool's
+    /// #344). The used set is the pool's
     /// existing `FloatingIP` rows, a per-pool advisory lock serializes
     /// concurrent allocations, and the `(pool_id, address)` unique index
     /// backstops same-table races. Callers run inside the transaction that

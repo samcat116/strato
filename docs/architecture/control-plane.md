@@ -469,8 +469,9 @@ whose retrying transactions append their own events.
 
 `DELETE` never removes a row; finalizers do. A delete marks desired state
 `.absent` and stamps the resource's `finalizers` list with the cleanup
-participants its teardown owes: `agent.absent` for a placed workload, nothing
-for one that never reached an agent. Each participant clears its own token,
+participants its teardown owes: `agent.absent` for a placed workload,
+`boot-volume.absent` for a VM with a boot volume. A VM whose agent is offline,
+or that has none, gets `vm.offline-reap` instead of `agent.absent`. Each participant clears its own token,
 and `ResourceFinalizerService.clear` reaps the row when the last token goes —
 external cleanup, IAM bindings, the record, quota, and the placement
 reservation (`FinalizableResource.reap`).
@@ -484,11 +485,12 @@ reservation (`FinalizableResource.reap`).
 - `agent.absent` re-triggers on every observed-state report. The direct path
   and unattended expiry deletions have no such trigger, so
   `sweepOrphanedTerminatingResources` (cluster-singleton, 60-second budget) is
-  the universal backstop.
+  the universal backstop. It retries `vm.offline-reap` at any age.
 
-The only participant is the observed-state applier's confirmation of absence.
-Offline or unplaced workloads take the direct path, which force-clears
-`agent.absent` so a dead agent cannot make its workloads undeletable. That
+The observed-state applier clears `agent.absent` once a report confirms absence,
+and the boot volume's reap clears `boot-volume.absent`. Offline or unplaced
+workloads take the direct path, so a dead agent cannot make them undeletable. It
+clears a VM's `vm.offline-reap`, and `agent.absent` for other resources. That
 path reports whether the row is actually gone; when another participant still
 holds it, nothing terminal is recorded.
 

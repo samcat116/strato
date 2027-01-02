@@ -4,6 +4,7 @@ import Fluent
 import SQLKit
 import Metrics
 import MetricsTestKit
+import NIOConcurrencyHelpers
 import VaporTesting
 import StratoShared
 import AppTestSupport
@@ -349,6 +350,71 @@ final class SandboxTests {
 
             let placed = try await Sandbox.find(sandbox.id, on: app.db)
             #expect(placed?.hypervisorId == capableId)
+        }
+    }
+
+    @Test("A sandbox's security groups are pending until its port exists")
+    func securityGroupsWaitForPort() async throws {
+        try await withSandboxTestApp { app, _, project, sandbox, _ in
+            let agentID = try await registerAgent(app: app, sandbox: sandbox, sandboxCapable: true)
+            let network = try await projectNetwork(project: project, on: app.db)
+            let nic = SandboxNetworkInterface(
+                sandboxID: try sandbox.requireID(), logicalNetworkID: try network.requireID(),
+                macAddress: "00:0c:29:ab:cd:34")
+            try await nic.save(on: app.db)
+            let waiting = ObservedPortMembershipState(
+                interfaceId: try nic.requireID(), portName: "sbx-port", securityGroupIds: [], status: .error,
+                failureClassification: .blocked)
+
+            try await ObservedStateApplier(app: app).applyObservedPortMemberships(
+                [waiting], reportedBy: agentID, vms: [:], at: .testing(Date()), on: app.db)
+
+            let stored = try #require(try await SandboxNetworkInterface.find(nic.id, on: app.db))
+            #expect(stored.securityGroupStatus == "pending")
+            #expect(stored.securityGroupLastError == nil)
+        }
+    }
+
+    @Test("A sandbox whose host fills up during placement goes to another host")
+    func hostFillsUpDuringPlacement() async throws {
+        try await withSandboxTestApp { app, _, _, sandbox, _ in
+            let filling = NIOLockedValueBox<Agent?>(nil)
+            let store = CoordinationFixtureStore {
+                // Only the first reservation is overtaken.
+                let agent = filling.withLockedValue { agent in
+                    defer { agent = nil }
+                    return agent
+                }
+                guard let agent else { return }
+                try await app.db.transaction { tx in
+                    let placed = try await ResourceAdmissionService.stagePlacement(
+                        .init(
+                            kind: .sandbox, workloadID: UUID(), generation: 1,
+                            amount: .init(cpu: agent.availableCPU, memory: 1, disk: 0)),
+                        agentID: try agent.requireID(), on: tx)
+                    #expect(placed)
+                }
+            }
+            app.coordination = CoordinationService(store: store, logger: app.logger)
+            // Only this host can apply a disk size. The next one must not inherit
+            // the default that the first attempt chose.
+            let full = try await registerAgent(
+                app: app, named: "filling-agent", sandboxCapable: true,
+                protocolCapabilities: [AgentProtocolCompatibility.sandboxDiskSize])
+            let other = try await registerAgent(app: app, named: "other-agent", sandboxCapable: true)
+            let agent = try #require(try await Agent.find(UUID(uuidString: full), on: app.db))
+            let busier = try #require(try await Agent.find(UUID(uuidString: other), on: app.db))
+            busier.availableCPU = agent.availableCPU - 1
+            try await busier.save(on: app.db)
+            filling.withLockedValue { $0 = agent }
+
+            try await app.workloadPlacement.createSandbox(sandbox: sandbox, db: app.db)
+
+            #expect(filling.withLockedValue { $0 == nil })
+            let placed = try #require(try await Sandbox.find(sandbox.id, on: app.db))
+            #expect(placed.hypervisorId == other)
+            #expect(placed.disk == nil)
+            #expect(await app.coordination.activeReservations(agentIds: [full])[full] == .zero)
         }
     }
 

@@ -1462,7 +1462,7 @@ With health checks on, a new backend gets no connections until OVN has checked i
 once. OVN 26.03 would send it connections right away, and it checks only backends
 that are in the load balancer's `vips`. So the agent first puts the backend on a
 port of the load balancer's inside address that no listener uses, from 65535 down.
-It looks for the result every second (every 5 seconds after the first 30) and then
+It looks for the result every 2 seconds and then
 moves the backend to the listeners, where OVN itself goes by the result. Until then
 the backend's health is `unknown`, and the row's `strato-waiting-backends` names it.
 Backends that already serve stay when health checks are turned on or a listener

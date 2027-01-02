@@ -68,8 +68,8 @@ actor AgentService {
     var waitingReports: [String: WaitingReports] = [:]
     var observedInventorySessions: [String: UUID] = [:]
     var acceptedInventorySections: [String: Set<ObservedInventoryGuard.Section>] = [:]
-    /// Kept for as long as the agent's connection ends here. It outlives a
-    /// reconnect to this replica: what makes an entry valid is the row version.
+    /// Dropped when the agent's connection closes. A registration that replaces a
+    /// live session keeps it: what makes an entry valid is the row version.
     var settledObservations: [String: SettledObservations] = [:]
 
     init(app: Application, heartbeatInterval: Duration = .seconds(30)) {

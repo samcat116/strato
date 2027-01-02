@@ -77,7 +77,7 @@ struct IdempotencyMiddleware: AsyncMiddleware {
         _ claim: IdempotencyKey, matching context: IdempotencyRequestContext, on request: Request
     ) async throws -> Response {
         let response = try await replay(claim, matching: context, on: request)
-        // Older create claims can lack a body. Enrich those on successful replay.
+        // A claim has no body when the write after its commit failed.
         if claim.responseBody != nil { return response }
         return try await storeSuccessfulBody(response, for: context, on: request)
     }

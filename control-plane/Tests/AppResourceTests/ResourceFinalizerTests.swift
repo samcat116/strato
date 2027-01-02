@@ -545,7 +545,7 @@ final class ResourceFinalizerTests {
             let vmID = try vm.requireID()
             vm.hypervisorId = UUID().uuidString
             vm.finalizers = [
-                ResourceFinalizer.agentAbsent.rawValue,
+                ResourceFinalizer.offlineReap.rawValue,
                 ResourceFinalizer.bootVolumeAbsent.rawValue,
             ]
             vm.setFixtureDesiredStatus(.absent)
@@ -579,7 +579,7 @@ final class ResourceFinalizerTests {
             let vmID = try vm.requireID()
             vm.hypervisorId = UUID().uuidString
             vm.finalizers = [
-                ResourceFinalizer.agentAbsent.rawValue,
+                ResourceFinalizer.offlineReap.rawValue,
                 ResourceFinalizer.bootVolumeAbsent.rawValue,
             ]
             vm.setFixtureDesiredStatus(.absent)

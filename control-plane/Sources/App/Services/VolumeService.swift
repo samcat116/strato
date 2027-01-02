@@ -462,7 +462,7 @@ enum VolumeService {
         memberAgentIds: [String],
         requiresIOLimits: Bool = false,
         at instant: ClusterInstant,
-        coordination: CoordinationService, on db: (any Database)? = nil
+        coordination: CoordinationService, on db: any Database
     ) async throws -> Agent {
         let eligible = eligibleLocalVolumeAgents(
             from: agents,
@@ -474,7 +474,7 @@ enum VolumeService {
         // Local boot volume commitments outlive the selection key and
         // compete with standalone volumes for the same disk.
         var diskByID: [UUID: Int64] = [:]
-        if let db, !ids.isEmpty {
+        if !ids.isEmpty {
             let rows = try await AgentResourceAdmission.query(on: db)
                 .filter(\.$id ~~ eligible.compactMap(\.id)).all()
             let states = Dictionary(
@@ -524,7 +524,7 @@ enum VolumeService {
                 // A VM can commit its boot charge and release its selection
                 // key between the batch read and this reserve. Retry against
                 // the lower ceiling so concurrent volume keys still count.
-                if let db, let id = selected.id {
+                if let id = selected.id {
                     do {
                         let state = try await AgentResourceAdmission.find(id, on: db)?.state ?? .init()
                         let current = ResourceAdmissionService.capacity(agent: selected, state: state).disk

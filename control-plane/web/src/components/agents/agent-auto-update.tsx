@@ -127,7 +127,7 @@ export function AgentAutoUpdate({ agent }: AgentAutoUpdateProps) {
         {agent.updateBlockedReason && (
           <div className="flex items-start gap-2 text-warning">
             <PauseCircle className="h-4 w-4 mt-0.5" />
-            <p>Blocked: {agent.updateBlockedReason}</p>
+            <p>{agent.updateBlockedReason}</p>
           </div>
         )}
 

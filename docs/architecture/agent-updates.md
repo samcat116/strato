@@ -161,8 +161,8 @@ unproven, and asks the operator to acknowledge it with `force`.
 
 ## Observation and decision rules
 
-On a host with working managed Ceph at assignment, registration can contain
-a cached probe. The first inventory can also arrive before the agent knows
+On a host with working managed Ceph at assignment, registration never contains
+the cluster probe, and the first inventory can arrive before the agent knows
 its cluster role. A missing probe or an initially healthy, disabled probe
 leaves verification pending. A fresh, healthy required probe starts the
 60-second interval. A second distinct healthy probe and fresh inventory
@@ -177,7 +177,8 @@ sequence it evaluated. A cached heartbeat repeats the same sequence. A
 lower or missing sequence cannot advance verification once a sequence has
 been received. Older agents use increasing `checkedAt` timestamps until
 they send a sequence, so clock corrections can delay their verification.
-A new registration resets the comparison to its own cached observation.
+A new registration resets the comparison, because sequences restart with the
+agent's process.
 
 A new disabled probe after verification starts, an unhealthy required
 dependency or a lost capability fails the assignment. Host setup and

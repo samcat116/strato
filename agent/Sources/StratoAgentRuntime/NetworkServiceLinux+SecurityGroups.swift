@@ -61,7 +61,7 @@ extension NetworkServiceLinux: SecurityGroupActuator {
                         observedBuilderRevision: existing.external_ids?[Self.builderRevisionKey]
                             .flatMap(Int64.init))
             else {
-                return Self.hasMembershipACLs(existing)
+                return try await Self.hasMembershipACLs(existing) { try await ovnManager.getACLs() }
             }
             guard let uuid = existing.uuid else {
                 throw NetworkError.ovnError("Port group \(plan.name) has no UUID")
@@ -165,15 +165,41 @@ extension NetworkServiceLinux: SecurityGroupActuator {
         (group.acls?.count ?? 0) >= mandatoryACLCounts[group.name, default: 0]
     }
 
-    static func hasMembershipACLs(_ group: OVNPortGroup) -> Bool {
-        guard isManaged(group.external_ids), hasRequiredACLCount(group),
-            let generation = group.external_ids?[generationKey].flatMap(Int64.init),
-            group.external_ids?[builderRevisionKey].flatMap(Int64.init) == SecurityGroupACLBuilder.aclSchemaRevision
+    /// Whether a port may join the group.
+    ///
+    /// The site's network controller writes the ACLs, and its release can be older
+    /// or newer than this host's. So another revision is no reason to refuse the
+    /// group, and only the ACL count of this release's own revision is known. The
+    /// system groups of another revision must still have their drops: without
+    /// them, membership isolates nothing. `acls` is only read for those.
+    static func hasMembershipACLs(
+        _ group: OVNPortGroup, acls: () async throws -> [OVNACL]
+    ) async rethrows -> Bool {
+        guard isManaged(group.external_ids),
+            let generation = group.external_ids?[generationKey].flatMap(Int64.init), generation > 0,
+            let builderRevision = group.external_ids?[builderRevisionKey].flatMap(Int64.init)
         else { return false }
+        let ownRevision: Int64
+        let ownACLs: [ACLSpec]
         switch group.name {
-        case OVNNaming.dropPortGroupName: return generation >= SecurityGroupACLBuilder.dropGroupRevision
-        case OVNNaming.metadataDenyPortGroupName: return generation >= SecurityGroupACLBuilder.metadataDenyGroupRevision
-        default: return generation > 0
+        case OVNNaming.dropPortGroupName:
+            ownRevision = SecurityGroupACLBuilder.dropGroupRevision
+            ownACLs = SecurityGroupACLBuilder.dropGroupACLs()
+        case OVNNaming.metadataDenyPortGroupName:
+            ownRevision = SecurityGroupACLBuilder.metadataDenyGroupRevision
+            ownACLs = SecurityGroupACLBuilder.metadataDenyACLs()
+        default: return true
+        }
+        if generation == ownRevision, builderRevision == SecurityGroupACLBuilder.aclSchemaRevision {
+            return hasRequiredACLCount(group)
+        }
+        let members = Set(group.acls ?? [])
+        guard !members.isEmpty else { return false }
+        let present = try await acls().filter { $0.action == "drop" && $0.uuid.map(members.contains) == true }
+        // Counted for each direction, because another release can word a match differently.
+        return ["from-lport", "to-lport"].allSatisfy { direction in
+            present.count { $0.direction == direction }
+                >= ownACLs.count { $0.action == "drop" && $0.direction == direction }
         }
     }
     #endif
@@ -185,14 +211,17 @@ extension NetworkServiceLinux: SecurityGroupActuator {
         }
         let groups = try await ovnManager.getPortGroups().filter { Self.isManaged($0.external_ids) }
         var membership: [String: PortMembershipSnapshot] = [:]
+        var enforcing: Set<String> = []
+        for group in groups where try await Self.hasMembershipACLs(group, acls: { try await ovnManager.getACLs() }) {
+            enforcing.insert(group.name)
+        }
         for portName in portNames {
             guard let portUUID = try await ovnManager.getLogicalSwitchPort(named: portName)?.uuid
             else { continue }
             var snapshot = PortMembershipSnapshot()
             for group in groups where (group.ports ?? []).contains(portUUID) {
                 snapshot.groups.insert(group.name)
-                guard Self.hasMembershipACLs(group) else { continue }
-                snapshot.enforcing.insert(group.name)
+                if enforcing.contains(group.name) { snapshot.enforcing.insert(group.name) }
             }
             membership[portName] = snapshot
         }
@@ -216,7 +245,7 @@ extension NetworkServiceLinux: SecurityGroupActuator {
         // separate transactions (row, then ACLs, then the generation stamp),
         // so a stamp-less row is a group whose ACLs are not written yet —
         // joining it would put the port behind a drop group with no drops.
-        guard Self.hasMembershipACLs(portGroup) else {
+        guard try await Self.hasMembershipACLs(portGroup, acls: { try await ovnManager.getACLs() }) else {
             throw ConvergenceError.sourceNotReady(
                 "port group \(group) exists but its ACLs are not realized yet; waiting for the site's network controller"
             )

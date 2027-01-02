@@ -8220,7 +8220,7 @@ export interface components {
              * @description The reporting host's observed result for this port's security-group membership. Absent until a current membership has been attempted.
              * @enum {string}
              */
-            securityGroupStatus?: "active" | "error";
+            securityGroupStatus?: "pending" | "active" | "error";
             /** @description Why the reporting host could not realize the current membership. */
             securityGroupLastError?: string;
             /** Format: date-time */

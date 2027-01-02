@@ -80,9 +80,11 @@ final class OVNLoadBalancerTests {
             #expect(Set(row.health_check ?? []) == Set(checks.compactMap(\.uuid)))
             #expect(row.ip_port_mappings?.keys.sorted() == ["10.0.0.11"])
 
-            #expect(try await agent.admitBackends(checkedBy: []))
+            try await agent.admitBackends(checkedBy: [])
+            #expect(await !agent.loadBalancersWithWaitingBackends.isEmpty)
             #expect(try await manager.getLoadBalancers().first?.vips == row.vips)
-            #expect(try await !agent.admitBackends(checkedBy: results(desired.backends.values)))
+            try await agent.admitBackends(checkedBy: results(desired.backends.values))
+            #expect(await agent.loadBalancersWithWaitingBackends.isEmpty)
             let served = ["10.0.0.250:80": "10.0.0.11:8080", "10.0.0.250:443": "10.0.0.11:8443"]
             row = try #require(await manager.getLoadBalancers().first)
             #expect(row.vips == served)
@@ -106,7 +108,8 @@ final class OVNLoadBalancerTests {
                         ]) { $1 })
                 #expect(row.external_ids?[NetworkServiceLinux.waitingBackendsKey] == "10.0.0.12")
             }
-            #expect(try await !agent.admitBackends(checkedBy: results([second])))
+            try await agent.admitBackends(checkedBy: results([second]))
+            #expect(await agent.loadBalancersWithWaitingBackends.isEmpty)
             row = try #require(await manager.getLoadBalancers().first)
             #expect(
                 row.vips == [
@@ -154,7 +157,7 @@ final class OVNLoadBalancerTests {
             let inside = ["10.0.0.250:80": "10.0.0.11:8080", "10.0.0.250:443": "10.0.0.11:8443"]
 
             try await ensure([], on: agent)
-            _ = try await agent.admitBackends(checkedBy: results(desired.backends.values))
+            try await agent.admitBackends(checkedBy: results(desired.backends.values))
             var row = try #require(await manager.getLoadBalancers().first)
             #expect(row.vips == inside)
             #expect(row.options ?? [:] == [:])

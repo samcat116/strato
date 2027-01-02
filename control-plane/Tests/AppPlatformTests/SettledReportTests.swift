@@ -270,8 +270,9 @@ struct SettledReportTests {
             try #require(await host.settledKeys().count == 9)
             let locked = host.guests[0].vmID
             try await host.app.db.transaction { tx in
+                // A report that waits for the lock would wait for this transaction.
+                try await tx.requireSQL().raw("SET LOCAL idle_in_transaction_session_timeout = '20s'").run()
                 try await tx.requireSQL().raw("SELECT id FROM vms WHERE id = \(bind: locked) FOR UPDATE").run()
-                // Waiting for the lock here would never end.
                 try await host.send(report(2))
             }
             #expect(try await host.vm(0).resourceTelemetry == telemetry(1))

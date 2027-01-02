@@ -309,6 +309,11 @@ actor WorkloadPlacementService {
         let started = ContinuousClock.now
         var outcome = "failed"
         defer { Telemetry.recordHostPlacement(workload: "sandbox", outcome: outcome, duration: .now - started) }
+        let agentId = try await placeSandbox(sandbox, db: db, attemptsRemaining: 3)
+        outcome = agentId == nil ? "skipped" : "placed"
+    }
+
+    private func placeSandbox(_ sandbox: Sandbox, db: Database, attemptsRemaining: Int) async throws -> String? {
         let sandboxId = sandbox.id?.uuidString ?? ""
 
         // The NIC rows are written in the create transaction, before placement
@@ -416,6 +421,7 @@ actor WorkloadPlacementService {
         let placementCandidates = restoreHosts
         let placementArchitecture = requiredArchitecture
         let reservedAgent = NIOLockedValueBox<String?>(nil)
+        let requestedDisk = sandbox.disk
         let agentId: String?
         do {
             agentId = try await db.transaction { tx -> String? in
@@ -475,7 +481,7 @@ actor WorkloadPlacementService {
                 guard
                     try await ResourceAdmissionService.stagePlacement(
                         charge, agentID: UUID(protocolString: selected), on: tx)
-                else { throw SchedulerError.noAvailableAgents }
+                else { throw PlacementInputsChanged() }
                 sandbox.hypervisorId = selected
                 try await sandbox.save(on: tx)
                 return selected
@@ -483,6 +489,16 @@ actor WorkloadPlacementService {
         } catch {
             if let selected = reservedAgent.withLockedValue({ $0 }) {
                 await app.coordination.releaseReservation(agentId: selected, vmId: sandboxId)
+            }
+            if error is PlacementInputsChanged {
+                guard attemptsRemaining > 1 else {
+                    throw AgentServiceError.schedulingFailed("Host capacity changed during placement")
+                }
+                Telemetry.recordPlacementRetry(reason: "inputs_changed")
+                // The rolled back attempt may have set the default, which only
+                // some hosts can apply. `lockAndRefresh` doesn't reload it.
+                sandbox.disk = requestedDisk
+                return try await placeSandbox(sandbox, db: db, attemptsRemaining: attemptsRemaining - 1)
             }
             if let scheduling = error as? SchedulerError {
                 throw AgentServiceError.schedulingFailed(scheduling.description)
@@ -492,14 +508,14 @@ actor WorkloadPlacementService {
         if let selected = reservedAgent.withLockedValue({ $0 }) {
             await app.coordination.releaseReservation(agentId: selected, vmId: sandboxId)
         }
-        outcome = agentId == nil ? "skipped" : "placed"
-        guard let agentId else { return }
+        guard let agentId else { return nil }
         app.logger.info(
             "Sandbox creation dispatched via desired-state doorbell",
             metadata: [
                 "strato.sandbox.id": .string(sandboxId), "strato.agent.id": .string(agentId),
             ])
         await app.agentService.syncDesiredState(agentId: agentId)
+        return agentId
     }
 
     /// Refuses overlay placement when the selected site's controller cannot author topology.

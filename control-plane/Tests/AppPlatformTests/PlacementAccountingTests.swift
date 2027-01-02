@@ -155,6 +155,28 @@ struct PlacementEvidenceTests {
         #expect(capture(availableDisk: 1) == nil)
     }
 
+    @Test("Sandboxes with more CPU than the host has together still prove coverage")
+    func overcommittedCPU() throws {
+        let id = UUID()
+        let charge = PlacementCommitment(
+            kind: .sandbox, workloadID: id, generation: 1,
+            amount: .init(memory: 0, disk: 0, cpuMicroUnits: 1_500_000))
+        var entry = ObservedSandboxState(sandboxId: id, status: .running, observedGeneration: 1)
+        entry.accountedCpuMicroUnits = 1_500_000
+        func capture(availableCPU: Int64) -> PlacementAccounting? {
+            let memory = HostMemoryAccounting(physicalBytes: 4096, hostReservedBytes: 0, workloadEffectiveBytes: 0)
+            return PlacementAccounting(
+                .init(
+                    agentId: UUID().uuidString, vms: [], sandboxes: [entry],
+                    resources: .init(
+                        totalCPU: 1, availableCPU: 0, totalMemory: 4096, availableMemory: 4096,
+                        totalDisk: 0, availableDisk: 0, memoryAccounting: memory,
+                        availableCPUMicroUnits: availableCPU)))
+        }
+        #expect(try #require(capture(availableCPU: 0)).remaining(charge) == nil)
+        #expect(capture(availableCPU: 1) == nil)
+    }
+
     @Test("Missing, duplicate and inconsistent entries cannot prove coverage")
     func evidence() throws {
         let id = UUID()

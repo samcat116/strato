@@ -373,6 +373,47 @@ final class OVNTopologyHandoverFenceTests {
         }
     }
 
+    /// The site's network controller writes the ACLs, maybe in another release.
+    @Test("Ports join groups whose ACLs another release wrote, if the drops are there", arguments: [-1, 1] as [Int64])
+    func membershipAcrossReleases(skew: Int64) async throws {
+        func row(_ direction: String, _ action: String) throws -> OVNACL {
+            let json: [String: Any] = [
+                "_uuid": UUID().uuidString, "priority": 1, "direction": direction, "match": "ip", "action": action,
+            ]
+            return try JSONDecoder().decode(OVNACL.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let generation = SecurityGroupACLBuilder.dropGroupRevision
+        let builder = SecurityGroupACLBuilder.aclSchemaRevision
+        func accepts(
+            generation: Int64, builder: Int64?, _ rules: [(direction: String, action: String)],
+            name: String = OVNNaming.dropPortGroupName
+        ) async throws -> Bool {
+            let rows = try rules.map { try row($0.direction, $0.action) }
+            // Another group's drops must not count.
+            let foreign = try ["from-lport", "to-lport"].map { try row($0, "drop") }
+            var ids = ["strato-managed": "true", NetworkServiceLinux.generationKey: String(generation)]
+            ids[NetworkServiceLinux.builderRevisionKey] = builder.map { String($0) }
+            let group = OVNPortGroup(name: name, acls: rows.compactMap(\.uuid), external_ids: ids)
+            return await NetworkServiceLinux.hasMembershipACLs(group) { foreign + rows }
+        }
+        let drops = [("from-lport", "drop"), ("to-lport", "drop")]
+        #expect(try await accepts(generation: generation + skew, builder: builder, drops))
+        #expect(try await accepts(generation: generation, builder: builder + skew, drops))
+        #expect(try await !accepts(generation: generation + skew, builder: builder, []))
+        #expect(try await !accepts(generation: generation + skew, builder: nil, drops))
+        // This release's own revision needs all its rules.
+        #expect(try await !accepts(generation: generation, builder: builder, drops))
+        // Only an allow is left, or the drop of one direction.
+        #expect(try await !accepts(generation: generation + skew, builder: builder, [("to-lport", "allow")]))
+        #expect(try await !accepts(generation: generation + skew, builder: builder, [drops[0], ("to-lport", "allow")]))
+
+        let metadata = OVNNaming.metadataDenyPortGroupName
+        #expect(try await accepts(generation: 99, builder: builder, [drops[0], drops[0]], name: metadata))
+        #expect(try await !accepts(generation: 99, builder: builder, [drops[0]], name: metadata))
+        // A tenant group may have no rules.
+        #expect(try await accepts(generation: 1, builder: builder + skew, [], name: "sg"))
+    }
+
     // MARK: - Harness
 
     private func withNorthbound(_ body: (RealNorthbound) async throws -> Void) async throws {

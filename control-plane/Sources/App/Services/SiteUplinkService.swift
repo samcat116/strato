@@ -396,8 +396,7 @@ enum SiteUplinkService {
         let advanced = try await SiteUplinkAddressService.advanceExternalNetworks(
             siteID: siteID, except: [], on: db)
         try await AdvisoryLock.acquireTransactionLock(.object(.floatingIPSiteAdmission, id: siteID), on: db)
-        _ = try await db.requireSQL().raw("SELECT id FROM sites WHERE id = \(bind: siteID) FOR UPDATE").first()
-        guard let site = try await Site.find(siteID, on: db) else {
+        guard try await Site.lockRow(siteID, on: db), let site = try await Site.find(siteID, on: db) else {
             throw Abort(.notFound, reason: "Site no longer exists")
         }
         let hosts = try await hosts(of: siteID, type: request.type, on: db)

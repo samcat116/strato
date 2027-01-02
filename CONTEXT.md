@@ -158,8 +158,9 @@ Architecture maps live in `docs/architecture/` and decisions in
   runs. Every participant is **idempotent** (its trigger repeats), **crash-safe**
   (a crash mid-cleanup leaves the token stamped and the step is retried), and
   **independently retryable** (no participant depends on another's order). The
-  first and currently only one is the observed-state applier's confirmation of
-  absence, which clears `agent.absent`.
+  observed-state applier's confirmation of absence clears `agent.absent`, a boot
+  volume's reap clears its VM's `boot-volume.absent`, and the direct path of a
+  VM delete without an online agent clears `vm.offline-reap`.
 
 - **Reap** — removing the row and everything that goes with it (external
   cleanup, IAM bindings, quota, placement reservation) once the last finalizer
@@ -170,7 +171,9 @@ Architecture maps live in `docs/architecture/` and decisions in
 - **Orphaned terminating resource** — a terminating row whose finalizers all
   cleared but whose removal never happened (a crash or drain between the two
   commits). `sweepOrphanedTerminatingResources` is the cluster-singleton
-  backstop that reaps them, so no participant has to invent its own retry.
+  backstop that reaps them, so no participant has to invent its own retry. It
+  also retries interrupted offline VM deletes, which still hold
+  `vm.offline-reap`.
 
 - **Unrecognized / held workload** — a workload an agent holds that its last
   sync did not list. Omission is not destructive: the agent *holds*

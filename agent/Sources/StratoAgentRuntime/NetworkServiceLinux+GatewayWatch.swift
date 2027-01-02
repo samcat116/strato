@@ -306,7 +306,7 @@ extension NetworkServiceLinux {
     /// A host whose tunnels are cut can be fine otherwise. If this host took over
     /// too, both would use the same address and MAC address on one network. At a
     /// routed site there is no such network. There the question is whether this
-    /// host is the one that is cut off (`isCutOffFromUpstream`).
+    /// host is the one that is cut off (`upstreamRecovery`).
     private func gatewaysInUse(_ ports: [OVNLogicalRouterPort]) async throws -> Set<String> {
         guard siteUplink?.uplinkType == .lan, let bridgeName = hostUplinkBridge,
             let bridge = try await observeBridges().first(where: { $0.name == bridgeName })

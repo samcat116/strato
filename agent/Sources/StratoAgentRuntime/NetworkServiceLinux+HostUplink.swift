@@ -33,7 +33,8 @@ extension NetworkServiceLinux {
     }
 
     /// At a BGP site a host without a session has no way out and nobody knows the
-    /// way to it, whatever its links and tunnels do (STR-446).
+    /// way to it, whatever its links and tunnels do (STR-446). Also arms the gateway watch's
+    /// delay before it takes over again.
     func isCutOffFromUpstream() async -> Bool {
         guard siteUplink?.uplinkType == .bgp else { return false }
         let settings = siteUplink

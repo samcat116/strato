@@ -454,7 +454,9 @@ public struct HostSetupPlanner {
             let version = entry.release?.version, let wanted = SoftwareVersion(parsing: version),
             // A Firecracker that was here before, or that the config names, is the operator's.
             config?.firecrackerBinaryPath == nil,
-            !FirecrackerInstallations.hostDirectories.contains(where: { host.exists("\($0)/firecracker") })
+            // The agent, which runs as root, also prefers the one in root's home.
+            !(FirecrackerInstallations.hostDirectories + ["/root/.local/bin"])
+                .contains(where: { host.exists("\($0)/firecracker") })
         else { return [] }
         let directory = FirecrackerInstallations.directory(ofVersion: version)
         var downloads: [HostSoftwareDownload] = []

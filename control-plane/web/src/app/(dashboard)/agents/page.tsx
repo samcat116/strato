@@ -23,7 +23,7 @@ function AgentsList() {
   const [createEnrollmentOpen, setCreateEnrollmentOpen] = useState(false);
   const list = useCursorResourceList();
   const agentsQuery = useAgentPage(list.cursor, list.query, list.filters);
-  const { data, isLoading } = agentsQuery;
+  const { data, isLoading, isPlaceholderData } = agentsQuery;
   const agents = data?.items ?? [];
   const invalidateAgents = useInvalidateAgents();
   const { currentOrg } = useOrganization();
@@ -62,7 +62,11 @@ function AgentsList() {
       />
 
       <div>
-        <ResourceListControls label="agents" {...list.controls(agents, data?.nextCursor)} />
+        {/* A cursor only continues the search that it came from. */}
+        <ResourceListControls
+          label="agents"
+          {...list.controls(agents, isPlaceholderData ? undefined : data?.nextCursor)}
+        />
         {data?.nextCursor && !agents.length ? (
           <p>No matches on this page. Check the next page for more results.</p>
         ) : (

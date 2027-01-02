@@ -148,15 +148,15 @@ extension AgentService {
         var waiters = CircularBuffer<(id: UUID, continuation: CheckedContinuation<Bool, Never>)>()
     }
 
-    /// Fluent pools are per event loop. Admit only the head of each agent's
-    /// ordered lane and leave at least half of each pool for other work.
-    /// No waiter holds a session. Cancellation passes the slot straight on.
     private func tryAcquireInventorySlot(for pool: ObjectIdentifier) -> Bool {
         guard inventoryPools[pool, default: InventoryPool()].active < inventorySlotsPerLoop else { return false }
         inventoryPools[pool, default: InventoryPool()].active += 1
         return true
     }
 
+    /// Fluent pools are per event loop. Admit only the head of each agent's
+    /// ordered lane and leave at least half of each pool for other work.
+    /// No waiter holds a session. Cancellation passes the slot straight on.
     private func acquireInventorySlot(for pool: ObjectIdentifier) async -> Bool {
         if tryAcquireInventorySlot(for: pool) { return true }
         let id = UUID()

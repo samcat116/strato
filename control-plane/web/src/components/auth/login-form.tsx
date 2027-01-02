@@ -40,7 +40,7 @@ export function LoginForm() {
   const [username, setUsername] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   // Why signing in without a username didn't work.
-  const [passkeyError, setPasskeyError] = useState<string | null>(null);
+  const [passkeyNotUsed, setPasskeyNotUsed] = useState(false);
   const usernameInput = useRef<HTMLInputElement>(null);
   const { login, isWebAuthnSupported } = useAuth();
   const searchParams = useSearchParams();
@@ -74,7 +74,7 @@ export function LoginForm() {
       return;
     }
 
-    setPasskeyError(null);
+    setPasskeyNotUsed(false);
     setIsLoading(true);
     try {
       await login(username || null);
@@ -92,7 +92,7 @@ export function LoginForm() {
       return;
     }
 
-    setPasskeyError(null);
+    setPasskeyNotUsed(false);
     setIsLoading(true);
     try {
       await login(null); // Discoverable credentials - no username needed
@@ -100,11 +100,11 @@ export function LoginForm() {
     } catch (error) {
       // Not every passkey can be found without the username. The browser gives
       // the same error for that as for a cancelled request.
-      setPasskeyError(
-        error instanceof DOMException && error.name === "NotAllowedError"
-          ? "No passkey was used."
-          : errorMessage(error, "Login failed")
-      );
+      if (error instanceof DOMException && error.name === "NotAllowedError") {
+        setPasskeyNotUsed(true);
+      } else {
+        toast.error(errorMessage(error, "Login failed"));
+      }
     } finally {
       setIsLoading(false);
     }
@@ -112,8 +112,8 @@ export function LoginForm() {
 
   // The field is disabled until the attempt is over.
   useEffect(() => {
-    if (passkeyError && !isLoading) usernameInput.current?.focus();
-  }, [passkeyError, isLoading]);
+    if (passkeyNotUsed && !isLoading) usernameInput.current?.focus();
+  }, [passkeyNotUsed, isLoading]);
 
   /** Returns whether the browser is on its way to the identity provider. */
   const startSso = async (
@@ -243,12 +243,12 @@ export function LoginForm() {
           Sign in with Passkey
         </Button>
 
-        {passkeyError && (
+        {passkeyNotUsed && (
           <div
             role="alert"
             className="p-3 bg-destructive/10 border border-destructive/40 rounded-md text-sm text-destructive"
           >
-            <p>{passkeyError}</p>
+            <p>No passkey was used.</p>
             <p className="mt-1">
               Some passkeys only work together with your username. Enter it below
               to try again.

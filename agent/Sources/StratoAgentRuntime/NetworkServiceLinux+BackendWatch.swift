@@ -107,7 +107,7 @@ extension NetworkServiceLinux {
         guard watchIsCurrent(revision) else { return }
         if ContinuousClock.now < deadline {
             do {
-                _ = try await admitBackends(checkedBy: monitors, deadline: deadline)
+                try await admitBackends(checkedBy: monitors, deadline: deadline)
             } catch {
                 // A failed Northbound write must not hide an outage on a
                 // different load balancer. Health reflects OVN's probe verdict.
@@ -131,7 +131,7 @@ extension NetworkServiceLinux {
 
     func admitBackends(
         checkedBy monitors: [LoadBalancerServiceMonitorObservation], deadline: ContinuousClock.Instant? = nil
-    ) async throws -> Bool {
+    ) async throws {
         for (id, watched) in loadBalancersWithWaitingBackends {
             try Task.checkCancellation()
             if let deadline, ContinuousClock.now >= deadline { break }
@@ -150,7 +150,6 @@ extension NetworkServiceLinux {
                     "backends": .string(admitted.sorted().joined(separator: ", ")),
                 ])
         }
-        return !loadBalancersWithWaitingBackends.isEmpty
     }
 
     /// Which backends have to wait, going by the load balancer's current row.

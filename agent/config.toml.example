@@ -159,7 +159,7 @@ log_level = "info"
 #   4. /usr/local/lib/strato/firecracker/<version>/firecracker, which Strato
 #      installs: the version of this agent's release, or else the newest one
 # Snapshots and suspended sandboxes of another version load in that version, if
-# it is in one of these places too.
+# it is in place 1, 2 or 4 too.
 # firecracker_binary_path = "/usr/local/bin/firecracker"
 #
 # Directory where Firecracker creates VM sockets

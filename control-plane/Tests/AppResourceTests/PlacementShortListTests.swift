@@ -117,6 +117,24 @@ struct PlacementShortListTests {
         }
     }
 
+    @Test("A resource class of a site leaves out the hosts of other sites")
+    func resourceClassSite() async throws {
+        try await withFleet { fleet in
+            let site = Site(
+                name: "class-site", organizationScope: .organization(try fleet.fixture.organization.requireID()))
+            try await site.save(on: fleet.app.db)
+            let siteID = try site.requireID()
+            _ = try await fleet.add(Array(repeating: 90, count: 35))
+            let usable = try await fleet.add([50]) { $0.$site.id = siteID }
+            let vm = try await fleet.vm()
+            vm.resourceClass = try site.resourceClasses()[0]
+            try await vm.save(on: fleet.app.db)
+            try await fleet.app.workloadPlacement.createVM(vm: vm, db: fleet.app.db)
+            #expect(try await VM.find(vm.id, on: fleet.app.db)?.hypervisorId == usable[0].id?.uuidString)
+            #expect(await fleet.steps() == [1])
+        }
+    }
+
     @Test("A host that lost its connection, or takes no new work, is passed over")
     func passesAbsentHosts() async throws {
         try await withFleet { fleet in
