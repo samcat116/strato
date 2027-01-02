@@ -86,6 +86,35 @@ struct NodeDependencyManagerTests {
         #expect(try JSONDecoder().decode(NodeDependencyObservation.self, from: data).optionalProbeSequence == 2)
     }
 
+    @Test("A refresh that ends after a later one does not replace its result")
+    func overtakenRefresh() async throws {
+        let (entered, enter) = AsyncStream<Void>.makeStream()
+        let (released, release) = AsyncStream<Void>.makeStream()
+        let sequence = InspectionSequence([failed, healthy])
+        let manager = try NodeDependencyManager(
+            modules: [
+                TestNodeDependencyModule(id: .libvirt, role: .compute, affectedCapabilities: [.qemuPlacement]) {
+                    let inspection = await sequence.next()
+                    if !inspection.isHealthy {
+                        enter.finish()
+                        for await _ in released {}
+                    }
+                    return inspection
+                }
+            ],
+            logger: Logger(label: "test"))
+
+        async let overtaken = manager.refresh()
+        for await _ in entered {}
+        _ = await manager.refresh()
+        release.finish()
+        _ = await overtaken
+
+        let observation = try #require(await manager.observations().first)
+        #expect(observation.optionalProbeSequence == 2)
+        #expect(observation.functionalState == .healthy)
+    }
+
     @Test("Functional hysteresis delays failure and confirms recovery")
     func hysteresis() async throws {
         let sequence = InspectionSequence([healthy, failed, failed, healthy, healthy])
