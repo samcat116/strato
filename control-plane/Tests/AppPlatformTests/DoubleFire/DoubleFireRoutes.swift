@@ -283,6 +283,18 @@ extension DoubleFireRequest {
         .init("POST /api/load-balancers/{loadBalancer}/backends", #"{"ipAddress":"10.1.0.201"}"#),
         .init("DELETE /api/load-balancers/{loadBalancer}/backends/{backend}"),
         .init(
+            "POST /api/load-balancers/{loadBalancer}/backends/{backend}/retire?generation=8&graceSeconds=5",
+            before: """
+                UPDATE load_balancers SET generation = 8, observed_generation = 8,
+                  observed_state = 'active', health_check_enabled = true WHERE id = '{loadBalancer}';
+                UPDATE load_balancer_backends SET address = NULL, interface_id = '{runningVMInterface}',
+                  health_status = 'offline', offline_since = now() - interval '10 seconds',
+                  offline_controller_epoch = (SELECT network_controller_epoch FROM sites WHERE id = '{site}'),
+                  offline_generation = 8, offline_through = now(), last_health_check_at = now() WHERE id = '{backend}';
+                INSERT INTO load_balancer_backends (id, load_balancer_id, interface_id, health_status, last_health_check_at)
+                  VALUES ('00000000-0000-4000-a000-000000002244', '{loadBalancer}', '{pausedVMInterface}', 'online', now())
+                """),
+        .init(
             "POST /api/floating-ip-pools",
             #"{"name":"fresh","cidr":"192.0.2.0/28","siteId":"{site}","organizationId":"{org}"}"#),
         .init("PUT /api/floating-ip-pools/{sparePool}", #"{"siteId":"{emptySite}"}"#),

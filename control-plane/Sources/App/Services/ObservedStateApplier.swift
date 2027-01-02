@@ -611,7 +611,7 @@ struct ObservedStateApplier {
                 // waits on the LB lock. Recheck its designation under a shared
                 // site lock and retain that lock until the writes commit.
                 guard networkIDs.contains(loadBalancer.$logicalNetwork.id),
-                    try await retainsLoadBalancerAuthority(authority, on: tx)
+                    let epoch = try await loadBalancerControllerEpoch(authority, on: tx)
                 else {
                     recordUnauthorizedLoadBalancerObservation(
                         (try UUID(protocolString: observed.id)), logicalNetworkID: loadBalancer.$logicalNetwork.id,
@@ -641,7 +641,15 @@ struct ObservedStateApplier {
                 // The convergence cursor can lag desired state. A health result
                 // for old listeners or port mappings cannot describe the new ones.
                 guard observed.observedGeneration == loadBalancer.generation else { return }
+                let lbID = try loadBalancer.requireID()
+                // Read only existing windows. A missing backend in a partial
+                // report breaks its streak without changing its health verdict.
+                let windows = try await LoadBalancerBackend.query(on: tx)
+                    .filter(\.$loadBalancer.$id == lbID).filter(\.$offlineSince != nil).all()
+                var byID = try Dictionary(uniqueKeysWithValues: windows.map { (try $0.requireID(), $0) })
                 for backendObservation in observed.backends.values {
+                    let backendID = try UUID(protocolString: backendObservation.id)
+                    let previous = byID.removeValue(forKey: backendID)
                     let health: LoadBalancerBackendHealth =
                         switch backendObservation.healthStatus {
                         case .unknown: .unknown
@@ -651,18 +659,33 @@ struct ObservedStateApplier {
                         case .unspecified, .UNRECOGNIZED:
                             throw Abort(.unprocessableEntity, reason: "Unknown backend health")
                         }
+                    let sample = backendObservation.optionalLastCheckedAt?.date
+                    var start: Date?
+                    if loadBalancer.observedState == .active, loadBalancer.lastError == nil,
+                        health == .offline, let sample
+                    {
+                        start = previous?.offlineStart(
+                            for: loadBalancer.generation, epoch: epoch, sample: sample) ?? sample
+                    }
                     // Health reports own only these columns. Keep that
                     // ownership explicit and scope the write to this LB;
                     // missing or concurrently deleted backends stay absent.
                     try await LoadBalancerBackend.query(on: tx)
-                        .filter(\.$id == (try UUID(protocolString: backendObservation.id)))
-                        .filter(\.$loadBalancer.$id == (try UUID(protocolString: observed.id)))
+                        .filter(\.$id == backendID)
+                        .set(\.$offlineSince, to: start)
+                        .set(\.$offlineThrough, to: start == nil ? nil : sample)
+                        .set(\.$offlineControllerEpoch, to: start == nil ? nil : epoch)
+                        .set(\.$offlineGeneration, to: start == nil ? nil : loadBalancer.generation)
+                        .filter(\.$loadBalancer.$id == lbID)
                         .set(\.$healthStatus, to: health)
-                        .set(
-                            \.$lastHealthCheckAt,
-                            to: backendObservation.optionalLastCheckedAt?.date
-                        )
+                        .set(\.$lastHealthCheckAt, to: sample)
                         .update()
+                }
+                if !byID.isEmpty {
+                    try await LoadBalancerBackend.query(on: tx)
+                        .filter(\.$loadBalancer.$id == lbID).filter(\.$id ~~ Array(byID.keys))
+                        .set(\.$offlineSince, to: nil).set(\.$offlineGeneration, to: nil)
+                        .set(\.$offlineThrough, to: nil).set(\.$offlineControllerEpoch, to: nil).update()
                 }
             }
         }
@@ -684,17 +707,17 @@ struct ObservedStateApplier {
         Telemetry.recordUnauthorizedLoadBalancerObservation()
     }
 
-    private func retainsLoadBalancerAuthority(
+    private func loadBalancerControllerEpoch(
         _ authority: (siteID: UUID, agentID: UUID), on db: any Database
-    ) async throws -> Bool {
+    ) async throws -> Int64? {
         let sql = try db.requireSQL()
         return try await sql.raw(
             """
-            SELECT id FROM sites
+            SELECT network_controller_epoch FROM sites
             WHERE id = \(bind: authority.siteID) AND network_controller_agent_id = \(bind: authority.agentID)
             FOR SHARE
             """
-        ).first() != nil
+        ).first()?.decode(column: "network_controller_epoch", as: Int64.self)
     }
 
     func applyObservedNetworks(

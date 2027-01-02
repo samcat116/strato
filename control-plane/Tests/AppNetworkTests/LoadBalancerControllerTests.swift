@@ -245,7 +245,8 @@ final class LoadBalancerControllerTests {
                 #expect(current.generation == 5)
             }
             let backend = try #require(try await LoadBalancerBackend.query(on: app.db).first())
-            try await app.test(.DELETE, "\(path)/backends/\(try backend.requireID())") { request in
+            let removal = "\(path)/backends/\(try backend.requireID())"
+            try await app.test(.DELETE, removal) { request in
                 request.headers.bearerAuthorization = BearerAuthorization(token: token)
             } afterResponse: { response in
                 #expect(response.status == .noContent)
@@ -255,6 +256,142 @@ final class LoadBalancerControllerTests {
             #expect(current.observedState == .pending)
             #expect(try await LoadBalancerListener.query(on: app.db).count() == 0)
             #expect(try await LoadBalancerBackend.query(on: app.db).count() == 0)
+
+            // A delayed retry of the original removal must not target a replacement at the same IP.
+            async let addReplacement: Void = {
+                try await app.test(.POST, "\(path)/backends") { request in
+                    request.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try request.content.encode(
+                        CreateLoadBalancerBackendRequest(vmId: nil, nicIndex: nil, ipAddress: "10.40.0.20"))
+                } afterResponse: { response in
+                    #expect(response.status == .ok)
+                }
+            }()
+            async let retryRemoval: Void = {
+                try await app.test(.DELETE, removal) { request in
+                    request.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { response in
+                    #expect(response.status == .notFound)
+                }
+            }()
+            _ = try await (addReplacement, retryRemoval)
+            let replacement = try #require(try await LoadBalancerBackend.query(on: app.db).first())
+            #expect(replacement.id != backend.id)
+            let afterRetry = try #require(try await LoadBalancer.find(id, on: app.db))
+            #expect(afterRetry.generation == 7)
+        }
+    }
+
+    @Test("Retirement counts fresh offline samples at one generation and requires an online peer")
+    func cooperativeRetirement() async throws {
+        try await withLoadBalancerTestApp { app, organization, project, token in
+            let builder = TestDataBuilder(db: app.db)
+            let site = Site(name: "retire-site", organizationScope: .organization(try organization.requireID()))
+            try await site.save(on: app.db)
+            let controller = try await builder.createAgent(named: "controller", siteID: site.requireID())
+            site.$networkControllerAgent.id = try controller.requireID()
+            try await site.save(on: app.db)
+            let network = LogicalNetwork(
+                name: "retire-network", subnet: "10.50.0.0/24", gateway: "10.50.0.1",
+                projectID: try project.requireID(), siteID: try site.requireID())
+            try await network.save(on: app.db)
+            let lb = LoadBalancer(
+                name: "api", projectID: try project.requireID(), logicalNetworkID: try network.requireID(),
+                vip: "10.50.0.10", protocolName: .tcp,
+                healthCheck: .init(
+                    enabled: true, intervalSeconds: 2, timeoutSeconds: 1, successThreshold: 1, failureThreshold: 2))
+            try await lb.save(on: app.db)
+            let id = try lb.requireID()
+            let listener = LoadBalancerListener(loadBalancerID: id, port: 80, backendPort: 8080)
+            try await listener.save(on: app.db)
+
+            func attach(_ name: String) async throws -> UUID {
+                let vm = try await builder.createVM(name: name, project: project)
+                let nic = VMNetworkInterface(
+                    vmID: try vm.requireID(), logicalNetworkID: try network.requireID(),
+                    macAddress: MACAllocator.generateCandidate().description)
+                try await nic.save(on: app.db)
+                let backend = LoadBalancerBackend(loadBalancerID: id, interfaceID: try nic.requireID())
+                try await backend.save(on: app.db)
+                return try backend.requireID()
+            }
+            let target = try await attach("old")
+            let peer = try await attach("peer")
+            let path = "/api/load-balancers/\(id)"
+            func attempt(_ expected: HTTPStatus, generation: Int = 1, grace: Int = 5) async throws {
+                let url = "\(path)/backends/\(target)/retire?generation=\(generation)&graceSeconds=\(grace)"
+                try await app.test(.POST, url) { request in
+                    request.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { response in
+                    #expect(response.status == expected)
+                }
+            }
+            let now = Date()
+            func sample(
+                _ secondsAgo: Double, _ health: ObservedLoadBalancerBackendHealth = .offline,
+                other: ObservedLoadBalancerBackendHealth = .online, generation: Int64 = 1
+            ) async throws {
+                let date = now.addingTimeInterval(-secondsAgo)
+                let observation = ObservedLoadBalancerState(
+                    id: id, observedGeneration: generation, status: .active,
+                    backends: [
+                        .init(id: target, healthStatus: health, lastCheckedAt: date),
+                        .init(id: peer, healthStatus: other, lastCheckedAt: date),
+                    ])
+                try await ObservedStateApplier(app: app).applyObservedLoadBalancers(
+                    [observation], reportedBy: controller.requireID().uuidString, on: app.db)
+            }
+
+            try await attempt(.badRequest, grace: 0)
+            try await attempt(.badRequest, grace: 3601)
+            try await sample(130)
+            try await sample(120)
+            try await attempt(.accepted)  // expired
+            try await sample(45)
+            try await attempt(.accepted)  // controller gap
+            try await sample(40, .unknown)
+            try await sample(39)
+            try await attempt(.accepted)  // missing monitor broke the streak
+            try await sample(30, other: .offline)
+            try await attempt(.accepted)  // no healthy peer
+            try await sample(28, .online)
+            try await sample(26)
+            try await attempt(.accepted)  // recovery broke the streak
+            try await sample(20)
+
+            try await app.test(.PUT, "\(path)/listeners/\(try listener.requireID())") { request in
+                request.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try request.content.encode(UpdateLoadBalancerListenerRequest(port: 80, backendPort: 8081))
+            } afterResponse: { response in
+                #expect(response.status == .ok)
+            }
+            try await attempt(.conflict)
+            try await attempt(.accepted, generation: 2)
+            try await sample(19, generation: 2)
+            try await attempt(.accepted, generation: 2)
+            try await sample(13, generation: 2)
+            site.$networkControllerAgent.id = nil
+            try await site.save(on: app.db)
+            site.$networkControllerAgent.id = try controller.requireID()
+            try await site.save(on: app.db)
+            try await attempt(.accepted, generation: 2)  // same agent, new tenure
+            try await sample(12, generation: 2)
+            try await attempt(.accepted, generation: 2)
+            try await sample(6, generation: 2)
+            // A replica from before the migration can only update the old columns.
+            try await LoadBalancerBackend.query(on: app.db).filter(\.$loadBalancer.$id == id)
+                .set(\.$lastHealthCheckAt, to: now.addingTimeInterval(-5)).update()
+            try await attempt(.accepted, generation: 2)
+            try await sample(4, generation: 2)
+            try await attempt(.accepted, generation: 2)
+            try await sample(1, generation: 2)
+            try await attempt(.noContent, generation: 2, grace: 2)
+            try await attempt(.conflict, generation: 2)
+            let current = try #require(try await LoadBalancer.find(id, on: app.db))
+            #expect(current.generation == 3)
+            #expect(current.observedState == .pending)
+            #expect(try await LoadBalancerBackend.find(target, on: app.db) == nil)
+            #expect(try await LoadBalancerBackend.find(peer, on: app.db) != nil)
         }
     }
 

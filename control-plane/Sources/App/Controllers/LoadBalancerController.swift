@@ -1,4 +1,5 @@
 import Fluent
+import SQLKit
 import Vapor
 
 /// Project-scoped native OVN L4 load balancers (STR-28). The resource and its
@@ -21,6 +22,7 @@ struct LoadBalancerController: RouteCollection {
         loadBalancers.get(":loadBalancerId", "backends", use: listBackends)
         loadBalancers.post(":loadBalancerId", "backends", use: createBackend)
         loadBalancers.delete(":loadBalancerId", "backends", ":backendId", use: deleteBackend)
+        loadBalancers.post(":loadBalancerId", "backends", ":backendId", "retire", use: retireBackend)
     }
 
     // MARK: - CRUD
@@ -330,6 +332,78 @@ struct LoadBalancerController: RouteCollection {
             try await Self.markPendingAndBump(loadBalancerID, on: db)
             try await LoadBalancerBackend.query(on: db).filter(\.$id == backendID).delete()
         }
+        await req.application.agentService.syncDesiredState(
+            of: .networkControllers(ofNetworks: [loadBalancer.$logicalNetwork.id]))
+        return .noContent
+    }
+
+    /// The application stops accepting TCP first. Leave its endpoint in OVN
+    /// while offline so reverse NAT still knows about established connections.
+    /// Each attempt is independent. A waiting response schedules no deletion.
+    @Sendable
+    func retireBackend(req: Request) async throws -> HTTPStatus {
+        let loadBalancer = try await find(req, action: "loadbalancer:update")
+        let id = try loadBalancer.requireID()
+        let backendID = try req.requireUUIDParameter("backendId", reason: "Invalid backend ID")
+        guard let generation = req.query[Int64.self, at: "generation"], generation > 0,
+            let grace = req.query[Int.self, at: "graceSeconds"], (1...3600).contains(grace)
+        else { throw Abort(.badRequest, reason: "Supply a positive generation and graceSeconds from 1 to 3600") }
+
+        let removed = try await DatabaseTransactionRetry.run(on: req.db) { db in
+            let current = try await Self.locked(id, on: db)
+            guard current.generation == generation else {
+                throw Abort(.conflict, reason: "Load balancer changed during retirement")
+            }
+            let listeners = try await LoadBalancerListener.query(on: db).filter(\.$loadBalancer.$id == id).all()
+            // A single offline monitor can mark a multi-port backend offline.
+            guard current.protocolName == .tcp, current.healthCheckEnabled,
+                Set(listeners.map(\.backendPort)).count == 1
+            else {
+                throw Abort(.conflict, reason: "Retirement requires checked TCP listeners sharing one backend port")
+            }
+            let backends = try await LoadBalancerBackend.query(on: db).filter(\.$loadBalancer.$id == id).all()
+            guard let target = backends.first(where: { $0.id == backendID }),
+                try await LoadBalancerBackend.lockRow(backendID, on: db)
+            else {
+                throw Abort(.notFound, reason: "Backend not found on this load balancer")
+            }
+            guard target.$interface.id != nil, backends.contains(where: {
+                $0.id != backendID && $0.$interface.id != nil
+            }) else {
+                throw Abort(.conflict, reason: "Retirement requires a VM backend and another checked VM backend")
+            }
+            guard current.observedGeneration == generation, current.observedState == .active,
+                current.lastError == nil, target.offlineGeneration == generation,
+                let epoch = target.offlineControllerEpoch,
+                let start = target.offlineSince, let end = target.lastHealthCheckAt, target.offlineThrough == end,
+                end <= Date(), end.timeIntervalSince(start) >= Double(grace),
+                try LoadBalancerBackendResponse(from: target, currentGeneration: true).healthStatus == .offline,
+                let peer = try backends.first(where: { peer in
+                    guard peer.id != backendID, peer.$interface.id != nil, let checked = peer.lastHealthCheckAt,
+                        checked >= end
+                    else { return false }
+                    return try LoadBalancerBackendResponse(from: peer, currentGeneration: true).healthStatus == .online
+                }),
+                try await LoadBalancerBackend.keepRow(peer.requireID(), on: db)
+            else { return false }
+
+            // A controller handoff invalidates evidence even before the
+            // successor delivers its first report. Hold the designation through commit.
+            let sql = try db.requireSQL()
+            guard try await sql.raw(
+                """
+                SELECT s.id FROM sites s JOIN logical_networks n ON n.site_id = s.id
+                WHERE n.id = \(bind: current.$logicalNetwork.id) AND s.network_controller_epoch = \(bind: epoch)
+                  AND s.network_controller_agent_id IS NOT NULL
+                FOR SHARE OF s
+                """
+            ).first() != nil else { return false }
+
+            try await Self.markPendingAndBump(id, on: db)
+            try await target.delete(on: db)
+            return true
+        }
+        guard removed else { return .accepted }
         await req.application.agentService.syncDesiredState(
             of: .networkControllers(ofNetworks: [loadBalancer.$logicalNetwork.id]))
         return .noContent

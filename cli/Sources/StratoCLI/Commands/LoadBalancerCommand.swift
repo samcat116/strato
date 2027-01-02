@@ -9,6 +9,7 @@ struct LoadBalancerCommand: AsyncParsableCommand {
         subcommands: [
             List.self, Create.self, Get.self, Update.self, Delete.self, Listeners.self, ListenerCreate.self,
             ListenerUpdate.self, ListenerDelete.self, Backends.self, BackendCreate.self, BackendDelete.self,
+            BackendRetire.self,
             LabelsCommand<LoadBalancerMetadataTarget>.self,
         ])
 
@@ -157,9 +158,34 @@ struct LoadBalancerCommand: AsyncParsableCommand {
         }
     }
 
+    struct BackendRetire: APIResultCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "backend-retire",
+            abstract: "Remove a checked TCP backend after an observed offline interval.",
+            discussion: """
+                First stop accepting connections in the application and keep serving established ones.
+                Requires VM backends, one shared backend port and a healthy peer. No TCP reset is sent.
+                The grace period includes time already observed offline. Timeout stops polling.
+                """)
+        @OptionGroup var global: GlobalOptions
+        @Argument(help: "Load balancer id.") var loadBalancer: String
+        @Argument(help: "Backend id.") var backend: String
+        @Option(name: .long, help: "Minimum observed offline interval in seconds (1 to 3600).")
+        var graceSeconds: Int
+        @Option(name: .long, help: "Maximum time to poll in seconds.") var timeout: Double = 120
+
+        func request(_ client: any APIProtocol) async throws -> some Encodable {
+            try await retireBackend(
+                loadBalancer: loadBalancer, backend: backend, graceSeconds: graceSeconds, timeout: timeout, client: client)
+            return ["status": "completed", "loadBalancerId": loadBalancer, "backendId": backend]
+        }
+    }
+
     struct BackendDelete: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "backend-delete", abstract: "Delete a load balancer backend.")
+            commandName: "backend-delete",
+            abstract: "Remove a backend without draining. Existing connections may time out.",
+            discussion: "Completion confirms the membership change only. It does not guarantee a TCP reset.")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Load balancer id.") var loadBalancer: String
         @Argument(help: "Backend id.") var backend: String
