@@ -7,7 +7,7 @@ import Vapor
 /// Applies an agent's full observed-state report to the database (issue
 /// #260): updates observed status and generation, completes pending
 /// operations whose target state is now observed, confirms deletions by
-/// absence, releases placement reservations the report proves stale, and
+/// absence, releases volume reservations the report accounts for, and
 /// surfaces drift.
 ///
 /// This is the workload half of report handling. The connection half —
@@ -866,7 +866,7 @@ struct ObservedStateApplier {
                     guard current == (try observed.securityGroupIds.values.map { try UUID(protocolString: $0) }) else {
                         return
                     }
-                    let membership = PortMembership(observed, readsPortBack: true)
+                    let membership = PortMembership(observed)
                     nic.securityGroupStatus = membership.status
                     nic.securityGroupLastError = membership.lastError
                     nic.securityGroupLastErrorAt = membership.lastError == nil ? nil : instant.date
@@ -889,7 +889,7 @@ struct ObservedStateApplier {
                     guard current == (try observed.securityGroupIds.values.map { try UUID(protocolString: $0) }) else {
                         return
                     }
-                    let membership = PortMembership(observed, readsPortBack: false)
+                    let membership = PortMembership(observed)
                     nic.securityGroupStatus = membership.status
                     nic.securityGroupLastError = membership.lastError
                     nic.securityGroupLastErrorAt = membership.lastError == nil ? nil : instant.date
@@ -906,11 +906,11 @@ struct ObservedStateApplier {
 
         init(status: String) { self.status = status }
 
-        /// A VM's agent reads its port back. A blocked readback has no actuator
+        /// The agent reads the port back. A blocked readback has no actuator
         /// error. Recognize the old agent's cached pre-create diagnostic too.
-        init(_ observed: ObservedPortMembershipState, readsPortBack: Bool) {
+        init(_ observed: ObservedPortMembershipState) {
             let isWaiting =
-                readsPortBack && observed.status == .error && observed.optionalFailureClassification == .blocked
+                observed.status == .error && observed.optionalFailureClassification == .blocked
                 && (!observed.hasLastError
                     || observed.lastError == "logical switch port \(observed.portName) does not exist yet")
             status = isWaiting ? "pending" : observed.status.protocolValue
@@ -944,7 +944,7 @@ struct ObservedStateApplier {
         for nic in sandboxInterfaces { sandboxStatus[try nic.requireID()] = nic.securityGroupStatus }
         return zip(ids, observations).compactMap { id, observed in
             let recorded = (vmStatus[id] ?? sandboxStatus[id]).map(PortMembership.init(status:))
-            return recorded == PortMembership(observed, readsPortBack: vmStatus[id] != nil) ? nil : observed
+            return recorded == PortMembership(observed) ? nil : observed
         }
     }
 

@@ -353,6 +353,28 @@ final class SandboxTests {
         }
     }
 
+    @Test("A sandbox's security groups are pending until its port exists")
+    func securityGroupsWaitForPort() async throws {
+        try await withSandboxTestApp { app, _, project, sandbox, _ in
+            let agentID = try await registerAgent(app: app, sandbox: sandbox, sandboxCapable: true)
+            let network = try await projectNetwork(project: project, on: app.db)
+            let nic = SandboxNetworkInterface(
+                sandboxID: try sandbox.requireID(), logicalNetworkID: try network.requireID(),
+                macAddress: "00:0c:29:ab:cd:34")
+            try await nic.save(on: app.db)
+            let waiting = ObservedPortMembershipState(
+                interfaceId: try nic.requireID(), portName: "sbx-port", securityGroupIds: [], status: .error,
+                failureClassification: .blocked)
+
+            try await ObservedStateApplier(app: app).applyObservedPortMemberships(
+                [waiting], reportedBy: agentID, vms: [:], at: .testing(Date()), on: app.db)
+
+            let stored = try #require(try await SandboxNetworkInterface.find(nic.id, on: app.db))
+            #expect(stored.securityGroupStatus == "pending")
+            #expect(stored.securityGroupLastError == nil)
+        }
+    }
+
     @Test("A sandbox whose host fills up during placement goes to another host")
     func hostFillsUpDuringPlacement() async throws {
         try await withSandboxTestApp { app, _, _, sandbox, _ in
