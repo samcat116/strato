@@ -2798,14 +2798,17 @@ actor LibvirtService: HypervisorService {
     func setGuestClock(vmId: String) async -> GuestClockSync.Outcome {
         await GuestClockSync.run {
             let dom = try await domain(vmId)
-            try await GuestClockSync.setThroughQEMUAgent {
+            return try await GuestClockSync.setThroughQEMUAgent {
                 try await call(
                     "libvirt-set-guest-time", vmId: vmId, seconds: StageBudget.guestClockSeconds
                 ) { client, deadline in
-                    let now = Date().timeIntervalSince1970
+                    let now = Date()
+                    let seconds = now.timeIntervalSince1970
                     try await client.domainSetTime(
-                        dom: dom, seconds: Int64(now), nseconds: UInt32(now.truncatingRemainder(dividingBy: 1) * 1e9),
-                        flags: 0, deadline: deadline)
+                        dom: dom, seconds: Int64(seconds),
+                        nseconds: UInt32(seconds.truncatingRemainder(dividingBy: 1) * 1e9), flags: 0,
+                        deadline: deadline)
+                    return now
                 }
             } guestTime: {
                 let time = try await call(

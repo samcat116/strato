@@ -1080,8 +1080,8 @@ extension Agent: ReconcileActuator {
         if case .notSet(let reason) = await setGuestClock(vmId: item.id, service: service) {
             await sendVMLog(
                 vmId: item.id, level: .warning, eventType: .operation,
-                message: "The VM's clock still shows the time of the checkpoint, because no guest agent could set "
-                    + "it (\(reason)). It stays behind until the guest synchronizes its time",
+                message: "The VM's clock is behind after the restore, because no guest agent could set it "
+                    + "(\(reason)). It stays behind until the guest synchronizes its time",
                 operation: "restore")
         }
     }
@@ -1093,8 +1093,14 @@ extension Agent: ReconcileActuator {
             return await service.setGuestClock(vmId: vmId)
         }
         let strato = await GuestClockSync.run(window: GuestClockSync.stratoAgentWindow) {
+            var now = Date()
             try await GuestCommand.run(
-                GuestClockSync.command(for: Date()), in: placement, timeout: 3, logger: logger)
+                in: placement, timeout: GuestClockSync.stratoAgentWindow, logger: logger
+            ) {
+                now = Date()
+                return GuestClockSync.command(for: now)
+            }
+            return now
         }
         guard case .notSet(let first) = strato else { return .set }
         guard case .notSet(let second) = await service.setGuestClock(vmId: vmId) else { return .set }

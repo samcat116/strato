@@ -8,24 +8,33 @@ import Testing
 struct GuestCommandTests {
     private actor Connection: GuestLineConnection {
         private var answers: [String]
+        private let delay: Duration
         private(set) var requests: [String] = []
         private(set) var isClosed = false
 
-        init(_ answers: [String]) { self.answers = answers }
+        init(_ answers: [String], delay: Duration = .zero) {
+            self.answers = answers
+            self.delay = delay
+        }
         func write(_ data: Data) { requests.append(String(decoding: data, as: UTF8.self)) }
-        func nextLine(timeout: TimeInterval?) -> String? { answers.isEmpty ? nil : answers.removeFirst() }
+        func nextLine(timeout: TimeInterval?) async throws -> String? {
+            try await Task.sleep(for: delay)
+            return answers.isEmpty ? nil : answers.removeFirst()
+        }
         func close() { isClosed = true }
     }
 
     private static let started = #"{"type":"exec_started","nonce":"n"}"#
     private static let output = #"{"type":"output","nonce":"n","stream":"stdout","data":"eA=="}"#
 
-    private func run(_ connection: Connection) async throws {
+    private func run(_ connection: Connection, timeout: Duration = .seconds(60)) async throws {
         try await GuestCommand.run(
-            ["date", "-u"], in: VMGuestExecPlacement(vmId: "vm", vsockCID: 7), timeout: 1, logger: Logger(label: "test")
+            in: VMGuestExecPlacement(vmId: "vm", vsockCID: 7), timeout: timeout, logger: Logger(label: "test")
         ) { cid, port, _, _ in
             #expect(cid == 7 && port == VMExecSessionManager.guestAgentPort)
             return connection
+        } argv: {
+            ["date", "-u"]
         }
     }
 
@@ -50,6 +59,26 @@ struct GuestCommandTests {
         }
         #expect(await failed.isClosed)
         #expect(await gone.isClosed)
+    }
+
+    @Test("Answers that keep coming don't extend the time a command has")
+    func oneDeadline() async {
+        let chatty = Connection(
+            [Self.started] + Array(repeating: Self.output, count: 30), delay: .milliseconds(50))
+        await #expect {
+            try await run(chatty, timeout: .milliseconds(200))
+        } throws: {
+            if case .guestAgentNotResponding = $0 as? VMExecBridgeError { true } else { false }
+        }
+        #expect(await chatty.isClosed)
+    }
+
+    @Test("A guest can't crash the agent with an impossible signal")
+    func impossibleSignal() async {
+        var answers = [#"{"return":{"pid":1}}"#, #"{"return":{"exited":true,"signal":\#(Int.max)}}"#]
+        await #expect(throws: GuestCommand.Failure.exit(command: "date", code: nil)) {
+            try await GuestCommand.runThroughQEMUAgent(["date"], timeout: .seconds(5)) { _ in answers.removeFirst() }
+        }
     }
 
     @Test("QEMU's guest agent is asked until the command ended", arguments: [0, 1])

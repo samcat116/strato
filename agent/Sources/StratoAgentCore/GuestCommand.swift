@@ -5,37 +5,41 @@ import Logging
 /// Commands of users go through `VMExecSessionManager`.
 public enum GuestCommand {
     public enum Failure: Error, Equatable, LocalizedError {
-        case exit(command: String, code: Int)
+        /// Without a code, a signal ended it.
+        case exit(command: String, code: Int?)
         case unexpectedAnswer
 
         public var errorDescription: String? {
             switch self {
-            case .exit(let command, let code): "'\(command)' ended with exit code \(code)"
+            case .exit(let command, let code?): "'\(command)' ended with exit code \(code)"
+            case .exit(let command, nil): "'\(command)' was ended by a signal"
             case .unexpectedAnswer: "the guest agent gave an unexpected answer"
             }
         }
     }
 
-    /// Runs `argv` through the Strato guest agent. `timeout` counts for the
-    /// connection and for each answer.
+    /// Runs `argv` through the Strato guest agent, which may take `timeout` for all
+    /// of it. `argv` is asked for once the agent is connected.
     public static func run(
-        _ argv: [String], in placement: VMGuestExecPlacement, timeout: TimeInterval, logger: Logger,
+        in placement: VMGuestExecPlacement, timeout: Duration, logger: Logger,
         connector: VMExecSessionManager.Connector = { cid, port, timeout, logger in
             try await HostVsockConnection.connect(cid: cid, port: port, timeout: timeout, logger: logger)
-        }
+        },
+        argv: () -> [String]
     ) async throws {
+        let end = ContinuousClock.now + timeout
         func silent(_ detail: String) -> VMExecBridgeError {
             .guestAgentNotResponding(vmId: placement.vmId, detail: detail)
         }
         let connection: any GuestLineConnection
         do {
             connection = try await connector(
-                placement.vsockCID, VMExecSessionManager.guestAgentPort, timeout, logger)
+                placement.vsockCID, VMExecSessionManager.guestAgentPort, timeout / .seconds(1), logger)
         } catch {
             throw silent(error.localizedDescription)
         }
         do {
-            try await finish(argv, on: connection, timeout: timeout, silent: silent)
+            try await finish(argv(), on: connection, by: end, silent: silent)
             await connection.close()
         } catch {
             await connection.close()
@@ -45,13 +49,15 @@ public enum GuestCommand {
     }
 
     private static func finish(
-        _ argv: [String], on connection: any GuestLineConnection, timeout: TimeInterval,
+        _ argv: [String], on connection: any GuestLineConnection, by end: ContinuousClock.Instant,
         silent: (String) -> VMExecBridgeError
     ) async throws {
         try await connection.write(GuestControlProtocol.Request.exec(.init(argv: argv)).encodedLine())
         // A command that says more than this isn't a short one.
         for _ in 0..<32 {
-            guard let line = try await connection.nextLine(timeout: timeout) else {
+            let left = ContinuousClock.now.duration(to: end)
+            guard left > .zero else { throw silent("the command didn't end in time") }
+            guard let line = try await connection.nextLine(timeout: left / .seconds(1)) else {
                 throw silent("connection closed before the command ended")
             }
             switch try GuestControlProtocol.Response.decode(line: line) {
@@ -89,7 +95,6 @@ public enum GuestCommand {
         struct Status: Decodable {
             let exited: Bool
             let exitcode: Int?
-            let signal: Int?
         }
         struct Answer<Value: Decodable>: Decodable { let `return`: Value }
 
@@ -107,8 +112,9 @@ public enum GuestCommand {
         while true {
             let status = try await ask(Ask(arguments: .init(pid: started.pid)), Status.self)
             if status.exited {
-                let code = status.exitcode ?? 128 + (status.signal ?? 0)
-                guard code == 0 else { throw Failure.exit(command: argv[0], code: code) }
+                guard status.exitcode == 0 else {
+                    throw Failure.exit(command: argv[0], code: status.exitcode)
+                }
                 return
             }
             guard ContinuousClock.now < end else {

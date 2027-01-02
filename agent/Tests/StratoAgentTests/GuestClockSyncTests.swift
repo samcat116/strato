@@ -23,7 +23,6 @@ struct GuestClockSyncTests {
         func sleep(until deadline: Instant, tolerance: Duration?) async throws {
             current.withLock { $0 = max($0, deadline) }
         }
-        func advance(by duration: Duration) { current.withLock { $0 = $0.advanced(by: duration) } }
     }
 
     private func libvirtError(_ code: LibvirtErrorCode) -> LibvirtError {
@@ -37,6 +36,7 @@ struct GuestClockSyncTests {
         let outcome = await GuestClockSync.run(on: clock) {
             calls += 1
             if calls < 4 { throw libvirtError(.agentUnresponsive) }
+            return Date()
         }
         #expect(outcome == .set)
         #expect(calls == 4)
@@ -54,14 +54,19 @@ struct GuestClockSyncTests {
 
     @Test("A slow answer is set again, because the time was old by then")
     func slowAnswer() async {
-        let clock = ManualClock()
         var calls = 0
-        let outcome = await GuestClockSync.run(on: clock) {
+        let outcome = await GuestClockSync.run(on: ManualClock()) {
             calls += 1
-            if calls == 1 { clock.advance(by: .seconds(4)) }
+            return Date(timeIntervalSinceNow: calls == 1 ? -4 : 0)
         }
         #expect(outcome == .set)
         #expect(calls == 2)
+    }
+
+    @Test("An agent that only ever answers late hasn't set the clock")
+    func alwaysSlow() async {
+        let outcome = await GuestClockSync.run(on: ManualClock()) { Date(timeIntervalSinceNow: -4) }
+        #expect(outcome == .notSet("the guest agent answered too late"))
     }
 
     @Test("A guest that stopped isn't asked again")
@@ -80,7 +85,7 @@ struct GuestClockSyncTests {
         arguments: [(TimeInterval(0), false), (-34, true)])
     func noHardwareClock(offset: TimeInterval, runsCommand: Bool) async throws {
         var commands: [[String]] = []
-        try await GuestClockSync.setThroughQEMUAgent {
+        _ = try await GuestClockSync.setThroughQEMUAgent {
             throw libvirtError(.agentCommandFailed)
         } guestTime: {
             Date(timeIntervalSinceNow: offset)
@@ -105,6 +110,23 @@ struct GuestClockSyncTests {
             }
         }
         #expect(outcome == .notSet("from the daemon; 'date' ended with exit code 1"))
+    }
+
+    @Test("An agent that is gone for a moment after it refused is asked again")
+    func goneAfterRefusal() async {
+        var commands = 0
+        let outcome = await GuestClockSync.run(on: ManualClock()) {
+            try await GuestClockSync.setThroughQEMUAgent {
+                throw libvirtError(.agentCommandFailed)
+            } guestTime: {
+                .distantPast
+            } runCommand: { _ in
+                commands += 1
+                if commands == 1 { throw libvirtError(.agentUnresponsive) }
+            }
+        }
+        #expect(outcome == .set)
+        #expect(commands == 2)
     }
 
     @Test("The command gives the time in UTC, whatever the guest's settings")

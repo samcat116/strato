@@ -22,25 +22,25 @@ public enum GuestClockSync {
     static let pause: Duration = .milliseconds(500)
     /// The time is read before the call, so one that took longer left the clock
     /// behind by as much.
-    static let maxDelay: Duration = .seconds(1)
+    static let maxDelay: TimeInterval = 1
 
     /// Sets the clock to `time`, for agents that can only run a command.
     public static func command(for time: Date) -> [String] {
         ["date", "-u", "-s", String(format: "@%.3f", time.timeIntervalSince1970)]
     }
 
-    /// `setClock` sets the guest's clock to the host's current time.
+    /// `setClock` sets the guest's clock to the host's current time, and returns
+    /// that time.
     public static func run(
         on clock: some Clock<Duration> = ContinuousClock(), window: Duration = window,
-        setClock: () async throws -> Void
+        setClock: () async throws -> Date
     ) async -> Outcome {
         let start = clock.now
         while true {
-            let attempt = clock.now
-            var outcome = Outcome.set
+            let outcome: Outcome
             do {
-                try await setClock()
-                if attempt.duration(to: clock.now) <= maxDelay { return .set }
+                guard -(try await setClock()).timeIntervalSinceNow > maxDelay else { return .set }
+                outcome = .notSet("the guest agent answered too late")
             } catch {
                 outcome = .notSet(reason(error))
                 guard isWorthRetrying(error) else { return outcome }
@@ -56,27 +56,32 @@ public enum GuestClockSync {
     /// and then fail, and others refuse at once. `guestTime` tells them apart, and
     /// `runCommand` runs a command in the guest in place of a refused call.
     public static func setThroughQEMUAgent(
-        setClock: () async throws -> Void, guestTime: () async throws -> Date,
+        setClock: () async throws -> Date, guestTime: () async throws -> Date,
         runCommand: ([String]) async throws -> Void
-    ) async throws {
+    ) async throws -> Date {
         do {
-            try await setClock()
+            return try await setClock()
         } catch let refusal where isCommandFailure(refusal) {
-            if let time = try? await guestTime(), abs(time.timeIntervalSinceNow) <= 2 { return }
+            if let time = try? await guestTime(), abs(time.timeIntervalSinceNow) <= 2 { return Date() }
+            let now = Date()
             do {
-                try await runCommand(command(for: Date()))
+                try await runCommand(command(for: now))
             } catch {
-                throw Refused(reasons: [reason(refusal), reason(error)])
+                throw Refused(refusal: refusal, error: error)
             }
+            return now
         }
     }
 
+    /// The agent refused to set the clock, and the command failed with `error`.
     private struct Refused: LocalizedError {
-        let reasons: [String]
-        var errorDescription: String? { reasons.joined(separator: "; ") }
+        let refusal: any Error
+        let error: any Error
+        var errorDescription: String? { "\(reason(refusal)); \(reason(error))" }
     }
 
     private static func isWorthRetrying(_ error: any Error) -> Bool {
+        if let refused = error as? Refused { return isWorthRetrying(refused.error) }
         if case .timeout = error as? HypervisorServiceError { return true }
         if case .guestAgentNotResponding = error as? VMExecBridgeError { return true }
         return LibvirtFailure.isGuestAgentUnavailable(error) && !isCommandFailure(error)
