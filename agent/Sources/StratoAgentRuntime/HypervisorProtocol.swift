@@ -318,11 +318,15 @@ public protocol HypervisorService: Actor, Sendable {
     func checkpointVM(vmId: String, snapshotId: String) async throws -> VMCheckpointReport
 
     /// Restores a VM in place from one of its checkpoints and resumes it. Same
-    /// VM, same identity — it keeps its ID, disks, NICs, and addresses. Returns
-    /// whether the guest's clock, which was rewound too, could be set.
+    /// VM, same identity — it keeps its ID, disks, NICs, and addresses. The
+    /// guest's clock is rewound too, and is up to `setGuestClock`.
     /// - Throws: `HypervisorServiceError.notSupported` if this backend cannot
     ///   restore checkpoints
-    func restoreVM(vmId: String, snapshotId: String) async throws -> GuestClockSync.Outcome
+    func restoreVM(vmId: String, snapshotId: String) async throws
+
+    /// Sets a running guest's clock to the current time, if this backend has a way
+    /// into the guest.
+    func setGuestClock(vmId: String) async -> GuestClockSync.Outcome
 
     /// Removes a checkpoint's stored state. Idempotent: a checkpoint that is
     /// already gone is a success, so a retried delete converges.
@@ -554,9 +558,13 @@ public extension HypervisorService {
             "\(hypervisorType.displayName) does not support full-VM checkpoints")
     }
 
-    func restoreVM(vmId: String, snapshotId: String) async throws -> GuestClockSync.Outcome {
+    func restoreVM(vmId: String, snapshotId: String) async throws {
         throw HypervisorServiceError.notSupported(
             "\(hypervisorType.displayName) does not support restoring full-VM checkpoints")
+    }
+
+    func setGuestClock(vmId: String) async -> GuestClockSync.Outcome {
+        .notSet("\(hypervisorType.displayName) can't set a guest's clock")
     }
 
     func deleteVMCheckpoint(vmId: String, snapshotId: String) async throws {
