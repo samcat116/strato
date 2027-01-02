@@ -78,22 +78,39 @@ extension ObservedStateReport {
     /// A report is a complete picture, so the newer one normally wins. What it
     /// must not hide is something that only the older one says: a failure, the
     /// end of a sandbox, a confirmed deletion, an acknowledgement, a step of a
-    /// migration, or anything listed there that the newer one doesn't list.
+    /// migration, a fact or status that the newer one couldn't read, or anything
+    /// listed there that the newer one doesn't list.
     /// The last also keeps the inventory that `ObservedInventoryGuard` needs to
     /// have seen before it believes a loss.
     func saysEverything(in old: ObservedStateReport) -> Bool {
         agentID == old.agentID && hasSections(of: old) && isAsComplete(as: old)
             && Self.covers(old.vms.values, by: vms.values, id: \.vmID) { old, new in
-                new.outcome.keeps(old.outcome)
+                new.outcome.keeps(old.outcome) && (new.status != .unknown || old.status == .unknown)
+                    && Self.hasFacts(
+                        of: old, new,
+                        [
+                            \.hasGuestInfo, \.hasGuestAgentObservation, \.hasGuestConfigObservation, \.hasMemoryStats,
+                            \.hasResourceTelemetry, \.hasAppliedNetworkInterfaceIds, \.hasGuestIdentityObservation,
+                        ])
                     && (!old.hasGuestConfigFailedGeneration
                         || new.optionalGuestConfigFailedGeneration == old.guestConfigFailedGeneration)
             }
             && Self.covers(old.sandboxes.values, by: sandboxes.values, id: \.sandboxID) { old, new in
-                new.outcome.keeps(old.outcome) && (!old.hasExitCode || new.optionalExitCode == old.exitCode)
+                new.outcome.keeps(old.outcome) && (new.status != .unknown || old.status == .unknown)
+                    && (!old.hasExitCode || new.optionalExitCode == old.exitCode)
+                    && Self.hasFacts(of: old, new, [\.hasResourceTelemetry, \.hasIdleActivity, \.hasSuspension])
             }
-            && Self.covers(old.volumes.values, by: volumes.values, id: \.volumeID) { $1.outcome.keeps($0.outcome) }
-            && Self.covers(old.snapshots.values, by: snapshots.values, id: \.snapshotID) {
-                $1.outcome.keeps($0.outcome)
+            && Self.covers(old.volumes.values, by: volumes.values, id: \.volumeID) { old, new in
+                new.outcome.keeps(old.outcome)
+                    && Self.hasFacts(
+                        of: old, new,
+                        [
+                            \.hasAttachment, \.hasSizeBytes, \.hasIoLimits, \.hasBlockPolicy, \.hasIoObservedRate,
+                            \.hasRestoreGeneration,
+                        ])
+            }
+            && Self.covers(old.snapshots.values, by: snapshots.values, id: \.snapshotID) { old, new in
+                new.outcome.keeps(old.outcome) && Self.hasFacts(of: old, new, [\.hasFacts])
             }
             // A health report only lists the load balancers that changed.
             && Self.covers(old.loadBalancers.values, by: loadBalancers.values, id: \.id)
@@ -124,6 +141,12 @@ extension ObservedStateReport {
     ) -> Bool {
         let new = Dictionary(new.map { (id($0), $0) }, uniquingKeysWith: { first, _ in first })
         return old.allSatisfy { old in new[id(old)].map { keeps(old, $0) } ?? false }
+    }
+
+    /// Leaving out an optional fact means that it couldn't be read, and the
+    /// control plane then keeps the one it has.
+    private static func hasFacts<Entry>(of old: Entry, _ new: Entry, _ facts: [KeyPath<Entry, Bool>]) -> Bool {
+        facts.allSatisfy { new[keyPath: $0] || !old[keyPath: $0] }
     }
 
     private func hasSections(of old: ObservedStateReport) -> Bool {

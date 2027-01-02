@@ -222,6 +222,30 @@ struct WaitingReportTests {
         }
     }
 
+    @Test("A failed probe doesn't hide the last known status or facts")
+    func keepsKnownFacts() {
+        for outcome in [Outcome.vm, .sandboxExit] {
+            var (old, new) = Self.reports(with: outcome)
+            outcome.add(to: &new)
+            for index in new.vms.values.indices { new.vms.values[index].status = .unknown }
+            for index in new.sandboxes.values.indices { new.sandboxes.values[index].status = .unknown }
+            #expect(!new.saysEverything(in: old), "\(outcome)")
+            old = new.settingSequence(1)
+            #expect(new.saysEverything(in: old), "\(outcome)")
+        }
+        for outcome in [Outcome.vm, .volume] {
+            var (old, new) = Self.reports(with: outcome)
+            outcome.add(to: &new)
+            #expect(new.saysEverything(in: old), "\(outcome)")
+            for index in old.vms.values.indices { old.vms.values[index].guestInfo = .init() }
+            for index in old.volumes.values.indices { old.volumes.values[index].sizeBytes = 1 }
+            #expect(!new.saysEverything(in: old), "\(outcome)")
+            for index in new.vms.values.indices { new.vms.values[index].guestInfo = .init() }
+            for index in new.volumes.values.indices { new.volumes.values[index].sizeBytes = 2 }
+            #expect(new.saysEverything(in: old), "\(outcome)")
+        }
+    }
+
     @Test("Partial sections and lost entries keep the older report waiting")
     func keepsListedEntries() {
         for outcome in [Outcome.vm, .volume, .loadBalancer] {
@@ -288,10 +312,10 @@ struct WaitingReportTests {
                 #expect(try await Agent.find(otherID, on: app.db)?.resources.availableCpu == 33)
 
                 // The agent reconnects while its old reports still wait.
+                let tail = await service.lastPlace(ofLane: blockedKey)
                 let reconnect = Task {
                     try await service.beginObservedInventorySession(for: blockedKey, sessionID: second)
                 }
-                let tail = await service.lastPlace(ofLane: blockedKey)
                 while await service.lastPlace(ofLane: blockedKey) == tail { await Task.yield() }
                 var last = try await send(blocked, blockedKey, second, freeCPU: 20)
                 for index in 0..<20 { last = try await send(blocked, blockedKey, second, freeCPU: 21 + index) }

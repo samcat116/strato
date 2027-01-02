@@ -637,7 +637,8 @@ waits needs a limit (`WaitingReports`):
 - A report is only replaced by one of the same session that says everything it
   says. A failure, the exit of a sandbox, a confirmed deletion, an
   acknowledgement, a step of a migration, or anything listed there that the
-  newer one doesn't list keeps the older one waiting. The same goes for a report
+  newer one doesn't list keeps the older one waiting. So does a status or an
+  optional fact that the newer one couldn't read. The same goes for a report
   that something else waits behind, such as the start of a new session.
 - If a report can't replace another and the agent already has 16 reports or
   32 MiB waiting, or the replica 256 MiB, the control plane closes that agent's
