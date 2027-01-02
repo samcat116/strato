@@ -20,6 +20,7 @@ actor AgentMaintenanceLoop {
     var isShutDown = false
     var idleSuspensionCursor: UUID?
     private var autoUpdateTargetOverride: String?
+    private var autoUpdateLimitsOverride: AgentUpdateLimits?
     private var organizationsWithTrustBundles: Set<UUID> = []
     private var agentsWithPresence: Set<String> = []
     private var sitesWithControllerHealth: Set<String> = []
@@ -50,6 +51,14 @@ actor AgentMaintenanceLoop {
 
     func setAutoUpdateTargetForTesting(_ target: String?) {
         autoUpdateTargetOverride = target
+    }
+
+    func setAutoUpdateLimitsForTesting(_ limits: AgentUpdateLimits) {
+        autoUpdateLimitsOverride = limits
+    }
+
+    var autoUpdateLimits: AgentUpdateLimits {
+        autoUpdateLimitsOverride ?? AgentUpdateLimits(configuration: app.controlPlaneConfiguration)
     }
 
     var autoUpdateTarget: String? {

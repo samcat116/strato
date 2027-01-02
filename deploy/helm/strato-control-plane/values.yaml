@@ -396,6 +396,14 @@ strato:
   # false to avoid the requests.
   releaseCheckEnabled: true
 
+  # Automatic agent updates restart one host at a time. With more than one, a
+  # first host tries each release out alone, never two network controllers
+  # restart together, and a failure stops the rollout.
+  agentUpdates:
+    hostsAtOnce: 1
+    # At most this many percent of one site's hosts, but always one.
+    sitePercent: 10
+
   # Where browsers see what listens on ports inside sandboxes, for example
   # https://*.previews.example.com. Off when empty. Use a domain that Strato
   # itself is not under. With gateway.enabled the chart routes the wildcard;

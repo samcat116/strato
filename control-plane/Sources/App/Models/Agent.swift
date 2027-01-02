@@ -337,6 +337,11 @@ final class Agent: Model, Content, @unchecked Sendable {
     @OptionalField(key: "update_blocked_reason")
     var updateBlockedReason: String?
 
+    /// The version at which the agent last passed the check after an update. The
+    /// first agent of a release proves it for the others (`AgentUpdateWindow`).
+    @OptionalField(key: "update_verified_version")
+    var updateVerifiedVersion: String?
+
     /// A terminal update failure for the assigned version — either reported
     /// by the agent (download/checksum/swap failure) or recorded by the sweep
     /// when the agent went silent past its health budget. Any non-nil value
@@ -507,7 +512,7 @@ enum AgentStatus: String, Codable, CaseIterable, Sendable {
 /// the same declarative field but differ in who may reset the assignment.
 enum AgentUpdateAssignmentSource: String, Codable, Sendable {
     /// The fleet auto-update sweep, advancing enrolled agents to the
-    /// deployment's target version one at a time.
+    /// deployment's target version.
     case rollout = "rollout"
     /// An operator's `POST /api/agents/:id/actions/update`. Needs no
     /// auto-update enrollment, may carry an explicit artifact, and is never

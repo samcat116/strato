@@ -805,7 +805,16 @@ sudo systemctl restart strato-agent
 
 A manual update and the
 [auto-update rollout](../architecture/agent-updates.md) share one assignment per
-agent, so neither starts while the other is in flight.
+agent. The rollout counts manual updates that are in flight, and by default waits
+for them.
+
+Automatic updates restart one host at a time and take 2 to 2.5 minutes each. For a
+large fleet, set `AGENT_UPDATE_HOSTS_AT_ONCE` on the control plane (Helm:
+`strato.agentUpdates.hostsAtOnce`). One host then tries each version out before the
+others follow, at most 10% of a site's hosts restart together
+(`AGENT_UPDATE_SITE_PERCENT`, Helm: `strato.agentUpdates.sitePercent`), and a failed
+update stops the rollout until you cancel it. See
+[Several hosts at once](../architecture/agent-updates.md#several-hosts-at-once).
 
 If an update can never land — a bad artifact, or a host that died mid-swap —
 withdraw the assignment rather than waiting it out:

@@ -100,6 +100,8 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
     case snapshotDefaultTTLSeconds = "SNAPSHOT_DEFAULT_TTL_SECONDS"
     case sandboxPreviewPort = "SANDBOX_PREVIEW_PORT"
     case sandboxFileTransferMaxBytes = "SANDBOX_FILE_TRANSFER_MAX_BYTES"
+    case agentUpdateHostsAtOnce = "AGENT_UPDATE_HOSTS_AT_ONCE"
+    case agentUpdateSitePercent = "AGENT_UPDATE_SITE_PERCENT"
 
     func defaultValue(
         normalStatementTimeout: Int = DatabaseStatementTimeout.defaultMilliseconds
@@ -151,6 +153,8 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
         case .snapshotDefaultTTLSeconds: nil
         case .sandboxPreviewPort: 8090
         case .sandboxFileTransferMaxBytes: 2 * 1_024 * 1_024 * 1_024
+        case .agentUpdateHostsAtOnce: AgentUpdateLimits.serial.hosts
+        case .agentUpdateSitePercent: AgentUpdateLimits.serial.sitePercent
         }
     }
 
@@ -158,6 +162,7 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
         switch self {
         case .observedInventoryMinimumResources: 0...Int.max
         case .observedInventoryPercentOfPlaced: 0...100
+        case .agentUpdateHostsAtOnce, .agentUpdateSitePercent: 1...100
         case .databasePort, .valkeyPort, .sessionValkeyPort, .sandboxPreviewPort:
             1...65_535
         case .valkeyDatabase, .sessionValkeyDatabase:

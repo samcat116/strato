@@ -265,6 +265,8 @@ affected tables.
 | `LOG_LEVEL` | `info` | Control-plane log level. |
 | `DEFAULT_VM_CPU_TYPE` | `x86-64-v3` | [CPU type](../guide/cpu-types.md) of new x86 VMs that name none: `x86-64-v2`, `x86-64-v3`, `x86-64-v4` or `host`. |
 | `RELEASE_CHECK_ENABLED` | `true` | Look for [new releases](./overview.md#new-releases) on GitHub; `false` avoids these requests. |
+| `AGENT_UPDATE_HOSTS_AT_ONCE` | `1` | Hosts that automatic agent updates may restart at once, 1 to 100. See [Several hosts at once](../architecture/agent-updates.md#several-hosts-at-once). |
+| `AGENT_UPDATE_SITE_PERCENT` | `10` | Most hosts of one site that they may restart at once, in percent. One is always allowed. |
 | `STRATO_GRAVATAR_ENABLED` | `true` | Gravatar profile pictures in the web UI; `false` avoids third-party requests. |
 | `IMAGE_STORAGE_BACKEND` / `IMAGE_S3_*` | `filesystem` | Keep image bytes in an S3-compatible bucket instead of the `image_storage` volume; see [Storage](../architecture/storage.md). |
 | `DATABASE_TLS` | `disable` | Postgres TLS mode. Set `require` if you point the stack at an external database. |
