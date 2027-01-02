@@ -15895,7 +15895,8 @@ public nonisolated struct Strato_Agent_V1_HypervisorSupport: Sendable {
   /// Every installed version that can load a snapshot, `version` included.
   /// Firecracker versions sit side by side, and a snapshot loads in the one
   /// that took it (#1976). Absence comes from an agent that only uses
-  /// `version`, so it must be treated as that one alone.
+  /// `version`, so it must be treated as that one alone. `unknown` stands for a
+  /// program that did not say its version when it was asked.
   /// Optional:
   public var installedVersions: Strato_Agent_V1_HypervisorSupportInstalledVersionsSection {
     get {_installedVersions ?? Strato_Agent_V1_HypervisorSupportInstalledVersionsSection()}

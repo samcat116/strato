@@ -4205,7 +4205,8 @@ message HypervisorSupport {
   // Every installed version that can load a snapshot, `version` included.
   // Firecracker versions sit side by side, and a snapshot loads in the one
   // that took it (#1976). Absence comes from an agent that only uses
-  // `version`, so it must be treated as that one alone.
+  // `version`, so it must be treated as that one alone. `unknown` stands for a
+  // program that did not say its version when it was asked.
   // Optional:
   HypervisorSupportInstalledVersionsSection installed_versions = 15;
 }

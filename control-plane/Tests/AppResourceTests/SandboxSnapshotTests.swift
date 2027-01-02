@@ -973,15 +973,23 @@ final class SandboxSnapshotTests {
 
     @Test(
         "A stop or a restart replaces a restore that the agent refused, and not one that is under way",
-        arguments: ["stop", "restart"], [true, false])
-    func replaceRefusedRestore(route: String, refused: Bool) async throws {
+        arguments: ["stop", "restart"],
+        [
+            (failed: true, phase: nil, replaced: true), (failed: false, phase: "restore", replaced: false),
+            // The agent tries again, and still reports the last failure.
+            (failed: true, phase: "restore", replaced: false),
+        ] as [(failed: Bool, phase: String?, replaced: Bool)])
+    func replaceRefusedRestore(
+        route: String, restore: (failed: Bool, phase: String?, replaced: Bool)
+    ) async throws {
         try await withSnapshotTestApp { app, _, _, sandbox, token in
             _ = try await placeOnCapableAgent(app: app, sandbox: sandbox, status: .running)
             let snapshotID = UUID()
             sandbox.requestRestore(snapshotID: snapshotID)
             sandbox.observedGeneration = 1
             sandbox.generation = 2
-            if refused {
+            sandbox.convergencePhase = restore.phase
+            if restore.failed {
                 sandbox.lastError = "this was saved by Firecracker 1.16.2"
                 sandbox.failedGeneration = 2
             }
@@ -995,7 +1003,7 @@ final class SandboxSnapshotTests {
             let stored = try #require(try await Sandbox.find(sandbox.id, on: app.db))
             #expect(stored.generation == 3)
             #expect(stored.desiredStatus == (route == "stop" ? .stopped : .running))
-            #expect(stored.restoreSnapshotID == (refused ? nil : snapshotID))
+            #expect(stored.restoreSnapshotID == (restore.replaced ? nil : snapshotID))
             // The next restore still counts on, so the agent sees it as a new one.
             #expect(stored.restoreGeneration == 1)
         }

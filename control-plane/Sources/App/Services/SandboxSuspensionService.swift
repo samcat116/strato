@@ -99,9 +99,12 @@ enum SandboxSuspensionService {
         try normalized.normalizeProtocolValues()
         let observed = normalized
         var changed = false
-        if observed.optionalSuspensionStorageEstimateBytes == 0, sandbox.suspensionStorageEstimateBytes != nil {
+        if observed.optionalSuspensionStorageEstimateBytes == 0, sandbox.suspensionStorageEstimateBytes != nil,
+            !awaitsCapture(sandbox, observed: observed)
+        {
             // The host lacks the Firecracker that could load a checkpoint. The
-            // next stop pauses instead.
+            // next stop pauses instead. A pending suspension keeps its estimate,
+            // from which its growth is counted once that Firecracker is back.
             sandbox.suspensionStorageEstimateBytes = nil
             changed = true
         }

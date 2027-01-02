@@ -395,10 +395,12 @@ extension Sandbox {
     /// Takes back a restore that the agent reported as failed while the sandbox
     /// runs on, because a newer request replaces it. Otherwise the agent would try
     /// the restore again for that request, which would fail the same way. A restore
-    /// that is still under way stays. Call it before the generation advances. Does
+    /// that is under way, or tried again right now, stays. Call it before the generation advances. Does
     /// not persist.
     func withdrawFailedRestore() {
-        guard status == .running, observedGeneration < generation, failedGeneration == generation else { return }
+        guard status == .running, observedGeneration < generation, failedGeneration == generation,
+            convergencePhase == nil
+        else { return }
         restoreSnapshotID = nil
     }
 

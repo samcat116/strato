@@ -171,6 +171,7 @@ struct FirecrackerInstallationsTests {
             // A program that doesn't answer may be the right one.
             try installScript("#!/bin/sh\nexit 1\n", at: "\(root)/1.18.0/firecracker")
             #expect(await installations.obstacle(toLoadingFrom: "1.16.2") == nil)
+            #expect(await installations.installedVersions() == ["1.19.0", "unknown"])
         }
     }
 

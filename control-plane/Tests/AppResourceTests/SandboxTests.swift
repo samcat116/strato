@@ -2377,6 +2377,8 @@ final class SandboxTests {
             (reported: 700, status: .running, estimate: 700, budget: 800),
             (reported: 700, status: .stopped, estimate: 700, budget: 800),
             (reported: 400, status: .running, estimate: 500, budget: 600),
+            // The Firecracker for the checkpoint is gone, and may come back.
+            (reported: 0, status: .running, estimate: 500, budget: 600),
             (reported: 2 << 30, status: .running, estimate: 500, budget: 600),
             (reported: 700, status: .suspended, estimate: 700, budget: 600),
         ] as [(reported: Int64, status: SandboxStatus, estimate: Int64, budget: Int64)])

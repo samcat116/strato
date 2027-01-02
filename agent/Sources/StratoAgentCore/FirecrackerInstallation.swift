@@ -113,15 +113,13 @@ public struct FirecrackerInstallations: Sendable {
     }
 
     /// The version of every Firecracker here that can load a snapshot, the main
-    /// one first.
+    /// one first. One that didn't answer is `unknown`, so that nobody takes the
+    /// list for a complete one.
     public func installedVersions() async -> [String] {
         var versions: [String] = []
         for installation in [main] + otherInstallations() {
-            if let version = await HypervisorProbe.firecrackerVersion(binaryPath: installation.binaryPath),
-                !versions.contains(version)
-            {
-                versions.append(version)
-            }
+            let version = await HypervisorProbe.firecrackerVersion(binaryPath: installation.binaryPath) ?? "unknown"
+            if !versions.contains(version) { versions.append(version) }
         }
         return versions
     }
