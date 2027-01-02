@@ -15,7 +15,7 @@ struct ObjectStorageRoleTests {
     private static let issuer = "https://strato.example.com/api/public/identity"
 
     private func withVM(_ test: (ObjectStorageSpace, VM) async throws -> Void) async throws {
-        try await withObjectStorageSpace { space in
+        try await withObjectStorageSpace(serviceRoles: true) { space in
             let app = space.fixture.app
             app.identityTokenIssuer = try IdentityTokenIssuer(
                 issuer: Self.issuer, source: StaticJWTAuthoritySource(), logger: app.logger)
@@ -64,6 +64,83 @@ struct ObjectStorageRoleTests {
             .assemble(agentId: (host ?? space.agent).uuidString)
         let metadata = try #require(message.vms.values.first { $0.vmID == vm.id?.uuidString }?.metadata)
         return metadata.hasBucketAccess ? metadata.bucketAccess : nil
+    }
+
+    @Test("Rolling upgrades deliver VM changes and require a capable session to confirm service revocation")
+    func rollingUpgrade() async throws {
+        try await withVM { space, vm in
+            let fixture = space.fixture
+            let db = fixture.app.db
+            let bucket = try await space.made()
+            let account = ServiceAccount(name: "ci", projectID: try fixture.project.requireID())
+            try await account.create(on: db)
+            let id = try account.requireID()
+            let path = "/api/service-accounts/\(id)"
+            let grantPath = "\(path)/buckets/\(bucket.id)"
+            let body = #"{"access":"read"}"#
+            #expect(try await space.send(.PUT, grantPath, body).status == .conflict)
+            let domain = fixture.app.controlPlaneConfiguration.requiredString(.spireTrustDomain)
+            let subject = "spiffe://\(domain)/ci/build"
+            let registration = WorkloadRegistration(spiffeID: subject, kind: .serviceAccount, serviceAccountID: id)
+            try await registration.create(on: db)
+            let v5 = ["storage/object-storage-v5"]
+            let both = v5 + [AgentProtocolCompatibility.serviceBucketRoles]
+            func reconnect(_ offer: [String], _ agreement: [String]) async throws {
+                try await db.requireSQL().raw(
+                    """
+                    UPDATE agents SET protocol_capabilities = to_jsonb(\(bind: offer)::text[]),
+                        protocol_agreed_capabilities = to_jsonb(\(bind: agreement)::text[])
+                    WHERE id = \(bind: space.agent)
+                    """
+                ).run()
+            }
+            _ = try decoded(try await grant(to: bucket.id, for: vm, space))
+            try await reconnect(v5, v5)
+            let legacy = try await space.desired()
+            #expect(!legacy.hasManagesServiceRoles)
+            #expect(try await wanted(space).first?.hasSpiffeID == true)
+            try await space.report(legacy)
+            #expect(try await current(vm, space).status == .ready)
+            #expect(try await space.send(.PUT, grantPath, body).status == .conflict)
+            _ = try decoded(try await space.send(.DELETE, try self.path(vm, bucket.id)))
+            try await reconnect(both, v5)
+            #expect(try await space.send(.PUT, grantPath, body).status == .conflict)
+            #expect(try await wanted(space).first?.reads.values == [])
+            try await space.report(space.desired())
+            #expect(try await current(vm, space).status == nil)
+
+            try await reconnect(both, both)
+            #expect(try await space.send(.PUT, grantPath, body).status == .ok)
+            let full = try await space.desired()
+            #expect(full.managesServiceRoles)
+            #expect(try await wanted(space).first?.serviceAccountSubjects.values == [subject])
+            try await space.report(full)
+            typealias Site = ServiceAccountController.BucketSite
+            func sites() async throws -> [Site] {
+                try await space.send(.GET, "\(path)/buckets").content.decode([Site].self)
+            }
+            #expect(try await sites().first?.status == .ready)
+            let bucketPath = "/api/buckets/\(bucket.id)"
+            #expect(try await space.send(.DELETE, bucketPath).status == .conflict)
+            try await reconnect(v5, v5)
+            #expect(try await sites().first?.status == .error)
+            #expect(try await wanted(space).isEmpty)
+            #expect(try await space.send(.DELETE, grantPath).status == .ok)
+            #expect(try await sites().first?.lastError == ServiceBucketRoles.upgradeRequired)
+            #expect(try await space.send(.DELETE, path).status == .conflict)
+            #expect(try await space.send(.DELETE, bucketPath).status == .conflict)
+            try await reconnect(both, both)
+            let cleanup = try await space.desired()
+            #expect(cleanup.managesServiceRoles)
+            try await reconnect(both, v5)
+            try await space.report(cleanup)
+            try await reconnect(both, both)
+            #expect(try await sites().first?.status == .deleting)
+            try await space.report(cleanup)
+            #expect(try await sites().isEmpty)
+            #expect(try await space.send(.DELETE, bucketPath).status == .accepted)
+            #expect(try await space.send(.DELETE, path).status == .noContent)
+        }
     }
 
     @Test("Service grants isolate projects, rotate after identity removal and ignore earlier reports")
@@ -446,7 +523,9 @@ struct ObjectStorageRoleTests {
             let second = ManagedCephFixture(
                 app: f.app, builder: f.builder, site: site, project: f.project, token: f.token,
                 memberToken: f.memberToken)
-            let agent = try await second.addAgent("b", capabilities: [AgentProtocolCompatibility.objectStorage])
+            let agent = try await second.addAgent(
+                "b",
+                capabilities: [AgentProtocolCompatibility.objectStorage, AgentProtocolCompatibility.serviceBucketRoles])
             let b = ObjectStorageSpace(fixture: second, agent: agent)
             let gateway = #"{"endpoint":"https://b.example.com","accessKey":"admin","secretKey":"secret"}"#
             #expect(try await b.send(.PUT, "/api/sites/\(try site.requireID())/object-storage", gateway).status == .ok)

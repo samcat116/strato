@@ -245,7 +245,12 @@ extension Agent {
                 await reconcileGuestCertificates(message)
                 await cephCluster?.apply(message.optionalCephCluster)
                 await cephObserver?.apply(message.optionalCephObserver)
-                await objectStorage?.apply(message.optionalObjectStorage, heardAt: heardAt)
+                var gateway = message.optionalObjectStorage
+                if let plan = gateway, !plan.canApply(with: protocolAgreement?.capabilities ?? []) {
+                    gateway = nil
+                    logger.error("Rejected object storage outside the gateway agreement")
+                }
+                await objectStorage?.apply(gateway, heardAt: heardAt)
                 // Declarative agent self-update (issue #434), after the
                 // reconciler so freshly enqueued work items are visible to the
                 // precondition gate — the update only runs on a sync that

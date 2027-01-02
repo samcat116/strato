@@ -8185,7 +8185,7 @@ public nonisolated struct Strato_Agent_V1_DesiredStateMessage: @unchecked Sendab
   public mutating func clearVacatedNetworkSiteID() {_uniqueStorage()._vacatedNetworkSiteID = nil}
 
   /// The S3 gateway of the agent's site, for the one agent that manages it (ADR
-  /// 0014). Sent only to an agent that agreed to `storage/object-storage-v6`.
+  /// 0014). Sent only to an agent that agreed to `storage/object-storage-v5`.
   /// Absence means this agent has no gateway to manage. It never means that
   /// something at a gateway should be removed.
   /// Optional:
@@ -10576,6 +10576,17 @@ public nonisolated struct Strato_Agent_V1_DesiredObjectStorage: Sendable {
   /// Clears the value of `identityIssuer`. Subsequent reads from it will return its default value.
   public mutating func clearIdentityIssuer() {self._identityIssuer = nil}
 
+  /// Only with storage/service-bucket-roles-v1. Absence leaves service roles untouched.
+  /// Optional:
+  public var managesServiceRoles: Bool {
+    get {_managesServiceRoles ?? false}
+    set {_managesServiceRoles = newValue}
+  }
+  /// Returns true if `managesServiceRoles` has been explicitly set.
+  public var hasManagesServiceRoles: Bool {self._managesServiceRoles != nil}
+  /// Clears the value of `managesServiceRoles`. Subsequent reads from it will return its default value.
+  public mutating func clearManagesServiceRoles() {self._managesServiceRoles = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -10590,6 +10601,7 @@ public nonisolated struct Strato_Agent_V1_DesiredObjectStorage: Sendable {
   fileprivate var _clusterID: String? = nil
   fileprivate var _accounts: Strato_Agent_V1_DesiredObjectStorageAccountsSection? = nil
   fileprivate var _identityIssuer: String? = nil
+  fileprivate var _managesServiceRoles: Bool? = nil
 }
 
 /// Collection presence is separate from its contents; the enclosing field
@@ -30438,7 +30450,7 @@ nonisolated extension Strato_Agent_V1_DesiredPrivateObjectStorageNetworkIdsSecti
 
 nonisolated extension Strato_Agent_V1_DesiredObjectStorage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredObjectStorage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}gateway_id\0\u{1}endpoint\0\u{3}admin_endpoint\0\u{3}ca_certificates\0\u{3}access_key\0\u{3}secret_key\0\u{1}generation\0\u{3}cluster_id\0\u{1}accounts\0\u{3}identity_issuer\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}gateway_id\0\u{1}endpoint\0\u{3}admin_endpoint\0\u{3}ca_certificates\0\u{3}access_key\0\u{3}secret_key\0\u{1}generation\0\u{3}cluster_id\0\u{1}accounts\0\u{3}identity_issuer\0\u{3}manages_service_roles\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -30456,6 +30468,7 @@ nonisolated extension Strato_Agent_V1_DesiredObjectStorage: SwiftProtobuf.Messag
       case 8: try { try decoder.decodeSingularStringField(value: &self._clusterID) }()
       case 9: try { try decoder.decodeSingularMessageField(value: &self._accounts) }()
       case 10: try { try decoder.decodeSingularStringField(value: &self._identityIssuer) }()
+      case 11: try { try decoder.decodeSingularBoolField(value: &self._managesServiceRoles) }()
       default: break
       }
     }
@@ -30496,6 +30509,9 @@ nonisolated extension Strato_Agent_V1_DesiredObjectStorage: SwiftProtobuf.Messag
     try { if let v = self._identityIssuer {
       try visitor.visitSingularStringField(value: v, fieldNumber: 10)
     } }()
+    try { if let v = self._managesServiceRoles {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 11)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -30510,6 +30526,7 @@ nonisolated extension Strato_Agent_V1_DesiredObjectStorage: SwiftProtobuf.Messag
     if lhs._clusterID != rhs._clusterID {return false}
     if lhs._accounts != rhs._accounts {return false}
     if lhs._identityIssuer != rhs._identityIssuer {return false}
+    if lhs._managesServiceRoles != rhs._managesServiceRoles {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

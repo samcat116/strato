@@ -3351,6 +3351,13 @@ extension Strato_Agent_V1_DesiredObjectStorage {
             if let newValue { identityIssuer = newValue } else { clearIdentityIssuer() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalManagesServiceRoles: Bool? {
+        get { hasManagesServiceRoles ? managesServiceRoles : nil }
+        set {
+            if let newValue { managesServiceRoles = newValue } else { clearManagesServiceRoles() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredObjectAccount {

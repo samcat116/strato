@@ -59,6 +59,7 @@ enum ObjectStorageBuckets {
         guard !bucket.isEmptying else {
             throw Abort(.conflict, reason: "The bucket is being emptied. Delete it once that is done")
         }
+        try await ServiceBucketRoles.requireReleased(bucket, on: db)
         bucket.deletionRequestedAt = Date()
         bucket.deletionError = nil
         bucket.lastError = nil

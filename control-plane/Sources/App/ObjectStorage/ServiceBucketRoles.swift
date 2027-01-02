@@ -5,12 +5,61 @@ import StratoShared
 import Vapor
 
 enum ServiceBucketRoles {
+    static let upgradeRequired =
+        "Upgrade and reconnect the gateway agent for service bucket roles. Changes, including revocations, may not have reached the gateway."
+
+    /// An offer alone is insufficient when an older replica accepted this session.
+    static func supported(manager: UUID?, site: UUID, on db: any Database) async throws -> Bool {
+        guard let manager else { return false }
+        let required = [AgentProtocolCompatibility.objectStorage, AgentProtocolCompatibility.serviceBucketRoles]
+        let row = try await db.requireSQL().raw(
+            """
+            SELECT id FROM agents WHERE id = \(bind: manager) AND site_id = \(bind: site)
+              AND protocol_session_id = inventory_session_id AND administratively_offline = FALSE
+              AND protocol_capabilities::jsonb @> to_jsonb(\(bind: required)::text[])
+              AND protocol_agreed_capabilities::jsonb @> to_jsonb(\(bind: required)::text[])
+            """
+        ).first()
+        return row != nil
+    }
+
+    /// Keep the tombstone until a capable gateway confirms policy cleanup.
+    static func requireDrained(owner: UUID? = nil, account: UUID? = nil, on db: any Database) async throws {
+        let pending = try await db.requireSQL().raw(
+            """
+            SELECT id FROM service_bucket_roles
+            WHERE service_account_id = \(bind: owner)::uuid OR account_id = \(bind: account)::uuid LIMIT 1
+            """
+        ).first()
+        guard pending == nil else {
+            throw Abort(.conflict, reason: "Remove service bucket grants and wait for gateway cleanup first")
+        }
+    }
+
+    /// Policies address buckets by name. After a revoke, the old name must
+    /// not be reusable until the gateway confirms the new policy. Rotations
+    /// discard the previous list of names, so wait for this account to settle.
+    static func requireReleased(_ bucket: ObjectStorageBucket, on db: any Database) async throws {
+        let pending = try await db.requireSQL().raw(
+            """
+            SELECT id FROM service_bucket_roles WHERE account_id = \(bind: bucket.$account.id)
+              AND (generation <> observed_generation OR last_error IS NOT NULL OR id IN
+                  (SELECT role_id FROM service_bucket_grants WHERE bucket_id = \(bind: bucket.requireID())))
+            LIMIT 1
+            """
+        ).first()
+        guard pending == nil else {
+            throw Abort(.conflict, reason: "Remove service grants for this bucket and wait for gateway cleanup first")
+        }
+    }
+
     /// One statement reads grants and identities together. A registration
     /// removal must never pair an old subject with its replacement role ID.
     struct Row: Decodable {
         let id: UUID
         let account: UUID
         let site: UUID
+        let manager: UUID?
         let number: String
         let endpoint: String
         let issuer: String
@@ -38,7 +87,7 @@ enum ServiceBucketRoles {
     ) async throws -> [[Row]] {
         let rows = try await db.requireSQL().raw(
             """
-            SELECT r.id, r.account_id AS account, g.site_id AS site, a.account_id AS number,
+            SELECT r.id, r.account_id AS account, g.site_id AS site, g.managing_agent_id AS manager, a.account_id AS number,
                    g.endpoint, r.issuer, r.trust_domain AS domain, r.generation,
                    r.observed_generation AS observed, r.last_error AS problem,
                    ARRAY(SELECT w.spiffe_id FROM workload_registrations w
@@ -120,10 +169,10 @@ enum ServiceBucketRoles {
             guard let issuer, DesiredObjectRole.supportsIssuer(issuer), account.deletionRequestedAt == nil,
                 let gateway = try await ObjectStorageGateway.find(account.$gateway.id, on: db),
                 gateway.endpoint.hasPrefix("https://"), let manager = gateway.$managingAgent.id,
-                try await StorageControllerAuthority.agents(
-                    siteID: gateway.$site.id, supporting: AgentProtocolCompatibility.objectStorage, on: db
-                ).contains(manager)
-            else { throw Abort(.conflict, reason: "A current gateway agent and HTTPS SPIFFE issuer are required") }
+                try await supported(manager: manager, site: gateway.$site.id, on: db)
+            else {
+                throw Abort(.conflict, reason: "A service-role capable gateway and HTTPS SPIFFE issuer are required")
+            }
             let count = try await subjectCount(ownerID, domain: domain, on: db)
             guard (1...DesiredObjectRole.maxServiceSubjects).contains(count) else {
                 throw Abort(.conflict, reason: "Register between 1 and 20 supported local SPIFFE identities first")

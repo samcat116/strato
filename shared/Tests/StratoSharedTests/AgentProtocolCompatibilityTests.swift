@@ -12,17 +12,34 @@ struct AgentProtocolCompatibilityTests {
         }
     }
 
-    @Test("Only v6 gateways receive service roles, including a revoked role with no subjects")
+    @Test("Both upgrade orders retain v5 and require a separate agreement for service roles")
     func serviceBucketRoles() throws {
-        let agreement = try AgentProtocolCompatibility.negotiate(
-            local: AgentProtocolCompatibility.localOffer, remote: offer(["storage/object-storage-v5"]),
-            inventorySessionID: UUID())
-        #expect(!agreement.capabilities.contains(AgentProtocolCompatibility.objectStorage))
+        let current = AgentProtocolCompatibility.localOffer
+        let legacy = offer(["storage/object-storage-v5"])
+        for (local, remote) in [(current, legacy), (legacy, current)] {
+            let agreement = try AgentProtocolCompatibility.negotiate(
+                local: local, remote: remote, inventorySessionID: UUID())
+            #expect(agreement.capabilities == ["storage/object-storage-v5"])
+        }
+        let upgraded = try AgentProtocolCompatibility.negotiate(
+            local: current, remote: current, inventorySessionID: UUID())
+        var plan = DesiredObjectStorage()
+        #expect(plan.canApply(with: legacy.capabilities))
         var role = DesiredObjectRole(roleId: UUID(), generation: 2, spiffeId: nil, reads: ["a"], writes: [])
         for subjects in [["spiffe://strato.local/ci/job"], []] {
             role.serviceAccountSubjects.values = subjects
             let wire = try DesiredObjectRole(serializedBytes: role.serializedData())
             try wire.validateProtocol()
+            var account = DesiredObjectAccount()
+            account.roles.values = [wire]
+            plan.accounts.values = [account]
+            plan.clearManagesServiceRoles()
+            #expect(!plan.canApply(with: upgraded.capabilities))
+            plan.managesServiceRoles = true
+            #expect(!plan.canApply(with: legacy.capabilities))
+            #expect(!plan.canApply(with: [AgentProtocolCompatibility.serviceBucketRoles]))
+            let decoded = try DesiredObjectStorage(serializedBytes: plan.serializedData())
+            #expect(decoded.canApply(with: upgraded.capabilities))
             #expect(wire == role && wire.gatewayName.hasPrefix("strato-sa-"))
         }
     }

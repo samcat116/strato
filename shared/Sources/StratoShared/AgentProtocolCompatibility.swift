@@ -18,7 +18,7 @@ public enum AgentProtocolCompatibility {
             peeredSite,
             bgpSite, vmGuestIdentity, sandboxStreams, sandboxFiles, cephImageBase, cephLiveClone, volumeRestore,
             volumeSnapshotExport, cephCluster, cephObserver, sandboxDiskSize, companionDependencies, requestTraces,
-            objectStorage, privateObjectStorage, cephObjectGateway, ipv6OnlyNetworks, updatePreview,
+            objectStorage, serviceBucketRoles, privateObjectStorage, cephObjectGateway, ipv6OnlyNetworks, updatePreview,
         ]
         return offer
     }
@@ -127,7 +127,10 @@ public enum AgentProtocolCompatibility {
     /// the projects' accounts, buckets and access keys there, and reports how they are
     /// (#1676, #1678, #1680). An agent without this capability would leave a part of
     /// what is asked of it undone without a word, so it is never chosen.
-    public static let objectStorage = "storage/object-storage-v6"
+    public static let objectStorage = "storage/object-storage-v5"
+
+    /// Extends gateway management with an authoritative service role inventory.
+    public static let serviceBucketRoles = "storage/service-bucket-roles-v1"
 
     /// The agent gives guests a private way to the S3 gateway, as asked in
     /// `DesiredStateMessage.private_object_storage` (#1683). Without this
@@ -222,5 +225,17 @@ public enum AgentProtocolCompatibility {
                 capability.utf8.allSatisfy(isCapabilityByte)
             else { throw Failure.invalidCapability }
         }
+    }
+}
+
+extension DesiredObjectStorage {
+    /// An older control plane omits service roles even on a session that
+    /// negotiated them elsewhere. Omission never authorizes cleanup.
+    public func canApply(with capabilities: [String]) -> Bool {
+        guard capabilities.contains(AgentProtocolCompatibility.objectStorage) else { return false }
+        if managesServiceRoles {
+            return capabilities.contains(AgentProtocolCompatibility.serviceBucketRoles)
+        }
+        return !accounts.values.contains { $0.roles.values.contains(where: \.hasServiceAccountSubjects) }
     }
 }

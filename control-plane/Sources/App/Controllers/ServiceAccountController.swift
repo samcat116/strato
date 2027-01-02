@@ -213,7 +213,7 @@ struct ServiceAccountController: RouteCollection {
         try await req.authorize("serviceaccount:delete", on: IAMNode(type: .serviceAccount, id: accountID))
         let change = try await req.authorizeChange(ofServiceAccounts: [accountID])
 
-        let agents = try await req.db.transaction { db -> [UUID] in
+        try await req.db.transaction { db in
             // A grant to the account at the same time has to end first.
             guard try await ServiceAccount.lockRow(accountID, on: db) else {
                 throw Abort(.notFound, reason: "Service account not found")
@@ -227,11 +227,9 @@ struct ServiceAccountController: RouteCollection {
             try await RoleBindingService.revokeAll(nodeType: .serviceAccount, nodeID: accountID, on: db)
             try await RoleBindingService.revokeAll(
                 principalType: .serviceAccount, principalID: accountID, on: db)
-            let agents = try await ServiceBucketRoles.managers(accountID, on: db)
+            try await ServiceBucketRoles.requireDrained(owner: accountID, on: db)
             try await account.delete(on: db)
-            return agents
         }
-        for agent in agents { await req.agentService.ringDesiredStateDoorbell(agentId: agent.uuidString) }
         return .noContent
     }
 

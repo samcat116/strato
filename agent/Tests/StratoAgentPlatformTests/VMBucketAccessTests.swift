@@ -28,10 +28,11 @@ struct ObjectStorageRoleTests {
         issuer: String? = issuer, accountDeleted: Bool = false
     ) async throws -> ObservedObjectAccount {
         let buckets = buckets.map { DesiredObjectBucket(bucketId: UUID(), name: $0, generation: 1) }
-        await manager.apply(
-            .test(
-                buckets: accountDeleted ? [] : buckets, roles: roles, accountDeleted: accountDeleted,
-                identityIssuer: issuer))
+        var desired = DesiredObjectStorage.test(
+            buckets: accountDeleted ? [] : buckets, roles: roles, accountDeleted: accountDeleted,
+            identityIssuer: issuer)
+        desired.managesServiceRoles = true
+        await manager.apply(desired)
         await manager.settle()
         return try #require(await manager.observed?.accounts.values.first)
     }
@@ -110,6 +111,29 @@ struct ObjectStorageRoleTests {
         #expect(gateway.state.withLock { $0.issuers } == providers)
         let changes = gateway.state.withLock { $0.changes }
         #expect(changes == ["CreateOpenIDConnectProvider", "CreateOpenIDConnectProvider"])
+    }
+
+    @Test("A v5 sync revokes VM access without pruning service roles until authority returns")
+    func legacySync() async throws {
+        let gateway = BucketGateway()
+        let manager = ObjectStorageManager(gateway, clock: clock)
+        var service = DesiredObjectRole(
+            roleId: UUID(), generation: 1, spiffeId: nil, reads: ["assets"], writes: [])
+        service.serviceAccountSubjects.values = ["spiffe://strato.local/ci/build"]
+        _ = try await report(manager, [role(), service])
+        let bucket = DesiredObjectBucket(bucketId: UUID(), name: "assets", generation: 1)
+        let legacy = DesiredObjectStorage.test(buckets: [bucket], roles: [], identityIssuer: Self.issuer)
+        #expect(!legacy.hasManagesServiceRoles)
+        await manager.apply(legacy)
+        await manager.settle()
+        let key = service.gatewayName
+        #expect(gateway.state.withLock { $0.roles[key] != nil && $0.roles[name] == nil })
+        var upgraded = legacy
+        upgraded.managesServiceRoles = true
+        await manager.apply(upgraded)
+        await manager.settle()
+        #expect(gateway.state.withLock { $0.roles.isEmpty })
+        await manager.stop()
     }
 
     @Test("Service roles bind each local subject, issuer and storage audience without changing VM access")
@@ -608,7 +632,8 @@ struct RealRoleTests {
             // Derive the boundary from the gateway's clock. This exchange
             // requests 3600 seconds. Round the issue time up to the next second.
             let cutoff = before.expiresAt.addingTimeInterval(-3599).formatted(.iso8601)
-            let deny = #"{"Effect":"Deny","Action":"s3:*","Resource":"*","Condition":"#
+            let deny =
+                #"{"Effect":"Deny","Action":"s3:*","Resource":"*","Condition":"#
                 + #"{"DateLessThanEquals":{"aws:TokenIssueTime":"\#(cutoff)"}}}"#
             let policy = try #require(
                 ObjectGatewayClient.policy(reads: [buckets[1].name], writes: [], tenant: account.tenant))

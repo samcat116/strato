@@ -25,8 +25,26 @@ A workload registered to a service account can call its site's S3 gateway
 directly. The gateway needs HTTPS access to Strato's discovery document and
 signing keys, with the same issuer URL configured in SPIRE and Strato. The
 job needs HTTPS access to the gateway for both S3 and STS. Use a gateway
-with temporary credentials enabled, RSA signing keys and an agent offering
-`storage/object-storage-v6`. Use the configured trust chain for private CAs.
+with temporary credentials enabled and RSA signing keys. Use the configured
+trust chain for private CAs.
+
+**Upgrade before granting access.** Accounts, keys, buckets and VM roles use
+`storage/object-storage-v5` in either upgrade order. Before the first service
+grant, upgrade all control-plane replicas and all potential gateway managers.
+Reconnect managers to negotiate `storage/service-bucket-roles-v1` alongside v5.
+A grant or access change returns HTTP 409 without a capable manager. Earlier
+development builds offering only v6 need a coordinated update of both peers.
+
+**Before rollback**, revoke all service grants while both peers support them.
+Wait until each site disappears from `strato service-account buckets show`
+and verify removal on the gateway. Older control planes cannot track these
+roles or registration changes. If a manager downgrades unexpectedly, restore
+the upgraded peers immediately. The upgraded API reports an error for affected
+sites and queues revocations. Old policies can still grant access until cleanup
+succeeds. Keep the service account and gateway under management until then.
+Remove grants for a bucket before deleting it. To prevent reuse of a name still
+in an old policy, deletion waits for service role changes in that gateway
+account to settle.
 
 In **Project integrations → Service accounts → Identities**, register the
 workload's SPIFFE ID. Under **Bucket access**, choose a bucket and set its

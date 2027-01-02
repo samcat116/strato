@@ -76,7 +76,7 @@ extension ObjectGatewayClient {
             let service =
                 name.hasPrefix("strato-sa-")
                 && UUID(uuidString: String(name.dropFirst("strato-sa-".count))) != nil
-            guard name.hasPrefix(Self.rolePrefix) || service else { continue }
+            guard name.hasPrefix(Self.rolePrefix) || (service && managesServiceRoles) else { continue }
             try await deleteRole(name, as: manager)
         }
     }

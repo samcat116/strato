@@ -86,10 +86,17 @@ extension ServiceAccountController {
             if !grants.isEmpty, !(1...DesiredObjectRole.maxServiceSubjects).contains(subjects.count) {
                 problem = "Check the HTTPS issuer and registered local SPIFFE identities"
             }
+            if try await !ServiceBucketRoles.supported(manager: row.manager, site: row.site, on: req.db) {
+                problem = ServiceBucketRoles.upgradeRequired
+            }
             let status: ObjectStorageAccountStatus
-            if problem != nil { status = .error }
-            else if grants.isEmpty { status = .deleting }
-            else { status = row.observed == row.generation ? .ready : .pending }
+            if problem != nil {
+                status = .error
+            } else if grants.isEmpty {
+                status = .deleting
+            } else {
+                status = row.observed == row.generation ? .ready : .pending
+            }
             result.append(
                 BucketSite(
                     siteId: row.site, endpoint: row.endpoint,

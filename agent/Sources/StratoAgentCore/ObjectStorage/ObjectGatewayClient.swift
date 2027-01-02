@@ -97,6 +97,7 @@ struct ObjectGatewayClient: Sendable {
     let adminEndpoint: String
     let administrator: S3Credentials
     let transport: any ObjectGatewayTransport
+    var managesServiceRoles = false
     var now: @Sendable () -> Date = { Date() }
     /// Whether this agent may still change anything, asked before every change.
     var mayChange: @Sendable () async -> Bool = { true }

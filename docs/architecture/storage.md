@@ -660,8 +660,8 @@ A site can have one S3 gateway (`object_storage_gateways`): a Ceph Object Gatewa
 [runs](#gateways-that-strato-runs). Projects get accounts on it, which own their buckets.
 
 One agent of the site manages the gateway, over HTTP alone, so it needs no Ceph software.
-`ObjectStorageAuthority` picks it among those that offer `storage/object-storage-v6`. The number
-goes up whenever agents are asked for more, because one that doesn't know of it would say nothing.
+`ObjectStorageAuthority` picks it among those that offer `storage/object-storage-v5`.
+Accounts, buckets, keys and VM roles continue to use v5 during rolling upgrades.
 Only this agent's desired state carries the administrator's key. It looks at the gateway every minute, and
 its report becomes the gateway's `health`, which is `unknown` once the last look is 15 minutes old.
 
@@ -801,7 +801,14 @@ role kinds share the 1,000-role limit under the gateway account lock.
 DELETE to revoke. Changes record `object_storage.service_account_granted` and
 `object_storage.service_account_revoked`.
 
-The v6 role's service account subjects section distinguishes it from a VM,
+Service roles also require `storage/service-bucket-roles-v1` in both the
+manager's offer and the agreement for its current inventory session. A
+control plane sends `manages_service_roles` with the authoritative inventory,
+including outstanding deletions. An older replica can omit the field even on a
+new connection. Omission gives no authority to prune service roles. Only a
+capable manager can confirm a service role generation.
+
+The service account subjects section distinguishes a service role from a VM,
 including when empty. Only the configured HTTPS SPIFFE issuer is eligible.
 Each of up to 20 registered local identities gets an exact issuer, subject
 and storage audience statement. Unsupported paths, foreign domains and

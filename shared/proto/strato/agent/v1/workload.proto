@@ -1760,7 +1760,7 @@ message DesiredStateMessage {
   // Format: uuid.
   optional string vacated_network_site_id = 22;
   // The S3 gateway of the agent's site, for the one agent that manages it (ADR
-  // 0014). Sent only to an agent that agreed to `storage/object-storage-v6`.
+  // 0014). Sent only to an agent that agreed to `storage/object-storage-v5`.
   // Absence means this agent has no gateway to manage. It never means that
   // something at a gateway should be removed.
   // Optional:
@@ -2496,6 +2496,9 @@ message DesiredObjectStorage {
   // reads the keys from there. Absent if the installation publishes none.
   // Optional:
   optional string identity_issuer = 10;
+  // Only with storage/service-bucket-roles-v1. Absence leaves service roles untouched.
+  // Optional:
+  optional bool manages_service_roles = 11;
 }
 
 // Collection presence is separate from its contents; the enclosing field

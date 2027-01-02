@@ -172,7 +172,7 @@ public actor ObjectStorageManager {
             let client = ObjectGatewayClient(
                 endpoint: settings.endpoint, adminEndpoint: settings.adminEndpoint,
                 administrator: S3Credentials(accessKey: settings.accessKey, secretKey: settings.secretKey),
-                transport: transport,
+                transport: transport, managesServiceRoles: settings.managesServiceRoles,
                 mayChange: { [weak self] in await self?.isCurrent(settings) ?? false })
             let outcome: Result<ObservedObjectStorage, any Error>
             do { outcome = .success(try await manage(settings, client)) } catch { outcome = .failure(error) }
@@ -375,9 +375,11 @@ public actor ObjectStorageManager {
         let issuer = settings.optionalIdentityIssuer
         let roleNames = roles.map(\.gatewayName).sorted()
         var issuers: Set<String> = []
-        if let issuer, roles.contains(where: {
-            $0.hasUsableIdentity(issuer: issuer) && (!$0.reads.values.isEmpty || !$0.writes.values.isEmpty)
-        }) {
+        if let issuer,
+            roles.contains(where: {
+                $0.hasUsableIdentity(issuer: issuer) && (!$0.reads.values.isEmpty || !$0.writes.values.isEmpty)
+            })
+        {
             issuers.insert(issuer)
         }
         let last = tidiedRoles[account.accountID]
