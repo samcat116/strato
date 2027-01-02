@@ -595,7 +595,8 @@ actor InMemoryCoordinationStore: CoordinationStore {
 ///   attach, for at most a minute, so that the two can reach different replicas.
 ///   Losing one means the client mints again.
 /// - `resv:agent:{agentId}:*` — placement reservations the scheduler holds
-///   between selecting an agent and the agent's resource reports catching up.
+///   from selecting an agent until the placement commits; a volume's until the
+///   agent's reports account for it.
 ///
 /// And the channel families (pub/sub, latency optimization only — the agent's
 /// unconditional refetch is the correctness backstop, so lost messages are safe):
@@ -1128,10 +1129,9 @@ actor CoordinationService {
         }
     }
 
-    /// Release any reservations held for VMs in `vmIds` — the agent's own
-    /// reports now cover them, so keeping the reservation would double-count
-    /// their resources until the TTL. Called on every heartbeat with the
-    /// agent's reported VM list; reads the (usually empty) reservation index
+    /// Release any reservations held under `vmIds`. Observed-state reports call
+    /// this with the volumes they account for, which would otherwise count twice
+    /// until the TTL. Reads the (usually empty) reservation index
     /// first so the common case costs one round trip and no deletes.
     /// Best-effort: the TTL is the backstop.
     func releaseReservations(agentId: String, vmIds: [String]) async {

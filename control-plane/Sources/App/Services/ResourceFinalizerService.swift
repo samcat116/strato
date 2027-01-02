@@ -227,10 +227,7 @@ enum ResourceFinalizerService {
             }
             try await abandonBootVolumeForOfflineVM(vmID: vmID, on: tx, app: app)
             guard let vm = try await VM.find(vmID, on: tx) else { return .alreadyGone }
-            let token: ResourceFinalizer =
-                requiresOfflineToken || vm.finalizers.contains(ResourceFinalizer.offlineReap.rawValue)
-                ? .offlineReap : .agentAbsent
-            return try await clear(token, from: vm, on: tx, app: app)
+            return try await clear(.offlineReap, from: vm, on: tx, app: app)
         }
     }
 

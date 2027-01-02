@@ -1,9 +1,10 @@
+import AppTestSupport
 import Testing
 import Foundation
 import StratoShared
 @testable import App
 
-@Suite("VolumeService agent selection Tests")
+@Suite("VolumeService agent selection Tests", .postgresFixture)
 struct VolumeAgentSelectionTests {
 
     private func hypervisor(
@@ -117,28 +118,30 @@ struct VolumeAgentSelectionTests {
 
     @Test("coordination reservations prevent sparse volumes from stacking past host capacity")
     func volumeReservationsClosePlacementRace() async throws {
-        let agent = makeAgent(
-            id: "one-host", hypervisors: [hypervisor(.qemu)], availableDisk: 50)
-        let coordination = CoordinationService(
-            store: InMemoryCoordinationStore(),
-            logger: .init(label: "volume-placement-test"))
+        try await withProjectApp(prefix: "volumereserve") { app, _, _ in
+            let agent = makeAgent(
+                id: "one-host", hypervisors: [hypervisor(.qemu)], availableDisk: 50)
+            let coordination = CoordinationService(
+                store: InMemoryCoordinationStore(),
+                logger: .init(label: "volume-placement-test"))
 
-        _ = try await VolumeService.selectAndReserveVolumeAgent(
-            sizeBytes: 30,
-            volumeId: UUID(),
-            agents: [agent],
-            memberAgentIds: [],
-            at: .testing(Date()),
-            coordination: coordination)
-
-        await #expect(throws: VolumeService.InsufficientHostDisk.self) {
             _ = try await VolumeService.selectAndReserveVolumeAgent(
                 sizeBytes: 30,
                 volumeId: UUID(),
                 agents: [agent],
                 memberAgentIds: [],
                 at: .testing(Date()),
-                coordination: coordination)
+                coordination: coordination, on: app.db)
+
+            await #expect(throws: VolumeService.InsufficientHostDisk.self) {
+                _ = try await VolumeService.selectAndReserveVolumeAgent(
+                    sizeBytes: 30,
+                    volumeId: UUID(),
+                    agents: [agent],
+                    memberAgentIds: [],
+                    at: .testing(Date()),
+                    coordination: coordination, on: app.db)
+            }
         }
     }
 

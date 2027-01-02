@@ -75,9 +75,7 @@ private struct TokenClaims {
 
     init?(_ token: String) {
         let parts = token.split(separator: ".").prefix(2).map { part -> [String: Any]? in
-            var text = part.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-            text += String(repeating: "=", count: (4 - text.count % 4) % 4)
-            return Data(base64Encoded: text).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            Base64URL.decode(String(part)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
         }
         guard parts.count == 2, let algorithm = parts[0]?["alg"] as? String, let issuer = parts[1]?["iss"] as? String
         else { return nil }

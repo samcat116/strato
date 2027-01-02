@@ -87,6 +87,7 @@ actor AgentMaintenanceLoop {
     /// Runs one maintenance pass against one PostgreSQL-sourced instant. The
     /// database query is deliberately above every sweep so another replica's
     /// wall clock can neither fail a healthy mutation nor expire data early.
+    /// Heartbeats are the exception: see `instantAfterReading`.
     func runTick(
         number tick: Int,
         metricsFactory: (any MetricsFactory)? = nil,

@@ -127,8 +127,6 @@ extension NetworkServiceLinux {
 
         guard authoritative else {
             stopGatewayWatch()
-            await stopBackendWatch()
-            lastObservedLoadBalancers = nil
             logger.debug("Not the site's network topology authority; skipping network reconciliation")
             // Membership is per-VM state this host owns even without topology
             // authority — its ports join the port groups the site's
@@ -162,8 +160,6 @@ extension NetworkServiceLinux {
             // DNS, security-group or ACL writes. Every network and group is
             // reported failed at its desired generation, which keeps their
             // last converged generation in place.
-            await stopBackendWatch()
-            lastObservedLoadBalancers = nil
             pass = AuthoritativeTopologyPass(
                 networkFailures: [failure],
                 observedSecurityGroups: securityGroups?.map {

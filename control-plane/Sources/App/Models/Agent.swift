@@ -655,10 +655,10 @@ extension Agent {
             let isTarget = !AgentVersionTarget.updateAvailable(agentVersion: registration.version, target: target)
             if isTarget { resumeUpdateVerification(at: receivedAt) }
             updateTargetRegisteredAt = isTarget ? receivedAt : nil
-            // Registration can carry a cached probe. Require a later check on this socket.
-            let cached = dependencyObservations.first { $0.id == .cephCluster }
-            updateHealthBaseline?.cephProbeAt = cached?.checkedAt.date
-            updateHealthBaseline?.cephProbeSequence = cached?.optionalProbeSequence
+            // Sequences restart with the agent's process. A registration never
+            // has the Ceph probe, which needs a negotiated capability.
+            updateHealthBaseline?.cephProbeAt = nil
+            updateHealthBaseline?.cephProbeSequence = nil
             updateVerificationStartedAt = nil
             updateInventoryReceivedAt = nil
         }

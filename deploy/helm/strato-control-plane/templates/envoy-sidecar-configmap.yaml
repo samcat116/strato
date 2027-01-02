@@ -232,7 +232,7 @@ data:
                               route:
                                 cluster: agent_persistent
                                 timeout: 0s
-                            # Other agent calls retain their timeout and use the general pool.
+                            # Other agent calls use the general pool.
                             - match:
                                 prefix: "/agent/"
                               route:

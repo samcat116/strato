@@ -1408,11 +1408,10 @@ struct VMController: RouteCollection {
     /// `VMSnapshotController.swift` extend this same type from another file and
     /// answer a restore with the VM's own accepted-mutation shape (STR-151).
     static func acceptedResponse(
-        for vm: VM, _ accepted: ResourceMutation.Accepted, on req: Request,
-        resolvingEnforcement: Bool = true
+        for vm: VM, _ accepted: ResourceMutation.Accepted, on req: Request
     ) async throws -> Response {
         try await AcceptedMutation(
-            detail(for: vm, on: req, resolvingEnforcement: resolvingEnforcement), accepted
+            detail(for: vm, on: req), accepted
         ).acceptedResponse()
     }
 
@@ -1653,10 +1652,9 @@ struct VMController: RouteCollection {
         // VM down on its next sync, and the row is removed only once the last
         // finalizer clears — for a placed VM, the `agent.absent` token the
         // observed-state report's confirmation of absence removes. So the
-        // delete survives restarts on both sides. Unassigned VMs and offline
-        // agents keep a direct path that force-clears that token: dead agents
-        // must not make their VMs undeletable, and there is no agent to
-        // confirm anything anyway.
+        // delete survives restarts on both sides. Unassigned VMs and VMs of
+        // offline agents get `vm.offline-reap` instead, which the direct path
+        // or the sweep clears: dead agents must not make their VMs undeletable.
         let vmID = try vm.requireID()
         let app = req.application
         let agentOnline: Bool
@@ -1666,9 +1664,8 @@ struct VMController: RouteCollection {
             agentOnline = false
         }
 
-        // Offline/unassigned: nothing will ever confirm teardown, so clear the
-        // agent's finalizer here — which reaps the row, since it is the only
-        // participant. If the agent ever comes back still carrying the VM, its
+        // Offline/unassigned: nothing will ever confirm teardown, so abandon the
+        // VM and its boot volume here. If the agent ever comes back still carrying the VM, its
         // observed-state report surfaces it as an orphan for operator attention.
         let strategy: ResourceMutation.Dispatch =
             agentOnline
