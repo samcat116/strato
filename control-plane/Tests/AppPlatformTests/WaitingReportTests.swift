@@ -39,36 +39,26 @@ struct WaitingReportTests {
 
     // MARK: - Where a report goes
 
-    @Test("Reports only replace each other once several are waiting")
-    func mergesFromDepth() throws {
+    @Test("A newer report takes the place of the last one that waits")
+    func replacesLast() throws {
         let session = UUID(), new = try MessageEnvelope(message: Self.report(freeCPU: 1))
-        let few = try Self.waiting(WaitingReports.mergeDepth - 1, session: session)
-        #expect(few.placement(of: new, session: session, bytes: 1, tail: 3, replicaBytes: 3) == .last)
-        var many = try Self.waiting(WaitingReports.mergeDepth, session: session)
-        #expect(many.placement(of: new, session: session, bytes: 1, tail: 4, replicaBytes: 4) == .merged(into: 4))
+        #expect(WaitingReports().placement(of: new, session: session, bytes: 1, tail: nil, replicaBytes: 0) == .last)
+        var two = try Self.waiting(2, session: session)
+        #expect(two.placement(of: new, session: session, bytes: 7, tail: 2, replicaBytes: 2) == .merged(into: 2))
 
-        let since = many.reports.last?.since
-        many.replace(at: 4, with: new, bytes: 7)
-        #expect(many.reports.count == WaitingReports.mergeDepth)
-        #expect(many.bytes == 10)
-        #expect(many.reports.last?.since == since)
-        #expect(try many.take(4)?.envelope.decode(as: ObservedStateReport.self).resources.availableCpu == 1)
-        #expect(many.take(4) == nil)
-    }
-
-    @Test("Reports replace each other earlier when the replica holds many bytes")
-    func mergesUnderReplicaPressure() throws {
-        let session = UUID(), new = try MessageEnvelope(message: Self.report())
-        let one = try Self.waiting(1, session: session)
-        let half = WaitingReports.maximumReplicaBytes / 2
-        #expect(one.placement(of: new, session: session, bytes: 1, tail: 1, replicaBytes: half - 1) == .last)
-        #expect(one.placement(of: new, session: session, bytes: 1, tail: 1, replicaBytes: half) == .merged(into: 1))
+        let since = two.reports.last?.since
+        two.replace(at: 2, with: new, bytes: 7)
+        #expect(two.reports.count == 2)
+        #expect(two.bytes == 8)
+        #expect(two.reports.last?.since == since)
+        #expect(try two.take(2)?.envelope.decode(as: ObservedStateReport.self).resources.availableCpu == 1)
+        #expect(two.take(2) == nil)
     }
 
     @Test("A report of another session, or one with something behind it, is never replaced")
     func keepsSessionsApart() throws {
         let session = UUID(), new = try MessageEnvelope(message: Self.report())
-        let many = try Self.waiting(WaitingReports.mergeDepth, session: session)
+        let many = try Self.waiting(4, session: session)
         #expect(many.placement(of: new, session: UUID(), bytes: 1, tail: 4, replicaBytes: 4) == .last)
         #expect(many.placement(of: new, session: session, bytes: 1, tail: 5, replicaBytes: 4) == .last)
     }
@@ -292,7 +282,7 @@ struct WaitingReportTests {
             ) { _ in
                 for index in 0..<40 { _ = try await send(blocked, blockedKey, first, freeCPU: 1 + index % 10) }
                 let waiting = try #require(await service.waitingReports[blockedKey])
-                #expect(waiting.reports.count <= WaitingReports.mergeDepth)
+                #expect(waiting.reports.count == 1)
 
                 try await send(other, otherKey, otherSession, freeCPU: 33).value
                 #expect(try await Agent.find(otherID, on: app.db)?.resources.availableCpu == 33)
@@ -306,8 +296,7 @@ struct WaitingReportTests {
                 var last = try await send(blocked, blockedKey, second, freeCPU: 20)
                 for index in 0..<20 { last = try await send(blocked, blockedKey, second, freeCPU: 21 + index) }
                 let sessions = try #require(await service.waitingReports[blockedKey]).reports.map(\.session)
-                #expect(sessions.contains(first) && sessions.contains(second))
-                #expect(sessions.count <= WaitingReports.mergeDepth + 1)
+                #expect(sessions == [first, second])
                 return (reconnect, last)
             }
             try await reconnect.value

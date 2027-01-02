@@ -628,12 +628,12 @@ have changed nothing when the versions were read.
 ## Reports that have to wait
 
 Reports of one agent are applied one after the other, in the order they came
-in. If PostgreSQL falls behind, agents go on reporting, so what waits needs a
-limit (`WaitingReports`):
+in. If a replica or PostgreSQL falls behind, agents go on reporting, so what
+waits needs a limit (`WaitingReports`):
 
-- From four waiting reports of an agent on, a new one takes the place of the
-  last one, because it is the complete newer picture. From 128 MiB of waiting
-  reports on a replica on, that happens at any depth.
+- A new report takes the place of the last one that still waits, because it is
+  the complete newer picture. So a busy replica has less to do, and the lag
+  doesn't grow with every report.
 - A report is only replaced by one of the same session that says everything it
   says. A failure, the exit of a sandbox, a confirmed deletion, an
   acknowledgement, a step of a migration, or anything listed there that the

@@ -4,11 +4,11 @@ import StratoShared
 /// The observed-state reports of one agent that are accepted but not applied yet,
 /// in the order they came in.
 ///
-/// Normally this holds one report for a moment. When PostgreSQL falls behind, an
-/// agent keeps sending, and every report carries its complete inventory. From
-/// `mergeDepth` on, a new report takes the place of the last one that waits, if
-/// it says everything that one says. If it doesn't, it waits behind it, up to
-/// `maximumDepth` and `maximumBytes`.
+/// An agent goes on reporting when its reports can't be applied fast enough, and
+/// every report carries its complete inventory. A new one takes the place of the
+/// last one that waits if it says everything that one says: then a busy replica
+/// has less to do, and sees the newest state first. Otherwise it waits behind it,
+/// up to `maximumDepth` and `maximumBytes`.
 struct WaitingReports {
     struct Report {
         /// The place in the agent's lane that applies this report.
@@ -29,11 +29,9 @@ struct WaitingReports {
         case refused
     }
 
-    static let mergeDepth = 4
     static let maximumDepth = 16
     static let maximumBytes = 32 << 20
-    /// For all agents of this replica together. From half of it on, reports are
-    /// merged at any depth.
+    /// For all agents of this replica together.
     static let maximumReplicaBytes = 256 << 20
 
     private(set) var reports: [Report] = []
@@ -46,8 +44,7 @@ struct WaitingReports {
     func placement(
         of envelope: MessageEnvelope, session: UUID?, bytes newBytes: Int, tail: UInt64?, replicaBytes: Int
     ) -> Placement {
-        let mustMerge = reports.count >= Self.mergeDepth || replicaBytes + newBytes > Self.maximumReplicaBytes / 2
-        if mustMerge, let last = reports.last, last.lane == tail, last.session == session,
+        if let last = reports.last, last.lane == tail, last.session == session,
             let old = try? last.envelope.decode(as: ObservedStateReport.self),
             let new = try? envelope.decode(as: ObservedStateReport.self), new.saysEverything(in: old),
             bytes - last.bytes + newBytes <= Self.maximumBytes || reports.count == 1,
