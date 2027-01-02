@@ -49,7 +49,9 @@ struct WaitingReports {
         let mustMerge = reports.count >= Self.mergeDepth || replicaBytes + newBytes > Self.maximumReplicaBytes / 2
         if mustMerge, let last = reports.last, last.lane == tail, last.session == session,
             let old = try? last.envelope.decode(as: ObservedStateReport.self),
-            let new = try? envelope.decode(as: ObservedStateReport.self), new.saysEverything(in: old)
+            let new = try? envelope.decode(as: ObservedStateReport.self), new.saysEverything(in: old),
+            bytes - last.bytes + newBytes <= Self.maximumBytes || reports.count == 1,
+            replicaBytes - last.bytes + newBytes <= Self.maximumReplicaBytes
         {
             return .merged(into: last.lane)
         }
@@ -77,58 +79,54 @@ extension ObservedStateReport {
     /// session before it, loses nothing that matters.
     ///
     /// A report is a complete picture, so the newer one normally wins. What it
-    /// must not hide is an outcome that only the older one has: a failure, the
+    /// must not hide is something that only the older one says: a failure, the
     /// end of a sandbox, a confirmed deletion, an acknowledgement, a step of a
-    /// migration, or a section that the newer one doesn't know.
+    /// migration, or anything listed there that the newer one doesn't list.
+    /// The last also keeps the inventory that `ObservedInventoryGuard` needs to
+    /// have seen before it believes a loss.
     func saysEverything(in old: ObservedStateReport) -> Bool {
-        guard agentID == old.agentID, hasSections(of: old), isAsComplete(as: old) else { return false }
-
-        let newVMs = Dictionary(vms.values.map { ($0.vmID, $0) }, uniquingKeysWith: { first, _ in first })
-        let keepsVMs = old.vms.values.allSatisfy { old in
-            let new = newVMs[old.vmID]
-            return Self.keepsOutcome(
-                generation: old.optionalFailedGeneration, error: old.optionalLastError,
-                in: new.map { ($0.optionalFailedGeneration, $0.optionalLastError) })
-                && (!old.hasGuestConfigFailedGeneration
-                    || new?.optionalGuestConfigFailedGeneration == old.guestConfigFailedGeneration)
-        }
-        let newSandboxes = Dictionary(
-            sandboxes.values.map { ($0.sandboxID, $0) }, uniquingKeysWith: { first, _ in first })
-        let keepsSandboxes = old.sandboxes.values.allSatisfy { old in
-            let new = newSandboxes[old.sandboxID]
-            return Self.keepsOutcome(
-                generation: old.optionalFailedGeneration, error: old.optionalLastError,
-                in: new.map { ($0.optionalFailedGeneration, $0.optionalLastError) })
-                && (!old.hasExitCode || new?.optionalExitCode == old.exitCode)
-        }
-        let newVolumes = Dictionary(volumes.values.map { ($0.volumeID, $0) }, uniquingKeysWith: { first, _ in first })
-        let keepsVolumes = old.volumes.values.allSatisfy { old in
-            Self.keepsOutcome(
-                generation: old.optionalFailedGeneration, error: old.optionalLastError,
-                in: newVolumes[old.volumeID].map { ($0.optionalFailedGeneration, $0.optionalLastError) })
-        }
-        let newSnapshots = Dictionary(
-            snapshots.values.map { ($0.snapshotID, $0) }, uniquingKeysWith: { first, _ in first })
-        let keepsSnapshots = old.snapshots.values.allSatisfy { old in
-            Self.keepsOutcome(
-                generation: old.optionalFailedGeneration, error: old.optionalLastError,
-                in: newSnapshots[old.snapshotID].map { ($0.optionalFailedGeneration, $0.optionalLastError) })
-        }
-        guard keepsVMs, keepsSandboxes, keepsVolumes, keepsSnapshots else { return false }
-
-        return old.confirmedAbsences.values.allSatisfy(confirmedAbsences.values.contains)
+        agentID == old.agentID && hasSections(of: old) && isAsComplete(as: old)
+            && Self.covers(old.vms.values, by: vms.values, id: \.vmID) { old, new in
+                new.outcome.keeps(old.outcome)
+                    && (!old.hasGuestConfigFailedGeneration
+                        || new.optionalGuestConfigFailedGeneration == old.guestConfigFailedGeneration)
+            }
+            && Self.covers(old.sandboxes.values, by: sandboxes.values, id: \.sandboxID) { old, new in
+                new.outcome.keeps(old.outcome) && (!old.hasExitCode || new.optionalExitCode == old.exitCode)
+            }
+            && Self.covers(old.volumes.values, by: volumes.values, id: \.volumeID) { $1.outcome.keeps($0.outcome) }
+            && Self.covers(old.snapshots.values, by: snapshots.values, id: \.snapshotID) {
+                $1.outcome.keeps($0.outcome)
+            }
+            // A health report only lists the load balancers that changed.
+            && Self.covers(old.loadBalancers.values, by: loadBalancers.values, id: \.id)
+            && Self.covers(old.networks.values, by: networks.values, id: \.id)
+            && Self.covers(old.securityGroups.values, by: securityGroups.values, id: \.id)
+            && Self.covers(old.portMemberships.values, by: portMemberships.values, id: \.interfaceID)
+            && old.confirmedAbsences.values.allSatisfy(confirmedAbsences.values.contains)
             && old.unrecognized.values.allSatisfy(unrecognized.values.contains)
             && keepsAcknowledgements(of: old) && keepsMigrations(of: old)
     }
 
-    /// An outcome is kept if it is still there, unchanged. A resource that is gone
-    /// by now has a later outcome: its absence.
-    private static func keepsOutcome(
-        generation: Int64?, error: String?, in new: (generation: Int64?, error: String?)?
+    fileprivate struct Outcome {
+        let failedGeneration: Int64?
+        let error: String?
+        let phase: String?
+
+        /// A failure is settled only by an observation without a phase, so a
+        /// retry that started since must not take the place of the failure.
+        func keeps(_ old: Outcome) -> Bool {
+            guard old.failedGeneration != nil || old.error != nil else { return true }
+            return failedGeneration == old.failedGeneration && error == old.error
+                && (phase == nil || old.phase != nil)
+        }
+    }
+
+    private static func covers<Entry>(
+        _ old: [Entry], by new: [Entry], id: (Entry) -> String, keeps: (Entry, Entry) -> Bool = { _, _ in true }
     ) -> Bool {
-        guard generation != nil || error != nil else { return true }
-        guard let new else { return false }
-        return new.generation == generation && new.error == error
+        let new = Dictionary(new.map { (id($0), $0) }, uniquingKeysWith: { first, _ in first })
+        return old.allSatisfy { old in new[id(old)].map { keeps(old, $0) } ?? false }
     }
 
     private func hasSections(of old: ObservedStateReport) -> Bool {
@@ -169,5 +167,29 @@ extension ObservedStateReport {
                     && $0.optionalLastError == old.optionalLastError
             }
         }
+    }
+}
+
+extension ObservedVMState {
+    fileprivate var outcome: ObservedStateReport.Outcome {
+        .init(failedGeneration: optionalFailedGeneration, error: optionalLastError, phase: optionalConvergencePhase)
+    }
+}
+
+extension ObservedSandboxState {
+    fileprivate var outcome: ObservedStateReport.Outcome {
+        .init(failedGeneration: optionalFailedGeneration, error: optionalLastError, phase: optionalConvergencePhase)
+    }
+}
+
+extension ObservedVolumeState {
+    fileprivate var outcome: ObservedStateReport.Outcome {
+        .init(failedGeneration: optionalFailedGeneration, error: optionalLastError, phase: optionalConvergencePhase)
+    }
+}
+
+extension ObservedSnapshotState {
+    fileprivate var outcome: ObservedStateReport.Outcome {
+        .init(failedGeneration: optionalFailedGeneration, error: optionalLastError, phase: optionalConvergencePhase)
     }
 }

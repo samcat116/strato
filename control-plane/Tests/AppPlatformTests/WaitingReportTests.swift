@@ -80,8 +80,17 @@ struct WaitingReportTests {
         #expect(full.placement(of: new, session: other, bytes: 1, tail: 16, replicaBytes: 16) == .refused)
         #expect(full.placement(of: new, session: session, bytes: 1, tail: 16, replicaBytes: 16) == .merged(into: 16))
 
+        let one = try Self.waiting(1, session: session)
         let large = try Self.waiting(1, bytes: WaitingReports.maximumBytes, session: session)
-        #expect(large.placement(of: new, session: session, bytes: 1, tail: 1, replicaBytes: 1) == .refused)
+        #expect(large.placement(of: new, session: other, bytes: 1, tail: 1, replicaBytes: 1) == .refused)
+        let four = try Self.waiting(4, bytes: WaitingReports.maximumBytes / 4, session: session)
+        let quarter = WaitingReports.maximumBytes / 4
+        #expect(four.placement(of: new, session: session, bytes: quarter, tail: 4, replicaBytes: 4) == .merged(into: 4))
+        #expect(four.placement(of: new, session: session, bytes: quarter + 1, tail: 4, replicaBytes: 4) == .refused)
+        #expect(
+            one.placement(
+                of: new, session: session, bytes: 2, tail: 1, replicaBytes: WaitingReports.maximumReplicaBytes)
+                == .refused)
         let none = WaitingReports()
         #expect(
             none.placement(
@@ -97,6 +106,7 @@ struct WaitingReportTests {
     enum Outcome: String, CaseIterable {
         case vmFailure, guestConfigFailure, sandboxFailure, sandboxExit, volumeFailure, snapshotFailure
         case confirmedAbsence, unrecognized, volumes, snapshots, networks, portMemberships, storageDevices
+        case vm, volume, loadBalancer
         case completeInventory, acknowledgement, migrationPhase
 
         func add(to report: inout ObservedStateReport) {
@@ -142,6 +152,12 @@ struct WaitingReportTests {
                 }
             case .unrecognized:
                 report.unrecognized.values = [UnrecognizedWorkload(kind: .vm, workloadId: vmID, observedGeneration: 1)]
+            case .vm: report.vms.values = [ObservedVMState(vmId: vmID, status: .running, observedGeneration: 1)]
+            case .volume:
+                report.volumes.values = [
+                    ObservedVolumeState(volumeId: volumeID, present: true, observedGeneration: 1)
+                ]
+            case .loadBalancer: report.loadBalancers.values = [.with { $0.id = volumeID.uuidString }]
             case .volumes: report.volumes = .init()
             case .snapshots: report.snapshots = .init()
             case .networks: report.networks = .init()
@@ -198,6 +214,40 @@ struct WaitingReportTests {
         outcome.add(to: &repeated)
         #expect(repeated.saysEverything(in: old))
         #expect(repeated.saysEverything(in: plain.settingSequence(1)))
+    }
+
+    @Test("A retry of something that failed doesn't hide the failure")
+    func keepsFailureBeforeRetry() throws {
+        for outcome in [Outcome.vmFailure, .sandboxFailure, .volumeFailure, .snapshotFailure] {
+            var (old, retry) = Self.reports(with: outcome)
+            outcome.add(to: &retry)
+            for index in retry.vms.values.indices { retry.vms.values[index].convergencePhase = "booting" }
+            for index in retry.sandboxes.values.indices { retry.sandboxes.values[index].convergencePhase = "booting" }
+            if retry.hasVolumes { retry.volumes.values[0].convergencePhase = "creating" }
+            if retry.hasSnapshots { retry.snapshots.values[0].convergencePhase = "creating" }
+            #expect(!retry.saysEverything(in: old), "\(outcome)")
+            // Nothing settles from a report with a phase, so a later one may replace it.
+            old = retry.settingSequence(1)
+            #expect(retry.saysEverything(in: old), "\(outcome)")
+        }
+    }
+
+    @Test("Partial sections and lost entries keep the older report waiting")
+    func keepsListedEntries() {
+        for outcome in [Outcome.vm, .volume, .loadBalancer] {
+            var (old, emptied) = Self.reports(with: outcome)
+            if old.hasVolumes { emptied.volumes = .init() }
+            if old.hasLoadBalancers {
+                emptied.loadBalancers.values = [.with { $0.id = Self.snapshotID.uuidString }]
+            }
+            #expect(!emptied.saysEverything(in: old), "\(outcome)")
+            old.vms = .init()
+            old.volumes = .init()
+            old.loadBalancers = .init()
+            emptied.volumes = .init()
+            emptied.loadBalancers = emptied.hasLoadBalancers ? emptied.loadBalancers : .init()
+            #expect(emptied.saysEverything(in: old), "\(outcome)")
+        }
     }
 
     @Test("Another agent process or an older sequence number never replaces a report")

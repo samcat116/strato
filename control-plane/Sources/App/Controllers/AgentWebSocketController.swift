@@ -419,8 +419,8 @@ struct AgentWebSocketController: RouteCollection {
                 let accepted = await req.agentService.acceptObservedStateReport(
                     envelope, bytes: data.count, fromAgentKey: agentKey, inventorySession: inventorySessionID)
                 if accepted == nil {
-                    // Dropping the report alone could lose the only word of an
-                    // outcome. A new session starts with everything.
+                    // The next session starts with everything the agent knows,
+                    // which includes a failure for as long as it lasts.
                     req.logger.warning(
                         "Closing agent WebSocket: too many observed-state reports are waiting",
                         metadata: [LogMetadata.Key.agentName: .string(agentName)])

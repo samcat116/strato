@@ -32,7 +32,13 @@ extension AgentService {
     func enqueueObservedStateReport(
         _ envelope: MessageEnvelope, fromAgentKey agentKey: String, inventorySession session: UUID?
     ) -> Task<Void, Never> {
-        acceptObservedStateReport(envelope, bytes: 0, fromAgentKey: agentKey, inventorySession: session) ?? Task {}
+        if let task = acceptObservedStateReport(
+            envelope, bytes: 0, fromAgentKey: agentKey, inventorySession: session)
+        {
+            return task
+        }
+        app.logger.error("Refused an observed-state report", metadata: ["strato.agent.identity": .string(agentKey)])
+        return Task {}
     }
 
     /// Takes a report into the agent's lane, or into the place of one that still

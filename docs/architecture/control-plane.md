@@ -636,13 +636,14 @@ limit (`WaitingReports`):
   reports on a replica on, that happens at any depth.
 - A report is only replaced by one of the same session that says everything it
   says. A failure, the exit of a sandbox, a confirmed deletion, an
-  acknowledgement, a step of a migration or a whole section that the newer one
-  lacks keeps the older one waiting. The same goes for a report that something
-  else waits behind, such as the start of a new session.
+  acknowledgement, a step of a migration, or anything listed there that the
+  newer one doesn't list keeps the older one waiting. The same goes for a report
+  that something else waits behind, such as the start of a new session.
 - If a report can't replace another and the agent already has 16 reports or
   32 MiB waiting, or the replica 256 MiB, the control plane closes that agent's
-  connection. Nothing is lost: an agent starts a new session with a complete
-  report.
+  connection. An agent starts its next session with a complete report, and
+  repeats a failure for as long as it lasts. As with any broken connection, a
+  failure that was overcome before then shows up as the success it became.
 
 Bytes are counted as they came over the wire, and take several times as much
 memory. Heartbeats, consoles and guest commands don't wait behind reports. Metrics:
