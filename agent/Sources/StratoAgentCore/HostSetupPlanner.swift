@@ -73,7 +73,7 @@ public struct HostSetupPlanner {
 
     /// Everything that makes the host differ, in the order in which it is done.
     func steps() async -> [HostSetupStep] {
-        var steps = protectionSteps()
+        var steps = protectionSteps() + ownershipSteps()
         steps += await packageSteps()
         let updates = await packageUpdateSteps()
         steps += updates
@@ -166,6 +166,40 @@ public struct HostSetupPlanner {
                     id: "service-protection",
                     summary: "Keep automatic Ubuntu updates from restarting the agent and the VMs' network."),
                 group: .protection, actions: files.map { .write($0.1, to: $0.0) })
+        ]
+    }
+
+    /// Gives programs that root runs, and the sandbox guest image, back to root.
+    /// Earlier releases left them with the user ID from the archive they came in,
+    /// and a user of this host with that ID could have replaced them.
+    private func ownershipSteps() -> [HostSetupStep] {
+        var files = ["strato-agent", "spire-agent", "spiffe-helper", "coredns", "tayga"]
+            .map { "\(options.binDirectory)/\($0)" }
+        files.append(HostSetupPaths.alloy)
+        let firecrackers = FirecrackerInstallations.stratoDirectory
+        for version in host.entries(of: firecrackers) {
+            files += ["firecracker", "jailer"].map { "\(firecrackers)/\(version)/\($0)" }
+        }
+        // An update that goes wrong puts the earlier program back.
+        files += files.map { $0 + ".prev" }
+        let guest = (HostSetupPaths.sandboxGuest as NSString).deletingLastPathComponent
+        files += host.entries(of: guest).map { "\(guest)/\($0)" }
+        files = files.filter { host.isRegularFile($0) && host.owner(host.root + $0).map { $0 != 0 } ?? false }
+        guard !files.isEmpty else { return [] }
+        let names = Set(
+            files.map { file in
+                file.hasPrefix(guest)
+                    ? "the sandbox guest image"
+                    : (file as NSString).lastPathComponent.replacingOccurrences(of: ".prev", with: "")
+            }
+        ).sorted()
+        return [
+            HostSetupStep(
+                change: HostSetupChange(
+                    id: "program-owners",
+                    summary: "Give these files back to root, because another user ID owns them: "
+                        + names.joined(separator: ", ") + "."),
+                group: .protection, actions: [.run("/usr/bin/chown", ["root:root"] + files)])
         ]
     }
 
@@ -409,7 +443,41 @@ public struct HostSetupPlanner {
                 HostSoftwareCatalog.spiffeHelper, group: .telemetry, path: "\(options.binDirectory)/spiffe-helper",
                 arguments: ["-version"], restarts: [AlloyDependencyModule.helperService])
         }
-        return steps
+        return steps + (await firecrackerSteps())
+    }
+
+    /// Each version has its own folder, so nothing that runs or is saved with an
+    /// earlier one changes.
+    private func firecrackerSteps() async -> [HostSetupStep] {
+        let entry = HostSoftwareCatalog.firecracker
+        guard options.hasSandboxes,
+            let version = entry.release?.version, let wanted = SoftwareVersion(parsing: version),
+            // A Firecracker that was here before, or that the config names, is the operator's.
+            config?.firecrackerBinaryPath == nil,
+            !FirecrackerInstallations.hostDirectories.contains(where: { host.exists("\($0)/firecracker") })
+        else { return [] }
+        let directory = FirecrackerInstallations.directory(ofVersion: version)
+        var downloads: [HostSoftwareDownload] = []
+        // The agent looks for firecracker, so it goes last.
+        for program in ["jailer", "firecracker"]
+        where await host.version(of: "\(directory)/\(program)") != wanted {
+            guard
+                let download = HostSoftwareDownload(
+                    entry, version: version, architecture: architecture, versionArguments: ["--version"],
+                    path: "\(directory)/\(program)", program: program)
+            else { return [] }
+            downloads.append(download)
+        }
+        guard !downloads.isEmpty else { return [] }
+        return [
+            HostSetupStep(
+                change: HostSetupChange(
+                    id: entry.id,
+                    summary: "Install Firecracker \(wanted) for sandboxes. The agent uses it from its next start.",
+                    clears: entry.binaries.map { HostRequirementCheck.missingID($0, of: entry) }
+                        + [HostRequirementCheck.versionID(of: entry)]),
+                group: .agent, actions: downloads.map { .install($0) })
+        ]
     }
 
     /// A newer version than the list's stays: someone put it there.

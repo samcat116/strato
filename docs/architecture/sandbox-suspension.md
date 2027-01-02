@@ -22,6 +22,10 @@ image has.
 | `{"suspend": true}` | Requires suspension. Returns the refusal instead of pausing: `409` without an estimate, `403` over quota |
 | `{"suspend": false}` | Always pauses |
 
+The agent reports an estimate of 0 for a sandbox whose checkpoint it couldn't load
+again, because the [Firecracker version](../deployment/agents.md#sandboxes-and-firecracker)
+that the sandbox runs in is gone from the host. That counts as no estimate.
+
 The agent makes the final capacity decision. If the host filled up since its last
 report, or `{"suspend": true}` skipped the check, the agent's refusal shows on
 the sandbox, and the agent tries again until the stop's convergence deadline.
@@ -110,6 +114,15 @@ These checks establish local integrity and flush ordering, not restorable
 machine state. They do not pin a filesystem lease across restore or prove
 Firecracker, kernel or CPU compatibility. The shadow validation below is what
 proves a checkpoint loads.
+
+**Which Firecracker loads it.** A checkpoint's `vmstate` has the state format of
+the Firecracker that wrote it, and another format doesn't load. A host can have
+several versions side by side, so `FirecrackerInstallations` picks one for every
+restore, fork and wake: the version in the manifest, or else any that can read
+the state file (`firecracker --describe-snapshot`). An archive from another host
+has no manifest, so there only the state file counts. If there is none, the
+restore is refused before the running VMM is destroyed, as `blocked`: it goes on
+once the version is installed.
 
 ## Agent lifecycle
 

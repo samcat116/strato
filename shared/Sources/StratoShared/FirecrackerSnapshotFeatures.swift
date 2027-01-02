@@ -36,6 +36,29 @@ public enum FirecrackerSnapshotFeatures {
         return compare(version, networkOverridesMinimumVersion) != .orderedAscending
     }
 
+    /// The state format of each release, without its minor version, as
+    /// `firecracker --snapshot-version` prints it. Patch releases keep it.
+    private static let stateFormats = ["1.16": 11, "1.17": 12, "1.18": 12, "1.19": 13]
+
+    /// Whether a host with the `installed` versions can load what Firecracker
+    /// `version` saved. Nil when that isn't certain, because a version is unknown:
+    /// the host finds out by asking its programs about the snapshot itself.
+    public static func canLoad(snapshotFrom version: String?, with installed: [String]) -> Bool? {
+        guard let version, !installed.isEmpty else { return nil }
+        if installed.contains(version) { return true }
+        guard let saved = stateFormat(of: version) else { return nil }
+        let formats = installed.map(stateFormat)
+        if formats.contains(saved) { return true }
+        return formats.contains(nil) ? nil : false
+    }
+
+    /// Nil also for a build of somebody's own, such as `1.19.0-dev`.
+    private static func stateFormat(of version: String) -> Int? {
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts.allSatisfy({ Int($0) != nil }) else { return nil }
+        return stateFormats[parts.prefix(2).joined(separator: ".")]
+    }
+
     /// Numeric dotted-component comparison, ignoring any pre-release/build
     /// suffix on the last component it reads (`1.12.0-dev` compares as
     /// `1.12.0`, which is deliberate: a `-dev` build of 1.12.0 has the field).

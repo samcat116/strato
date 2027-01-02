@@ -339,14 +339,28 @@ struct LoadBalancerBackendResponse: Content, Sendable {
     let healthStatus: LoadBalancerBackendHealth
     let lastHealthCheckAt: Date?
 
-    init(from backend: LoadBalancerBackend, interface: VMNetworkInterface? = nil) throws {
+    init(
+        from backend: LoadBalancerBackend, interface: VMNetworkInterface? = nil, currentGeneration: Bool
+    ) throws {
         id = try backend.requireID()
         interfaceId = backend.$interface.id
         vmId = interface?.$vm.id
         nicIndex = interface?.orderIndex
         ipAddress = interface?.ipv4Address?.address ?? backend.address
-        healthStatus = backend.healthStatus
+        // A disconnected controller cannot withdraw its last positive result.
+        // Keep the timestamp for diagnostics, but expire the verdict just as
+        // we do other agent dependency observations.
         lastHealthCheckAt = backend.lastHealthCheckAt
+        let age = lastHealthCheckAt.map { Date().timeIntervalSince($0) } ?? .infinity
+        if !currentGeneration {
+            // A recent probe can still refer to a superseded listener or backend mapping.
+            healthStatus = .unknown
+        } else if backend.lastHealthCheckAt == nil && backend.healthStatus == .error {
+            // A placement failure is not a timed Service_Monitor sample.
+            healthStatus = .error
+        } else {
+            healthStatus = abs(age) <= Agent.dependencyObservationStaleAfter ? backend.healthStatus : .unknown
+        }
     }
 }
 
@@ -390,7 +404,10 @@ struct LoadBalancerResponse: Content, Sendable {
         lastError = loadBalancer.lastError
         healthCheck = loadBalancer.healthCheck
         self.listeners = try listeners.map(LoadBalancerListenerResponse.init(from:))
-        self.backends = try backends.map { try LoadBalancerBackendResponse(from: $0.0, interface: $0.1) }
+        let current = loadBalancer.observedGeneration == loadBalancer.generation
+        self.backends = try backends.map {
+            try LoadBalancerBackendResponse(from: $0.0, interface: $0.1, currentGeneration: current)
+        }
         labels = loadBalancer.labels
         annotations = loadBalancer.annotations
         createdAt = loadBalancer.createdAt

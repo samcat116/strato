@@ -268,7 +268,6 @@ extension FirecrackerSandboxRuntime {
         if !networkAttachments.isEmpty {
             sandboxes[sandboxId]?.networkAttachments = networkAttachments
         }
-        let overrides = await optionalNetworkOverrides(forTAP: try sandboxTAPName(networkAttachments))
 
         // Resolve the archive: local artifacts when this host took the
         // snapshot, otherwise a verified download of the exported copy
@@ -292,11 +291,15 @@ extension FirecrackerSandboxRuntime {
             throw GuestControlError.identityMismatch(
                 expected: sandboxId, got: archivedConfig.sandboxId)
         }
-        _ = try await Task.detached {
+        let manifest = try await Task.detached {
             try SandboxCheckpointManifest.verifyIfPresent(
                 directory: archiveDir, sandboxId: sandboxId, snapshotId: snapshotId,
                 identityNonce: archivedConfig.identityNonce)
         }.value
+        let firecracker = try await firecrackers.loading(
+            snapshotFrom: manifest?.firecrackerVersion, statePath: archiveVmstate)
+        let overrides = await optionalNetworkOverrides(
+            forTAP: try sandboxTAPName(networkAttachments), loadedBy: firecracker)
         if !internalArchive, var record = currentSuspension {
             record.phase = .restoring
             try saveSuspension(record)
@@ -371,13 +374,14 @@ extension FirecrackerSandboxRuntime {
                 vmId: sandboxId,
                 jail: makeJailerOptions(
                     plan: plan, guestMemoryBytes: managed.spec.memoryBytes,
-                    resourceClass: managed.spec.optionalResourceClass),
+                    resourceClass: managed.spec.optionalResourceClass, firecracker: firecracker),
                 snapshot: SnapshotLoadConfig(
                     snapshotPath: SandboxJailPlan.snapshotVmstatePathInJail,
                     memFilePath: SandboxJailPlan.snapshotMemoryPathInJail,
                     resumeVM: !suspensionManagedRestore && managed.spec.resourceClass.policy.kind != .burstable,
                     networkOverrides: overrides),
-                validateCgroup: try resourceLimitValidator(sandboxId: sandboxId, spec: managed.spec))
+                validateCgroup: try resourceLimitValidator(sandboxId: sandboxId, spec: managed.spec),
+                binaryPath: firecracker.binaryPath)
         } else {
             // Unjailed: replace the live rootfs with the checkpointed copy
             // and load memory/vmstate straight from the archive (Firecracker
@@ -397,7 +401,8 @@ extension FirecrackerSandboxRuntime {
                     snapshotPath: archiveVmstate,
                     memFilePath: archiveMemory,
                     resumeVM: !suspensionManagedRestore && managed.spec.resourceClass.policy.kind != .burstable,
-                    networkOverrides: overrides))
+                    networkOverrides: overrides),
+                binaryPath: firecracker.binaryPath)
         }
 
         do {

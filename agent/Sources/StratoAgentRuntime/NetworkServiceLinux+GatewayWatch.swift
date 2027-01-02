@@ -11,12 +11,44 @@ import SwiftOVN
 /// (STR-438, see `GatewayHostWatch`). Only the site's network controller does this:
 /// the databases run on its host, so it can still write when the other one is gone.
 extension NetworkServiceLinux {
+    enum UpstreamRecovery: Equatable {
+        case healthy
+        case isolated
+        case waiting(ContinuousClock.Instant)
+
+        /// Only a known local outage arms the delay. Require another tunnel
+        /// sample after two watch intervals if the peer never answers.
+        mutating func withholdTakeover(session: Bool?, tunnelsUp: Bool, at now: ContinuousClock.Instant) -> Bool {
+            guard let session else {
+                // Preserve the normal FRR read-error policy outside known recovery.
+                if case .healthy = self { return false }
+                return true
+            }
+            guard session else {
+                self = .isolated
+                return true
+            }
+            if tunnelsUp { self = .healthy }
+            switch self {
+            case .healthy: return false
+            case .isolated:
+                self = .waiting(now)
+                return true
+            case .waiting(let start):
+                guard now - start >= .seconds(2) else { return true }
+                self = .healthy
+                return false
+            }
+        }
+    }
+
     static let gatewayProbeRoleValue = "gateway-probe"
 
     func stopGatewayWatch() {
         gatewayWatchTask?.cancel()
         gatewayWatchTask = nil
         gatewayWatch = GatewayHostWatch()
+        upstreamRecovery = .healthy
         watchedGateways = [:]
         settledGatewayHosts = nil
         isPeeredGatewayTakeoverWithheld = false
@@ -48,10 +80,13 @@ extension NetworkServiceLinux {
         let local = try await localChassisSystemID()
         try await ensureGatewayProbe(hosts: hosts.union([local]))
         guard gatewayWatchTask == nil else { return }
-        gatewayWatchTask = Task { [weak self] in
-            while !Task.isCancelled {
-                await self?.checkGateways(networkController: local)
-                try? await Task.sleep(for: .seconds(1))
+        // It decides from rows as they are now, not as the pass that starts it read them.
+        gatewayWatchTask = NorthboundPassReads.$currentPass.withValue(nil) {
+            Task { [weak self] in
+                while !Task.isCancelled {
+                    await self?.checkGateways(networkController: local)
+                    try? await Task.sleep(for: .seconds(1))
+                }
             }
         }
     }
@@ -129,15 +164,34 @@ extension NetworkServiceLinux {
         peeredUpstream: (() async -> Bool)? = nil,
         inUse: ([OVNLogicalRouterPort]) async throws -> Set<String>
     ) async throws {
+        let epoch = topologyEpoch
+        let settings = siteUplink
+        let watched = watchedGateways
+        func stillCurrent() -> Bool {
+            !Task.isCancelled && topologyAuthority && topologyEpoch == epoch && siteUplink == settings
+                && watchedGateways == watched
+        }
         let others = Set(watchedGateways.values.joined()).subtracting([networkController])
         gatewayWatch.observe(hosts: others, up: up, at: now)
         var hosts = Dictionary(uniqueKeysWithValues: others.map { ($0, gatewayWatch.reachability(of: $0, at: now)) })
         // Losing the tunnels to the other host can also mean that this one is cut
         // off, and then taking over would break what still works. Not asked while
         // all is well, because this runs every second.
-        let isCutOff = hosts.values.contains { $0 != .reachable } ? await isCutOffFromUpstream() : false
-        hosts[networkController] = isCutOff ? .unreachable : .reachable
-        guard hosts != settledGatewayHosts, let ovnManager else { return }
+        var isCutOff = false
+        var withholding = false
+        if settings?.uplinkType == .bgp {
+            if hosts.values.contains(where: { $0 != .reachable }) || upstreamRecovery != .healthy {
+                let session = await hasUpstreamSession()
+                guard stillCurrent() else { return }
+                isCutOff = session == false
+                withholding = upstreamRecovery.withholdTakeover(
+                    session: session, tunnelsUp: others.isSubset(of: up), at: now)
+            }
+        } else {
+            upstreamRecovery = .healthy
+        }
+        hosts[networkController] = isCutOff ? .unreachable : (withholding ? .unknown : .reachable)
+        guard stillCurrent(), hosts != settledGatewayHosts, let ovnManager else { return }
 
         // A partial write must be retried even if reachability returns to its previous value.
         settledGatewayHosts = nil
@@ -156,6 +210,7 @@ extension NetworkServiceLinux {
             var next = GatewayHostWatch.gateway(order: order, current: current) { hosts[$0] ?? .unknown }
             // The other host can look gone only because this one is cut off.
             if isCutOff, next == networkController { next = order.first { $0 != networkController } ?? next }
+            if withholding, next == networkController { next = current }
             if next != current {
                 moves.append((port, current, next))
             } else if usesTranslationBridge, let key = OVNNaming.routerKey(fromExternalRouterPortName: port.name),
@@ -176,7 +231,6 @@ extension NetworkServiceLinux {
         if let site = siteUplink, site.uplinkType == .peered, hostUplink?.peeredGatewayWitness != nil,
             moves.contains(where: { $0.to == networkController && hosts[$0.from] == .unreachable })
         {
-            let epoch = topologyEpoch
             let answers: Bool
             if let peeredUpstream {
                 answers = await peeredUpstream()
@@ -207,21 +261,24 @@ extension NetworkServiceLinux {
         moves.removeAll { used.contains($0.port.name) }
 
         // Whether this is still the site's network controller is up to the database.
-        try await withTopologyFence(topologyEpoch) {
+        guard stillCurrent() else { return }
+        try await withTopologyFence(epoch) {
             for repair in repairs {
                 // A sync or an operator may have changed the external binding since the snapshot.
                 guard usesTranslationBridge, watchedGateways[repair.name] != nil,
                     let port = try await ovnManager.getLogicalRouterPort(named: repair.name)
                 else { continue }
                 let bindings = try await gatewayChassisBindings(of: port)
-                guard bindings.count == 1, bindings[0].managed else { continue }
+                guard stillCurrent(), bindings.count == 1, bindings[0].managed else { continue }
                 try await mirrorGateway(key: repair.key, targets: [bindings[0].target])
             }
             for move in moves {
                 // A sync or an operator may have changed it since.
                 guard let port = try await ovnManager.getLogicalRouterPort(named: move.port.name) else { continue }
                 let existing = try await gatewayChassisBindings(of: port)
-                guard existing.count == 1, existing[0].managed, existing[0].target.chassisName == move.from else {
+                guard stillCurrent(), existing.count == 1, existing[0].managed,
+                    existing[0].target.chassisName == move.from
+                else {
                     continue
                 }
                 let target = GatewayChassisTarget(
@@ -240,6 +297,7 @@ extension NetworkServiceLinux {
                     ])
             }
         }
+        guard stillCurrent() else { return }
         settledGatewayHosts = used.isEmpty && !withheldPeeredTakeover ? hosts : nil
     }
 

@@ -47,21 +47,34 @@ extension NetworkServiceLinux: SecurityGroupActuator {
         let pgUUID: String
         var supersededACLs: [String] = []
         if let existing = try await ovnManager.getPortGroup(named: plan.name) {
+            let generation = existing.external_ids?[Self.generationKey].flatMap(Int64.init)
+            // Repair a short mandatory ACL set only at our own generation.
+            // An older controller must never rewrite a newer plan.
+            let incomplete =
+                generation == plan.generation && Self.isManaged(existing.external_ids)
+                && !Self.hasRequiredACLCount(existing)
             guard
-                SecurityGroupReconciler.needsACLRewrite(
-                    planned: plan.generation,
-                    observed: existing.external_ids?[Self.generationKey].flatMap(Int64.init),
-                    observedBuilderRevision: existing.external_ids?[Self.builderRevisionKey]
-                        .flatMap(Int64.init))
+                incomplete
+                    || SecurityGroupReconciler.needsACLRewrite(
+                        planned: plan.generation,
+                        observed: generation,
+                        observedBuilderRevision: existing.external_ids?[Self.builderRevisionKey]
+                            .flatMap(Int64.init))
             else {
-                return existing.external_ids?[Self.builderRevisionKey]
-                    .flatMap(Int64.init) == SecurityGroupACLBuilder.aclSchemaRevision
+                return Self.hasMembershipACLs(existing)
             }
             guard let uuid = existing.uuid else {
                 throw NetworkError.ovnError("Port group \(plan.name) has no UUID")
             }
             pgUUID = uuid
             supersededACLs = existing.acls ?? []
+            if incomplete, var stamps = existing.external_ids {
+                // Overlapping old and new rows can reach the minimum before
+                // repair finishes. A crash must leave the group unready.
+                stamps.removeValue(forKey: Self.builderRevisionKey)
+                try await ovnManager.updatePortGroup(
+                    uuid: uuid, OVNPortGroup(name: plan.name, external_ids: stamps))
+            }
         } else {
             // Created without the generation stamp: the membership paths read
             // a stamp-less group as not-yet-enforcing and refuse to join it,
@@ -140,19 +153,48 @@ extension NetworkServiceLinux: SecurityGroupActuator {
         #endif
     }
 
-    func observeMembership(ofPorts portNames: [String]) async throws -> [String: Set<String>] {
+    #if os(Linux)
+    // Stamps can outlive ACL references. The two system groups have
+    // known minima, whereas a tenant group may legitimately have no rules.
+    private static let mandatoryACLCounts = [
+        OVNNaming.dropPortGroupName: SecurityGroupACLBuilder.dropGroupACLs().count,
+        OVNNaming.metadataDenyPortGroupName: SecurityGroupACLBuilder.metadataDenyACLs().count,
+    ]
+
+    private static func hasRequiredACLCount(_ group: OVNPortGroup) -> Bool {
+        (group.acls?.count ?? 0) >= mandatoryACLCounts[group.name, default: 0]
+    }
+
+    static func hasMembershipACLs(_ group: OVNPortGroup) -> Bool {
+        guard isManaged(group.external_ids), hasRequiredACLCount(group),
+            let generation = group.external_ids?[generationKey].flatMap(Int64.init),
+            group.external_ids?[builderRevisionKey].flatMap(Int64.init) == SecurityGroupACLBuilder.aclSchemaRevision
+        else { return false }
+        switch group.name {
+        case OVNNaming.dropPortGroupName: return generation >= SecurityGroupACLBuilder.dropGroupRevision
+        case OVNNaming.metadataDenyPortGroupName: return generation >= SecurityGroupACLBuilder.metadataDenyGroupRevision
+        default: return generation > 0
+        }
+    }
+    #endif
+
+    func observeMembership(ofPorts portNames: [String]) async throws -> [String: PortMembershipSnapshot] {
         #if os(Linux)
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
         let groups = try await ovnManager.getPortGroups().filter { Self.isManaged($0.external_ids) }
-        var membership: [String: Set<String>] = [:]
+        var membership: [String: PortMembershipSnapshot] = [:]
         for portName in portNames {
             guard let portUUID = try await ovnManager.getLogicalSwitchPort(named: portName)?.uuid
             else { continue }
+            var snapshot = PortMembershipSnapshot()
             for group in groups where (group.ports ?? []).contains(portUUID) {
-                membership[portName, default: []].insert(group.name)
+                snapshot.groups.insert(group.name)
+                guard Self.hasMembershipACLs(group) else { continue }
+                snapshot.enforcing.insert(group.name)
             }
+            membership[portName] = snapshot
         }
         return membership
         #else
@@ -174,7 +216,7 @@ extension NetworkServiceLinux: SecurityGroupActuator {
         // separate transactions (row, then ACLs, then the generation stamp),
         // so a stamp-less row is a group whose ACLs are not written yet —
         // joining it would put the port behind a drop group with no drops.
-        guard portGroup.external_ids?[Self.generationKey] != nil else {
+        guard Self.hasMembershipACLs(portGroup) else {
             throw ConvergenceError.sourceNotReady(
                 "port group \(group) exists but its ACLs are not realized yet; waiting for the site's network controller"
             )

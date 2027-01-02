@@ -1,3 +1,4 @@
+import Foundation
 import Vapor
 import Fluent
 import NIOConcurrencyHelpers
@@ -416,20 +417,66 @@ enum SchedulerError: Error, CustomStringConvertible, Sendable {
             return
                 "No online agent belongs to site \(requiredSiteID) required by the VM's network pinning"
         case .insufficientResources(let required, let available):
-            let operands = available.map { agent in
-                let accounting = agent.memoryAccounting
-                let reservation = required.memoryReservation(on: agent)
-                let effective = required.effectiveReservation(on: agent)
-                return "\(agent.name): physicalBytes=\(agent.totalMemory), "
-                    + "hostReservedBytes=\(accounting.map { String($0.hostReservedBytes) } ?? "unknown"), "
-                    + "reportedWorkloadEffectiveBytes=\(accounting.map { String($0.workloadEffectiveBytes) } ?? "unknown"), "
-                    + "remainingAfterPlacementClaimsBytes=\(agent.availableMemory), "
-                    + "requiredGuestBytes=\(required.memory), reservedGuestBytes=\(reservation.guestBytes), requiredEffectiveBytes=\(effective.effectiveBytes), "
-                    + "backendOverheadBytes=\(reservation.backendOverheadBytes)"
-            }.joined(separator: "; ")
-            return
-                "No agent has sufficient resources. Resource class=\(required.resourceClass?.policy.kind.protocolValue ?? "guaranteed"), physicalCPUMicroUnits=\(required.effectiveCPU). Required CPU=\(required.cpu), Disk=\(required.disk). \(operands)"
+            let kind = required.resourceClass?.policy.kind.protocolValue ?? "guaranteed"
+            let summary = "No agent has sufficient resources. Resource class=\(kind)."
+            return Self.describeShortfalls(summary, required: required, available: available)
         }
+    }
+
+    /// Group matching failures so a fleet of full hosts pays for the explanation once.
+    /// Keep whole host names and quantities together in the persisted workload error.
+    private static func describeShortfalls(
+        _ summary: String, required: VMPlacementRequirements, available: [SchedulableAgent]
+    ) -> String {
+        var groups: [String: [String]] = [:]
+        for agent in available {
+            var missing: [String] = []
+            if agent.availableCPUMicroUnits < required.effectiveCPU {
+                let free = Decimal(agent.availableCPUMicroUnits) / 1_000_000
+                let needed = Decimal(required.effectiveCPU) / 1_000_000
+                missing.append("CPU \(free) vCPU free, needs \(needed) vCPU")
+            }
+            let memory = required.effectiveMemory(on: agent)
+            if agent.availableMemory < memory {
+                missing.append("memory " + byteShortfall(free: agent.availableMemory, needed: memory))
+            }
+            if agent.availableDisk < required.disk {
+                missing.append("disk " + byteShortfall(free: agent.availableDisk, needed: required.disk))
+            }
+            if !missing.isEmpty {
+                groups[missing.joined(separator: ", "), default: []].append(agent.name)
+            }
+        }
+
+        var message = summary
+        var omitted = 0
+        let budget = 2048 - "; \(Int.max) more hosts".utf8.count
+        for (reason, hosts) in groups.sorted(by: { $0.key < $1.key }) {
+            var names: [String] = []
+            var remaining = budget - message.utf8.count - reason.utf8.count - 4
+            for host in hosts.sorted() {
+                let cost = host.utf8.count + (names.isEmpty ? 0 : 2)
+                guard cost <= remaining else {
+                    omitted += 1
+                    continue
+                }
+                names.append(host)
+                remaining -= cost
+            }
+            if !names.isEmpty {
+                message += (message == summary ? " " : "; ") + names.joined(separator: ", ") + ": " + reason
+            }
+        }
+        if omitted > 0 { message += "; \(omitted) more hosts" }
+        return message
+    }
+
+    private static func byteShortfall(free: Int64, needed: Int64) -> String {
+        let available = free.formattedByteSize
+        let required = needed.formattedByteSize
+        // Rounding must not make a near miss look like an exact fit.
+        if available == required { return "\(free) B free, needs \(needed) B" }
+        return "\(available) free, needs \(required)"
     }
 }
 
@@ -588,8 +635,19 @@ final class SchedulerService: Sendable {
                     best <= unread.leastUtilization + UnreadHosts.rounding
                 else { return nil }
             }
-            let selectedId = try selectAgent(
-                requirements: requirements, from: adjusted, strategy: strategy, vmName: vmName)
+            let selectedId: String
+            do {
+                selectedId = try selectAgent(
+                    requirements: requirements, from: adjusted, strategy: strategy, vmName: vmName)
+            } catch SchedulerError.insufficientResources where eligibleAgents.count < agents.count {
+                // Selection only saw hosts with enough raw capacity. Include those already
+                // short before the reservation read, without disclosing incompatible hosts.
+                let compatible = try compatibleAgents(agents, for: requirements)
+                let available = compatible.map { agent in
+                    reservations[agent.id].map { agent.subtractingReservations($0) } ?? agent
+                }
+                throw SchedulerError.insufficientResources(required: requirements, available: available)
+            }
 
             // The atomic reserve checks against the agent's *raw* reported
             // availability — the store re-subtracts reservations itself, so
@@ -623,7 +681,7 @@ final class SchedulerService: Sendable {
 
         // Every attempt lost its reservation race and no agent had room left.
         guard unread == nil else { return nil }
-        throw SchedulerError.insufficientResources(required: requirements, available: agents)
+        throw SchedulerError.insufficientResources(required: requirements, available: eligibleAgents)
     }
 
     /// Select an agent for a set of placement requirements. Hard constraints
@@ -706,6 +764,24 @@ final class SchedulerService: Sendable {
     func filterEligibleAgents(
         _ agents: [SchedulableAgent],
         for requirements: VMPlacementRequirements
+    ) throws -> [SchedulableAgent] {
+        let classCapable = try compatibleAgents(agents, for: requirements)
+
+        let eligible = classCapable.filter { agent in
+            agent.availableCPUMicroUnits >= requirements.effectiveCPU
+                && agent.availableMemory >= requirements.effectiveMemory(on: agent)
+                && agent.availableDisk >= requirements.disk
+        }
+        guard !eligible.isEmpty else {
+            throw SchedulerError.insufficientResources(required: requirements, available: classCapable)
+        }
+
+        return eligible
+    }
+
+    /// Apply every eligibility constraint except the capacity check.
+    private func compatibleAgents(
+        _ agents: [SchedulableAgent], for requirements: VMPlacementRequirements
     ) throws -> [SchedulableAgent] {
         if let snapshot = requirements.resourceClass {
             if let siteID = requirements.siteID, siteID != UUID(uuidString: snapshot.siteID) {
@@ -869,18 +945,7 @@ final class SchedulerService: Sendable {
             throw SchedulerError.metadataServiceUnsatisfied(eligibleAgents: networkCapable.count)
         }
 
-        let classCapable = try admitting(requirements, among: metadataCapable)
-
-        let eligible = classCapable.filter { agent in
-            agent.availableCPUMicroUnits >= requirements.effectiveCPU
-                && agent.availableMemory >= requirements.effectiveMemory(on: agent)
-                && agent.availableDisk >= requirements.disk
-        }
-        guard !eligible.isEmpty else {
-            throw SchedulerError.insufficientResources(required: requirements, available: classCapable)
-        }
-
-        return eligible
+        return try admitting(requirements, among: metadataCapable)
     }
 
     /// The hosts that take this workload's resource class right now. Guaranteed

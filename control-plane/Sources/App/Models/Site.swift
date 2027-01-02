@@ -168,6 +168,12 @@ final class Site: Model, Content, @unchecked Sendable {
     @OptionalField(key: "uplink_gateway_host_ids")
     var uplinkGatewayHostIDs: [UUID]?
 
+    @OptionalField(key: "uplink_revision")
+    var uplinkRevision: UUID?
+
+    @OptionalField(key: "gateway_handoff")
+    var gatewayHandoff: GatewayHandoff?
+
     /// The address that the hosts of a peered site share (STR-447). Set on every
     /// peered site and on no other.
     @OptionalField(key: "uplink_shared_address")
@@ -473,6 +479,25 @@ extension Site {
         /// refers to the site by foreign key go on, or two agents moving in
         /// opposite directions would wait for each other.
         case update = "FOR NO KEY UPDATE"
+    }
+
+    /// Whether the site has a network controller, once a move out of the site or
+    /// a manual designation that is under way has ended. Callers of this don't
+    /// wait for each other.
+    ///
+    /// Takes no lock if there is none: the caller then goes on to take the
+    /// exclusive one, and two that both held a shared lock would deadlock there.
+    /// Only a controller that leaves between the two reads can still cause that.
+    /// PostgreSQL then ends all but one, and those agents register again.
+    static func hasNetworkController(_ siteID: UUID, on db: any Database) async throws -> Bool {
+        let sql = try db.requireSQL()
+        for lock in ["", MembershipLock.share.rawValue] {
+            let row = try await sql.raw(
+                "SELECT network_controller_agent_id FROM sites WHERE id = \(bind: siteID) \(unsafeRaw: lock)"
+            ).first()
+            guard try row?.decode(column: "network_controller_agent_id", as: UUID?.self) != nil else { return false }
+        }
+        return true
     }
 
     /// Holds the site's membership still until the transaction ends.

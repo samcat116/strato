@@ -136,7 +136,8 @@ and reconciling the cluster stays with it and cephadm.
 The agent reads the version of `ovn-northd` from the northbound database, so it is
 the one that runs. The others are those of the installed programs. A service that
 hasn't been restarted since an upgrade can still run an older one. libvirt reports
-both. A version that the agent can't read is not judged.
+both. A version that the agent can't read is not judged. Of several Firecracker
+versions, the one that new sandboxes use counts.
 
 When Strato starts to need a newer release, or a release turns out to be bad,
 change the policy, `deploy/agent/install.sh` if it pins the version, and this

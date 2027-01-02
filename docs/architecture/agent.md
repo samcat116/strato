@@ -68,7 +68,10 @@ into `launchAgent`. Bootstrap resolves `AgentRuntimeConfiguration` once; the
   plane also uses to pin the SPIRE server's identity.
 - **`WebSocketClient`** (actor, runtime target): WebSocketKit with a
   16 MiB max frame, inbound frames decoded and yielded into an `AsyncStream`
-  to preserve arrival order, and a connection-scoped 20s heartbeat.
+  to preserve arrival order, and a connection-scoped 20s heartbeat. It also
+  pings the control plane every 10 seconds, and an unanswered ping closes the
+  connection: a replica that lost its power or its network closes nothing, and
+  TCP alone would notice after about 15 minutes.
   Connection loss triggers `Agent.runReconnectLoop`: exponential backoff
   (1s → 30s cap, with jitter), re-registering on success; a
   registration-rejected error is terminal (the node's SPIRE identity is no
@@ -480,9 +483,16 @@ all rather than advertising a capture it cannot take. A checkpoint delete works
 on a stopped VM.
 
 A restore rewinds the guest's clock too, and nothing outside the guest can set it. So after each restore
-the agent asks the guest agent to set the host's current time (`domainSetTime`), for up to ten seconds
-(`GuestClockSync`). The restore counts as done either way, because trying it again would rewind the guest
-a second time. If the clock wasn't set, the VM's log says so with the reason.
+the agent asks the guest's agents to set the host's current time (`GuestClockSync`):
+
+1. The Strato guest agent, if the VM was created with it, runs `date`. It gets three seconds.
+2. QEMU's guest agent sets the clock (`domainSetTime`). It gets ten seconds. That call needs `hwclock` in
+   the guest, which Ubuntu 24.04 and Debian 13 no longer install. An agent that refuses for that reason runs
+   `date` instead, through `guest-exec`. libvirt then marks the domain as tainted (`custom-ga-command`),
+   which changes nothing for the VM.
+
+The restore counts as done either way, because trying it again would rewind the guest a second time. If the
+clock wasn't set, the VM's log says so with the reason.
 
 A libvirt node is a full-capability QEMU node, and nothing in
 its lifecycle path needs a raw monitor, so no domain it manages is ever tainted
@@ -844,7 +854,8 @@ timeout is the *normal* path, not the error path — each use site degrades:
   because a freeze would not make the result point-in-time. See
   [storage](./storage.md#snapshots).
 
-There is **no qga guest-exec path**. qga's exec model — a PID plus polling,
+There is **no qga guest-exec path for users' commands**. The only command that
+Strato runs this way sets the clock after a restore (`GuestCommand`). qga's exec model — a PID plus polling,
 with no completion notification, no PTY, no further stdin and no way to signal
 a running process — cannot back an interactive session. VM exec goes through
 the [Strato guest control daemon](#vm-guest-control-daemon), and sandbox exec

@@ -64,8 +64,13 @@ actor AgentService {
     let inventorySlotsPerLoop: Int
     var inventoryPools: [ObjectIdentifier: InventoryPool] = [:]
     var nextReportTailId: UInt64 = 0
+    /// What the lanes above still have to apply, per agent.
+    var waitingReports: [String: WaitingReports] = [:]
     var observedInventorySessions: [String: UUID] = [:]
     var acceptedInventorySections: [String: Set<ObservedInventoryGuard.Section>] = [:]
+    /// Kept for as long as the agent's connection ends here. It outlives a
+    /// reconnect to this replica: what makes an entry valid is the row version.
+    var settledObservations: [String: SettledObservations] = [:]
 
     init(app: Application, heartbeatInterval: Duration = .seconds(30)) {
         self.app = app

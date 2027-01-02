@@ -281,7 +281,10 @@ struct LoadBalancerController: RouteCollection {
     @Sendable
     func listBackends(req: Request) async throws -> [LoadBalancerBackendResponse] {
         let loadBalancer = try await find(req, action: "loadbalancer:read")
-        return try await backendResponses(loadBalancerID: loadBalancer.requireID(), on: req.db)
+        let current = loadBalancer.observedGeneration == loadBalancer.generation
+        return try await loadedBackends(loadBalancerID: loadBalancer.requireID(), on: req.db).map {
+            try LoadBalancerBackendResponse(from: $0.0, interface: $0.1, currentGeneration: current)
+        }
     }
 
     @Sendable
@@ -305,7 +308,7 @@ struct LoadBalancerController: RouteCollection {
         }
         await req.application.agentService.syncDesiredState(
             of: .networkControllers(ofNetworks: [loadBalancer.$logicalNetwork.id]))
-        return try LoadBalancerBackendResponse(from: backend, interface: target.interface)
+        return try LoadBalancerBackendResponse(from: backend, interface: target.interface, currentGeneration: false)
     }
 
     @Sendable
@@ -415,14 +418,6 @@ struct LoadBalancerController: RouteCollection {
             .all()
         let backends = try await loadedBackends(loadBalancerID: loadBalancer.requireID(), on: db)
         return try LoadBalancerResponse(from: loadBalancer, listeners: listeners, backends: backends)
-    }
-
-    private func backendResponses(loadBalancerID: UUID, on db: Database) async throws
-        -> [LoadBalancerBackendResponse]
-    {
-        try await loadedBackends(loadBalancerID: loadBalancerID, on: db).map {
-            try LoadBalancerBackendResponse(from: $0.0, interface: $0.1)
-        }
     }
 
     private func loadedBackends(loadBalancerID: UUID, on db: Database) async throws

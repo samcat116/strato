@@ -191,7 +191,14 @@ extension FirecrackerSandboxRuntime {
     /// genuinely different to callers: `true` remaps, `false` is a permanent
     /// property of the host, and nil is a probe that failed for reasons a
     /// retry can clear.
-    func probeNetworkOverridesSupport() async -> Bool? {
+    ///
+    /// - Parameter firecracker: The one that loads the snapshot, if it isn't the
+    ///   main one.
+    func probeNetworkOverridesSupport(of firecracker: FirecrackerInstallation? = nil) async -> Bool? {
+        if let firecracker, firecracker != firecrackers.main {
+            return await HypervisorProbe.firecrackerVersion(binaryPath: firecracker.binaryPath)
+                .map(FirecrackerSnapshotFeatures.supportsNetworkOverrides)
+        }
         if let networkOverridesSupport { return networkOverridesSupport }
         guard let version = await HypervisorProbe.firecrackerVersion(binaryPath: firecrackerBinaryPath)
         else {
@@ -245,9 +252,9 @@ extension FirecrackerSandboxRuntime {
     /// — and a Firecracker that predates the field rejects the whole load body
     /// over it, so the key has to be absent rather than present-and-ignored.
     func optionalNetworkOverrides(
-        forTAP tapName: String?
+        forTAP tapName: String?, loadedBy firecracker: FirecrackerInstallation
     ) async -> [SnapshotLoadConfig.NetworkOverride]? {
-        guard let tapName, await probeNetworkOverridesSupport() == true else { return nil }
+        guard let tapName, await probeNetworkOverridesSupport(of: firecracker) == true else { return nil }
         return [
             SnapshotLoadConfig.NetworkOverride(
                 ifaceId: Self.networkInterfaceId, hostDevName: tapName)
@@ -263,10 +270,10 @@ extension FirecrackerSandboxRuntime {
     /// not answer is transient: the version is unread, not old, and retrying
     /// is what distinguishes them.
     func requiredNetworkOverrides(
-        forTAP tapName: String?, operation: String
+        forTAP tapName: String?, operation: String, loadedBy firecracker: FirecrackerInstallation? = nil
     ) async throws -> [SnapshotLoadConfig.NetworkOverride]? {
         guard let tapName else { return nil }
-        switch await probeNetworkOverridesSupport() {
+        switch await probeNetworkOverridesSupport(of: firecracker) {
         case true:
             return [
                 SnapshotLoadConfig.NetworkOverride(
@@ -677,8 +684,6 @@ extension FirecrackerSandboxRuntime {
         // sandbox published with an interface that opens the *source's* TAP.
         let targetNetwork = try guestNetwork(attachments: networkAttachments)
         let tapName = try sandboxTAPName(networkAttachments)
-        let overrides = try await requiredNetworkOverrides(
-            forTAP: tapName, operation: "forking a networked sandbox")
 
         let sourceSandboxId = restoreFrom.sourceSandboxID
         let snapshotId = restoreFrom.snapshotID
@@ -688,6 +693,11 @@ extension FirecrackerSandboxRuntime {
         let archiveDir = try await stageSnapshotArchive(
             sourceSandboxId: sourceSandboxId, snapshotId: snapshotId,
             artifacts: restoreFrom.optionalArtifacts?.values)
+        let firecracker = try await firecrackers.loading(
+            snapshotFrom: SandboxCheckpointManifest.firecrackerVersion(inArchive: archiveDir),
+            statePath: archiveDir + "/" + SnapshotFile.vmstate)
+        let overrides = try await requiredNetworkOverrides(
+            forTAP: tapName, operation: "forking a networked sandbox", loadedBy: firecracker)
         let archiveMemory = archiveDir + "/" + SnapshotFile.memory
         let archiveVmstate = archiveDir + "/" + SnapshotFile.vmstate
         let archiveRootfs = archiveDir + "/" + SnapshotFile.rootfs
@@ -759,13 +769,14 @@ extension FirecrackerSandboxRuntime {
                 vmId: sandboxId,
                 jail: makeJailerOptions(
                     plan: plan, guestMemoryBytes: spec.memoryBytes,
-                    resourceClass: spec.optionalResourceClass),
+                    resourceClass: spec.optionalResourceClass, firecracker: firecracker),
                 snapshot: SnapshotLoadConfig(
                     snapshotPath: SandboxJailPlan.snapshotVmstatePathInJail,
                     memFilePath: SandboxJailPlan.snapshotMemoryPathInJail,
                     resumeVM: spec.resourceClass.policy.kind != .burstable,
                     networkOverrides: overrides),
-                validateCgroup: try resourceLimitValidator(sandboxId: sandboxId, spec: spec))
+                validateCgroup: try resourceLimitValidator(sandboxId: sandboxId, spec: spec),
+                binaryPath: firecracker.binaryPath)
             try await validateRestoredGrant(manager: manager, sandboxId: sandboxId, spec: spec, resume: true)
 
             let sourceResponse = try await sendControl(
@@ -868,7 +879,8 @@ extension FirecrackerSandboxRuntime {
     /// provisioning, warm restores, and checkpoint restores so isolation
     /// settings can never drift between the three spawn paths.
     func makeJailerOptions(
-        plan: SandboxJailPlan, guestMemoryBytes: Int64, resourceClass: WorkloadResourceClassSnapshot? = nil
+        plan: SandboxJailPlan, guestMemoryBytes: Int64, resourceClass: WorkloadResourceClassSnapshot? = nil,
+        firecracker: FirecrackerInstallation? = nil
     ) throws -> JailerOptions {
         let cgroups: (version: Int?, entries: [String])
         if let limits = try BurstableResourceLimits.plan(
@@ -880,7 +892,7 @@ extension FirecrackerSandboxRuntime {
             cgroups = jailerCgroups(guestMemoryBytes: guestMemoryBytes)
         }
         return JailerOptions(
-            jailerBinaryPath: jailerConfig.jailerBinaryPath,
+            jailerBinaryPath: (firecracker ?? firecrackers.main).jailerPath,
             chrootBaseDir: jailerConfig.chrootBaseDir,
             uid: plan.uid,
             gid: plan.gid,
@@ -1505,6 +1517,9 @@ extension FirecrackerSandboxRuntime {
             // one that isn't running doesn't look as if it were.
             guard await confirmMicroVMLost(sandboxId: sandboxId) else { return .unknown }
             return sandboxes[sandboxId]?.lastExitCode != nil ? .exited : .stopped
+        }
+        if sandboxes[sandboxId]?.manager === managed.manager {
+            sandboxes[sandboxId]?.firecrackerVersion = info.vmlinuxVersion
         }
         return await mappedStatus(instance: info.state, udsPath: managed.vsockUdsPath, sandboxId: sandboxId)
     }

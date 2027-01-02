@@ -10,14 +10,14 @@ agent should run, the version rides that agent's desired-state sync as
 management run. A version gets assigned in one of two ways:
 
 - **Fleet auto-update**: enrolled agents are advanced to the deployment's
-  target version one agent at a time, with health gating.
+  target version, by default one agent at a time, with health gating.
 - **Operator-triggered**: `POST /api/agents/:id/actions/update` assigns one
   agent now, enrolled or not.
 
 Both write the same field, so they share every mechanism below: the convergence
 preconditions, the health budget, the reported blocked/failure reasons, and the
-one-agent-at-a-time property (an in-flight manual update holds the fleet
-rollout, and vice versa). The agent downloads the artifact, verifies its
+places in the rollout (an in-flight manual update takes one, so by default it
+holds the fleet rollout). The agent downloads the artifact, verifies its
 SHA-256, atomically swaps its own binary (keeping the old one as
 `<binary>.prev`), and exits with a restart code for its supervisor. The update
 is proven by registration at the target version followed by fresh inventory and
@@ -238,8 +238,8 @@ where another stopped.
 - The sweep assigns the target version to **one agent at a time**
   (deterministic name order), only to enrolled, online agents whose platform
   artifact resolves. An agent already carrying an assignment — including an
-  operator's — counts as in flight, so only one agent in the fleet is ever
-  restarting.
+  operator's — counts as in flight. An administrator can allow
+  [several at once](#several-hosts-at-once).
 - Artifact resolution runs before taking the candidate's row lock. The sweep
   then reloads and rechecks enrollment, assignment, liveness, version, and
   platform under that lock before writing, so an operator's intervening update,
@@ -253,7 +253,7 @@ where another stopped.
   health. Capability gains are allowed. Losing any required capability fails
   the update, without requiring proof that the update caused it.
 
-**Outcomes.** The next agent is assigned only after the previous one registers
+**Outcomes.** An agent gives its place to the next one only after it registers
 at the target and passes post-update verification.
 
 - **Verifying**
@@ -320,6 +320,50 @@ at the target and passes post-update verification.
   baseline, fails verification with guidance to review health, recover, and
   cancel.
 
+### Several hosts at once
+
+An agent takes 2 to 2.5 minutes from its assignment to the end of its
+verification, mostly because of the 60-second interval and the sweep's 30-second
+tick. One at a time, that is a day and a half for 1,000 hosts. Two settings of the
+control plane allow more (#2274):
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `AGENT_UPDATE_HOSTS_AT_ONCE` | `1` | Agents in the whole fleet that may be updated at once, 1 to 100 |
+| `AGENT_UPDATE_SITE_PERCENT` | `10` | Share of one site's hosts, 1 to 100. Rounded down, but one is always allowed |
+
+`AgentUpdateWindow` decides who may start. With more than one at once:
+
+- **One host tries each version out alone.** Only after it has passed its
+  verification do the others follow. It isn't the network controller of its site if
+  another host can go first. A release has an artifact per operating system and
+  architecture, so the first host of each further platform is the only one of its
+  kind until it has passed.
+- **Two network controllers never restart together**, in the whole fleet.
+- **A failed rollout update stops new ones**, as with one at a time. Updates that
+  have already started go on. At most `AGENT_UPDATE_HOSTS_AT_ONCE` hosts can meet
+  the same fault.
+
+`agents.update_verified_version` remembers the version at which an agent last
+passed. A version counts as tried out while an agent of the platform still runs it.
+An update with an artifact that an operator chose proves nothing. If the first host
+fails and its update is cancelled, the next host goes alone again.
+
+A fleet takes about one round for the first host and then one for each
+`AGENT_UPDATE_HOSTS_AT_ONCE` hosts, as long as the sites' shares leave room. With 2
+to 2.5 minutes a round, 1,000 hosts take about two hours with 20 at once and 50
+minutes with 50. A blocked host keeps its place for up to 10 minutes.
+
+Each assignment counts the places again in its own transaction, under the
+`agent_update` advisory lock. So the limits also hold while Valkey is away and every
+replica sweeps, and a replica that takes over finds all it needs in the database.
+
+The limits are for what the sweep starts. An operator's own update is never
+refused because of them. A parked agent has no place, so it may restart while
+others do, once its blocker clears. No new agent starts until it is done. Hosts
+that only need their setup brought up to date, with an agent that is current, still
+take turns one by one.
+
 ### Convergence preconditions (agent)
 
 On each sync carrying a `desiredAgentUpdate`, the agent evaluates
@@ -367,9 +411,10 @@ doesn't run as root.
 - Setup has a budget of its own, 30 minutes, because it can download more than
   100 MB. The agent says that it is at it (`setting_up_host`), so it is never
   parked meanwhile, and the 10 minutes of the health budget start after it.
-- Only one host changes at a time. The rollout goes on without a parked agent, so
-  that one may change its host only while no other agent has its turn. If it updates
-  meanwhile, its host gets a turn later.
+- A host changes only while its agent has a place in the rollout, so by default one
+  at a time. The rollout goes on without a parked agent, so that one may change its
+  host only while no other agent has its turn. If it updates meanwhile, its host
+  gets a turn later.
 - The agent looks at the permission again after the download, because an operator
   can turn automatic updates off meanwhile.
 - A host that the installer didn't set up is left as it is and doesn't hold the

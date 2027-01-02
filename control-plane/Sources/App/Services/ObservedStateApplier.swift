@@ -224,10 +224,13 @@ struct ObservedStateApplier {
 
     /// Apply one report, returning what the caller should do about the
     /// workloads the agent holds that no sync accounted for.
+    ///
+    /// Without `memory` every entry is applied, settled or not.
     @discardableResult
     func apply(
         _ report: ObservedStateReport,
         at instant: ClusterInstant,
+        remembering memory: ReportMemory? = nil,
         on database: (any Database)? = nil
     ) async throws -> UnrecognizedOutcome {
         try report.validateProtocol()
@@ -253,10 +256,16 @@ struct ObservedStateApplier {
             try await applyObservedSecurityGroups(
                 securityGroups, reportedBy: report.agentID, at: instant, on: db)
         }
+        let reported = Dictionary(
+            try report.vms.values.map { (try UUID(protocolString: $0.vmID), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
         if report.hasPortMemberships {
-            let portMemberships = report.portMemberships.values
             try await applyObservedPortMemberships(
-                portMemberships, reportedBy: report.agentID, at: instant, on: db)
+                report.portMemberships.values, reportedBy: report.agentID,
+                vms: report.hasManifestStatus && !report.manifestStatus.inventoryComplete ? [:] : reported,
+                at: instant, on: db)
         }
 
         // A report from an agent that cannot read its own workload manifest
@@ -293,11 +302,6 @@ struct ObservedStateApplier {
             }
         }
 
-        let reported = Dictionary(
-            try report.vms.values.map { (try UUID(protocolString: $0.vmID), $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-
         // Decide what the agent is holding that no sync accounted for
         // (STR-98) before touching the workloads themselves: a claim recorded
         // here is what authorizes — or permanently withholds — a teardown, and
@@ -307,9 +311,11 @@ struct ObservedStateApplier {
         unrecognizedOutcome.desiredStateChanged = migrationOutcome.changed
         unrecognizedOutcome.peersToSync = migrationOutcome.peers
 
-        let dbVMs = try await VM.query(on: db)
-            .filter(\.$hypervisorId == report.agentID)
-            .all()
+        // What this report only repeats needs neither its row nor a lock.
+        let due = try memory?.due(in: report, reportedVMs: reported)
+        let hostVMs = VM.query(on: db).filter(\.$hypervisorId == report.agentID)
+        if let due { hostVMs.filter(\.$id ~~ Array(due.vms)) }
+        let dbVMs = (due?.vms.isEmpty == true ? [] : try await hostVMs.all())
             .filter { !migrating.covers($0) }
 
         // Sandboxes apply with the same shape as VMs: settled observations
@@ -371,7 +377,7 @@ struct ObservedStateApplier {
                 try reportedVolumeList.map { (try UUID(protocolString: $0.volumeID), $0) },
                 uniquingKeysWith: { first, _ in first }
             )
-            let dbVolumes = try await VolumeService.volumes(onAgent: report.agentID, on: db)
+            let dbVolumes = try await VolumeService.volumes(onAgent: report.agentID, only: due?.volumes, on: db)
                 .filter { !migrating.covers($0) }
             let accountedVolumeReservationIDs = dbVolumes.compactMap { volume -> String? in
                 guard let id = volume.id, volume.observedGeneration == 0,
@@ -393,7 +399,7 @@ struct ObservedStateApplier {
             for volume in dbVolumes {
                 guard let volumeID = volume.id else { continue }
                 if let observed = reportedVolumes[volumeID] {
-                    let desiredStateChanged = try await withLockedCurrent(
+                    let result = try await withLockedCurrent(
                         volume, reportedBy: report.agentID, on: db
                     ) {
                         volume, tx in
@@ -401,10 +407,16 @@ struct ObservedStateApplier {
                         let normalized = try await applyObservedVolumeState(
                             volume: volume, observed: observed, agentId: report.agentID,
                             at: instant, on: tx)
-                        return normalized || volume.generation != generation
+                        return (
+                            changed: normalized || volume.generation != generation,
+                            settled: memory != nil && SettledObservations.settles(volume, observed)
+                                ? try await InventoryVersions.current(of: volume, on: tx) : nil
+                        )
                     }
-                    unrecognizedOutcome.desiredStateChanged =
-                        unrecognizedOutcome.desiredStateChanged || desiredStateChanged == true
+                    if result?.changed == true { unrecognizedOutcome.desiredStateChanged = true }
+                    if let version = result?.settled {
+                        try memory?.settle(.volume, volumeID, at: version, SettledObservations.digest(of: observed))
+                    }
                 } else {
                     let abandonedCreate = try await withLockedCurrent(
                         volume, reportedBy: report.agentID, on: db
@@ -460,9 +472,19 @@ struct ObservedStateApplier {
                         vm: vm, observed: observed, interfaces: interfaces,
                         bootVolumes: !report.hasVolumes ? nil : bootVolumesByVMID[vmID] ?? [],
                         at: instant, on: tx)
-                    return (changed: vm.generation != generation, transitions: transitions)
+                    return (
+                        changed: vm.generation != generation, transitions: transitions,
+                        settled: memory != nil && SettledObservations.settles(vm, observed)
+                            ? try await InventoryVersions.current(of: vm, on: tx) : nil
+                    )
                 }
                 if let result {
+                    if let version = result.settled {
+                        try memory?.settle(
+                            .vm, vmID, at: version,
+                            SettledObservations.digest(of: observed, withVolumes: report.hasVolumes),
+                            telemetry: VMTelemetry(vm))
+                    }
                     if result.changed { unrecognizedOutcome.desiredStateChanged = true }
                     // Best-effort webhook failures must not abort the observation transaction.
                     for transition in result.transitions {
@@ -478,6 +500,10 @@ struct ObservedStateApplier {
                 }
             }
         }
+
+        try await memory?.recordTelemetry(
+            of: due?.settledVMs.filter { !migrating.vmIDs.contains($0) } ?? [], in: reported,
+            from: report.agentID, at: instant, on: db)
 
         try await ObjectStorageRoles.recordProblems(
             reported.compactMapValues(\.optionalBucketCredentialsProblem), from: report.agentID, on: db)
@@ -516,13 +542,13 @@ struct ObservedStateApplier {
             )
             try await applyObservedSnapshots(
                 VolumeSnapshot.self, reported: reported, agentId: report.agentID,
-                at: instant, on: db)
+                at: instant, remembering: memory, on: db)
             try await applyObservedSnapshots(
                 VMSnapshot.self, reported: reported, agentId: report.agentID,
-                at: instant, on: db)
+                at: instant, remembering: memory, on: db)
             try await applyObservedSnapshots(
                 SandboxSnapshot.self, reported: reported, agentId: report.agentID,
-                at: instant, on: db)
+                at: instant, remembering: memory, on: db)
         }
 
         return unrecognizedOutcome
@@ -612,6 +638,9 @@ struct ObservedStateApplier {
                 loadBalancer.lastError = observed.optionalLastError
                 try await loadBalancer.save(on: tx)
 
+                // The convergence cursor can lag desired state. A health result
+                // for old listeners or port mappings cannot describe the new ones.
+                guard observed.observedGeneration == loadBalancer.generation else { return }
                 for backendObservation in observed.backends.values {
                     let health: LoadBalancerBackendHealth =
                         switch backendObservation.healthStatus {
@@ -694,7 +723,13 @@ struct ObservedStateApplier {
                 }
                 // Not a part of convergence: OVN moves a gateway by itself, also
                 // while the network's own state is old or failed.
-                if network.gatewayChassis != observed.optionalGatewayChassis {
+                let placementGeneration =
+                    observed.status == .active && observed.observedGeneration == network.generation
+                    ? network.generation : nil
+                if network.gatewayChassis != observed.optionalGatewayChassis
+                    || network.gatewayObservedGeneration != placementGeneration
+                {
+                    network.gatewayObservedGeneration = placementGeneration
                     network.gatewayChassis = observed.optionalGatewayChassis
                     try await network.save(on: tx)
                 }
@@ -796,76 +831,121 @@ struct ObservedStateApplier {
     func applyObservedPortMemberships(
         _ observations: [ObservedPortMembershipState],
         reportedBy agentId: String,
+        vms: [UUID: ObservedVMState],
         at instant: ClusterInstant,
         on db: any Database
     ) async throws {
-        for observed in observations {
+        for observed in try await newPortMemberships(among: observations, on: db) {
+            let interfaceID = try UUID(protocolString: observed.interfaceID)
             try await db.transaction { tx in
+                try await SecurityGroupService.lockMembership(interfaceID: interfaceID, on: tx)
                 if let nic = try await VMNetworkInterface.query(on: tx)
-                    .filter(\.$id == (try UUID(protocolString: observed.interfaceID)))
+                    .filter(\.$id == interfaceID)
                     .with(\.$vm)
                     .first()
                 {
                     guard nic.vm.hypervisorId == agentId else { return }
-                    // The attach/detach handlers take this same transaction-
-                    // scoped lock before changing the join rows and
-                    // invalidating status. Whichever side commits last has
-                    // therefore validated the membership it persists.
-                    try await SecurityGroupService.lockMembership(
-                        interfaceID: (try UUID(protocolString: observed.interfaceID)), on: tx)
+                    guard nic.detachGeneration == nil else { return }
+                    if let attach = nic.attachGeneration {
+                        // A port name can be reused. Only a current manifest
+                        // for this exact NIC may carry its membership verdict.
+                        let vmID = nic.$vm.id
+                        let suffix = nic.orderIndex == 0 ? "" : "-\(nic.orderIndex)"
+                        guard let vm = vms[vmID], vm.observedGeneration == nic.vm.generation,
+                            vm.observedGeneration >= attach, vm.optionalFailedGeneration != vm.observedGeneration,
+                            vm.hasAppliedNetworkInterfaceIds,
+                            vm.appliedNetworkInterfaceIds.values.contains(interfaceID.uuidString),
+                            observed.portName == "vm-\(vmID.uuidString)\(suffix)"
+                        else { return }
+                    }
                     let current = try await VMInterfaceSecurityGroup.query(on: tx)
-                        .filter(\.$interface.$id == (try UUID(protocolString: observed.interfaceID)))
+                        .filter(\.$interface.$id == interfaceID)
                         .all()
                         .map { $0.$securityGroup.id }
                         .sorted { $0.uuidString < $1.uuidString }
                     guard current == (try observed.securityGroupIds.values.map { try UUID(protocolString: $0) }) else {
                         return
                     }
-                    recordMembership(observed, at: instant, on: nic)
+                    let membership = PortMembership(observed, readsPortBack: true)
+                    nic.securityGroupStatus = membership.status
+                    nic.securityGroupLastError = membership.lastError
+                    nic.securityGroupLastErrorAt = membership.lastError == nil ? nil : instant.date
                     try await nic.save(on: tx)
+                    // The reporting agent re-fetches on applied NIC evidence.
+                    // This observation does not change desired state or its ETag.
                     return
                 }
                 if let nic = try await SandboxNetworkInterface.query(on: tx)
-                    .filter(\.$id == (try UUID(protocolString: observed.interfaceID)))
+                    .filter(\.$id == interfaceID)
                     .with(\.$sandbox)
                     .first()
                 {
                     guard nic.sandbox.hypervisorId == agentId else { return }
-                    try await SecurityGroupService.lockMembership(
-                        interfaceID: (try UUID(protocolString: observed.interfaceID)), on: tx)
                     let current = try await SandboxInterfaceSecurityGroup.query(on: tx)
-                        .filter(\.$interface.$id == (try UUID(protocolString: observed.interfaceID)))
+                        .filter(\.$interface.$id == interfaceID)
                         .all()
                         .map { $0.$securityGroup.id }
                         .sorted { $0.uuidString < $1.uuidString }
                     guard current == (try observed.securityGroupIds.values.map { try UUID(protocolString: $0) }) else {
                         return
                     }
-                    recordMembership(observed, at: instant, on: nic)
+                    let membership = PortMembership(observed, readsPortBack: false)
+                    nic.securityGroupStatus = membership.status
+                    nic.securityGroupLastError = membership.lastError
+                    nic.securityGroupLastErrorAt = membership.lastError == nil ? nil : instant.date
                     try await nic.save(on: tx)
                 }
             }
         }
     }
 
-    private func recordMembership(
-        _ observed: ObservedPortMembershipState,
-        at instant: ClusterInstant,
-        on nic: VMNetworkInterface
-    ) {
-        nic.securityGroupStatus = observed.status.protocolValue
-        nic.securityGroupLastError = observed.optionalLastError
-        nic.securityGroupLastErrorAt = !observed.hasLastError ? nil : instant.date
+    /// What an interface's row says after a membership observation was recorded.
+    private struct PortMembership: Equatable {
+        var status: String
+        var lastError: String?
+
+        init(status: String) { self.status = status }
+
+        /// A VM's agent reads its port back. A blocked readback has no actuator
+        /// error. Recognize the old agent's cached pre-create diagnostic too.
+        init(_ observed: ObservedPortMembershipState, readsPortBack: Bool) {
+            let isWaiting =
+                readsPortBack && observed.status == .error && observed.optionalFailureClassification == .blocked
+                && (!observed.hasLastError
+                    || observed.lastError == "logical switch port \(observed.portName) does not exist yet")
+            status = isWaiting ? "pending" : observed.status.protocolValue
+            lastError = isWaiting ? nil : observed.optionalLastError
+        }
     }
 
-    private func recordMembership(
-        _ observed: ObservedPortMembershipState,
-        at instant: ClusterInstant,
-        on nic: SandboxNetworkInterface
-    ) {
-        nic.securityGroupStatus = observed.status.protocolValue
-        nic.securityGroupLastError = observed.optionalLastError
-        nic.securityGroupLastErrorAt = !observed.hasLastError ? nil : instant.date
+    /// Leaves out the observations that are on their interface's row already.
+    /// Recording one again changes nothing, whatever the checks under the
+    /// interface's lock say. An error is always recorded, for its time.
+    private func newPortMemberships(
+        among observations: [ObservedPortMembershipState], on db: any Database
+    ) async throws -> [ObservedPortMembershipState] {
+        guard !observations.isEmpty else { return [] }
+        let ids = try observations.map { try UUID(protocolString: $0.interfaceID) }
+        let vmInterfaces = try await VMNetworkInterface.query(on: db)
+            .filter(\.$id ~~ ids)
+            .filter(\.$securityGroupLastError == nil)
+            .filter(\.$securityGroupLastErrorAt == nil)
+            .field(\.$id).field(\.$securityGroupStatus)
+            .all()
+        let sandboxInterfaces = try await SandboxNetworkInterface.query(on: db)
+            .filter(\.$id ~~ ids)
+            .filter(\.$securityGroupLastError == nil)
+            .filter(\.$securityGroupLastErrorAt == nil)
+            .field(\.$id).field(\.$securityGroupStatus)
+            .all()
+        var vmStatus: [UUID: String] = [:]
+        for nic in vmInterfaces { vmStatus[try nic.requireID()] = nic.securityGroupStatus }
+        var sandboxStatus: [UUID: String] = [:]
+        for nic in sandboxInterfaces { sandboxStatus[try nic.requireID()] = nic.securityGroupStatus }
+        return zip(ids, observations).compactMap { id, observed in
+            let recorded = (vmStatus[id] ?? sandboxStatus[id]).map(PortMembership.init(status:))
+            return recorded == PortMembership(observed, readsPortBack: vmStatus[id] != nil) ? nil : observed
+        }
     }
 
     // MARK: - Unrecognized workloads (STR-98)

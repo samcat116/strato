@@ -43,6 +43,7 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     /// router port whose gateway Strato has to move itself.
     var watchedGateways: [String: [String]] = [:]
     var gatewayWatch = GatewayHostWatch()
+    var upstreamRecovery = UpstreamRecovery.healthy
     var gatewayWatchTask: Task<Void, Never>?
     /// What the last look at the gateways went by, when it left nothing to do.
     var settledGatewayHosts: [String: GatewayHostWatch.Reachability]?
@@ -120,10 +121,16 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     var lastObservedLoadBalancers: [ObservedLoadBalancerState]?
     /// By load balancer id. See `NetworkServiceLinux+BackendWatch.swift`.
     var loadBalancersWithWaitingBackends: [UUID: WatchedLoadBalancer] = [:]
+    var checkedLoadBalancers: [UUID: DesiredLoadBalancer] = [:]
+    var backendWatchRevision: UInt64 = 0
+    var backendHealthChanged: (@Sendable (Set<String>) async -> Void)?
     var backendWatchTask: Task<Void, Never>?
 
     #if os(Linux)
     var ovnManager: OVNManager?
+    /// Set during an authoritative pass. See `NetworkServiceLinux+PassReads.swift`.
+    var passReads: NorthboundPassReads?
+    var passReadsRevision: UInt64 = 0
     /// Read-only Southbound connection used for Service_Monitor health. The
     /// NB manager cannot read this table even when both databases share one
     /// ovn-central process.
@@ -211,17 +218,6 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     /// Whether an OVN object's external-ids mark it as created by this reconciler.
     static func isManaged(_ externalIDs: [String: String]?) -> Bool {
         externalIDs?[managedKey] == managedValue
-    }
-
-    /// A router port has one intended parent. Treat a missing, stale, or
-    /// multiply-attached relationship as drift so reconciliation repairs it
-    /// before reporting the network generation as observed.
-    static func routerPortNeedsReparent(
-        portUUID: String,
-        desiredRouter: String,
-        routers: [(name: String, portUUIDs: Set<String>)]
-    ) -> Bool {
-        routers.filter { $0.portUUIDs.contains(portUUID) }.map(\.name) != [desiredRouter]
     }
 
     /// OVN logical switch port name for one NIC of any workload. Sandbox NICs

@@ -178,32 +178,61 @@ extension AgentService {
         return agent?.id?.uuidString
     }
 
-    /// Whether `vmId` is currently assigned to the agent authenticated as
-    /// `agentKey`. Used to reject agent-reported data (VM logs, console)
-    /// tagged with a VM the reporting agent doesn't own — otherwise a compromised
-    /// agent could forge log entries for another tenant's VM.
-    func vmIsOwnedByAgent(vmId: String, agentKey: String) async -> Bool {
-        guard let vmUUID = UUID(uuidString: vmId),
-            let senderAgentId = await agentId(forKey: agentKey),
-            let vm = try? await VM.find(vmUUID, on: app.db)
-        else {
-            return false
+    /// The sources whose VM is currently assigned to the agent authenticated as
+    /// `agentKey`. Used to reject VM logs tagged with a VM the reporting agent
+    /// doesn't own — otherwise a compromised agent could forge log entries for
+    /// another tenant's VM.
+    func vmsOwnedByAgents(_ sources: [AgentLogSource]) async throws -> Set<AgentLogSource> {
+        try await sourcesOwnedByAgents(sources) { ids, db in
+            try await VM.query(on: db).filter(\.$id ~~ ids).field(\.$id).field(\.$hypervisorId).all()
+                .map { (try $0.requireID(), $0.hypervisorId) }
         }
-        return vm.hypervisorId == senderAgentId
     }
 
-    /// Whether `sandboxId` is currently assigned to the agent authenticated as
-    /// `agentKey` — the sandbox counterpart of `vmIsOwnedByAgent`, guarding
-    /// agent-reported sandbox data (workload logs, exec frames) against a
-    /// compromised agent forging entries for another tenant's sandbox.
-    func sandboxIsOwnedByAgent(sandboxId: String, agentKey: String) async -> Bool {
-        guard let sandboxUUID = UUID(uuidString: sandboxId),
-            let senderAgentId = await agentId(forKey: agentKey),
-            let sandbox = try? await Sandbox.find(sandboxUUID, on: app.db)
-        else {
-            return false
+    /// The sandbox counterpart of `vmsOwnedByAgents`.
+    func sandboxesOwnedByAgents(_ sources: [AgentLogSource]) async throws -> Set<AgentLogSource> {
+        try await sourcesOwnedByAgents(sources) { ids, db in
+            try await Sandbox.query(on: db).filter(\.$id ~~ ids).field(\.$id).field(\.$hypervisorId).all()
+                .map { (try $0.requireID(), $0.hypervisorId) }
         }
-        return sandbox.hypervisorId == senderAgentId
+    }
+
+    /// One query for the workloads, and one for the agents only if some have no
+    /// socket on this replica any more.
+    private func sourcesOwnedByAgents(
+        _ sources: [AgentLogSource],
+        hosts: (_ workloadIDs: [UUID], _ db: any Database) async throws -> [(UUID, String?)]
+    ) async throws -> Set<AgentLogSource> {
+        guard let db = app.liveDB else { throw CancellationError() }
+        var agentIDs: [String: String] = [:]
+        var remote: [String: AgentIdentity] = [:]
+        for key in Set(sources.map(\.agentKey)) {
+            if let local = app.websocketManager.agentId(agentKey: key) {
+                agentIDs[key] = local
+            } else if let identity = AgentIdentity(key: key) {
+                remote[key] = identity
+            }
+        }
+        if !remote.isEmpty {
+            // Names repeat across trust domains, so the whole identity decides.
+            let agents = try await Agent.query(on: db).filter(\.$name ~~ Set(remote.values.map(\.name)))
+                .field(\.$id).field(\.$name).field(\.$trustDomain).all()
+            let idByIdentity = Dictionary(
+                uniqueKeysWithValues: try agents.map { ($0.identity, try $0.requireID().uuidString) })
+            for (key, identity) in remote { agentIDs[key] = idByIdentity[identity] }
+        }
+
+        let workloadIDs = Set(
+            sources.filter { agentIDs[$0.agentKey] != nil }.compactMap { UUID(uuidString: $0.resourceID) })
+        guard !workloadIDs.isEmpty else { return [] }
+        let hostByWorkload = Dictionary(uniqueKeysWithValues: try await hosts(Array(workloadIDs), db))
+        return Set(
+            sources.filter { source in
+                guard let agentID = agentIDs[source.agentKey], let id = UUID(uuidString: source.resourceID) else {
+                    return false
+                }
+                return hostByWorkload[id] == agentID
+            })
     }
 
     /// Resolve an agent's identity key from its database UUID: the local
@@ -425,6 +454,7 @@ extension AgentService {
         if observedInventorySessions[agentKey] == session {
             observedInventorySessions.removeValue(forKey: agentKey)
             acceptedInventorySections.removeValue(forKey: agentKey)
+            settledObservations.removeValue(forKey: agentKey)
             if reason != .revoked {
                 presenceRefreshedAt.removeValue(forKey: agentKey)
                 routeRefreshedAt.removeValue(forKey: agentKey)

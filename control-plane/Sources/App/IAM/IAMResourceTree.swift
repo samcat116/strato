@@ -1,5 +1,6 @@
 import Fluent
 import Foundation
+import SQLKit
 import Vapor
 
 /// A node in the org/resource tree: the `(type, id)` pair a role binding
@@ -283,17 +284,9 @@ enum IAMResourceTree {
         let idList = Array(ids)
 
         /// The shape almost every resource shares: contained by its project.
-        func projectParents<M: Model & LabeledResource>(
-            _ rows: [M], id: (M) -> UUID?, projectID: (M) -> UUID, environment: (M) -> String? = { _ in nil }
-        ) -> [UUID: Step] {
-            var steps: [UUID: Step] = [:]
-            for row in rows {
-                guard let rowID = id(row) else { continue }
-                steps[rowID] = Step(
-                    parent: IAMNode(type: .project, id: projectID(row)),
-                    leaf: IAMLeafFacts(environment: environment(row), labels: row.labels))
-            }
-            return steps
+        func projectParents(_ table: String, hasEnvironment: Bool = false) async throws -> [UUID: Step] {
+            try await leafSteps(
+                ids: idList, table: table, parents: [("project_id", .project)], hasEnvironment: hasEnvironment, on: db)
         }
 
         switch type {
@@ -365,122 +358,106 @@ enum IAMResourceTree {
             return steps
 
         case .virtualMachine:
-            return projectParents(
-                try await VM.query(on: db).filter(\.$id ~~ idList).all(),
-                id: \.id, projectID: { $0.$project.id }, environment: { $0.environment })
+            return try await projectParents(VM.schema, hasEnvironment: true)
 
         case .sandbox:
-            return projectParents(
-                try await Sandbox.query(on: db).filter(\.$id ~~ idList).all(),
-                id: \.id, projectID: { $0.$project.id }, environment: { $0.environment })
+            return try await projectParents(Sandbox.schema, hasEnvironment: true)
 
         case .image:
-            return projectParents(
-                try await Image.query(on: db).filter(\.$id ~~ idList).all(),
-                id: \.id, projectID: { $0.$project.id })
+            return try await projectParents(Image.schema)
 
         case .volume:
-            return projectParents(
-                try await Volume.query(on: db).filter(\.$id ~~ idList).all(),
-                id: \.id, projectID: { $0.$project.id })
+            return try await projectParents(Volume.schema)
 
         case .volumeSnapshot:
             // A snapshot references its volume by attribute, not as a parent
             // (docs/architecture/iam.md) — its container is the project.
-            return projectParents(
-                try await VolumeSnapshot.query(on: db).filter(\.$id ~~ idList).all(),
-                id: \.id, projectID: { $0.$project.id })
+            return try await projectParents(VolumeSnapshot.schema)
 
         case .sandboxSnapshot:
-            return projectParents(
-                try await SandboxSnapshot.query(on: db).filter(\.$id ~~ idList).all(),
-                id: \.id, projectID: { $0.$project.id }, environment: { $0.environment })
+            return try await projectParents(SandboxSnapshot.schema, hasEnvironment: true)
 
         case .vmSnapshot:
             // Like the other snapshot types, a checkpoint references its VM by
             // attribute, not as a parent — its container is the project.
-            return projectParents(
-                try await VMSnapshot.query(on: db).filter(\.$id ~~ idList).all(),
-                id: \.id, projectID: { $0.$project.id }, environment: { $0.environment })
+            return try await projectParents(VMSnapshot.schema, hasEnvironment: true)
 
         case .floatingIP:
-            return projectParents(
-                try await FloatingIP.query(on: db).filter(\.$id ~~ idList).all(),
-                id: \.id, projectID: { $0.$project.id })
+            return try await projectParents(FloatingIP.schema)
 
         case .loadBalancer:
-            return projectParents(
-                try await LoadBalancer.query(on: db).filter(\.$id ~~ idList).all(),
-                id: \.id, projectID: { $0.$project.id })
+            return try await projectParents(LoadBalancer.schema)
 
         case .bucket:
-            return projectParents(
-                try await ObjectStorageBucket.query(on: db).filter(\.$id ~~ idList).all(),
-                id: \.id, projectID: { $0.$project.id })
+            return try await projectParents(ObjectStorageBucket.schema)
 
         case .securityGroup:
-            return projectParents(
-                try await SecurityGroup.query(on: db).filter(\.$id ~~ idList).all(),
-                id: \.id, projectID: { $0.$project.id })
+            return try await projectParents(SecurityGroup.schema)
 
         case .dnsZone:
-            return projectParents(
-                try await DNSZone.query(on: db).filter(\.$id ~~ idList).all(),
-                id: \.id, projectID: { $0.$project.id })
+            return try await projectParents(DNSZone.schema)
 
         case .dnsRecord:
             // The one leaf whose parent is another leaf: a record belongs to
             // its zone, which belongs to a project. The walk handles the extra
             // level on its own — it just keeps climbing.
-            var steps: [UUID: Step] = [:]
-            for record in try await DNSRecord.query(on: db).filter(\.$id ~~ idList).all() {
-                guard let id = record.id else { continue }
-                steps[id] = Step(
-                    parent: IAMNode(type: .dnsZone, id: record.$zone.id), leaf: IAMLeafFacts(labels: record.labels))
-            }
-            return steps
+            return try await leafSteps(
+                ids: idList, table: DNSRecord.schema, parents: [("zone_id", .dnsZone)], on: db)
 
         case .serviceAccount:
-            return projectParents(
-                try await ServiceAccount.query(on: db).filter(\.$id ~~ idList).all(),
-                id: \.id, projectID: { $0.$project.id })
+            return try await projectParents(ServiceAccount.schema)
 
         case .network:
             // Every network belongs to a project (issue #765), so the chain is
             // the same one-hop climb as any other project-scoped resource. A
             // site pin constrains where the network is *realized*, never who
             // may act on it.
-            return projectParents(
-                try await LogicalNetwork.query(on: db).filter(\.$id ~~ idList).all(),
-                id: \.id, projectID: { $0.$project.id })
+            return try await projectParents(LogicalNetwork.schema)
 
         case .site:
-            var steps: [UUID: Step] = [:]
-            for site in try await Site.query(on: db).filter(\.$id ~~ idList).all() {
-                guard let id = site.id else { continue }
-                steps[id] = Step(
-                    parent: scopeNode(ouID: site.$organizationalUnit.id, orgID: site.$organization.id),
-                    leaf: IAMLeafFacts(labels: site.labels))
-            }
-            return steps
+            return try await leafSteps(ids: idList, table: Site.schema, parents: scopeParents, on: db)
 
         case .agent:
-            var steps: [UUID: Step] = [:]
-            for agent in try await Agent.query(on: db).filter(\.$id ~~ idList).all() {
-                guard let id = agent.id else { continue }
-                steps[id] = Step(
-                    parent: scopeNode(ouID: agent.$organizationalUnit.id, orgID: agent.$organization.id),
-                    leaf: IAMLeafFacts(labels: agent.labels))
-            }
-            return steps
+            return try await leafSteps(ids: idList, table: Agent.schema, parents: scopeParents, on: db)
         }
     }
 
     /// Sites and agents are dedicated to exactly one of an org or a folder
     /// (`OrganizationScope`), so the two ids are mutually exclusive.
-    private static func scopeNode(ouID: UUID?, orgID: UUID?) -> IAMNode? {
-        if let ouID { return IAMNode(type: .organizationalUnit, id: ouID) }
-        if let orgID { return IAMNode(type: .organization, id: orgID) }
-        return nil
+    private static let scopeParents: [(column: String, type: IAMNodeType)] = [
+        ("organizational_unit_id", .organizationalUnit), ("organization_id", .organization),
+    ]
+
+    /// The steps from resources to what contains them: the first of `parents`
+    /// that a row names.
+    ///
+    /// Reads only what a check needs. Every list asks this about all its rows,
+    /// and some tables have large reports in theirs: an agent's took most of the
+    /// time of a list of agents (#2271).
+    private static func leafSteps(
+        ids: [UUID], table: String, parents: [(column: String, type: IAMNodeType)], hasEnvironment: Bool = false,
+        on db: any Database
+    ) async throws -> [UUID: Step] {
+        var columns = [SQLQueryString("id"), "labels"] + parents.map { "\(ident: $0.column)" }
+        if hasEnvironment { columns.append("environment") }
+        let rows = try await db.requireSQL().raw(
+            "SELECT \(columns.joined(separator: ", ")) FROM \(ident: table) WHERE id = ANY(\(bind: ids))"
+        ).all()
+        var steps: [UUID: Step] = [:]
+        steps.reserveCapacity(rows.count)
+        for row in rows {
+            var parent: IAMNode?
+            for (column, type) in parents where parent == nil {
+                parent = try row.decode(column: column, as: UUID?.self).map { IAMNode(type: type, id: $0) }
+            }
+            // A row without a value it must have fails the check. Read as
+            // none, it would escape the blocks for its environment.
+            let environment = hasEnvironment ? try row.decode(column: "environment", as: String.self) : nil
+            steps[try row.decode(column: "id", as: UUID.self)] = Step(
+                parent: parent,
+                leaf: IAMLeafFacts(
+                    environment: environment, labels: try row.decode(column: "labels", as: [String: String].self)))
+        }
+        return steps
     }
 }

@@ -5951,6 +5951,13 @@ extension Strato_Agent_V1_HypervisorSupport {
             if let newValue { cpuTypes = newValue } else { clearCpuTypes() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalInstalledVersions: Strato_Agent_V1_HypervisorSupportInstalledVersionsSection? {
+        get { hasInstalledVersions ? installedVersions : nil }
+        set {
+            if let newValue { installedVersions = newValue } else { clearInstalledVersions() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_IdentityPolicy {

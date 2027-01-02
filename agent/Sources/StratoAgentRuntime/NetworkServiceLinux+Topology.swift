@@ -605,16 +605,15 @@ extension NetworkServiceLinux: NetworkActuator {
             throw NetworkError.notConnected("OVN manager not connected")
         }
         var match = rule?.strayTrafficMatch(router: routerName)
-        let attached = Set(try await ovnManager.getLogicalRouter(named: routerName)?.policies ?? [])
-        if !attached.isEmpty {
-            for policy in try await ovnManager.getPolicies()
-            where policy.external_ids?[Self.floatingIPKey] == externalIP && Self.isManaged(policy.external_ids) {
-                guard let uuid = policy.uuid, attached.contains(uuid) else { continue }
-                if policy.match == match, policy.action == "drop" {
-                    match = nil
-                } else {
-                    try await ovnManager.deletePolicy(uuid: uuid)
-                }
+        let attached = try await ovnManager.getLogicalRouter(named: routerName)?.policies
+        let policies = try await passRows(\.policies, attached, uuid: \.uuid) { try await ovnManager.getPolicies() }
+        for policy in policies
+        where policy.external_ids?[Self.floatingIPKey] == externalIP && Self.isManaged(policy.external_ids) {
+            guard let uuid = policy.uuid else { continue }
+            if policy.match == match, policy.action == "drop" {
+                match = nil
+            } else {
+                try await ovnManager.deletePolicy(uuid: uuid)
             }
         }
         guard let match else { return }
@@ -736,6 +735,7 @@ extension NetworkServiceLinux: NetworkActuator {
             guard let networkId = DHCPRowIdentity.ownerNetworkID(row.external_ids),
                 OVNNaming.switchName(networkId: networkId) == name, let uuid = row.uuid
             else { continue }
+            defer { forgetPassRead(\.dhcpOptions) }
             try await deleteConfirmingAbsence(
                 "DHCP options \(row.cidr) of \(name)",
                 delete: { try await ovnManager.deleteDHCPOptions(uuid: uuid) },

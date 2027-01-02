@@ -155,7 +155,7 @@ extension SandboxCreationWorkflow {
         // above it: only refuse a fork that could never place anywhere,
         // and leave the per-agent filtering to the scheduler.
         if networkID != nil, !snapshot.isExported, let pinnedAgent,
-            let blocker = SandboxSnapshotCompatibility.networkedForkBlocker(target: pinnedAgent)
+            let blocker = SandboxSnapshotCompatibility.networkedForkBlocker(snapshot: snapshot, target: pinnedAgent)
         {
             throw Abort(.conflict, reason: blocker)
         }

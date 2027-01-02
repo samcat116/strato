@@ -100,6 +100,8 @@ extension NetworkServiceLinux: LoadBalancerActuator {
         for name in currentRouters.subtracting([routerName]).sorted() {
             try await ovnManager.detachLoadBalancer(uuid: rowUUID, fromRouter: name)
         }
+        checkedLoadBalancers[validatedProtocolUUID(desired.id)] =
+            LoadBalancerBackendHealthMapper.needsWatch(desired) ? desired : nil
         return rowUUID
     }
 

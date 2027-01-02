@@ -403,6 +403,10 @@ services:
       # Asks GitHub for new Strato releases while an administrator has the web UI
       # open, and shows them there. False avoids these requests.
       RELEASE_CHECK_ENABLED: ${RELEASE_CHECK_ENABLED:-true}
+      # How many hosts automatic agent updates may restart at once, and how many
+      # percent of one site's hosts.
+      AGENT_UPDATE_HOSTS_AT_ONCE: ${AGENT_UPDATE_HOSTS_AT_ONCE:-1}
+      AGENT_UPDATE_SITE_PERCENT: ${AGENT_UPDATE_SITE_PERCENT:-10}
       # Pass through an optional UUID from .env or the shell. Leave it unset
       # when absent because the control plane rejects an empty UUID.
       DEFAULT_ORGANIZATION_ID:

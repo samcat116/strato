@@ -209,6 +209,12 @@ session kind; another kind of session joins by registering a receiver.
   stuck-convergence sweep. A socket close delivered after the agent has already
   reconnected elsewhere marks it `offline` in the database until the holding
   replica's next heartbeat.
+- **Replica without power or network.** It closes nothing, so both sides have to
+  notice. Agents ping their control plane every 10 seconds and reconnect after
+  an unanswered ping. PostgreSQL drops the replica's sessions after about 20
+  seconds of silence (`DatabaseSessionTimeouts`), and with them the advisory
+  locks they held. Until then an agent whose lock the replica held can't
+  register elsewhere.
 - **Deployment replacement.** The Helm chart uses the `Recreate` strategy, so
   every replica drains and stops before the replacement set starts. Two binary
   versions are not supported serving the same database together, and startup

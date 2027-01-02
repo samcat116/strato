@@ -392,6 +392,18 @@ extension Sandbox {
         setDesiredStatus(.running)
     }
 
+    /// Takes back a restore that the agent reported as failed while the sandbox
+    /// runs on, because a newer request replaces it. Otherwise the agent would try
+    /// the restore again for that request, which would fail the same way. A restore
+    /// that is under way, or tried again right now, stays. Call it before the generation advances. Does
+    /// not persist.
+    func withdrawFailedRestore() {
+        guard status == .running, observedGeneration < generation, failedGeneration == generation,
+            convergencePhase == nil
+        else { return }
+        restoreSnapshotID = nil
+    }
+
     /// Realigns desired state with observed reality after a failed operation.
     /// The convergence writer advances the generation when this returns true —
     /// same rationale as `VM.revertDesiredToObserved`:

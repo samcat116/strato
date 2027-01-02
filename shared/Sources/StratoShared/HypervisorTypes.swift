@@ -111,7 +111,8 @@ extension Strato_Agent_V1_HypervisorSupport: Codable {
         maximumMemoryBytes: Int64? = nil,
         supportsLiveMigration: Bool? = nil,
         liveMigrationEndpoint: String? = nil,
-        cpuTypes: [String]? = nil
+        cpuTypes: [String]? = nil,
+        installedVersions: [String]? = nil
     ) {
         self.init()
         self._jsonType = type
@@ -128,11 +129,12 @@ extension Strato_Agent_V1_HypervisorSupport: Codable {
         self._jsonSupportsLiveMigration = supportsLiveMigration
         self._jsonLiveMigrationEndpoint = liveMigrationEndpoint
         self._jsonCpuTypes = cpuTypes
+        self._jsonInstalledVersions = installedVersions
     }
     private enum CodingKeys: String, CodingKey {
         case type, available, accelerated, unavailabilityReason, supportsSnapshots
         case supportsVsock, supportsGuestExec, supportsVolumeIOLimits, version, minimumMemoryBytes, maximumMemoryBytes
-        case supportsLiveMigration, liveMigrationEndpoint, cpuTypes
+        case supportsLiveMigration, liveMigrationEndpoint, cpuTypes, installedVersions
     }
 
     public init(from decoder: Swift.Decoder) throws {
@@ -154,6 +156,7 @@ extension Strato_Agent_V1_HypervisorSupport: Codable {
         _jsonSupportsLiveMigration = try container.decodeIfPresent(Bool.self, forKey: .supportsLiveMigration)
         _jsonLiveMigrationEndpoint = try container.decodeIfPresent(String.self, forKey: .liveMigrationEndpoint)
         _jsonCpuTypes = try container.decodeIfPresent([String].self, forKey: .cpuTypes)
+        _jsonInstalledVersions = try container.decodeIfPresent([String].self, forKey: .installedVersions)
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -173,6 +176,7 @@ extension Strato_Agent_V1_HypervisorSupport: Codable {
         try container.encodeIfPresent(_jsonSupportsLiveMigration, forKey: .supportsLiveMigration)
         try container.encodeIfPresent(_jsonLiveMigrationEndpoint, forKey: .liveMigrationEndpoint)
         try container.encodeIfPresent(_jsonCpuTypes, forKey: .cpuTypes)
+        try container.encodeIfPresent(_jsonInstalledVersions, forKey: .installedVersions)
     }
 
 }

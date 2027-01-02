@@ -3874,6 +3874,16 @@ extension Strato_Agent_V1_HypervisorSupport {
             }
         }
     }
+    var _jsonInstalledVersions: [String]? {
+        get { hasInstalledVersions ? (installedVersions.values) : nil }
+        set {
+            if let value = newValue {
+                self.installedVersions = Strato_Agent_V1_HypervisorSupportInstalledVersionsSection.with { $0.values = value }
+            } else {
+                clearInstalledVersions()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_IdentityPolicy {

@@ -184,6 +184,88 @@ struct ResourceClassPlacementTests {
         try #require(throws: SchedulerError.self) { _ = try select(requirements, from: agents) }.description
     }
 
+    @Test("Each eligible host reports only the resources it lacks, including QEMU overhead")
+    func placementShortfalls() throws {
+        let gib: Int64 = 1 << 30
+        let wanted = VMPlacementRequirements(cpu: 1, memory: gib, disk: 4 * gib)
+        func candidate(_ name: String, cpu: Int = 1, memory: Int64 = 2 << 30, disk: Int64 = 4 << 30)
+            -> SchedulableAgent
+        {
+            SchedulerServiceTests().createTestAgent(
+                id: name, name: name, availableCPU: cpu, availableMemory: memory,
+                totalDisk: 8 * gib, availableDisk: disk, physicalFreeDisk: 8 * gib)
+        }
+
+        let full = candidate("thin", disk: 0)
+        let reason = try refusal(
+            wanted,
+            from: [
+                candidate("cores", cpu: 0), candidate("ram", memory: gib), full,
+                candidate("small", cpu: 0, memory: gib, disk: gib),
+                SchedulerServiceTests().createTestAgent(name: "excluded", availableCPU: 0, status: .offline),
+            ])
+        let cpu = "CPU 0 vCPU free, needs 1 vCPU"
+        let memory = "memory 1 GiB free, needs 1.5 GiB"
+        let details = reason.replacingOccurrences(
+            of: "No agent has sufficient resources. Resource class=guaranteed. ", with: "")
+        #expect(
+            details.components(separatedBy: "; ").sorted() == [
+                "cores: \(cpu)",
+                "ram: \(memory)",
+                "small: \(cpu), \(memory), disk 1 GiB free, needs 4 GiB",
+                "thin: disk 0 B free, needs 4 GiB",
+            ])
+        // Overcommitted thin volumes leave zero allocatable disk even if physical
+        // space remains. A workload without a local disk can still use the host.
+        #expect(try select(VMPlacementRequirements(cpu: 1, memory: gib, disk: 0), from: [full]) == "thin")
+        let fits = candidate("fits", memory: 1536 << 20)
+        #expect(try select(wanted, from: [fits]) == "fits")
+        let race = SchedulerError.insufficientResources(required: wanted, available: [fits])
+        #expect(race.description == "No agent has sufficient resources. Resource class=guaranteed.")
+    }
+
+    @Test("A fractional CPU claim and a one-byte disk shortage stay visible")
+    func smallShortfalls() throws {
+        let agent = host("fractional").subtractingReservations(
+            ReservationAmounts(memory: 0, disk: 0, cpuMicroUnits: 875_000))
+        let reason = try refusal(requirements(), from: [host("unsupported", supported: false), agent])
+        #expect(reason.hasSuffix("fractional: CPU 0.125 vCPU free, needs 0.25 vCPU"))
+        #expect(!reason.contains("unsupported"))
+        let disk = SchedulerServiceTests().createTestAgent(totalDisk: 1 << 30, availableDisk: (1 << 30) - 1)
+        let diskReason = try refusal(VMPlacementRequirements(cpu: 1, memory: 1024, disk: 1 << 30), from: [disk])
+        #expect(diskReason.contains("disk 1073741823 B free, needs 1073741824 B"))
+    }
+
+    @Test("Capacity failures include both raw shortages and hosts exhausted by reservations")
+    func mixedReservationShortfalls() async throws {
+        let logger = Logger(label: "mixed-shortfalls")
+        let scheduler = SchedulerService(logger: logger)
+        let coordination = CoordinationService(store: InMemoryCoordinationStore(), logger: logger)
+        let wanted = try requirements(.guaranteed)
+        let reserved = host("reserved")
+        _ = try await scheduler.selectAndReserveAgent(
+            requirements: wanted, vmId: "first", from: [reserved], coordination: coordination)
+        let outside = SchedulerServiceTests().createTestAgent(name: "outside", availableCPU: 0)
+        do {
+            _ = try await scheduler.selectAndReserveAgent(
+                requirements: wanted, vmId: "second", from: [host("full", availableCPU: 0), reserved, outside],
+                coordination: coordination)
+            Issue.record("Both eligible hosts lack CPU")
+        } catch let error as SchedulerError {
+            #expect(error.description.hasSuffix("full, reserved: CPU 0 vCPU free, needs 1 vCPU"))
+            #expect(!error.description.contains("outside"))
+        }
+    }
+
+    @Test("Repeated shortfalls share a description and large fleets have bounded output")
+    func boundedShortfalls() throws {
+        let hosts = (0..<500).map { host("host-\($0)", availableCPU: 0) }
+        let reason = try refusal(requirements(.guaranteed), from: hosts)
+        #expect(reason.utf8.count <= 2048)
+        #expect(reason.contains("more hosts"))
+        #expect(reason.components(separatedBy: "CPU 0 vCPU").count == 2)
+    }
+
     @Test func fourBurstableWorkloadsShareOneCPUAndGuaranteedStaysOneToOne() throws {
         for (policy, fits) in [(WorkloadResourceClassPolicy.burstable, 4), (.guaranteed, 1)] {
             let wanted = try requirements(policy)
@@ -196,7 +278,8 @@ struct ResourceClassPlacementTests {
             #expect(agent.availableCPUMicroUnits == 0)
             let reason = try refusal(wanted, from: [agent])
             #expect(reason.contains("Resource class=\(policy.kind.protocolValue)"))
-            #expect(reason.contains("physicalCPUMicroUnits=\(wanted.effectiveCPU)"))
+            let needed = fits == 4 ? "0.25" : "1"
+            #expect(reason.hasSuffix("host: CPU 0 vCPU free, needs \(needed) vCPU"))
         }
     }
 

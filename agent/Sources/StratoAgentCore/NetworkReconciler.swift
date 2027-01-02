@@ -1216,10 +1216,9 @@ extension NetworkReconciler {
         var failures: [ReconcileStepFailure] = []
 
         for desired in topology.switches {
-            let owners = switchOwners(desired.name, in: networks)
             if let failure = await observeAttempt(
                 logger, "ensure switch \(desired.name)",
-                affectedNetworkIds: owners,
+                affectedNetworkIds: switchOwners(desired.name, in: networks),
                 {
                     try await actuator.ensureSwitch(desired)
                 })
@@ -1230,7 +1229,7 @@ extension NetworkReconciler {
             if let metadata = desired.serviceLocalPort,
                 let failure = await observeAttempt(
                     logger, "ensure metadata port \(metadata.name)",
-                    affectedNetworkIds: owners,
+                    affectedNetworkIds: switchOwners(desired.name, in: networks),
                     {
                         try await actuator.ensureServiceLocalPort(metadata)
                     })
@@ -1240,7 +1239,7 @@ extension NetworkReconciler {
             if let resolver = desired.resolverPort,
                 let failure = await observeAttempt(
                     logger, "ensure resolver port \(resolver.name)",
-                    affectedNetworkIds: owners,
+                    affectedNetworkIds: switchOwners(desired.name, in: networks),
                     {
                         try await actuator.ensureServiceLocalPort(resolver)
                     })
@@ -1257,11 +1256,9 @@ extension NetworkReconciler {
 
         var withdrawnUplinks = Set<String>()
         for router in topology.routers {
-            let affectedRouterIDs = routerOwners(router.name, in: networks)
-            let affectedUplinkIDs = uplinkOwners(router, in: networks)
             if let failure = await observeAttempt(
                 logger, "ensure router \(router.name)",
-                affectedNetworkIds: affectedRouterIDs,
+                affectedNetworkIds: routerOwners(router.name, in: networks),
                 {
                     try await actuator.ensureRouter(router)
                 })
@@ -1286,7 +1283,7 @@ extension NetworkReconciler {
             var uplink = UplinkState.unavailable
             if let failure = await observeAttempt(
                 logger, "ensure uplink for \(router.name)",
-                affectedNetworkIds: affectedUplinkIDs,
+                affectedNetworkIds: uplinkOwners(router, in: networks),
                 {
                     uplink = try await actuator.ensureUplink(for: router)
                 })
@@ -1301,7 +1298,7 @@ extension NetworkReconciler {
             {
                 if let failure = await observeAttempt(
                     logger, "remove uplink routes from \(router.name)",
-                    affectedNetworkIds: affectedUplinkIDs,
+                    affectedNetworkIds: uplinkOwners(router, in: networks),
                     {
                         try await actuator.removeUplinkRoutes(for: router)
                     })
@@ -1319,7 +1316,7 @@ extension NetworkReconciler {
                     ReconcileStepFailure(
                         message: "No detectable host uplink for \(router.name); SNAT is not realized",
                         classification: .blocked,
-                        affectedNetworkIds: affectedUplinkIDs))
+                        affectedNetworkIds: uplinkOwners(router, in: networks)))
                 continue
             }
             for subnet in router.snatSubnets {

@@ -428,6 +428,7 @@ struct SandboxController: RouteCollection {
             on: req.db, app: req.application
         ) { @Sendable db in
             sandbox.suspensionAfterSnapshotId = nil
+            sandbox.withdrawFailedRestore()
             switch requested {
             case true?:
                 try await SandboxSuspensionService.admitSuspension(sandbox, on: db)
@@ -467,6 +468,7 @@ struct SandboxController: RouteCollection {
             .reboot, on: sandbox, actor: actor, dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable db in
+            sandbox.withdrawFailedRestore()
             try await SandboxSuspensionService.admitWake(sandbox, on: db)
             sandbox.setDesiredStatus(.running)
         }

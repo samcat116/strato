@@ -98,6 +98,61 @@ public actor DesiredStatePoller<PollClock: Clock> where PollClock.Duration == Du
     private static var maximumBackoff: Duration { .seconds(30) }
 
     private var lastETag: String?
+    private var conditionalFetch: Task<DesiredStatePollResponse, any Error>?
+    private var fullRefreshRequested = false
+
+    // Each registration owns one poller. Retain only identities, never an
+    // old desired payload or permission to replay its membership writes.
+    private struct PendingPort: Hashable {
+        let vmID: String
+        let generation: Int64
+        let interfaceID: String
+    }
+
+    private var awaitingAttachment = Set<PendingPort>()
+    private var refreshed = Set<PendingPort>()
+
+    /// Called on the desired-state lane after the network pass, before the
+    /// VM lane starts. Duplicate full deliveries cannot rearm a blocked port.
+    public func noteMembershipPass(vms: [DesiredVMState], observations: [ObservedPortMembershipState]) {
+        let blocked = Set(
+            observations.compactMap { row -> String? in
+                guard row.status == .error, row.optionalFailureClassification == .blocked,
+                    !row.hasLastError || row.lastError == "logical switch port \(row.portName) does not exist yet"
+                else { return nil }
+                return row.interfaceID
+            })
+        awaitingAttachment.removeAll(keepingCapacity: true)
+        guard !blocked.isEmpty else {
+            refreshed.removeAll()
+            return
+        }
+        for vm in vms {
+            for nic in vm.spec.networks.values
+            where nic.hasInterfaceID && blocked.contains(nic.interfaceID) {
+                awaitingAttachment.insert(
+                    PendingPort(vmID: vm.vmID, generation: vm.generation, interfaceID: nic.interfaceID))
+            }
+        }
+        refreshed.formIntersection(awaitingAttachment)
+    }
+
+    /// A locally applied NIC can change OVN without changing the server's
+    /// ETag. Interrupt only the conditional wait and let the ordinary poll
+    /// loop fetch fresh, session-authorized intent. One request covers all
+    /// newly evidenced ports, even if the next pass remains blocked.
+    public func refreshAppliedMemberships(_ vms: [ObservedVMState]) {
+        guard !awaitingAttachment.isEmpty else { return }
+        for vm in vms where vm.hasAppliedNetworkInterfaceIds && vm.optionalFailedGeneration != vm.observedGeneration {
+            for id in vm.appliedNetworkInterfaceIds.values {
+                let key = PendingPort(vmID: vm.vmID, generation: vm.observedGeneration, interfaceID: id)
+                guard awaitingAttachment.contains(key), refreshed.insert(key).inserted else { continue }
+                fullRefreshRequested = true
+                conditionalFetch?.cancel()
+            }
+        }
+    }
+
     /// Advances only after a request without a validator receives and decodes
     /// a full desired-state payload. Internal visibility lets focused tests
     /// assert the backstop clock directly.
@@ -180,13 +235,32 @@ public actor DesiredStatePoller<PollClock: Clock> where PollClock.Duration == Du
         // A failed decode drops the ETag. Even before the interval elapses the
         // next request is therefore unconditional, and a valid response to it
         // must advance the full-refetch clock.
-        let ifNoneMatch = fullRefetchDue ? nil : lastETag
+        let ifNoneMatch = fullRefetchDue || fullRefreshRequested ? nil : lastETag
+        if fullRefreshRequested {
+            // A failed forced fetch must retry unconditionally after backoff.
+            lastETag = nil
+            fullRefreshRequested = false
+        }
         let unconditional = ifNoneMatch == nil
 
         let response: DesiredStatePollResponse
         do {
-            response = try await fetch(ifNoneMatch)
+            if let ifNoneMatch {
+                let request = Task { [fetch] in try await fetch(ifNoneMatch) }
+                conditionalFetch = request
+                defer { conditionalFetch = nil }
+                response = try await withTaskCancellationHandler {
+                    try await request.value
+                } onCancel: {
+                    request.cancel()
+                }
+                // Cancellation can race with a successful HTTP response.
+                guard !fullRefreshRequested, !Task.isCancelled else { return }
+            } else {
+                response = try await fetch(nil)
+            }
         } catch {
+            if Task.isCancelled || (!unconditional && fullRefreshRequested) { return }
             await backOff(after: .transport(error))
             return
         }

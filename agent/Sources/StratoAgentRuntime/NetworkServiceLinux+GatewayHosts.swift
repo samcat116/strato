@@ -91,6 +91,7 @@ extension NetworkServiceLinux {
             case .delete(let uuid):
                 try await ovnManager.deleteGatewayChassis(uuid: uuid)
             case .update(let uuid, let target):
+                defer { forgetPassRead(\.gatewayChassis) }
                 try await ovnManager.updateGatewayChassis(uuid: uuid, Self.gatewayChassis(target, onPort: portName))
             case .create(let target):
                 _ = try await ovnManager.createGatewayChassis(
@@ -113,10 +114,11 @@ extension NetworkServiceLinux {
     private static let gatewaySourceSite = "site"
 
     func gatewayChassisBindings(of port: OVNLogicalRouterPort) async throws -> [GatewayChassisBinding] {
-        let refs = Set(port.gateway_chassis ?? [])
-        guard let ovnManager, !refs.isEmpty else { return [] }
-        return try await ovnManager.getGatewayChassis().compactMap { row in
-            guard let uuid = row.uuid, refs.contains(uuid) else { return nil }
+        guard let ovnManager else { return [] }
+        return try await passRows(\.gatewayChassis, port.gateway_chassis, uuid: \.uuid) {
+            try await ovnManager.getGatewayChassis()
+        }.compactMap { row in
+            guard let uuid = row.uuid else { return nil }
             return GatewayChassisBinding(
                 uuid: uuid, managed: Self.isManaged(row.external_ids),
                 target: GatewayChassisTarget(

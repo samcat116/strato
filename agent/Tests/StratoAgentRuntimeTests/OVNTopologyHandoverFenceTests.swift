@@ -337,11 +337,32 @@ final class OVNTopologyHandoverFenceTests {
             _ = try await observer.createPortGroup(
                 OVNPortGroup(
                     name: OVNNaming.dropPortGroupName,
-                    external_ids: ["strato-managed": "true", NetworkServiceLinux.generationKey: "1"]))
-            _ = try await observer.createLogicalSwitchPort(
+                    external_ids: [
+                        "strato-managed": "true",
+                        NetworkServiceLinux.generationKey: String(SecurityGroupACLBuilder.dropGroupRevision),
+                        NetworkServiceLinux.builderRevisionKey: String(SecurityGroupACLBuilder.aclSchemaRevision),
+                    ]))
+            let membership = DesiredPortMembership(interfaceId: UUID(), portName: "vm-port", securityGroupIds: [])
+            let before = await a.reconcile([n1], epoch: 1, memberships: [membership])
+            #expect(before.portMemberships?.first?.optionalFailureClassification == .blocked)
+            #expect(before.portMemberships?.first?.hasLastError == false)
+
+            let portID = try await observer.createLogicalSwitchPort(
                 OVNLogicalSwitchPort(name: "vm-port"), onSwitch: OVNNaming.switchName(networkId: n1.networkUUID))
 
-            let membership = DesiredPortMembership(interfaceId: UUID(), portName: "vm-port", securityGroupIds: [])
+            // A stamp without the mandatory deny ACLs is not sufficient.
+            await #expect(throws: ConvergenceError.self) {
+                try await a.joinSecurityGroups(
+                    portName: "vm-port", portUUID: portID, groupIds: [], metadataDenied: false)
+            }
+            let unready = await a.reconcile([n1], epoch: 1, memberships: [membership])
+            #expect(unready.portMemberships?.first?.status == .error)
+            let drop = try #require(
+                SecurityGroupReconciler.plan(securityGroups: []).plans.first { $0.name == OVNNaming.dropPortGroupName })
+            #expect(try await b.ensurePortGroup(drop))
+            let repaired = try await observer.getPortGroup(named: drop.name)
+            #expect(repaired?.acls?.count == drop.acls.count)
+
             let outcome = await a.reconcile([n1], epoch: 1, memberships: [membership])
 
             #expect(outcome.networks?.first?.failureClassification == .blocked)
@@ -434,6 +455,7 @@ final class RealNorthbound: @unchecked Sendable {
     private var managers: [OVNManager] = []
 
     var socketPath: String { directory.appendingPathComponent("nb.sock").path }
+    var logPath: String { directory.appendingPathComponent("log").path }
     private var databasePath: String { directory.appendingPathComponent("nb.db").path }
 
     /// Runs `body` with a server, and stops it whether or not `body` throws.
@@ -480,7 +502,7 @@ final class RealNorthbound: @unchecked Sendable {
         process.arguments = [
             "--remote=punix:\(socketPath)",
             "--unixctl=\(directory.appendingPathComponent("ctl").path)",
-            "--log-file=\(directory.appendingPathComponent("log").path)",
+            "--log-file=\(logPath)",
             "-vfile:info", "-vconsole:off",
             databasePath,
         ]
@@ -545,6 +567,12 @@ final class RealNorthbound: @unchecked Sendable {
     func transact(_ operation: String) async throws {
         try await Self.run(
             "/usr/bin/ovsdb-client", ["transact", "unix:\(socketPath)", #"["OVN_Northbound",\#(operation)]"#])
+    }
+
+    /// One command for the running server.
+    func control(_ command: [String]) async throws {
+        try await Self.run(
+            "/usr/bin/ovs-appctl", ["-t", directory.appendingPathComponent("ctl").path] + command)
     }
 
     private func shutDown() async {

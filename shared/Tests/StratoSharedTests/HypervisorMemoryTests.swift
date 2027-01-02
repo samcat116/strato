@@ -17,6 +17,17 @@ struct HypervisorMemoryTests {
         #expect(try JSONDecoder().decode(HypervisorSupport.self, from: JSONEncoder().encode(support)) == support)
     }
 
+    @Test("Every installed version survives a stored report, and an older report has none")
+    func installedVersions() throws {
+        for versions in [["1.19.0", "1.16.2"], nil] {
+            let support = HypervisorSupport(
+                type: .firecracker, available: true, accelerated: true, version: "1.19.0", installedVersions: versions)
+            let stored = try JSONDecoder().decode(HypervisorSupport.self, from: JSONEncoder().encode(support))
+            #expect(stored == support)
+            #expect(stored._jsonInstalledVersions == versions)
+        }
+    }
+
     @Test("Older reports decode but cannot promise Apple memory support")
     func legacyReport() throws {
         let data = Data(#"{"type":"apple_virtualization","available":true,"accelerated":true}"#.utf8)

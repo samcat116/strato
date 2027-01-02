@@ -504,6 +504,7 @@ final class SandboxSnapshotTests {
         app: Application,
         named name: String,
         firecrackerVersion: String? = "1.7.0",
+        installedVersions: [String]? = nil,
         cpuModel: String? = "TestCPU 3000",
         architecture: CPUArchitecture? = CPUArchitecture.current,
         protocolMajor: Int = Int(AgentProtocolCompatibility.major),
@@ -517,7 +518,7 @@ final class SandboxSnapshotTests {
             hypervisors: [
                 HypervisorSupport(
                     type: .firecracker, available: true, accelerated: true,
-                    version: firecrackerVersion)
+                    version: firecrackerVersion, installedVersions: installedVersions)
             ],
             protocolMajor: protocolMajor,
             protocolCapabilities: protocolCapabilities,
@@ -902,6 +903,109 @@ final class SandboxSnapshotTests {
             let stored = try await Sandbox.find(sandbox.id, on: app.db)
             #expect(stored?.restoreGeneration == 1)
             #expect(stored?.restoreSnapshotID == compatible.id)
+        }
+    }
+
+    @Test("A host that still has an older Firecracker restores a snapshot of that version from another host")
+    func crossAgentRestoreInOlderFirecracker() async throws {
+        try await withSnapshotTestApp { app, user, _, sandbox, token in
+            sandbox.hypervisorId = try await registerMobilityAgent(
+                app: app, named: "updated", firecrackerVersion: "1.19.0", installedVersions: ["1.19.0", "1.16.2"])
+            sandbox.setStatus(.stopped)
+            sandbox.observedGeneration = 1
+            sandbox.generation = 1
+            try await sandbox.save(on: app.db)
+
+            for (version, status) in [("1.17.0", HTTPStatus.conflict), ("v1.16.2", .accepted)] {
+                let snapshot = try await seedExportedSnapshot(
+                    app: app, user: user, sandbox: sandbox, agentId: "some-other-agent", firecrackerVersion: version)
+                try await app.test(
+                    .POST,
+                    "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)/restore"
+                ) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == status)
+                    if status == .conflict { #expect(res.body.string.contains("has 1.19.0 and 1.16.2")) }
+                }
+            }
+        }
+    }
+
+    @Test("A restore in place is refused at once when the host lacks the Firecracker that the snapshot needs")
+    func inPlaceRestoreWithoutItsFirecracker() async throws {
+        try await withSnapshotTestApp { app, user, _, sandbox, token in
+            let agentID = try await registerMobilityAgent(
+                app: app, named: "updated", firecrackerVersion: "1.19.0", installedVersions: ["1.19.0", "1.18.0"])
+            sandbox.hypervisorId = agentID
+            sandbox.setStatus(.running)
+            sandbox.observedGeneration = 1
+            sandbox.generation = 1
+            try await sandbox.save(on: app.db)
+
+            let versions: [(String?, HTTPStatus)] = [
+                ("1.16.2", .conflict),
+                // In 1.18.0. Only the host can tell about the other two.
+                ("1.17.0", .accepted), ("1.99.0", .accepted), (nil, .accepted),
+            ]
+            var restores: Int64 = 0
+            for (version, status) in versions {
+                let snapshot = try await seedExportedSnapshot(
+                    app: app, user: user, sandbox: sandbox, agentId: agentID, firecrackerVersion: version)
+                try await app.test(
+                    .POST,
+                    "/api/sandboxes/\(sandbox.id!.uuidString)/snapshots/\(snapshot.id!.uuidString)/restore"
+                ) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    #expect(res.status == status, "\(version ?? "no version")")
+                    if status == .conflict {
+                        #expect(
+                            res.body.string.contains(
+                                "needs Firecracker 1.16.2, and agent 'updated' has 1.19.0 and 1.18.0"))
+                    }
+                }
+                if status == .accepted { restores += 1 }
+                #expect(try await Sandbox.find(sandbox.id, on: app.db)?.restoreGeneration == restores)
+            }
+        }
+    }
+
+    @Test(
+        "A stop or a restart replaces a restore that the agent refused, and not one that is under way",
+        arguments: ["stop", "restart"],
+        [
+            (failed: true, phase: nil, replaced: true), (failed: false, phase: "restore", replaced: false),
+            // The agent tries again, and still reports the last failure.
+            (failed: true, phase: "restore", replaced: false),
+        ] as [(failed: Bool, phase: String?, replaced: Bool)])
+    func replaceRefusedRestore(
+        route: String, restore: (failed: Bool, phase: String?, replaced: Bool)
+    ) async throws {
+        try await withSnapshotTestApp { app, _, _, sandbox, token in
+            _ = try await placeOnCapableAgent(app: app, sandbox: sandbox, status: .running)
+            let snapshotID = UUID()
+            sandbox.requestRestore(snapshotID: snapshotID)
+            sandbox.observedGeneration = 1
+            sandbox.generation = 2
+            sandbox.convergencePhase = restore.phase
+            if restore.failed {
+                sandbox.lastError = "this was saved by Firecracker 1.16.2"
+                sandbox.failedGeneration = 2
+            }
+            try await sandbox.save(on: app.db)
+
+            try await app.test(.POST, "/api/sandboxes/\(sandbox.id!)/\(route)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .accepted)
+            }
+            let stored = try #require(try await Sandbox.find(sandbox.id, on: app.db))
+            #expect(stored.generation == 3)
+            #expect(stored.desiredStatus == (route == "stop" ? .stopped : .running))
+            #expect(stored.restoreSnapshotID == (restore.replaced ? nil : snapshotID))
+            // The next restore still counts on, so the agent sees it as a new one.
+            #expect(stored.restoreGeneration == 1)
         }
     }
 

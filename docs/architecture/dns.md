@@ -302,8 +302,13 @@ namespace has only link-local addresses and no egress.
   the interface's value, so a host with `net.ipv4.conf.all.rp_filter=1` drops
   every guest query. `HostPreflight` reports that as an advisory check and does
   not change it.
-- **Repair.** Each sync compares the host's addresses, rules, and default routes
-  with what the port was built for (`ResolverHostNetwork`) and runs the whole
+- **MAC address.** OVN tells guests a fixed address for the port (`02:03:…`), and
+  the host drops what they send if the interface has another one. udev gives new
+  interfaces an address of its own, sometimes after the agent's setup. The address
+  is therefore also in the port's `mac` setting, and Open vSwitch puts it back
+  when something changes it.
+- **Repair.** Each sync compares the host's addresses, MAC address, rules, and default
+  routes with what the port was built for (`ResolverHostNetwork`) and runs the whole
   setup again if anything is missing. This covers a host restart, after which
   the OVS port returns with a new, unconfigured interface.
 

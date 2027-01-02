@@ -147,11 +147,14 @@ struct HypervisorProbeTests {
     @Test("stampingFirecrackerVersion only touches the Firecracker entry")
     func stampingTargetsFirecrackerOnly() throws {
         let reports = HypervisorProbe.probeAll(libvirt: libvirtOK, firecrackerBinaryPath: executableBinary)
-        let stamped = HypervisorProbe.stampingFirecrackerVersion(reports, version: "1.7.0")
+        let stamped = HypervisorProbe.stampingFirecrackerVersion(
+            reports, version: "1.7.0", installedVersions: ["1.7.0", "1.6.0"])
         let firecracker = try #require(stamped.first { $0.type == .firecracker })
         let qemu = try #require(stamped.first { $0.type == .qemu })
         #expect(firecracker.version == "1.7.0")
+        #expect(firecracker.installedVersions.values == ["1.7.0", "1.6.0"])
         #expect(!qemu.hasVersion)
+        #expect(!qemu.hasInstalledVersions)
         // Nil leaves the reports untouched.
         #expect(HypervisorProbe.stampingFirecrackerVersion(reports, version: nil) == reports)
     }

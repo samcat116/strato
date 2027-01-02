@@ -1,4 +1,5 @@
 #if os(Linux)
+import Foundation
 import StratoAgentCore
 import StratoShared
 import Testing
@@ -8,6 +9,34 @@ import Testing
 @Suite("NAT64 upstream watch")
 struct NAT64ReadinessTests {
     private let route = #"[{"dst":"default","dev":"eth0"}]"#
+
+    @Test("A delayed prepare cannot roll back placement while both translators are authorized")
+    func delayedPrepare() async throws {
+        let service = NetworkServiceLinux(logger: .init(label: "test"))
+        let id = UUID()
+        let a = UUID()
+        let b = UUID()
+        var placed = DesiredSiteUplink(
+            type: .lan, gatewayCIDR: "192.0.2.1/24", addressPools: [],
+            gatewayHosts: [SiteUplinkGatewayHost(agentId: b, name: "b")],
+            hosts: [
+                SiteUplinkHost(agentId: a, name: "a", chassisName: "ovn-a"),
+                SiteUplinkHost(agentId: b, name: "b", chassisName: "ovn-b"),
+            ])
+        placed.translation.managed = true
+        placed.translation.runTranslator = true
+        await service.recordPlacement(placed, network: id)
+        var prepare = placed
+        prepare.gatewayHosts.values = [SiteUplinkGatewayHost(agentId: a, name: "a")]
+        var network = DesiredNetworkState(
+            networkId: id, name: "test", subnet: "10.1.0.0/24", gateway: "10.1.0.1",
+            routerKey: "test", externalAccess: true, generation: 1)
+        let stale = await service.acceptedUplink(prepare, networks: [network], authoritative: true)
+        #expect(stale?.gatewayChassisNames == ["ovn-b"])
+        network.generation = 3
+        let newer = await service.acceptedUplink(prepare, networks: [network], authoritative: true)
+        #expect(newer?.gatewayChassisNames == ["ovn-a"])
+    }
 
     @Test("A lost route fails the next check even with a working tunnel", arguments: [true, false])
     func lossAndRecovery(lan: Bool) async {
@@ -87,6 +116,11 @@ struct NAT64ReadinessTests {
 }
 
 extension NetworkServiceLinux {
+    fileprivate func recordPlacement(_ site: DesiredSiteUplink, network: UUID) {
+        siteUplink = site
+        _ = networkGenerationLedger.accept(networkID: network, generation: 2)
+    }
+
     fileprivate func prepareTranslator(lan: Bool) {
         var site = DesiredSiteUplink(
             type: lan ? .lan : .bgp, gatewayCIDR: "192.0.2.1/24", addressPools: [], gatewayHosts: [])

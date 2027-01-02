@@ -255,6 +255,12 @@ spec:
             - name: RELEASE_CHECK_ENABLED
               # On unless it is false, also for values from before this setting.
               value: "{{ ne (toString .Values.strato.releaseCheckEnabled) "false" }}"
+            {{- with .Values.strato.agentUpdates }}
+            - name: AGENT_UPDATE_HOSTS_AT_ONCE
+              value: {{ .hostsAtOnce | default 1 | quote }}
+            - name: AGENT_UPDATE_SITE_PERCENT
+              value: {{ .sitePercent | default 10 | quote }}
+            {{- end }}
             # Enable Secure session cookies + HSTS only when browsers reach us over
             # HTTPS. Derived from the resolved WebAuthn origin's scheme so it tracks
             # exactly what that origin considers HTTPS — including an explicit

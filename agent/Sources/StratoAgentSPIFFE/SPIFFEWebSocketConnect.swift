@@ -134,9 +134,9 @@ public enum SPIFFEWebSocketConnector {
 
         let upgradePromise = eventLoop.makePromise(of: Void.self)
         let bootstrap = ClientBootstrap(group: eventLoopGroup)
-            .channelOption(ChannelOptions.socket(SocketOptionLevel(IPPROTO_TCP), TCP_NODELAY), value: 1)
             .channelInitializer { channel in
                 do {
+                    try SPIFFEPeerLink.setSocketOptions(on: channel)
                     let tlsHandler: NIOSSLClientHandler
                     do {
                         tlsHandler = try NIOSSLClientHandler(

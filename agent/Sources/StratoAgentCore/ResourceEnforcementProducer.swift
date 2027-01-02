@@ -72,6 +72,26 @@ public struct ResourceEnforcementProducer: Sendable {
             && !record.hasFailedGeneration && !record.hasFailureClassification
     }
 
+    /// The applications that this report shows as running at their generation.
+    /// A workload the report names more than once proves nothing.
+    ///
+    /// Reads each observation once, however many applications there are.
+    public static func acknowledgeable(
+        _ applications: some Sequence<Application>, vms: [ObservedVMState], sandboxes: [ObservedSandboxState]
+    ) -> Set<Key> {
+        let vms = Dictionary(grouping: vms) { UUID(uuidString: $0.vmID) }
+        let sandboxes = Dictionary(grouping: sandboxes) { UUID(uuidString: $0.sandboxID) }
+        return Set(
+            applications.filter { application in
+                if application.key.kind == .vm {
+                    guard let records = vms[application.key.id], records.count == 1 else { return false }
+                    return canAcknowledge(records[0], application: application)
+                }
+                guard let records = sandboxes[application.key.id], records.count == 1 else { return false }
+                return canAcknowledge(records[0], application: application)
+            }.map(\.key))
+    }
+
     public func capture() -> Capture { Capture(revision: revision, applications: applications) }
 
     /// The caller fences manifest identity as well as both raw accounting
