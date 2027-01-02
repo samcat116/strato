@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import json
+import math
 import time
 from contextlib import suppress
 
@@ -27,7 +28,12 @@ async def exchange(reader, writer, timeout):
                 return "eof", None
             if not line.endswith(b"\n"):
                 return "truncated", None
-            return "reply", line.rstrip(b"\n").decode()
+            label = line[:-1]
+            if not label.isalnum():
+                return "invalid", None
+            return "reply", label.decode("ascii")
+    except ValueError:  # StreamReader line limit exceeded.
+        return "invalid", None
     except ConnectionResetError:
         return "reset", None
     except TimeoutError:
@@ -45,12 +51,15 @@ async def probe(args, flow, end):
                 asyncio.open_connection(args.host, args.port), args.timeout
             )
         except OSError as error:
-            print(json.dumps(dict(flow=flow, start=started, connect=type(error).__name__)), flush=True)
+            result = dict(flow=flow, start=started, at=time.time(), connect=type(error).__name__)
+            print(json.dumps(result), flush=True)
             if flow != "new":
                 return
         else:
             try:
-                while time.monotonic() < end:
+                # Record every connection started in the sampling window,
+                # even when the handshake finishes after it closes.
+                while True:
                     sent = time.time()
                     event, backend = await exchange(reader, writer, args.timeout)
                     print(json.dumps(dict(flow=flow, start=started, sent=sent, at=time.time(),
@@ -58,6 +67,8 @@ async def probe(args, flow, end):
                     if flow == "new" or event != "reply":
                         break
                     await asyncio.sleep(0.25)
+                    if time.monotonic() >= end:
+                        break
             finally:
                 writer.close()
                 with suppress(ConnectionError, TimeoutError):
@@ -76,9 +87,13 @@ async def main():
     parser.add_argument("--seconds", type=int, default=60)
     parser.add_argument("--timeout", type=float, default=8)
     args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("port must be between 1 and 65535")
+    if args.seconds <= 0 or not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error("seconds and timeout must be positive and finite")
     if args.mode == "serve":
-        if not args.label or not args.label.isalnum():
-            parser.error("serve requires an alphanumeric --label")
+        if not args.label or not args.label.isascii() or not args.label.isalnum():
+            parser.error("serve requires an ASCII alphanumeric --label")
         server = await asyncio.start_server(
             lambda r, w: echo(r, w, args.label), args.host, args.port
         )

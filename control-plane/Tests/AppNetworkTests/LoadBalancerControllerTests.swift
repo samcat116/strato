@@ -246,18 +246,6 @@ final class LoadBalancerControllerTests {
             }
             let backend = try #require(try await LoadBalancerBackend.query(on: app.db).first())
             let removal = "\(path)/backends/\(try backend.requireID())"
-            for query in ["?drain=true", "?drainTimeoutSeconds=10", ""] {
-                try await app.test(.DELETE, removal + query) { request in
-                    request.headers.bearerAuthorization = BearerAuthorization(token: token)
-                    if query.isEmpty { try request.content.encode(["drain": true]) }
-                } afterResponse: { response in
-                    #expect(response.status == .badRequest)
-                    #expect(response.body.string.contains("draining"))
-                }
-                let unchanged = try #require(try await LoadBalancer.find(id, on: app.db))
-                #expect(unchanged.generation == 5)
-                #expect(try await LoadBalancerBackend.query(on: app.db).count() == 1)
-            }
             try await app.test(.DELETE, removal) { request in
                 request.headers.bearerAuthorization = BearerAuthorization(token: token)
             } afterResponse: { response in

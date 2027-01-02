@@ -1,10 +1,16 @@
 """Exercise the lab probe against disposable loopback TCP sockets on Linux."""
 import asyncio
+import io
+import json
 import socket
 import struct
 import unittest
 
-from lb_tcp import echo, exchange
+from contextlib import redirect_stdout
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from lb_tcp import echo, exchange, probe
 
 
 class TCPTests(unittest.IsolatedAsyncioTestCase):
@@ -19,11 +25,15 @@ class TCPTests(unittest.IsolatedAsyncioTestCase):
                 writer.get_extra_info("socket").setsockopt(
                     socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
                 )
+            elif mode == "invalid":
+                writer.write(b"\xff\n")
+            elif mode == "truncated":
+                writer.write(b"A")
             elif mode == "timeout":
                 await reader.read()
             writer.close()
 
-        for mode in ("reset", "timeout", "eof", "reply"):
+        for mode in ("reset", "timeout", "eof", "invalid", "truncated", "reply"):
             handler = backend if mode != "reply" else lambda r, w: echo(r, w, "A")
             async with await asyncio.start_server(handler, "127.0.0.1", 0) as server:
                 reader, writer = await asyncio.open_connection(*server.sockets[0].getsockname())
@@ -33,3 +43,18 @@ class TCPTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(result, (mode, "A" if mode == "reply" else None))
                 finally:
                     writer.close()
+
+    async def test_late_handshake_still_records_the_result(self):
+        async with await asyncio.start_server(
+            lambda r, w: echo(r, w, "A"), "127.0.0.1", 0
+        ) as server:
+            host, port = server.sockets[0].getsockname()
+            args = SimpleNamespace(host=host, port=port, timeout=1)
+            output = io.StringIO()
+            with patch("lb_tcp.time") as clock, redirect_stdout(output):
+                clock.monotonic.side_effect = [0, 2]
+                clock.time.side_effect = [10, 12, 13]
+                await probe(args, "new", end=1)
+            self.assertEqual(json.loads(output.getvalue()), dict(
+                flow="new", start=10, sent=12, at=13, event="reply", backend="A"
+            ))

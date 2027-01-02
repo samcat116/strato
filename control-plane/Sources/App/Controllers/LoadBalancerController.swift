@@ -316,13 +316,6 @@ struct LoadBalancerController: RouteCollection {
         let loadBalancer = try await find(req, action: "loadbalancer:update")
         let loadBalancerID = try loadBalancer.requireID()
         let backendID = try req.requireUUIDParameter("backendId", reason: "Invalid backend ID")
-        // Never downgrade a requested drain to immediate removal. This endpoint
-        // supports only an option-free DELETE until the dataplane can drain.
-        guard req.url.query?.isEmpty != false, (req.body.data?.readableBytes ?? 0) == 0 else {
-            throw Abort(
-                .badRequest,
-                reason: "Backend deletion accepts no query or body. Connection draining and TCP reset are unsupported.")
-        }
         guard
             let _ = try await LoadBalancerBackend.query(on: req.db)
                 .filter(\.$id == backendID)

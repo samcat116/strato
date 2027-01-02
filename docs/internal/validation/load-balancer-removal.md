@@ -1,10 +1,9 @@
 # TCP backend removal (#2244)
 
-Backend DELETE currently accepts no options. The 204 acknowledges the membership
-change. Reconciliation happens later and established connections can hang.
-A nonempty query or body gets 400 so a requested drain cannot silently become
-an immediate deletion. Older servers may ignore options and delete anyway.
-Never probe for support by sending DELETE.
+Backend DELETE takes the load balancer and backend IDs. A 204 acknowledges
+the membership change. Reconciliation happens later and established connections
+can hang. Never send DELETE to discover drain support. The server can ignore
+unrecognized options and immediately remove the backend.
 
 [OVN's northbound schema](https://www.ovn.org/support/dist-docs/ovn-nb.5.html)
 describes VIP endpoint selection and optional CT flushing on backend changes.
@@ -31,9 +30,14 @@ Start client packet capture in the fixture for the VIP and port and run
 python3 scripts/tests/lb_tcp.py probe "$VIP" 80 --seconds 90 --timeout 8 > flows.jsonl
 ```
 
-Check that flows 0 through 11 have replies from both labels across the set.
+Before deleting anything, confirm all 12 numbered flows are still replying
+and the set includes both A and B. Each flow must stay on its own label.
 Each numbered flow keeps its original socket. The new series opens a socket
-for each request. Repeat setup if either label is missing. In a second terminal
+for each request. Restart the probe if setup fails or either label is missing.
+The probe logs observations only. A zero exit status alone proves no TCP
+property. Allow an outstanding exchange to finish after the sampling window.
+
+In a second terminal
 with the CLI pointed at this disposable project only, record wall times and run
 
 ```sh
@@ -42,7 +46,9 @@ strato load-balancer backend-delete "$LB" "$A_ID"
 strato load-balancer get "$LB" -o json
 ```
 
-Poll GET until active at the changed generation. Record the Northbound VIP
+Poll GET for up to 30 s. Require the generation to advance by one, A to be
+absent, and the active observed generation to match. Discard the run on
+timeout or a concurrent membership change. Record the Northbound VIP
 change, Southbound propagation and actual datapath cutover separately.
 Compare Unix timestamps in the log (connection start, ping sent, result at)
 with the capture. Exclude connects spanning cutover from new-flow verdicts.
@@ -63,6 +69,7 @@ pipe, EOF, lost mapping or timeout does not count.
   race a listener port change, and restart the controller during the window.
   Require the new membership and its flows to survive the old deadline, no
   revival of stale listeners, and unknown health until fresh matching evidence.
-- Repeat for last backend, checked and unchecked pools, inside and floating
+- Repeat for last backend (no fresh request may reach A), checked and unchecked
+  pools, inside and floating
   addresses, same and different chassis, and idle and active clients. Use an
   idle TCP client alongside this active probe. Keep UDP behavior unchanged.
