@@ -277,12 +277,18 @@ actor LiveMigrationCoordinator {
             try transition(id, to: .retained)
             return true
         case .absent:
-            // The hypervisor removes the guest only once it has moved.
+            // Losing a domain (for example across a host restart) does not
+            // prove that the target received it. Keep the manifest and the
+            // migration fence until the control plane records a verdict.
             if record.phase == .preparing {
                 note(id, LiveMigrationError.notEligible("the VM is not running on this host"))
                 try transition(id, to: .retained)
+            } else if directive(id) == .keepSource {
+                // No guest to resume. Ordinary reconciliation can recover it
+                // here once the migration ends.
+                try transition(id, to: .retained)
             } else {
-                try await release(id)
+                return false
             }
             return true
         case .suspended:
@@ -375,6 +381,12 @@ actor LiveMigrationCoordinator {
         }
 
         progress.commit()
+        // A nonzero libvirt job type alone cannot identify the operation.
+        // Refuse before offering anything or becoming eligible to abort a job.
+        guard try await host.guestPresence(record.vmId) == .running else {
+            throw LiveMigrationError.notEligible("the VM is not running without an active job")
+        }
+        try Task.checkCancellation()
         let outgoing = try await host.beginOutgoing(migrationId: id, vmId: record.vmId)
         do {
             try await transfer(record, endpoint: endpoint, control: control, outgoing: outgoing)
@@ -632,6 +644,31 @@ actor LiveMigrationCoordinator {
         }
     }
 
+    /// Validate the entire disk set before journaling anything that would
+    /// authorize cleanup. The offer comes from a peer, not desired state.
+    static func checkDisks(requested: [VolumeSpec], states: [DesiredVolumeState], offered: [VolumeSpec]) throws {
+        func identities(_ values: [String]) throws -> Set<UUID> {
+            var ids: Set<UUID> = []
+            for value in values {
+                guard let id = UUID(uuidString: value), ids.insert(id).inserted else {
+                    throw LiveMigrationError.notEligible("invalid or repeated migration volume")
+                }
+            }
+            return ids
+        }
+        let expected = try identities(requested.map(\.volumeID))
+        guard try identities(states.map(\.volumeID)) == expected,
+            try identities(offered.map(\.volumeID)) == expected
+        else {
+            throw LiveMigrationError.notEligible("migration volumes differ from the VM's disks")
+        }
+        for state in states {
+            guard state.desiredStatus == .present, case .ceph = state.storage.value else {
+                throw LiveMigrationError.notEligible("migration requires shared Ceph volumes")
+            }
+        }
+    }
+
     private func runTarget(
         _ id: UUID, assignment: DesiredVMMigration, offer: LiveMigrationOffer, control: SPIFFEPeerStream
     ) async {
@@ -646,6 +683,10 @@ actor LiveMigrationCoordinator {
                 throw LiveMigrationError.notEligible("the target host already has a VM with this id")
             }
             try Task.checkCancellation()
+            guard assignment.hasVm else { throw LiveMigrationError.unexpectedMessage }
+            try Self.checkDisks(
+                requested: assignment.vm.spec.volumes.values, states: assignment.volumes.values,
+                offered: offer.entry.spec.volumes.values)
             // Recorded first, so a restart knows there may be something to undo.
             try transition(id, to: .transferring)
             let session = try await host.prepareIncoming(assignment, offer: offer)

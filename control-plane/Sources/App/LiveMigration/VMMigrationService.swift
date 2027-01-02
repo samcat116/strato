@@ -148,6 +148,8 @@ struct VMMigrationService {
         let networks: [UUID: [UUID]]
         let networkLimits: [UUID: IPv6OnlyNetworkSupport.Limit]
         let volumes: [UUID: [Volume]]
+        let withPendingSnapshots: Set<UUID>
+        let withLocalCopies: Set<UUID>
         let sources: [UUID: Agent]
         let instant: ClusterInstant
 
@@ -158,6 +160,10 @@ struct VMMigrationService {
                 .filter(\.$status ~~ VMMigrationStatus.active).all().map(\.$vm.id)
             let checkpoints = try await VMSnapshot.query(on: db).filter(\.$vm.$id ~~ vmIDs).all().map(\.$vm.id)
             let volumes = try await Volume.query(on: db).filter(\.$vm.$id ~~ vmIDs).with(\.$pool).all()
+            let volumeIDs = volumes.compactMap(\.id)
+            let copies = try await VolumeService.allReplicas(volumeIDs: volumeIDs, on: db)
+            let snapshots: [VolumeSnapshot] = volumeIDs.isEmpty
+                ? [] : try await VolumeSnapshot.query(on: db).filter(\.$volume.$id ~~ volumeIDs).all()
             let interfaces = try await VMNetworkInterface.query(on: db).filter(\.$vm.$id ~~ vmIDs).all()
             let sources =
                 sourceIDs.isEmpty ? [] : try await Agent.query(on: db).filter(\.$id ~~ Array(sourceIDs)).all()
@@ -167,6 +173,8 @@ struct VMMigrationService {
                 networkLimits: try await IPv6OnlyNetworkSupport.limits(
                     ofNetworkIDs: Set(interfaces.map(\.logicalNetworkID)), on: db),
                 volumes: Dictionary(grouping: volumes.filter { $0.$vm.id != nil }, by: { $0.$vm.id! }),
+                withPendingSnapshots: Set(snapshots.filter { !$0.isConverged }.map(\.$volume.id)),
+                withLocalCopies: Set(copies.keys),
                 sources: Dictionary(
                     sources.compactMap { agent in agent.id.map { ($0, agent) } }, uniquingKeysWith: { one, _ in one }),
                 // Read after the rows, so that nothing they carry is in its future.
@@ -204,7 +212,14 @@ struct VMMigrationService {
                     throw VMMoveRefusal.stays(
                         "volume '\(volume.name)' is not in a Ceph pool, so no other host can reach it.")
                 }
-                guard volume.isConverged, volume.desiredStatus == .present else {
+                // Pool mode alone cannot authorize a shared-disk handoff.
+                // Even a faulted replica still represents host-owned storage.
+                guard !withLocalCopies.contains(try volume.requireID()) else {
+                    throw VMMoveRefusal.stays("volume '\(volume.name)' still has a local replica.")
+                }
+                guard volume.isConverged, volume.desiredStatus == .present, volume.restoreSnapshotID == nil,
+                    !withPendingSnapshots.contains(try volume.requireID())
+                else {
                     throw VMMoveRefusal(
                         .passing, "an earlier change to volume '\(volume.name)' has not been applied yet.")
                 }
@@ -215,6 +230,9 @@ struct VMMigrationService {
 
             guard let sourceID = vm.hypervisorId.flatMap(UUID.init(uuidString:)), let source = sources[sourceID] else {
                 throw VMMoveRefusal.stays("it is not placed on a host.")
+            }
+            for volume in volumes where volume.attachedAgentId != vm.hypervisorId {
+                throw VMMoveRefusal(.passing, "volume '\(volume.name)' is not attached on its current host.")
             }
             guard source.isOnline(at: instant), !source.administrativelyOffline else {
                 throw VMMoveRefusal(.passing, "its host is offline.")
@@ -427,7 +445,9 @@ struct VMMigrationService {
             vm.hypervisorId = target
             try await vm.save(on: tx)
             for volume in try await Volume.query(on: tx).filter(\.$vm.$id == vm.requireID()).sort(\.$id).all() {
-                guard try await volume.lockAndRefresh(on: tx) else { continue }
+                guard try await volume.lockAndRefresh(on: tx), volume.$vm.id == migration.$vm.id else {
+                    throw Abort(.conflict, reason: "A migrating volume changed ownership during the move.")
+                }
                 volume.attachedAgentId = target
                 volume.reconcilerAgentId = target
                 try await volume.save(on: tx)

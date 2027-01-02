@@ -233,6 +233,72 @@ struct LiveMigrationCoordinatorTests {
         }
     }
 
+    @Test("The target checks every disk before preparing or discarding anything")
+    func diskInventory() throws {
+        let id = UUID()
+        let boot = VolumeSpec(volumeId: id, deviceName: .disk(0))
+        let ceph = DesiredVolumeState(
+            volumeId: id, desiredStatus: .present, generation: 1, sizeBytes: 1024, format: "raw",
+            storage: .ceph(
+                CephVolumeStorage(
+                    clusterId: UUID(), fsid: UUID().uuidString, pool: "strato", namespace: "p1",
+                    clientName: "client.p1", monEndpoints: ["v2:127.0.0.1:3300"], credentialId: UUID(),
+                    keyring: "unused", messengerMode: .secure)))
+        try LiveMigrationCoordinator.checkDisks(requested: [boot], states: [ceph], offered: [boot])
+        let other = UUID()
+        let data = VolumeSpec(volumeId: other, deviceName: .disk(1))
+        let local = DesiredVolumeState(
+            volumeId: other, desiredStatus: .present, generation: 1, sizeBytes: 1024, format: "raw", storage: .local)
+        #expect(throws: LiveMigrationError.self) {
+            try LiveMigrationCoordinator.checkDisks(
+                requested: [boot, data], states: [ceph, local], offered: [boot, data])
+        }
+        var invalid = boot
+        invalid.volumeID = "invalid"
+        for offer in [[], [boot, boot], [invalid], [data]] {
+            #expect(throws: LiveMigrationError.self) {
+                try LiveMigrationCoordinator.checkDisks(requested: [boot], states: [ceph], offered: offer)
+            }
+        }
+    }
+
+    @Test("An existing hypervisor job is neither migrated nor aborted")
+    func existingJob() async throws {
+        try await withPair { pair in
+            pair.world.place(.sending, on: .source)
+            try await pair.assign()
+            try await pair.wait("the source to refuse the job") {
+                await pair.source.observed.first?.hasLastError == true
+            }
+            #expect(!pair.world.events.contains(.prepared))
+            #expect(!pair.sourceHost.current.aborted)
+            pair.world.place(.running, on: .source)
+            await pair.applyTarget(.cancel)
+            #expect(try await pair.settled() == .init(source: .retained, target: .absent))
+        }
+    }
+
+    @Test("A missing source domain after hand-over waits for the recorded verdict even on cancellation")
+    func missingDomainAfterRestart() async throws {
+        try await withPair { pair in
+            pair.targetHost.stallStart()
+            try await pair.assign()
+            try await pair.waitForHandOver()
+            pair.world.place(.absent, on: .source)
+            try await pair.restartSource(peerEndpoint: "127.0.0.1:1")
+            await pair.applySource(.cancel, endpoint: "127.0.0.1:1")
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(await pair.source.observed.first?.phase == .handedOver)
+            #expect(!pair.world.events.contains(.released))
+
+            pair.targetHost.releaseStart()
+            try await pair.wait("arrival") { await pair.target.observed.first?.phase == .arrived }
+            await pair.applySource(.releaseSource)
+            #expect(try await pair.settled() == .init(source: .released, target: .arrived))
+            #expect(pair.world.events.filter { $0 == .released }.count == 1)
+        }
+    }
+
     @Test("A source that loses the target's answer asks again instead of resuming the guest")
     func answerLostAfterHandOver() async throws {
         try await withPair { pair in

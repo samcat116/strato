@@ -59,7 +59,10 @@ struct LiveMigrationLab {
             resources: LiveMigrationLab.resources,
             unrecognized: unrecognized,
             volumes: holdsVolume
-                ? [ObservedVolumeState(volumeId: try volume.requireID(), present: true, observedGeneration: 0)]
+                ? [
+                    ObservedVolumeState(
+                        volumeId: try volume.requireID(), present: true, attachedVMId: try vmID, observedGeneration: 0)
+                ]
                 : [])
         if let migration {
             var side = ObservedVMMigration()
