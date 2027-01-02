@@ -227,7 +227,7 @@ extension AgentService {
     }
 
     func endObservedInventorySession(for agentKey: String) async {
-        await enqueueInventoryOperation(for: agentKey) {
+        await enqueueInventoryOperation(for: agentKey) { _ in
             await self.revokeObservedInventorySession(for: agentKey)
         }.value
     }

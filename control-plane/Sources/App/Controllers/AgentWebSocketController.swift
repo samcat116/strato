@@ -416,8 +416,16 @@ struct AgentWebSocketController: RouteCollection {
                 // observed status/generation, settles convergence, confirms
                 // deletions by absence (issue #260). Enqueued rather than
                 // applied directly so same-agent reports apply in send order.
-                await req.agentService.enqueueObservedStateReport(
-                    envelope, fromAgentKey: agentKey, inventorySession: inventorySessionID)
+                let accepted = await req.agentService.acceptObservedStateReport(
+                    envelope, bytes: data.count, fromAgentKey: agentKey, inventorySession: inventorySessionID)
+                if accepted == nil {
+                    // Dropping the report alone could lose the only word of an
+                    // outcome. A new session starts with everything.
+                    req.logger.warning(
+                        "Closing agent WebSocket: too many observed-state reports are waiting",
+                        metadata: [LogMetadata.Key.agentName: .string(agentName)])
+                    try await ws.close(code: .policyViolation)
+                }
 
             case .consoleData:
                 // Route console data from agent to frontend

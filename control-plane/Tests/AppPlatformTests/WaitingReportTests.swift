@@ -1,0 +1,305 @@
+import AppTestSupport
+import Fluent
+import Foundation
+import StratoShared
+import Testing
+import Vapor
+
+@testable import App
+
+/// What a replica does with reports that come in faster than it applies them.
+@Suite("Waiting Report Tests", .serialized, .postgresFixture)
+struct WaitingReportTests {
+    private static let agentID = UUID().uuidString
+    private static let vmID = UUID(), sandboxID = UUID(), volumeID = UUID(), snapshotID = UUID()
+    private static let bootID = UUID()
+
+    private static func report(
+        agentID: String = agentID, freeCPU: Int = 8, _ change: (inout ObservedStateReport) -> Void = { _ in }
+    ) -> ObservedStateReport {
+        var report = ObservedStateReport(
+            agentId: agentID, vms: [],
+            resources: AgentResources(
+                totalCPU: 64, availableCPU: freeCPU, totalMemory: 1 << 34, availableMemory: 1 << 33,
+                totalDisk: 1 << 40, availableDisk: 1 << 39))
+        change(&report)
+        return report
+    }
+
+    private static func waiting(_ count: Int, bytes: Int = 1, session: UUID?) throws -> WaitingReports {
+        var waiting = WaitingReports()
+        for lane in 0..<count {
+            waiting.append(
+                .init(
+                    lane: UInt64(lane + 1), envelope: try MessageEnvelope(message: report()), session: session,
+                    bytes: bytes, since: .now))
+        }
+        return waiting
+    }
+
+    // MARK: - Where a report goes
+
+    @Test("Reports only replace each other once several are waiting")
+    func mergesFromDepth() throws {
+        let session = UUID(), new = try MessageEnvelope(message: Self.report(freeCPU: 1))
+        let few = try Self.waiting(WaitingReports.mergeDepth - 1, session: session)
+        #expect(few.placement(of: new, session: session, bytes: 1, tail: 3, replicaBytes: 3) == .last)
+        var many = try Self.waiting(WaitingReports.mergeDepth, session: session)
+        #expect(many.placement(of: new, session: session, bytes: 1, tail: 4, replicaBytes: 4) == .merged(into: 4))
+
+        let since = many.reports.last?.since
+        many.replace(at: 4, with: new, bytes: 7)
+        #expect(many.reports.count == WaitingReports.mergeDepth)
+        #expect(many.bytes == 10)
+        #expect(many.reports.last?.since == since)
+        #expect(try many.take(4)?.envelope.decode(as: ObservedStateReport.self).resources.availableCpu == 1)
+        #expect(many.take(4) == nil)
+    }
+
+    @Test("Reports replace each other earlier when the replica holds many bytes")
+    func mergesUnderReplicaPressure() throws {
+        let session = UUID(), new = try MessageEnvelope(message: Self.report())
+        let one = try Self.waiting(1, session: session)
+        let half = WaitingReports.maximumReplicaBytes / 2
+        #expect(one.placement(of: new, session: session, bytes: 1, tail: 1, replicaBytes: half - 1) == .last)
+        #expect(one.placement(of: new, session: session, bytes: 1, tail: 1, replicaBytes: half) == .merged(into: 1))
+    }
+
+    @Test("A report of another session, or one with something behind it, is never replaced")
+    func keepsSessionsApart() throws {
+        let session = UUID(), new = try MessageEnvelope(message: Self.report())
+        let many = try Self.waiting(WaitingReports.mergeDepth, session: session)
+        #expect(many.placement(of: new, session: UUID(), bytes: 1, tail: 4, replicaBytes: 4) == .last)
+        #expect(many.placement(of: new, session: session, bytes: 1, tail: 5, replicaBytes: 4) == .last)
+    }
+
+    @Test("A report that can't replace another is refused when there is no room")
+    func refusesWithoutRoom() throws {
+        let session = UUID(), other = UUID(), new = try MessageEnvelope(message: Self.report())
+        let full = try Self.waiting(WaitingReports.maximumDepth, session: session)
+        #expect(full.placement(of: new, session: other, bytes: 1, tail: 16, replicaBytes: 16) == .refused)
+        #expect(full.placement(of: new, session: session, bytes: 1, tail: 16, replicaBytes: 16) == .merged(into: 16))
+
+        let large = try Self.waiting(1, bytes: WaitingReports.maximumBytes, session: session)
+        #expect(large.placement(of: new, session: session, bytes: 1, tail: 1, replicaBytes: 1) == .refused)
+        let none = WaitingReports()
+        #expect(
+            none.placement(
+                of: new, session: session, bytes: WaitingReports.maximumBytes + 1, tail: nil, replicaBytes: 0) == .last)
+        #expect(
+            none.placement(
+                of: new, session: session, bytes: 1, tail: nil, replicaBytes: WaitingReports.maximumReplicaBytes)
+                == .refused)
+    }
+
+    // MARK: - What a newer report may hide
+
+    enum Outcome: String, CaseIterable {
+        case vmFailure, guestConfigFailure, sandboxFailure, sandboxExit, volumeFailure, snapshotFailure
+        case confirmedAbsence, unrecognized, volumes, snapshots, networks, portMemberships, storageDevices
+        case completeInventory, acknowledgement, migrationPhase
+
+        func add(to report: inout ObservedStateReport) {
+            switch self {
+            case .vmFailure:
+                report.vms.values = [
+                    ObservedVMState(
+                        vmId: vmID, status: .shutdown, observedGeneration: 1, lastError: "no disk", failedGeneration: 2)
+                ]
+            case .guestConfigFailure:
+                var vm = ObservedVMState(vmId: vmID, status: .running, observedGeneration: 1)
+                vm.guestConfigFailedGeneration = 3
+                report.vms.values = [vm]
+            case .sandboxFailure:
+                report.sandboxes.values = [
+                    ObservedSandboxState(
+                        sandboxId: sandboxID, status: .stopped, observedGeneration: 1, lastError: "no image",
+                        failedGeneration: 2)
+                ]
+            case .sandboxExit:
+                report.sandboxes.values = [
+                    ObservedSandboxState(sandboxId: sandboxID, status: .exited, observedGeneration: 1, exitCode: 3)
+                ]
+            case .volumeFailure:
+                report.volumes = .with {
+                    $0.values = [
+                        ObservedVolumeState(
+                            volumeId: volumeID, present: true, observedGeneration: 1, lastError: "disk full",
+                            failedGeneration: 2)
+                    ]
+                }
+            case .snapshotFailure:
+                report.snapshots = .with {
+                    $0.values = [
+                        ObservedSnapshotState(
+                            snapshotId: snapshotID, kind: .volumeSnapshot, parentId: volumeID, present: false,
+                            observedGeneration: 1, lastError: "disk full", failedGeneration: 2)
+                    ]
+                }
+            case .confirmedAbsence:
+                report.confirmedAbsences = .with {
+                    $0.values = [ConfirmedWorkloadAbsence(kind: .vm, workloadId: vmID, generation: 4)]
+                }
+            case .unrecognized:
+                report.unrecognized.values = [UnrecognizedWorkload(kind: .vm, workloadId: vmID, observedGeneration: 1)]
+            case .volumes: report.volumes = .init()
+            case .snapshots: report.snapshots = .init()
+            case .networks: report.networks = .init()
+            case .portMemberships: report.portMemberships = .init()
+            case .storageDevices: report.storageDevices = .init()
+            case .completeInventory: report.clearManifestStatus()
+            case .acknowledgement:
+                report.resourceEnforcement.acknowledgements.values = [
+                    .with {
+                        $0.kind = .vm
+                        $0.workloadID = vmID.uuidString
+                        $0.appliedGeneration = 2
+                    }
+                ]
+            case .migrationPhase:
+                report.migrations = .with {
+                    $0.values = [
+                        .with {
+                            $0.migrationID = vmID.uuidString
+                            $0.vmID = vmID.uuidString
+                            $0.role = .source
+                            $0.phase = .released
+                        }
+                    ]
+                }
+            }
+        }
+    }
+
+    /// Two reports one after the other that only differ in what `outcome` adds.
+    private static func reports(with outcome: Outcome) -> (old: ObservedStateReport, plain: ObservedStateReport) {
+        func base(_ sequence: Int64) -> ObservedStateReport {
+            report {
+                $0.resourceEnforcement = .with {
+                    $0.agentBootID = bootID.uuidString
+                    $0.sequence = sequence
+                    $0.inventoryComplete = true
+                }
+                if outcome == .completeInventory {
+                    $0.manifestStatus = .with { $0.inventoryComplete = false }
+                }
+            }
+        }
+        var old = base(1)
+        outcome.add(to: &old)
+        return (old, base(2))
+    }
+
+    @Test("An outcome that the newer report doesn't have keeps the older one waiting", arguments: Outcome.allCases)
+    func keepsOutcomes(_ outcome: Outcome) {
+        let (old, plain) = Self.reports(with: outcome)
+        #expect(!plain.saysEverything(in: old))
+        var repeated = plain
+        outcome.add(to: &repeated)
+        #expect(repeated.saysEverything(in: old))
+        #expect(repeated.saysEverything(in: plain.settingSequence(1)))
+    }
+
+    @Test("Another agent process or an older sequence number never replaces a report")
+    func keepsEnforcementOrder() {
+        let (old, new) = Self.reports(with: .volumes)
+        #expect(!old.settingSequence(1).saysEverything(in: old.settingSequence(1)))
+        var restarted = new
+        restarted.volumes = .init()
+        #expect(restarted.saysEverything(in: old))
+        restarted.resourceEnforcement.agentBootID = UUID().uuidString
+        #expect(!restarted.saysEverything(in: old))
+    }
+
+    // MARK: - With a database that doesn't answer
+
+    @Test("Reports of a blocked host stay few, others go on, and the last state wins after a reconnect")
+    func boundsBacklog() async throws {
+        try await withTestApp(maxConnectionsPerEventLoop: 6) { app in
+            let builder = TestDataBuilder(db: app.db)
+            _ = try await builder.createOrganization(name: "Waiting Org")
+            let service = app.agentService
+            let blocked = try await builder.registerAgent(on: app, named: "blocked")
+            let other = try await builder.registerAgent(on: app, named: "other")
+            let blockedID = try #require(UUID(uuidString: blocked)), otherID = try #require(UUID(uuidString: other))
+            let blockedKey = AgentIdentity(trustDomain: "strato.local", name: "blocked").key
+            let otherKey = AgentIdentity(trustDomain: "strato.local", name: "other").key
+            let first = UUID(), second = UUID(), otherSession = UUID()
+            try await service.beginObservedInventorySession(for: blockedKey, sessionID: first)
+            try await service.beginObservedInventorySession(for: otherKey, sessionID: otherSession)
+
+            @Sendable func send(_ agentID: String, _ key: String, _ session: UUID, freeCPU: Int) async throws -> Task<
+                Void, Never
+            > {
+                let envelope = try MessageEnvelope(message: Self.report(agentID: agentID, freeCPU: freeCPU))
+                return try #require(
+                    await service.acceptObservedStateReport(
+                        envelope, bytes: 1000, fromAgentKey: key, inventorySession: session))
+            }
+
+            let (reconnect, last) = try await InventorySessionFence.withLock(
+                agentID: blockedID, on: app.db, logger: app.logger
+            ) { _ in
+                for index in 0..<40 { _ = try await send(blocked, blockedKey, first, freeCPU: 1 + index % 10) }
+                let waiting = try #require(await service.waitingReports[blockedKey])
+                #expect(waiting.reports.count <= WaitingReports.mergeDepth)
+
+                try await send(other, otherKey, otherSession, freeCPU: 33).value
+                #expect(try await Agent.find(otherID, on: app.db)?.resources.availableCpu == 33)
+
+                // The agent reconnects while its old reports still wait.
+                let reconnect = Task {
+                    try await service.beginObservedInventorySession(for: blockedKey, sessionID: second)
+                }
+                let tail = await service.lastPlace(ofLane: blockedKey)
+                while await service.lastPlace(ofLane: blockedKey) == tail { await Task.yield() }
+                var last = try await send(blocked, blockedKey, second, freeCPU: 20)
+                for index in 0..<20 { last = try await send(blocked, blockedKey, second, freeCPU: 21 + index) }
+                let sessions = try #require(await service.waitingReports[blockedKey]).reports.map(\.session)
+                #expect(sessions.contains(first) && sessions.contains(second))
+                #expect(sessions.count <= WaitingReports.mergeDepth + 1)
+                return (reconnect, last)
+            }
+            try await reconnect.value
+            await last.value
+            #expect(try await Agent.find(blockedID, on: app.db)?.resources.availableCpu == 40)
+            #expect(await service.waitingReports.isEmpty)
+        }
+    }
+
+    @Test("A replica that stops lets go of the reports that still wait")
+    func stopsWithBacklog() async throws {
+        try await withTestApp(maxConnectionsPerEventLoop: 6) { app in
+            let service = app.agentService
+            let builder = TestDataBuilder(db: app.db)
+            _ = try await builder.createOrganization(name: "Waiting Org")
+            let id = try await builder.registerAgent(on: app, named: "blocked")
+            let agentID = try #require(UUID(uuidString: id))
+            let key = AgentIdentity(trustDomain: "strato.local", name: "blocked").key
+            let session = UUID()
+            try await service.beginObservedInventorySession(for: key, sessionID: session)
+            try await InventorySessionFence.withLock(agentID: agentID, on: app.db, logger: app.logger) { _ in
+                for index in 0..<10 {
+                    _ = await service.acceptObservedStateReport(
+                        try MessageEnvelope(message: Self.report(agentID: id, freeCPU: 1 + index)), bytes: 1000,
+                        fromAgentKey: key, inventorySession: session)
+                }
+                await app.backgroundTasks.drain(timeout: .seconds(5))
+                #expect(await service.waitingReports.isEmpty)
+            }
+            #expect(try await Agent.find(agentID, on: app.db)?.resources.availableCpu != 10)
+        }
+    }
+}
+
+extension ObservedStateReport {
+    fileprivate func settingSequence(_ sequence: Int64) -> ObservedStateReport {
+        var copy = self
+        copy.resourceEnforcement.sequence = sequence
+        return copy
+    }
+}
+
+extension AgentService {
+    fileprivate func lastPlace(ofLane agentKey: String) -> UInt64? { reportTails[agentKey]?.id }
+}

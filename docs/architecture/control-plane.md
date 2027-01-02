@@ -625,6 +625,32 @@ have changed nothing when the versions were read.
 - **Sandboxes, and VMs with a guest configuration, always take the ordinary
   path.** Their reports carry evidence that is recorded each time.
 
+## Reports that have to wait
+
+Reports of one agent are applied one after the other, in the order they came
+in. If PostgreSQL falls behind, agents go on reporting, so what waits needs a
+limit (`WaitingReports`):
+
+- From four waiting reports of an agent on, a new one takes the place of the
+  last one, because it is the complete newer picture. From 128 MiB of waiting
+  reports on a replica on, that happens at any depth.
+- A report is only replaced by one of the same session that says everything it
+  says. A failure, the exit of a sandbox, a confirmed deletion, an
+  acknowledgement, a step of a migration or a whole section that the newer one
+  lacks keeps the older one waiting. The same goes for a report that something
+  else waits behind, such as the start of a new session.
+- If a report can't replace another and the agent already has 16 reports or
+  32 MiB waiting, or the replica 256 MiB, the control plane closes that agent's
+  connection. Nothing is lost: an agent starts a new session with a complete
+  report.
+
+Bytes are counted as they came over the wire, and take several times as much
+memory. Heartbeats, consoles and guest commands don't wait behind reports. Metrics:
+`strato_observed_reports_waiting` and the others in
+[observability](../deployment/observability.md#agent-lifecycle-vm-health). If a
+report gets a new field whose loss would matter, add it to
+`ObservedStateReport.saysEverything(in:)`.
+
 ## Background work
 
 `AgentMaintenanceLoop` ticks every 30 seconds (injectable for tests). Each

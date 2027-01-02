@@ -32,12 +32,60 @@ extension AgentService {
     func enqueueObservedStateReport(
         _ envelope: MessageEnvelope, fromAgentKey agentKey: String, inventorySession session: UUID?
     ) -> Task<Void, Never> {
-        return enqueueInventoryOperation(for: agentKey) { [weak self] in
-            await withBackgroundSpan("agent observed state") {
-                guard !Task.isCancelled else { return }
-                await self?.applyQueuedObservedStateReport(envelope, fromAgentKey: agentKey, inventorySession: session)
+        acceptObservedStateReport(envelope, bytes: 0, fromAgentKey: agentKey, inventorySession: session) ?? Task {}
+    }
+
+    /// Takes a report into the agent's lane, or into the place of one that still
+    /// waits there; see `WaitingReports`. Nil when there is no room for it: the
+    /// caller then has to close the connection, and the agent reports everything
+    /// again when it is back.
+    ///
+    /// `bytes` is the size of the frame that brought the report.
+    func acceptObservedStateReport(
+        _ envelope: MessageEnvelope, bytes: Int, fromAgentKey agentKey: String, inventorySession session: UUID?
+    ) -> Task<Void, Never>? {
+        let tail = reportTails[agentKey]
+        switch waitingReports[agentKey, default: WaitingReports()].placement(
+            of: envelope, session: session, bytes: bytes, tail: tail?.id, replicaBytes: waitingReportBytes)
+        {
+        case .refused:
+            Telemetry.observedReportOverload(action: "refused")
+            return nil
+        case .merged(let lane):
+            Telemetry.observedReportOverload(action: "merged")
+            waitingReports[agentKey]?.replace(at: lane, with: envelope, bytes: bytes)
+            recordWaitingReports()
+            return tail?.task
+        case .last:
+            let task = enqueueInventoryOperation(for: agentKey) { [weak self] lane in
+                await withBackgroundSpan("agent observed state") {
+                    await self?.applyWaitingReport(at: lane, fromAgentKey: agentKey)
+                }
             }
+            waitingReports[agentKey, default: WaitingReports()].append(
+                .init(lane: nextReportTailId, envelope: envelope, session: session, bytes: bytes, since: .now))
+            recordWaitingReports()
+            return task
         }
+    }
+
+    /// A report stops waiting when its turn comes, also if it isn't applied.
+    private func applyWaitingReport(at lane: UInt64, fromAgentKey agentKey: String) async {
+        let report = waitingReports[agentKey]?.take(lane)
+        if waitingReports[agentKey]?.reports.isEmpty == true { waitingReports.removeValue(forKey: agentKey) }
+        recordWaitingReports()
+        guard let report, !Task.isCancelled else { return }
+        await applyQueuedObservedStateReport(
+            report.envelope, fromAgentKey: agentKey, inventorySession: report.session)
+    }
+
+    private var waitingReportBytes: Int { waitingReports.values.reduce(0) { $0 + $1.bytes } }
+
+    private func recordWaitingReports() {
+        Telemetry.recordWaitingReports(
+            count: waitingReports.values.reduce(0) { $0 + $1.reports.count }, bytes: waitingReportBytes,
+            oldestAge: waitingReports.values.compactMap(\.reports.first?.since).min()
+                .map { ContinuousClock.now - $0 } ?? .zero)
     }
 
     /// Session transitions share this lane with the entire asynchronous apply,
@@ -48,14 +96,14 @@ extension AgentService {
     /// uses the database.
     @discardableResult
     func enqueueInventoryOperation(
-        for agentKey: String, operation: @escaping @Sendable () async -> Void
+        for agentKey: String, operation: @escaping @Sendable (_ lane: UInt64) async -> Void
     ) -> Task<Void, Never> {
         nextReportTailId &+= 1
         let id = nextReportTailId
         let predecessor = reportTails[agentKey]?.task
         let task = backgroundTasks.spawn { [weak self] in
             await predecessor?.value
-            await operation()
+            await operation(id)
             await self?.retireReportTail(agentKey: agentKey, id: id)
         }
         reportTails[agentKey] = (id, task)
@@ -70,7 +118,7 @@ extension AgentService {
     ) async throws -> Value {
         try Task.checkCancellation()
         return try await withCheckedThrowingContinuation { continuation in
-            enqueueInventoryOperation(for: agentKey) {
+            enqueueInventoryOperation(for: agentKey) { _ in
                 do {
                     try Task.checkCancellation()
                     continuation.resume(returning: try await operation())
