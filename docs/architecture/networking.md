@@ -343,11 +343,8 @@ the agent keeps a working Strato-managed Tayga, even across an agent restart.
 When the route returns, the agent checks forwarding, firewall rules and the
 tunnel before reporting readiness. These checks cannot verify internet reachability.
 
-The watch interval is not a measured outage. Two-host LAN and BGP tests for
-[#2312](https://github.com/samcat116/strato/issues/2312) are still pending.
-Measure from route removal to the unhealthy report and separately record the
-longest gap in fresh translated HTTP requests. Repeat with an agent restart
-while the route is absent and check that the Tayga process survives.
+The watch interval is not the outage. See [measured gaps](#measured-gaps) for how
+long new connections fail after a lost route.
 
 #### Moving the only LAN gateway with NAT64 enabled
 
@@ -400,11 +397,14 @@ The one-second goal for fresh connections still needs lab validation.
 Measured on 2026-12-31 with Tayga 0.9.7 on two KVM hosts that were VMs on one
 machine. One host was the network controller, the other the
 gateway. The gap is the longest time without a successful new HTTP request.
+The lost default route was measured on 2027-01-02 in the same lab.
 
 | Event | LAN site | BGP site |
 | --- | --- | --- |
 | Tayga is killed once and restarts | 0.4 to 1.3 s | not measured |
 | Tayga fails for good, until the gateway moves | 2.8 to 5.9 s | 4.4 s |
+| The gateway host loses its IPv4 default route | 1.3 to 1.6 s | 3.7 to 4.4 s |
+| The same, at the moment its agent restarts | 17.5 s (one run) | not measured |
 | nftables restarts | 0.3 to 0.4 s | not measured |
 | The gateway host loses power | 3.5 to 4.8 s | 3.4 to 3.6 s |
 | The gateway host loses all BGP sessions | | 0.5 to 3.4 s |
@@ -413,6 +413,12 @@ gateway. The gap is the longest time without a successful new HTTP request.
 
 - Open translated connections survive a single Tayga restart, with a pause of
   about 1.7 s. Every gateway move resets them, also the move back.
+- The agent reports a lost default route after 0.9 to 1.0 s at the LAN site and
+  3.1 to 3.8 s at the BGP site. When its restart coincided with the loss, it took
+  16.9 s. At the LAN site, the gateway moves back about 68 s after the route
+  returns, without a gap.
+- An agent that restarts while the route is missing keeps Tayga running. This was
+  tested at the LAN site only.
 - If Tayga fails on both hosts, the gateway stays where it is. Native IPv6 and
   floating IPs keep working.
 - After a repair the agent tries Tayga again within about a minute. The gateway
