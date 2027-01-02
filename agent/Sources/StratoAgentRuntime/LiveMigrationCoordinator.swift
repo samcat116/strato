@@ -184,16 +184,20 @@ actor LiveMigrationCoordinator {
             // not settled still owes its guest an answer first.
             desired[record.id] = nil
             if record.phase.isSettled {
-                // A later migration of the same VM owns its ports by now. What
-                // this one left on them is cleaned up once that one is over.
-                let isShared = records.values.contains {
-                    $0.vmId == record.vmId && $0.id != record.id && (listed.contains($0.id) || !$0.phase.isSettled)
-                }
-                if isShared { continue }
                 do {
+                    // The next assignment may arrive in the very sync that
+                    // closes this one. Retire its private marker before the
+                    // next worker inspects the managed disk directory.
                     if let disk = record.localDisk, record.phase == .arrived || record.phase == .retained {
-                        try await host.finishLocalDisk(disk, move: record.id, remove: false, source: record.role == .source)
+                        try await host.finishLocalDisk(
+                            disk, move: record.id, remove: false, source: record.role == .source)
                     }
+                    // Ports, unlike the marker, belong to the VM. Defer
+                    // their cleanup while another migration owns them.
+                    let isShared = records.values.contains {
+                        $0.vmId == record.vmId && $0.id != record.id && (listed.contains($0.id) || !$0.phase.isSettled)
+                    }
+                    if isShared { continue }
                     try await host.migrationClosed(record)
                     records[record.id] = nil
                 } catch {

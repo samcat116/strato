@@ -35,6 +35,25 @@ struct LiveMigrationCoordinatorTests {
         }
     }
 
+    @Test("A coalesced next assignment retires the previous disk marker but keeps the ports")
+    func consecutiveLocalMoves() async throws {
+        try await withPair { pair in
+            pair.enableLocalDisk()
+            try await pair.assign()
+            try await pair.wait("target arrival") { await pair.target.observed.first?.phase == .arrived }
+            await pair.applySource(.releaseSource)
+            _ = try await pair.settled()
+            var next = DesiredVMMigration.source(
+                migrationId: UUID(), vmId: pair.vmId, directive: .run, peerSPIFFEID: "spiffe://strato.local/agent/next",
+                peerEndpoint: "127.0.0.1:1")
+            next.volumes.values = pair.disks
+            await pair.target.apply([next], volumeIds: { _ in [] })
+            #expect(pair.world.events.contains(.retiredMarker))
+            #expect(!pair.world.events.contains(.removedTarget))
+            #expect(pair.targetHost.closed == 0)
+        }
+    }
+
     @Test("Cancelling a local copy cleans up the target and preserves the source disk")
     func cancelLocalCopy() async throws {
         try await withPair { pair in
@@ -666,7 +685,7 @@ struct LiveMigrationCoordinatorTests {
             await target.resume()
         }
 
-        private var disks: [DesiredVolumeState] = []
+        private(set) var disks: [DesiredVolumeState] = []
 
         func enableLocalDisk() {
             let id = UUID()
@@ -757,7 +776,7 @@ struct LiveMigrationCoordinatorTests {
 private final class FakeWorld: Sendable {
     enum Side: Sendable { case source, target }
     enum Event: Sendable, Equatable { case prepared, paused, starting, arrived, discarded, released
-        case diskCopied, removedSource, removedTarget
+        case diskCopied, removedSource, removedTarget, retiredMarker
     }
 
     static let memoryBytes = 3_000_000
@@ -854,7 +873,11 @@ private final class FakeHost: LiveMigrationHost {
 
     func prepareLocalSource(_ disk: MigrationDisk, vmId: String, move: UUID) async throws {}
     func finishLocalDisk(_ disk: MigrationDisk, move: UUID, remove: Bool, source: Bool) async throws {
-        if remove { world.record(side == .source ? .removedSource : .removedTarget) }
+        if remove {
+            world.record(side == .source ? .removedSource : .removedTarget)
+        } else {
+            world.record(.retiredMarker)
+        }
     }
 
     func beginOutgoing(migrationId: UUID, vmId: String) async throws -> any OutgoingMigration {
