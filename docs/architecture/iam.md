@@ -1441,7 +1441,9 @@ invalidation. A mutation landing mid-request cannot make an earlier decision
 wrong: the request was authorized against the state it read.
 
 The ancestor walk also returns the leaf row's IAM-relevant attributes
-(`IAMLeafFacts`: `environment`, and a network's project/site nullity). A folder
+(`IAMLeafFacts`: `environment` and labels). It reads those columns and the
+parent, never the whole row: a list asks about every row it may show, and some
+rows hold large reports. A folder
 chain resolves in at most two queries: the materialized
 `organizational_units.path` prefetches the rows, while parent pointers stay
 authoritative, so a stale path costs a query, never a wrong chain.
