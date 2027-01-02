@@ -5731,6 +5731,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/service-accounts/{serviceAccountID}/buckets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The service account's id. */
+                serviceAccountID: components["parameters"]["ServiceAccountID"];
+            };
+            cookie?: never;
+        };
+        /** List service account bucket grants by site */
+        get: operations["getServiceAccountBucketAccess"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/service-accounts/{serviceAccountID}/buckets/{bucketId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The service account's id. */
+                serviceAccountID: components["parameters"]["ServiceAccountID"];
+                /** @description The bucket's id. */
+                bucketId: components["parameters"]["BucketID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Grant a service account access to a bucket */
+        put: operations["setServiceAccountBucketAccess"];
+        post?: never;
+        /** Revoke a service account bucket grant */
+        delete: operations["removeServiceAccountBucketAccess"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/service-accounts/{serviceAccountID}/oidc-trusts": {
         parameters: {
             query?: never;
@@ -11667,6 +11710,24 @@ export interface components {
         ReserveObjectStorageRequest: {
             /** @description How much the project may store, in GiB. */
             reservedGB: number;
+        };
+        SetServiceAccountBucketAccessRequest: {
+            access: components["schemas"]["ObjectStorageKeyAccess"];
+        };
+        ServiceAccountBucketAccess: {
+            /** Format: uuid */
+            siteId: string;
+            endpoint: string;
+            roleArn: string;
+            /** @enum {string} */
+            status: "pending" | "ready" | "error" | "deleting";
+            lastError?: string;
+            buckets: {
+                /** Format: uuid */
+                id: string;
+                name?: string;
+                access: components["schemas"]["ObjectStorageKeyAccess"];
+            }[];
         };
         SetVMBucketAccessRequest: {
             access: components["schemas"]["ObjectStorageKeyAccess"];
@@ -25098,6 +25159,97 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: components["responses"]["NoContent"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getServiceAccountBucketAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The service account's id. */
+                serviceAccountID: components["parameters"]["ServiceAccountID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bucket grants by site. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountBucketAccess"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setServiceAccountBucketAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The service account's id. */
+                serviceAccountID: components["parameters"]["ServiceAccountID"];
+                /** @description The bucket's id. */
+                bucketId: components["parameters"]["BucketID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetServiceAccountBucketAccessRequest"];
+            };
+        };
+        responses: {
+            /** @description Bucket grants by site. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountBucketAccess"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            415: components["responses"]["UnsupportedMediaType"];
+        };
+    };
+    removeServiceAccountBucketAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The service account's id. */
+                serviceAccountID: components["parameters"]["ServiceAccountID"];
+                /** @description The bucket's id. */
+                bucketId: components["parameters"]["BucketID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bucket grants by site. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountBucketAccess"][];
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];

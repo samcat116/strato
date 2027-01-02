@@ -112,6 +112,48 @@ struct ObjectStorageRoleTests {
         #expect(changes == ["CreateOpenIDConnectProvider", "CreateOpenIDConnectProvider"])
     }
 
+    @Test("Service roles bind each local subject, issuer and storage audience without changing VM access")
+    func serviceRole() async throws {
+        let gateway = BucketGateway()
+        let manager = ObjectStorageManager(gateway, clock: clock)
+        let subjects = ["spiffe://strato.local/ci/build", "spiffe://strato.local/ci/test"]
+        var service = DesiredObjectRole(
+            roleId: UUID(), generation: 1, spiffeId: nil, reads: ["assets"], writes: ["logs"])
+        service.serviceAccountSubjects.values = subjects
+        _ = try await report(manager, [role(), service])
+        let vm = try #require(gateway.state.withLock { $0.roles }[name])
+        let made = try #require(gateway.state.withLock { $0.roles }[service.gatewayName])
+        #expect(made.policy?.contains("arn:aws:s3::k3mt9:logs/*") == true)
+        let json = try #require(try JSONSerialization.jsonObject(with: Data(made.trust.utf8)) as? [String: Any])
+        let statements = try #require(json["Statement"] as? [[String: Any]])
+        #expect(statements.count == subjects.count)
+        let host = "strato.example.com/api/public/identity"
+        for (statement, subject) in zip(statements, subjects) {
+            let principal = try #require(statement["Principal"] as? [String: [String]])
+            #expect(principal["Federated"] == ["arn:aws:iam::RGW00000000000000001:oidc-provider/\(host)"])
+            let conditions = try #require(statement["Condition"] as? [String: [String: String]])
+            #expect(
+                conditions["StringEquals"] == [
+                    "\(host):iss": Self.issuer, "\(host):aud": "strato-object-storage", "\(host):sub": subject,
+                ])
+        }
+        let old = service.gatewayName
+        service.roleID = UUID().uuidString
+        service.serviceAccountSubjects.values = [subjects[1]]
+        _ = try await report(manager, [role(), service])
+        #expect(gateway.state.withLock { $0.roles[old] == nil && $0.roles[name]?.trust == vm.trust })
+        for invalid in ["spiffe://strato.local/ci/*", "spiffe://strato.local/vm/1", "repo:owner/repo", ""] {
+            service.serviceAccountSubjects.values = [invalid]
+            let result = try await report(manager, [role(), service])
+            #expect(result.roles.values.last?.hasLastError == true)
+            #expect(gateway.state.withLock { $0.roles.count == 1 && $0.roles[name]?.trust == vm.trust })
+        }
+        #expect(!DesiredObjectRole.supportsIssuer("http://strato.example.com/api/public/identity"))
+        #expect(!DesiredObjectRole.supportsIssuer("https://gitlab.com"))
+        #expect(!DesiredObjectRole.supportsIssuer("https://token.actions.githubusercontent.com"))
+        await manager.stop()
+    }
+
     @Test("A VM without an identity can't use its role")
     func revoked() async throws {
         let gateway = BucketGateway()

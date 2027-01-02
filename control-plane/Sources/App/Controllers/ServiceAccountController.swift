@@ -22,6 +22,9 @@ struct ServiceAccountController: RouteCollection {
         accounts.get(use: read)
         accounts.patch(use: update)
         accounts.delete(use: delete)
+        accounts.get("buckets", use: buckets)
+        accounts.put("buckets", ":bucketId", use: grantBucket)
+        accounts.delete("buckets", ":bucketId", use: revokeBucket)
         accounts.get("registrations", use: listRegistrations)
         accounts.post("registrations", use: createRegistration)
         accounts.delete("registrations", ":registrationID", use: deleteRegistration)
@@ -210,7 +213,7 @@ struct ServiceAccountController: RouteCollection {
         try await req.authorize("serviceaccount:delete", on: IAMNode(type: .serviceAccount, id: accountID))
         let change = try await req.authorizeChange(ofServiceAccounts: [accountID])
 
-        try await req.db.transaction { db in
+        let agents = try await req.db.transaction { db -> [UUID] in
             // A grant to the account at the same time has to end first.
             guard try await ServiceAccount.lockRow(accountID, on: db) else {
                 throw Abort(.notFound, reason: "Service account not found")
@@ -224,8 +227,11 @@ struct ServiceAccountController: RouteCollection {
             try await RoleBindingService.revokeAll(nodeType: .serviceAccount, nodeID: accountID, on: db)
             try await RoleBindingService.revokeAll(
                 principalType: .serviceAccount, principalID: accountID, on: db)
+            let agents = try await ServiceBucketRoles.managers(accountID, on: db)
             try await account.delete(on: db)
+            return agents
         }
+        for agent in agents { await req.agentService.ringDesiredStateDoorbell(agentId: agent.uuidString) }
         return .noContent
     }
 
@@ -274,6 +280,7 @@ struct ServiceAccountController: RouteCollection {
             try await req.db.transaction { db in
                 try await change.confirm(on: db)
                 try await registration.save(on: db)
+                try await ServiceBucketRoles.identitiesChanged(accountID, on: db)
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             // One identity, one principal: the registry is a function.
@@ -281,6 +288,7 @@ struct ServiceAccountController: RouteCollection {
         }
 
         let response = Response(status: .created)
+        await ServiceBucketRoles.notify(accountID, req)
         try response.content.encode(try WorkloadRegistrationResponse(registration))
         return response
     }
@@ -305,7 +313,9 @@ struct ServiceAccountController: RouteCollection {
         try await req.db.transaction { db in
             try await change.confirm(on: db)
             try await registration.delete(on: db)
+            try await ServiceBucketRoles.identitiesChanged(accountID, on: db)
         }
+        await ServiceBucketRoles.notify(accountID, req)
         return .noContent
     }
 

@@ -9,7 +9,7 @@ struct ServiceAccountCommand: AsyncParsableCommand {
         subcommands: [
             List.self, Create.self, Get.self, Update.self, Delete.self, Registrations.self,
             Register.self, Unregister.self, LabelsCommand<ServiceAccountMetadataTarget>.self,
-            OIDCTrusts.self, AddOIDCTrust.self, RemoveOIDCTrust.self,
+            Buckets.self, OIDCTrusts.self, AddOIDCTrust.self, RemoveOIDCTrust.self,
         ])
 
     struct List: APIResultCommand {

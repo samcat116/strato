@@ -9,7 +9,7 @@ enum ObjectStorageSync {
     /// The gateway that `agent` manages. Nil for every other agent of its site,
     /// because the message carries the administrator's key.
     static func desired(
-        for agent: Agent, secrets: SecretsEncryptionService, issuer: String?, on db: any Database
+        for agent: Agent, secrets: SecretsEncryptionService, issuer: String?, domain: String, on db: any Database
     ) async throws -> DesiredObjectStorage? {
         let agentID = try agent.requireID()
         guard
@@ -35,6 +35,8 @@ enum ObjectStorageSync {
             grouping: try await ObjectStorageRole.query(on: db)
                 .filter(\.$account.$id ~~ accounts.compactMap(\.id)).with(\.$grants, { $0.with(\.$bucket) })
                 .sort(\.$id).all(), by: \.$account.id)
+        let serviceRoles = try await ServiceBucketRoles.desired(
+            gateway: gatewayID, issuer: issuer, domain: domain, on: db)
         let identities = try await GuestIdentity.registrations(
             forVMs: roles.values.flatMap { $0.map(\.$vm.id) }, on: db)
         return DesiredObjectStorage(
@@ -53,7 +55,7 @@ enum ObjectStorageSync {
                     keys: try keys[$0.requireID(), default: []].map { try $0.desired(secrets) },
                     roles: try roles[$0.requireID(), default: []].map {
                         try $0.desired(spiffeID: identities[$0.$vm.id]?.spiffeID)
-                    })
+                    } + serviceRoles[$0.requireID(), default: []])
             }, identityIssuer: issuer)
     }
 
@@ -120,6 +122,7 @@ enum ObjectStorageSync {
             guard let report = reports[account.accountID] else { continue }
             try await ObjectStorageBuckets.record(report.buckets.values, of: account.requireID(), in: db)
             try await ObjectStorageKeys.record(report.keys.values, of: account.requireID(), in: db)
+            try await ServiceBucketRoles.record(report.roles.values, account: account.requireID(), on: db)
             settled.newRoles += try await ObjectStorageRoles.record(
                 report.roles.values, of: account.requireID(), in: db)
             try await ObjectStorageUsage.record(report, of: account, at: instant, in: db)

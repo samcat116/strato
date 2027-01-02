@@ -15,11 +15,63 @@ on your workstation and sign in as a project policy administrator before setup.
 The UI has the same trust controls under **Project integrations → Service
 accounts → Identities**.
 
-These trusts are for the Strato API. They do not create an S3 role. The API
-accepts a token whose audience list includes the configured audience. Use
-separate tokens for separate services. A job using web identity at an S3
-gateway needs network access to both S3 and STS there, and the gateway needs
-HTTPS access to the issuer's discovery document and signing keys.
+Outside OIDC trusts are for the Strato API. They do not create an S3 role.
+The API accepts a token whose audiences include the configured one. Request
+separate tokens for each service.
+
+## Use a bucket from a SPIFFE workload
+
+A workload registered to a service account can call its site's S3 gateway
+directly. The gateway needs HTTPS access to Strato's discovery document and
+signing keys, with the same issuer URL configured in SPIRE and Strato. The
+job needs HTTPS access to the gateway for both S3 and STS. Use a gateway
+with temporary credentials enabled, RSA signing keys and an agent offering
+`storage/object-storage-v6`. Use the configured trust chain for private CAs.
+
+In **Project integrations → Service accounts → Identities**, register the
+workload's SPIFFE ID. Under **Bucket access**, choose a bucket and set its
+access. All supported local SPIFFE registrations of this account, including
+later additions, share the grant. GitHub Actions and GitLab OIDC tokens
+cannot assume these roles. Use a dedicated account for each workload.
+
+A caller needs `iam:setPolicy` on the project, read access to the service
+account, and the same bucket permissions as for creating an access key.
+System administrator accounts retain their additional protection.
+
+```sh
+strato service-account buckets grant "$SERVICE_ACCOUNT" "$BUCKET_ID"
+# Add --write to allow writes and deletes too.
+strato service-account buckets show "$SERVICE_ACCOUNT"
+```
+
+Each site has its own role ARN and endpoint. Wait for `ready`, then copy
+the AWS environment from that site. Configure the workload's SPIFFE client
+to keep a file containing the raw JWT-SVID for audience
+`strato-object-storage` up to date. Restrict it to the job. In a clean
+environment with no static AWS credentials, an SDK with web identity and
+service endpoint support can use these variables directly.
+
+```sh
+export AWS_ROLE_ARN="$ROLE_ARN"
+export AWS_WEB_IDENTITY_TOKEN_FILE=/run/secrets/storage.jwt
+export AWS_ENDPOINT_URL_STS="$SITE_ENDPOINT"
+export AWS_ENDPOINT_URL_S3="$SITE_ENDPOINT"
+export AWS_REGION=us-east-1
+aws s3api list-objects-v2 --bucket "$BUCKET_NAME"
+```
+
+Use an S3 request to check access. RGW 20.2.6 does not provide
+`GetCallerIdentity`. A tool that requires that call can fail before trying S3.
+
+```sh
+strato service-account buckets revoke "$SERVICE_ACCOUNT" "$BUCKET_ID"
+```
+
+After changing SPIFFE registrations or removing a bucket, refresh the
+affected role ARNs. The agent removes superseded roles during reconciliation.
+A disconnected gateway may still accept calls. Treat issued credentials as
+potentially usable through expiry until revocation has been verified on the
+deployed gateway.
 
 ## GitHub Actions
 

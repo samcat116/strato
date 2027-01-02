@@ -1760,7 +1760,7 @@ message DesiredStateMessage {
   // Format: uuid.
   optional string vacated_network_site_id = 22;
   // The S3 gateway of the agent's site, for the one agent that manages it (ADR
-  // 0014). Sent only to an agent that agreed to `storage/object-storage-v5`.
+  // 0014). Sent only to an agent that agreed to `storage/object-storage-v6`.
   // Absence means this agent has no gateway to manage. It never means that
   // something at a gateway should be removed.
   // Optional:
@@ -2560,6 +2560,16 @@ message DesiredObjectRole {
   // The names of the buckets of which it may also change them.
   // Required:
   DesiredObjectRoleWritesSection writes = 5;
+  // Presence selects a service account role. Only exact local SPIFFE subjects.
+  // Optional:
+  DesiredObjectRoleServiceAccountSubjectsSection service_account_subjects = 6;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message DesiredObjectRoleServiceAccountSubjectsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated string values = 1;
 }
 
 // Collection presence is separate from its contents; the enclosing field

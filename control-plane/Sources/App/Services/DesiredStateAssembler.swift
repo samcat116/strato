@@ -691,7 +691,8 @@ struct DesiredStateAssembler {
     private func objectStorage(for agent: Agent, on db: any Database) async -> DesiredObjectStorage? {
         do {
             return try await ObjectStorageSync.desired(
-                for: agent, secrets: app.secretsEncryption, issuer: app.identityTokenIssuer?.discovery.issuer, on: db)
+                for: agent, secrets: app.secretsEncryption, issuer: app.identityTokenIssuer?.discovery.issuer,
+                domain: app.controlPlaneConfiguration.requiredString(.spireTrustDomain), on: db)
         } catch {
             app.logger.error(
                 "Failed to assemble the object storage of a site: \(error)",

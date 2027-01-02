@@ -82,6 +82,8 @@ enum AuditEventType: String, Sendable {
     case oidcTrustCreated = "service_account.oidc_trust_created"
     case oidcTrustDeleted = "service_account.oidc_trust_deleted"
     case oidcServiceAccountSignIn = "service_account.oidc_sign_in"
+    case serviceBucketGranted = "object_storage.service_account_granted"
+    case serviceBucketRevoked = "object_storage.service_account_revoked"
     case objectStorageVMAccessGranted = "object_storage.vm_access_granted"
     case objectStorageVMAccessRevoked = "object_storage.vm_access_revoked"
 }

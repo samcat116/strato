@@ -191,6 +191,11 @@ struct WorkloadRegistrationController: RouteCollection {
         }
 
         let revoked = try await req.db.transaction { db -> GuestIdentityAudit.Subject? in
+            if let owner = registration.$serviceAccount.id {
+                guard try await ServiceAccount.lockRow(owner, on: db) else {
+                    throw Abort(.notFound, reason: "Service account not found")
+                }
+            }
             // A policy that names it at the same time has to be saved first.
             guard try await WorkloadRegistration.lockRow(registrationID, on: db) else {
                 throw Abort(.notFound, reason: "Registration not found")
@@ -200,6 +205,9 @@ struct WorkloadRegistrationController: RouteCollection {
                     principalType: .workload, principalID: registrationID, on: db)
             }
             try await registration.delete(on: db)
+            if let owner = registration.$serviceAccount.id {
+                try await ServiceBucketRoles.identitiesChanged(owner, on: db)
+            }
 
             // Whether or not it could have certificates: this ends its JWT-SVIDs
             // and its access to the API as well.
@@ -214,6 +222,9 @@ struct WorkloadRegistrationController: RouteCollection {
             guard let guest else { return nil }
             return try await GuestIdentityAudit.Subject(
                 guest, spiffeID: registration.certificateSPIFFEID ?? registration.spiffeID, on: db)
+        }
+        if let owner = registration.$serviceAccount.id {
+            await ServiceBucketRoles.notify(owner, req)
         }
         if let revoked {
             await GuestIdentityAudit.invalidated(revoked, because: .revoked, app: req.application, req: req)

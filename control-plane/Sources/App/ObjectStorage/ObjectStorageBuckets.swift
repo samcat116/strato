@@ -116,6 +116,7 @@ enum ObjectStorageBuckets {
     static func forget(_ ids: [UUID], in db: any Database) async throws {
         try await ObjectStorageKeys.close(ids, in: db)
         try await ObjectStorageRoles.close(ids, in: db)
+        try await ServiceBucketRoles.close(ids, on: db)
         try await ObjectStorageBucket.query(on: db).filter(\.$id ~~ ids).delete()
         try await RoleBindingService.revokeAll(nodeType: .bucket, nodeIDs: ids, on: db)
     }

@@ -21,6 +21,7 @@ export type UpdateDNSRecordRequest = Schema<"UpdateDNSRecordRequest">;
 export type RegistryPullSecret = Schema<"RegistryPullSecret">;
 export type CreateRegistryPullSecretRequest = Schema<"CreateRegistryPullSecretRequest">;
 export type UpdateRegistryPullSecretRequest = Schema<"UpdateRegistryPullSecretRequest">;
+export type ServiceBucketSite = Schema<"ServiceAccountBucketAccess">;
 export type ServiceAccount = Schema<"ServiceAccount">;
 export type ServiceAccountOIDCTrust = Schema<"ServiceAccountOIDCTrust">;
 export type CreateServiceAccountOIDCTrustRequest = Schema<"CreateServiceAccountOIDCTrustRequest">;
@@ -147,6 +148,12 @@ export const serviceAccountsApi = {
     api.post<WorkloadRegistration>(`/api/service-accounts/${id}/registrations`, { spiffeId }),
   deleteRegistration: (id: string, registrationId: string) =>
     api.delete<void>(`/api/service-accounts/${id}/registrations/${registrationId}`),
+  buckets: (id: string, signal?: AbortSignal) =>
+    api.get<ServiceBucketSite[]>(`/api/service-accounts/${id}/buckets`, undefined, signal),
+  grantBucket: (id: string, bucketId: string, access: Schema<"ObjectStorageKeyAccess">) =>
+    api.put<ServiceBucketSite[]>(`/api/service-accounts/${id}/buckets/${bucketId}`, { access }),
+  revokeBucket: (id: string, bucketId: string) =>
+    api.delete<ServiceBucketSite[]>(`/api/service-accounts/${id}/buckets/${bucketId}`),
   listOIDCTrusts: (id: string, signal?: AbortSignal) =>
     api.get<ServiceAccountOIDCTrust[]>(`/api/service-accounts/${id}/oidc-trusts`, undefined, signal),
   createOIDCTrust: (id: string, data: CreateServiceAccountOIDCTrustRequest) =>

@@ -66,6 +66,69 @@ struct ObjectStorageRoleTests {
         return metadata.hasBucketAccess ? metadata.bucketAccess : nil
     }
 
+    @Test("Service grants isolate projects, rotate after identity removal and ignore earlier reports")
+    func serviceGrants() async throws {
+        try await withVM { space, vm in
+            let fixture = space.fixture
+            let db = fixture.app.db
+            let bucket = try await space.made()
+            let account = ServiceAccount(name: "ci", projectID: try fixture.project.requireID())
+            try await account.create(on: db)
+            let id = try account.requireID()
+            let path = "/api/service-accounts/\(id)"
+            let grantPath = "\(path)/buckets/\(bucket.id)"
+            let body = #"{"access":"read"}"#
+            #expect(try await space.send(.PUT, grantPath, body).status == .conflict)
+            let domain = fixture.app.controlPlaneConfiguration.requiredString(.spireTrustDomain)
+            let subject = "spiffe://\(domain)/ci/build"
+            let registration = WorkloadRegistration(spiffeID: subject, kind: .serviceAccount, serviceAccountID: id)
+            try await registration.create(on: db)
+            let foreign = WorkloadRegistration(
+                spiffeID: "spiffe://other.invalid/ci/build", kind: .serviceAccount, serviceAccountID: id)
+            try await foreign.create(on: db)
+            #expect(try await space.send(.PUT, grantPath, body, token: fixture.memberToken).status == .forbidden)
+            let organization = try #require(try await Organization.find(fixture.project.$organization.id, on: db))
+            let other = try await fixture.builder.createProject(
+                name: "other", description: "", organization: organization)
+            let stranger = ServiceAccount(name: "other", projectID: try other.requireID())
+            try await stranger.create(on: db)
+            let wrong = "/api/service-accounts/\(try stranger.requireID())/buckets/\(bucket.id)"
+            #expect(try await space.send(.PUT, wrong, body).status == .notFound)
+
+            typealias Site = ServiceAccountController.BucketSite
+            let granted = try await space.send(.PUT, grantPath, body)
+            #expect(granted.status == .ok, "\(granted.body.string)")
+            let site = try #require(try granted.content.decode([Site].self).first)
+            #expect(site.status == .pending && site.endpoint == "https://s3.example.com")
+            #expect(site.roleArn.contains(":role/strato-sa-"))
+            #expect(site.buckets.first?.access == .read)
+            _ = try decoded(try await grant(to: bucket.id, for: vm, space))
+            let desired = try await space.desired()
+            let roles = desired.accounts.values.flatMap(\.roles.values)
+            let role = try #require(roles.first { $0.hasServiceAccountSubjects })
+            #expect(role.serviceAccountSubjects.values == [subject])
+            #expect(role.reads.values == [bucket.name] && role.writes.values.isEmpty)
+            #expect(roles.contains { $0.hasSpiffeID && !$0.hasServiceAccountSubjects })
+            try await space.report(desired)
+            let ready = try await space.send(.GET, "\(path)/buckets")
+            #expect(try ready.content.decode([Site].self).first?.status == .ready)
+
+            let removal = "\(path)/registrations/\(try registration.requireID())"
+            #expect(try await space.send(.DELETE, removal).status == .noContent)
+            try await space.report(desired)
+            let rotated = try #require(try await wanted(space).first { $0.hasServiceAccountSubjects })
+            #expect(rotated.roleID != role.roleID && rotated.serviceAccountSubjects.values.isEmpty)
+            let blocked = try await space.send(.GET, "\(path)/buckets")
+            #expect(try blocked.content.decode([Site].self).first?.status == .error)
+
+            #expect(try await space.send(.DELETE, grantPath).status == .ok)
+            try await space.report(space.desired())
+            let empty = try await space.send(.GET, "\(path)/buckets")
+            #expect(try empty.content.decode([Site].self).isEmpty)
+            #expect(try await wanted(space).count == 1)
+        }
+    }
+
     @Test("A VM gets a role for its buckets, and its host hands out credentials once the gateway has it")
     func lifecycle() async throws {
         try await withVM { space, vm in

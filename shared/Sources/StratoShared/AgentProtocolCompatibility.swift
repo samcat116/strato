@@ -127,7 +127,7 @@ public enum AgentProtocolCompatibility {
     /// the projects' accounts, buckets and access keys there, and reports how they are
     /// (#1676, #1678, #1680). An agent without this capability would leave a part of
     /// what is asked of it undone without a word, so it is never chosen.
-    public static let objectStorage = "storage/object-storage-v5"
+    public static let objectStorage = "storage/object-storage-v6"
 
     /// The agent gives guests a private way to the S3 gateway, as asked in
     /// `DesiredStateMessage.private_object_storage` (#1683). Without this

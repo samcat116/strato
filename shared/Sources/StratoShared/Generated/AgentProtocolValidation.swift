@@ -2208,12 +2208,22 @@ extension Strato_Agent_V1_DesiredObjectRole {
         try reads.validateProtocol()
         try requireProtocolField(hasWrites)
         try writes.validateProtocol()
+        if hasServiceAccountSubjects { try serviceAccountSubjects.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
         if hasRoleID { roleID = try UUID(protocolString: roleID).uuidString }
         if hasReads { try reads.normalizeProtocolValues() }
         if hasWrites { try writes.normalizeProtocolValues() }
+        if hasServiceAccountSubjects { try serviceAccountSubjects.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_DesiredObjectRoleServiceAccountSubjectsSection {
+    public func validateProtocol() throws {
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
     }
 }
 

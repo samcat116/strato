@@ -14,21 +14,35 @@ extension ObjectGatewayClient {
     func realize(
         _ role: DesiredObjectRole, in account: DesiredObjectAccount, issuer: String?, as manager: S3Credentials
     ) async throws {
-        let name = DesiredObjectRole.name(roleId: role.roleID)
+        let name = role.gatewayName
         let policy = Self.policy(
             reads: role.reads.values.sorted(), writes: role.writes.values.sorted(), tenant: account.tenant)
-        guard let policy, let spiffeID = role.optionalSpiffeID, let issuer else {
+        guard let policy, let issuer else {
             return try await deleteRole(name, as: manager)
         }
-        let trust = Self.trust(in: spiffeID, issuer: issuer, account: account)
-        let operation = "make a VM's role"
+        let trust: String
+        if role.hasServiceAccountSubjects {
+            let subjects = role.serviceAccountSubjects.values
+            guard !role.hasSpiffeID, DesiredObjectRole.supportsIssuer(issuer),
+                !subjects.isEmpty, subjects.count <= 20, subjects.allSatisfy(DesiredObjectRole.supportsSubject)
+            else {
+                try await deleteRole(name, as: manager)
+                throw ObjectGatewayError.unexpectedAnswer("validate a service account role")
+            }
+            trust = try Self.serviceTrust(subjects, issuer: issuer, account: account)
+        } else if let spiffeID = role.optionalSpiffeID {
+            trust = Self.trust(in: spiffeID, issuer: issuer, account: account)
+        } else {
+            return try await deleteRole(name, as: manager)
+        }
+        let operation = "make a bucket role"
         let current = try await iam("GetRole", ["RoleName": name], as: manager)
         if Self.errorCode(current) == "NoSuchEntity" {
             let response = try await iam(
                 "CreateRole", ["RoleName": name, "AssumeRolePolicyDocument": trust], as: manager)
             guard response.status == 200 else { throw refusal(response, to: operation) }
         } else {
-            guard current.status == 200 else { throw refusal(current, to: "show a VM's role") }
+            guard current.status == 200 else { throw refusal(current, to: "show a bucket role") }
             if !Self.has(current, trust, in: "AssumeRolePolicyDocument") {
                 let response = try await iam(
                     "UpdateAssumeRolePolicy", ["RoleName": name, "PolicyDocument": trust], as: manager)
@@ -38,18 +52,22 @@ extension ObjectGatewayClient {
         let names = ["RoleName": name, "PolicyName": Self.policyName]
         let existing = try await iam("GetRolePolicy", names, as: manager)
         guard existing.status == 200 || Self.errorCode(existing) == "NoSuchEntity" else {
-            throw refusal(existing, to: "show a VM's role")
+            throw refusal(existing, to: "show a bucket role")
         }
         if existing.status == 200, Self.has(existing, policy, in: "PolicyDocument") { return }
         let response = try await iam(
             "PutRolePolicy", names.merging(["PolicyDocument": policy]) { $1 }, as: manager)
-        guard response.status == 200 else { throw refusal(response, to: "open buckets to a VM") }
+        guard response.status == 200 else { throw refusal(response, to: "open buckets to a role") }
     }
 
-    /// Deletes all VMs' roles except `roleIDs`.
-    func deleteRoles(except roleIDs: [String] = [], as manager: S3Credentials) async throws {
-        let wanted = Set(roleIDs.map { DesiredObjectRole.name(roleId: $0) })
-        for name in try await roleNames(as: manager) where name.hasPrefix(Self.rolePrefix) && !wanted.contains(name) {
+    /// VM names are historical. Only the full reserved UUID form identifies
+    /// a managed service account role.
+    func deleteRoles(except names: [String] = [], as manager: S3Credentials) async throws {
+        let wanted = Set(names)
+        for name in try await roleNames(as: manager) where !wanted.contains(name) {
+            let service = name.hasPrefix("strato-sa-")
+                && UUID(uuidString: String(name.dropFirst("strato-sa-".count))) != nil
+            guard name.hasPrefix(Self.rolePrefix) || service else { continue }
             try await deleteRole(name, as: manager)
         }
     }
@@ -62,7 +80,7 @@ extension ObjectGatewayClient {
         ] {
             let response = try await iam(action, parameters, as: manager)
             guard response.status == 200 || Self.errorCode(response) == "NoSuchEntity" else {
-                throw refusal(response, to: "delete a VM's role")
+                throw refusal(response, to: "delete a bucket role")
             }
         }
     }
@@ -142,6 +160,29 @@ extension ObjectGatewayClient {
 
     static func providerARN(_ issuer: String, in account: DesiredObjectAccount) -> String {
         "arn:aws:iam::\(account.accountID):oidc-provider/\(withoutScheme(issuer))"
+    }
+
+    /// Keep each principal's conditions together. RGW drops the scheme
+    /// from provider ARNs, so check the signed issuer claim as well.
+    static func serviceTrust(
+        _ subjects: [String], issuer: String, account: DesiredObjectAccount
+    ) throws -> String {
+        let name = withoutScheme(issuer)
+        let statements: [[String: Any]] = subjects.sorted().map { subject in
+            [
+                "Effect": "Allow", "Action": ["sts:AssumeRoleWithWebIdentity"],
+                "Principal": ["Federated": [providerARN(issuer, in: account)]],
+                "Condition": [
+                    "StringEquals": [
+                        "\(name):iss": issuer, "\(name):sub": subject, "\(name):aud": InstanceBucketAccess.audience,
+                    ]
+                ],
+            ]
+        }
+        let body = try JSONSerialization.data(
+            withJSONObject: ["Version": "2012-10-17", "Statement": statements],
+            options: [.sortedKeys, .withoutEscapingSlashes])
+        return String(decoding: body, as: UTF8.self)
     }
 
     /// Lets one VM alone take the role.

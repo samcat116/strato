@@ -12,6 +12,21 @@ struct AgentProtocolCompatibilityTests {
         }
     }
 
+    @Test("Only v6 gateways receive service roles, including a revoked role with no subjects")
+    func serviceBucketRoles() throws {
+        let agreement = try AgentProtocolCompatibility.negotiate(
+            local: AgentProtocolCompatibility.localOffer, remote: offer(["storage/object-storage-v5"]),
+            inventorySessionID: UUID())
+        #expect(!agreement.capabilities.contains(AgentProtocolCompatibility.objectStorage))
+        var role = DesiredObjectRole(roleId: UUID(), generation: 2, spiffeId: nil, reads: ["a"], writes: [])
+        for subjects in [["spiffe://strato.local/ci/job"], []] {
+            role.serviceAccountSubjects.values = subjects
+            let wire = try DesiredObjectRole(serializedBytes: role.serializedData())
+            try wire.validateProtocol()
+            #expect(wire == role && wire.gatewayName.hasPrefix("strato-sa-"))
+        }
+    }
+
     @Test("Independent feature branches negotiate only common behavior")
     func independentFeatures() throws {
         let local = offer(["exec.v1", "feature-a.v1"])

@@ -3455,6 +3455,13 @@ extension Strato_Agent_V1_DesiredObjectRole {
             if let newValue { writes = newValue } else { clearWrites() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalServiceAccountSubjects: Strato_Agent_V1_DesiredObjectRoleServiceAccountSubjectsSection? {
+        get { hasServiceAccountSubjects ? serviceAccountSubjects : nil }
+        set {
+            if let newValue { serviceAccountSubjects = newValue } else { clearServiceAccountSubjects() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredObjectKey {
