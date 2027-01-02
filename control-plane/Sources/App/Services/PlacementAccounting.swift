@@ -144,6 +144,20 @@ struct PlacementAccounting {
     ) async throws
         -> [PlacementCommitment]
     {
+        // A migration disk has no serving replica here until ARRIVED. Keep
+        // charging it through empty inventories and failed preparations.
+        let moves = placements.compactMap(\.migrationID)
+        var transferring = Set<UUID>()
+        if !moves.isEmpty {
+            transferring = Set(try await VMMigration.query(on: db).filter(\.$id ~~ moves)
+                .filter(\.$status ~~ VMMigrationStatus.active).all(\.$id))
+        }
+        let diskIDs = placements.filter { $0.migrationID != nil }.map(\.workloadID)
+        var local = Set<UUID>()
+        if !diskIDs.isEmpty {
+            local = Set(try await VolumeReplica.query(on: db).filter(\.$volume.$id ~~ diskIDs)
+                .filter(\.$agentId == agentID.uuidString).all().map(\.$volume.id))
+        }
         let missing = placements.filter { entries[$0.workloadID] == nil }
         let vmIDs = missing.filter { $0.kind == .vm }.map(\.workloadID)
         let sandboxIDs = missing.filter { $0.kind == .sandbox }.map(\.workloadID)
@@ -160,6 +174,10 @@ struct PlacementAccounting {
         }
         let resized = try await coveredResizes(placements, agentID: agentID, architecture: architecture, on: db)
         return placements.compactMap { claim in
+            if let migrationID = claim.migrationID {
+                if transferring.contains(migrationID) { return claim }
+                return local.contains(claim.workloadID) ? remaining(claim) : nil
+            }
             guard entries[claim.workloadID] != nil || owned.contains(claim.workloadID) else { return nil }
             var current = claim
             if resized.contains(claim.workloadID) {

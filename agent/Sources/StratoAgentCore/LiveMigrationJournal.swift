@@ -32,6 +32,7 @@ public struct LiveMigrationRecord: Codable, Sendable, Equatable {
     public let peerSPIFFEID: String
     public var peerEndpoint: String?
     public var volumeIds: [String]
+    public var localDisk: MigrationDisk?
     public var phase: Phase = .preparing
     public var lastError: String?
     public var transferredBytes: Int64?
@@ -66,6 +67,12 @@ public struct LiveMigrationRecord: Codable, Sendable, Equatable {
         self.init(
             id: id, vmId: vmId.uuidString, role: role, peerSPIFFEID: desired.peerSpiffeID,
             peerEndpoint: desired.hasPeerEndpoint ? desired.peerEndpoint : nil, volumeIds: volumeIds)
+        let local = desired.volumes.values.filter { if case .local = $0.storage.value { true } else { false } }
+        if let state = local.first {
+            guard local.count == 1, let disk = MigrationDisk(state) else { return nil }
+            localDisk = disk
+            if !self.volumeIds.contains(disk.id.uuidString) { self.volumeIds.append(disk.id.uuidString) }
+        }
     }
 
     public var observed: ObservedVMMigration {
@@ -106,6 +113,12 @@ public struct LiveMigrationJournal: Sendable {
         var migrations: [LiveMigrationRecord]
     }
 
+    // Old readers ignore version numbers. A separate required key makes
+    // downgrade fail closed instead of recovering a local move as shared.
+    private struct DiskFile: Codable {
+        let diskMigrations: [LiveMigrationRecord]
+    }
+
     private let path: String
     private let logger: Logger
 
@@ -117,7 +130,14 @@ public struct LiveMigrationJournal: Sendable {
     public func load() -> Load {
         do {
             let data = try Data(contentsOf: URL(fileURLWithPath: path))
-            return .loaded(try JSONDecoder().decode(File.self, from: data).migrations)
+            let decoder = JSONDecoder()
+            if let file = try? decoder.decode(DiskFile.self, from: data) {
+                guard file.diskMigrations.contains(where: { $0.localDisk != nil }) else {
+                    return .unreadable(reason: "missing local migration plan")
+                }
+                return .loaded(file.diskMigrations)
+            }
+            return .loaded(try decoder.decode(File.self, from: data).migrations)
         } catch CocoaError.fileReadNoSuchFile {
             return .loaded([])
         } catch {
@@ -132,7 +152,9 @@ public struct LiveMigrationJournal: Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let file = File(migrations: records.sorted { $0.id.uuidString < $1.id.uuidString })
-        try DurableFileWriter().write(try encoder.encode(file), to: path, permissions: 0o600)
+        let bytes = try records.contains(where: { $0.localDisk != nil })
+            ? encoder.encode(DiskFile(diskMigrations: file.migrations)) : encoder.encode(file)
+        try DurableFileWriter().write(bytes, to: path, permissions: 0o600)
     }
 }
 

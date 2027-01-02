@@ -458,6 +458,54 @@ final class VMLiveMigrationTests {
 
     // MARK: - API
 
+    @Test("The API reserves the local disk and commits its replica only on a running arrival")
+    func localOwnership() async throws {
+        try await withLiveMigrationLab(localMigration: true) { lab in
+            let db = lab.app.db
+            let target = try #require(UUID(uuidString: lab.target))
+            let pool = try await StoragePool.defaultPool(on: db)
+            let id = try lab.volume.requireID()
+            let disk = try await lab.currentVolume()
+            disk.$pool.id = try pool.requireID()
+            disk.reconcilerAgentId = nil
+            disk.diskAttachment = nil
+            try await disk.save(on: db)
+            let replica = VolumeReplica(
+                volumeID: id, agentId: lab.source, diskAttachment: .file(path: "/managed/volume.raw", format: .raw),
+                state: .healthy, generation: 1)
+            try await replica.create(on: db)
+
+            try await lab.app.test(.POST, "/api/vms/\(try lab.vmID)/migrate") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: lab.fixture.token)
+            } afterResponse: { response in
+                #expect(response.status == .accepted, "\(response.body.string)")
+            }
+            let move = try #require(await VMMigration.active(forVM: lab.vmID, on: db))
+            #expect(move.localDisk?.volumeID == id)
+            let charges = try #require(await AgentResourceAdmission.find(target, on: db))
+            #expect(charges.state.amounts.disk == disk.size)
+            let outgoing = try #require(try await lab.desired(lab.source).migrations.values.first)
+            #expect(outgoing.volumes.values.map(\.volumeID) == [id.uuidString])
+            try await lab.report(lab.target, move, .arrived, vmStatus: .paused, holdsVolume: true)
+            #expect(try await lab.currentVM().hypervisorId == lab.source)
+            #expect(try await lab.directive(lab.source) == .run)
+            await expectConflict("own verdict") {
+                _ = try await lab.service.cancel(move.requireID(), targetIsGone: true, on: db)
+            }
+            _ = try await lab.service.cancel(move.requireID(), on: db)
+            try await lab.report(lab.target, move, .arrived, vmStatus: .running, holdsVolume: true)
+            #expect(try await lab.currentVM().hypervisorId == lab.target)
+            #expect(try await VolumeReplica.find(replica.id, on: db)?.agentId == lab.target)
+            #expect(try await lab.currentVolume().reconcilerAgentId == nil)
+            #expect(try await lab.directive(lab.source) == .releaseSource)
+            await lab.service.sweep(at: .testing(Date().addingTimeInterval(86400)))
+            #expect(try await lab.current(move).status == .completing)
+            try await lab.report(lab.source, move, .released)
+            try await lab.report(lab.target, move, .arrived, vmStatus: .running, holdsVolume: true)
+            #expect(try await lab.current(move).status == .succeeded)
+        }
+    }
+
     @Test("A local data disk alongside Ceph blocks the API and drain before reservation")
     func mixedStorage() async throws {
         try await withLab { lab in

@@ -129,7 +129,8 @@ struct LiveMigrationLab {
     static func registerHost(
         _ name: String, on app: Application, builder: TestDataBuilder, siteID: UUID,
         cpuModel: String = "EPYC 9354", cpuVendor: String = "AuthenticAMD", cpuTypes: [String]? = nil,
-        accelerated: Bool = true, endpoint: String? = "host:16510", ceph: Bool = true
+        accelerated: Bool = true, endpoint: String? = "host:16510", ceph: Bool = true,
+        localMigration: Bool = false
     ) async throws -> String {
         let checkedAt = Date()
         func healthy(
@@ -148,6 +149,7 @@ struct LiveMigrationLab {
                     supportsLiveMigration: endpoint != nil, liveMigrationEndpoint: endpoint,
                     cpuTypes: cpuTypes)
             ],
+            protocolCapabilities: localMigration ? [AgentProtocolCompatibility.localDiskMigration] : [],
             hostInfo: HostInfo(cpuModel: cpuModel, cpuVendor: cpuVendor),
             dependencyObservations: [
                 healthy(.libvirt, .compute, [.qemuPlacement]),
@@ -158,15 +160,17 @@ struct LiveMigrationLab {
 }
 
 /// Two alike hosts in one site, and a running VM on Ceph on the first.
-func withLiveMigrationLab(_ test: (LiveMigrationLab) async throws -> Void) async throws {
+func withLiveMigrationLab(localMigration: Bool = false, _ test: (LiveMigrationLab) async throws -> Void) async throws {
     try await withProjectApp(prefix: "move") { app, builder, fixture in
         let reservations = InMemoryCoordinationStore()
         app.coordination = CoordinationService(store: reservations, logger: app.logger)
         app.secretsEncryption = SecretsEncryptionService(key: SymmetricKey(size: .bits256))
         let site = try await builder.placementSite(for: fixture.project)
         let siteID = try site.requireID()
-        let source = try await LiveMigrationLab.registerHost("source", on: app, builder: builder, siteID: siteID)
-        let target = try await LiveMigrationLab.registerHost("target", on: app, builder: builder, siteID: siteID)
+        let source = try await LiveMigrationLab.registerHost(
+            "source", on: app, builder: builder, siteID: siteID, localMigration: localMigration)
+        let target = try await LiveMigrationLab.registerHost(
+            "target", on: app, builder: builder, siteID: siteID, localMigration: localMigration)
 
         func secret(_ purpose: StoredSecretPurpose) async throws -> UUID {
             let secret = StoredSecret(

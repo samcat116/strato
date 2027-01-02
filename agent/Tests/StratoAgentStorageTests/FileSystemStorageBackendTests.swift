@@ -213,6 +213,35 @@ struct FileSystemStorageBackendTests {
         )
     }
 
+    @Test("A local transfer exclusively creates a disk and cleans only its own file")
+    func migrationDisk() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let backend = makeBackend(root: root, recorder: SubprocessRecorder())
+        let state = DesiredVolumeState(
+            volumeId: UUID(), desiredStatus: .present, generation: 1, sizeBytes: 4096, format: "raw", storage: .local)
+        let disk = try #require(MigrationDisk(state))
+        let move = UUID()
+        let path = await backend.volumePath(volumeId: state.volumeID, format: .raw)
+        _ = try await backend.stageMigrationDisk(disk, move: move, source: nil)
+        await #expect(throws: LiveMigrationError.self) {
+            _ = try await backend.stageMigrationDisk(disk, move: UUID(), source: nil)
+        }
+        try await backend.finishMigrationDisk(disk, move: UUID(), remove: true)
+        #expect(FileManager.default.fileExists(atPath: path))
+        try FileManager.default.moveItem(atPath: path, toPath: path + ".saved")
+        try Data("replacement".utf8).write(to: URL(fileURLWithPath: path))
+        await #expect(throws: LiveMigrationError.self) {
+            try await backend.finishMigrationDisk(disk, move: move, remove: true)
+        }
+        #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Data("replacement".utf8))
+        try FileManager.default.removeItem(atPath: path)
+        try FileManager.default.moveItem(atPath: path + ".saved", toPath: path)
+        try await backend.finishMigrationDisk(disk, move: move, remove: true)
+        try await backend.finishMigrationDisk(disk, move: move, remove: true)
+        #expect(!FileManager.default.fileExists(atPath: path))
+    }
+
     @Test(arguments: [DiskFormat.qcow2, .raw])
     func createVolumeUsesCanonicalLayoutAndCreateArgs(format: DiskFormat) async throws {
         let root = try makeTempDir()

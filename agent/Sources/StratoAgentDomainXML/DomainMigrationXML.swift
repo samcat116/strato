@@ -61,6 +61,39 @@ public enum DomainMigrationXML {
     /// Whether the guest runs on its host's own CPU. It may then be using
     /// anything that CPU can do. Of any other CPU, libvirt knows every feature,
     /// and it refuses the guest on a host that lacks one.
+    /// Only a single managed writable virtio file may be mirrored. Neither
+    /// the peer's file name nor the guest device index selects the volume.
+    public static func copyTarget(in xml: String, volume: VolumeSpec) throws -> String {
+        let domain = try DomainXMLNode.parse(xml)
+        guard let devices = domain.child(named: "devices"),
+            case .file(let expected) = volume.attachment.value
+        else { throw refusal("the local disk is missing") }
+        var result: String?
+        for disk in devices.children where disk.name == "disk" {
+            guard disk.child(named: "mirror") == nil, disk.child(named: "dataStore") == nil,
+                disk.child(named: "backingStore")?.children.isEmpty ?? true
+            else { throw refusal("disk job or backing chain in progress") }
+            if disk.attribute("type") == "network" || disk.child(named: "readonly") != nil { continue }
+            try check(disk, allows: diskElements)
+            guard result == nil, disk.attribute("device") == "disk", disk.attribute("type") == "file",
+                disk.children.filter({ $0.name == "source" }).count == 1,
+                disk.child(named: "source")?.attribute("file") == expected.path,
+                disk.child(named: "source")?.children.isEmpty == true,
+                disk.child(named: "serial")?.text?.lowercased()
+                    == QEMUDiskIdentity.deviceID(volumeId: volume.volumeID).lowercased(),
+                disk.child(named: "driver")?.attribute("name") == "qemu",
+                disk.child(named: "driver")?.attribute("type") == expected.format.protocolValue,
+                disk.child(named: "target")?.attribute("bus") == "virtio",
+                let name = disk.child(named: "target")?.attribute("dev"),
+                name.hasPrefix("vd"), name.count > 2,
+                name.dropFirst(2).allSatisfy({ $0.isASCII && $0.isLowercase })
+            else { throw refusal("unexpected writable local disk") }
+            result = name
+        }
+        guard let result else { throw refusal("missing local disk") }
+        return result
+    }
+
     public static func usesHostCPU(_ xml: String) throws -> Bool {
         try DomainXMLNode.parse(xml).child(named: "cpu")?.attribute("mode") != "custom"
     }
@@ -231,6 +264,16 @@ public enum DomainMigrationXML {
             disk.removeChildren(named: "auth")
             disk.replaceChild(named: "source", with: replacement)
             if let auth = resolved.child(named: "auth") { disk.append(auth) }
+            return
+        }
+        if disk.attribute("type") == "file", disk.child(named: "readonly") == nil {
+            let prefix = QEMUDiskIdentity.deviceID(volumeId: "")
+            guard let serial = disk.child(named: "serial")?.text, serial.hasPrefix(prefix),
+                case .file(let file) = destination.attachments[serial.dropFirst(prefix.count).lowercased()]?.value,
+                source.attribute("file") == file.path, source.children.isEmpty,
+                disk.child(named: "driver")?.attribute("type") == file.format.protocolValue
+            else { throw refusal("a local disk is not the image this host prepared") }
+            disk.replaceChild(named: "source", with: DomainXMLNode("source", [("file", file.path)]))
             return
         }
         // The only other disk is the NoCloud seed, which is recreated in the

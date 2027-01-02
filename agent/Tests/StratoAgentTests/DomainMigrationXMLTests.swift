@@ -9,6 +9,30 @@ import Testing
 /// unchanged, every host path its own, and nothing that reaches past the VM.
 @Suite("Domain XML for live migration")
 struct DomainMigrationXMLTests {
+    @Test("Only the named writable local file is copied alongside RBD and the seed")
+    func localCopy() throws {
+        let id = UUID()
+        let volume = VolumeSpec(
+            volumeId: id, deviceName: .disk(1), attachment: .file(path: "/managed/disk", format: .qcow2))
+        let xml = """
+            <domain><devices>
+              <disk type="network" device="disk"><source protocol="rbd"/></disk>
+              <disk type="file" device="disk"><readonly/><source file="/seed"/></disk>
+              <disk type="file" device="disk">
+                <driver name="qemu" type="qcow2"/><source file="/managed/disk"/>
+                <serial>vol-\(id.uuidString.lowercased())</serial><target dev="vdb" bus="virtio"/>
+              </disk>
+            </devices></domain>
+            """
+        #expect(try DomainMigrationXML.copyTarget(in: xml, volume: volume) == "vdb")
+        for extra in ["<mirror/>", "<backingStore><source file='/other'/></backingStore>", "<readonly/>"] {
+            let unsafe = xml.replacingOccurrences(of: "<serial>", with: extra + "<serial>")
+            #expect(throws: DomainMigrationXMLError.self) {
+                try DomainMigrationXML.copyTarget(in: unsafe, volume: volume)
+            }
+        }
+    }
+
     private static let vmId = DomainXMLBuilderTests.vmId
     private static let sourceDirectory = DomainXMLBuilderTests.vmDirectory
     private static let targetDirectory = "/srv/strato/\(vmId)"

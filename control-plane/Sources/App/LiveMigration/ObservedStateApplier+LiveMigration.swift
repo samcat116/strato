@@ -32,6 +32,14 @@ extension ObservedStateApplier {
             guard let observed = observations[id] else { continue }
             let applied = try await VMMigration.withLocked(id, on: db) {
                 migration, vm, tx -> (migration: VMMigration, changed: Bool, moved: GuestIdentityAudit.Subject?)? in
+                if migration.localDisk != nil, observed.role == .target, observed.phase == .arrived,
+                    migration.targetPhase != .arrived
+                {
+                    let guests = report.vms.values.filter { UUID(uuidString: $0.vmID) == migration.$vm.id }
+                    guard guests.count == 1, guests.first?.status == .running,
+                        let disk = migration.localDisk, heldVolumes.contains(disk.volumeID)
+                    else { return nil }
+                }
                 let before = (migration.sourceDirective, migration.targetDirective)
                 guard try await record(observed, from: agentID, heldVolumes: heldVolumes, on: migration, db: tx)
                 else { return nil }

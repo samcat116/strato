@@ -4,6 +4,7 @@ import Logging
 import NIOCore
 import NIOFoundationCompat
 import StratoAgentCore
+import StratoAgentDomainXML
 import StratoShared
 
 // libvirt's side of a live migration (STR-13, ADR 0015).
@@ -20,6 +21,44 @@ import StratoShared
 //                                 Finish3   -> guest runs here
 //     Confirm3  -> guest removed, or resumed
 
+enum LocalMigrationSettings {
+    static var enabled: Bool {
+        #if os(Linux)
+        return ProcessInfo.processInfo.environment["STRATO_LOCAL_MIGRATION"] == "1" && bandwidth != nil
+        #else
+        return false
+        #endif
+    }
+
+    static var bandwidth: UInt64? {
+        let raw = ProcessInfo.processInfo.environment["STRATO_MIGRATION_MIB_PER_SECOND"] ?? "128"
+        guard let value = UInt64(raw), (1...65536).contains(value) else { return nil }
+        return value
+    }
+
+    static func socket(_ move: UUID) -> String {
+        "/run/libvirt/qemu/strato-disk.tunnelmigrate.dest.\(move.uuidString)"
+    }
+}
+
+struct MigrationMirror: Sendable {
+    let move: UUID
+    let target: String
+
+    var params: [TypedParam] {
+        [
+            LibvirtMigration.string("migrate_disks", target),
+            LibvirtMigration.string("disks_uri", LibvirtMigration.uri(LocalMigrationSettings.socket(move))),
+        ]
+    }
+
+    static func resolve(_ local: VolumeSpec?, xml: String, move: UUID) throws -> Self? {
+        guard let local else { return nil }
+        guard LocalMigrationSettings.enabled else { throw LiveMigrationError.notEligible("disk copy is disabled") }
+        return try Self(move: move, target: DomainMigrationXML.copyTarget(in: xml, volume: local))
+    }
+}
+
 enum LibvirtMigration {
     /// `virDomainMigrateFlags`.
     ///
@@ -29,6 +68,7 @@ enum LibvirtMigration {
         static let live: UInt32 = 1 << 0
         static let persistDestination: UInt32 = 1 << 3
         static let undefineSource: UInt32 = 1 << 4
+        static let nonSharedDisk: UInt32 = 1 << 6
         static let changeProtection: UInt32 = 1 << 8
         static let abortOnError: UInt32 = 1 << 12
         /// Slows the guest's vCPUs down if it writes memory faster than the
@@ -91,8 +131,15 @@ final class LibvirtOutgoingMigration: OutgoingMigration {
     let socketPath: String
     private let client: LibvirtClient
     private let domain: Domain
+    private let mirror: MigrationMirror?
+    var diskSocket: String? { mirror.map { LocalMigrationSettings.socket($0.move) } }
+    private var flags: UInt32 { LibvirtMigration.flags | (mirror == nil ? 0 : LibvirtMigration.Flag.nonSharedDisk) }
 
-    private init(offer: LiveMigrationOffer, socketPath: String, client: LibvirtClient, domain: Domain) {
+    private init(
+        offer: LiveMigrationOffer, socketPath: String, client: LibvirtClient, domain: Domain,
+        mirror: MigrationMirror?
+    ) {
+        self.mirror = mirror
         self.offer = offer
         self.socketPath = socketPath
         self.client = client
@@ -100,7 +147,7 @@ final class LibvirtOutgoingMigration: OutgoingMigration {
     }
 
     static func begin(
-        uri: String, vmId: String, vmDirectory: String, logger: Logger,
+        uri: String, vmId: String, move: UUID, local: VolumeSpec?, vmDirectory: String, logger: Logger,
         makeOffer: (_ domainXML: String, _ persistentXML: String, _ cookie: Data) throws -> LiveMigrationOffer
     ) async throws -> LibvirtOutgoingMigration {
         let client = try await LibvirtClient.connect(to: uri, logger: logger)
@@ -109,13 +156,25 @@ final class LibvirtOutgoingMigration: OutgoingMigration {
             let persistent = try await client.domainGetXMLDesc(
                 dom: domain, flags: LibvirtDomain.xmlInactive | LibvirtDomain.xmlMigratable,
                 deadline: LibvirtMigration.deadline())
+            let mirror = try MigrationMirror.resolve(local, xml: persistent, move: move)
+            let flags = LibvirtMigration.flags | (mirror == nil ? 0 : LibvirtMigration.Flag.nonSharedDisk)
+            if let local {
+                let live = try await client.domainGetXMLDesc(
+                    dom: domain, flags: 0, deadline: LibvirtMigration.deadline())
+                guard try DomainMigrationXML.copyTarget(in: live, volume: local) == mirror?.target else {
+                    throw LiveMigrationError.notEligible("the live disk mapping differs")
+                }
+            }
             var begun = try await client.domainMigrateBegin3Params(
-                dom: domain, params: [], flags: LibvirtMigration.flags, deadline: LibvirtMigration.deadline())
+                dom: domain, params: mirror?.params ?? [], flags: flags, deadline: LibvirtMigration.deadline())
+            if let local, try DomainMigrationXML.copyTarget(in: begun.xml, volume: local) != mirror?.target {
+                throw LiveMigrationError.notEligible("disk mapping changed during migration")
+            }
             let cookie = begun.cookieOut.readData(length: begun.cookieOut.readableBytes) ?? Data()
             return LibvirtOutgoingMigration(
                 offer: try makeOffer(begun.xml, persistent, cookie),
                 socketPath: LibvirtMigration.socketPath(.outgoing, vmId: vmId, vmDirectory: vmDirectory),
-                client: client, domain: domain)
+                client: client, domain: domain, mirror: mirror)
         } catch {
             try? await client.close()
             throw error
@@ -123,14 +182,18 @@ final class LibvirtOutgoingMigration: OutgoingMigration {
     }
 
     func perform(accepted: LiveMigrationAcceptance) async throws -> Data {
+        var extra = mirror?.params ?? []
+        if mirror != nil, let rate = LocalMigrationSettings.bandwidth {
+            extra.append(TypedParam(field: "bandwidth", value: .ullong(rate)))
+        }
         var sent = try await client.domainMigratePerform3Params(
             dom: domain, dconnuri: nil,
             params: [
                 LibvirtMigration.string("destination_xml", accepted.domainXML),
                 LibvirtMigration.string("persistent_xml", accepted.persistentXML),
                 LibvirtMigration.string("migrate_uri", LibvirtMigration.uri(socketPath)),
-            ],
-            cookieIn: ByteBuffer(data: accepted.cookie), flags: LibvirtMigration.flags,
+            ] + extra,
+            cookieIn: ByteBuffer(data: accepted.cookie), flags: flags,
             // Lasts as long as the transfer, which the control plane limits.
             // Without a deadline the client would give up after 30 seconds.
             deadline: .distantFuture)
@@ -155,7 +218,7 @@ final class LibvirtOutgoingMigration: OutgoingMigration {
 
     func confirm(moved: Bool, cookie: Data) async throws {
         try await client.domainMigrateConfirm3Params(
-            dom: domain, params: [], cookieIn: ByteBuffer(data: cookie), flags: LibvirtMigration.flags,
+            dom: domain, params: [], cookieIn: ByteBuffer(data: cookie), flags: flags,
             cancelled: moved ? 0 : 1, deadline: LibvirtMigration.deadline())
     }
 
@@ -170,8 +233,14 @@ final class LibvirtIncomingMigration: IncomingMigration {
     let socketPath: String
     private let client: LibvirtClient
     private let vmId: String
+    private let mirror: MigrationMirror?
+    var diskSocket: String? { mirror.map { LocalMigrationSettings.socket($0.move) } }
 
-    private init(acceptance: LiveMigrationAcceptance, socketPath: String, client: LibvirtClient, vmId: String) {
+    private init(
+        acceptance: LiveMigrationAcceptance, socketPath: String, client: LibvirtClient, vmId: String,
+        mirror: MigrationMirror?
+    ) {
+        self.mirror = mirror
         self.acceptance = acceptance
         self.socketPath = socketPath
         self.client = client
@@ -188,21 +257,24 @@ final class LibvirtIncomingMigration: IncomingMigration {
 
     static func prepare(
         uri: String, vmId: String, vmDirectory: String, domainXML: String, persistentXML: String, cookie: Data,
-        logger: Logger
+        logger: Logger, move: UUID, local: VolumeSpec?
     ) async throws -> LibvirtIncomingMigration {
+        let mirror = try MigrationMirror.resolve(local, xml: domainXML, move: move)
+        let flags = LibvirtMigration.flags | (mirror == nil ? 0 : LibvirtMigration.Flag.nonSharedDisk)
         let socketPath = LibvirtMigration.socketPath(.incoming, vmId: vmId, vmDirectory: vmDirectory)
         try? FileManager.default.removeItem(atPath: socketPath)
         let client = try await LibvirtClient.connect(to: uri, logger: logger)
         do {
             var prepared = try await client.domainMigratePrepare3Params(
-                params: parameters(vmId: vmId, domainXML: domainXML, socketPath: socketPath),
-                cookieIn: ByteBuffer(data: cookie), flags: LibvirtMigration.flags,
+                params: parameters(vmId: vmId, domainXML: domainXML, socketPath: socketPath)
+                    + (mirror?.params ?? []),
+                cookieIn: ByteBuffer(data: cookie), flags: flags,
                 deadline: LibvirtMigration.deadline(seconds: 120))
             return LibvirtIncomingMigration(
                 acceptance: LiveMigrationAcceptance(
                     cookie: prepared.cookieOut.readData(length: prepared.cookieOut.readableBytes) ?? Data(),
                     domainXML: domainXML, persistentXML: persistentXML),
-                socketPath: socketPath, client: client, vmId: vmId)
+                socketPath: socketPath, client: client, vmId: vmId, mirror: mirror)
         } catch {
             try? await client.close()
             throw error
@@ -212,7 +284,9 @@ final class LibvirtIncomingMigration: IncomingMigration {
     func finish(succeeded: Bool, cookie: Data) async throws -> Data {
         var finished = try await client.domainMigrateFinish3Params(
             params: Self.parameters(vmId: vmId, domainXML: acceptance.domainXML, socketPath: socketPath),
-            cookieIn: ByteBuffer(data: cookie), flags: LibvirtMigration.flags, cancelled: succeeded ? 0 : 1,
+            cookieIn: ByteBuffer(data: cookie),
+            flags: LibvirtMigration.flags | (mirror == nil ? 0 : LibvirtMigration.Flag.nonSharedDisk),
+            cancelled: succeeded ? 0 : 1,
             deadline: LibvirtMigration.deadline(seconds: 120))
         return finished.cookieOut.readData(length: finished.cookieOut.readableBytes) ?? Data()
     }

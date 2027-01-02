@@ -61,6 +61,7 @@ actor LiveMigrationCoordinator {
     /// the attempt and leave the worker to find out what became of the guest.
     private var attempts: [UUID: Task<Void, any Error>] = [:]
     private var closeRelays: [UUID: @Sendable () -> Void] = [:]
+    private var diskStreams: Set<UUID> = []
     private var incoming: [UUID: any IncomingMigration] = [:]
     private var listener: Task<Void, Never>?
     /// What `listener` listens on.
@@ -125,6 +126,8 @@ actor LiveMigrationCoordinator {
         updateListener()
     }
 
+    func localDisk(for move: UUID) -> MigrationDisk? { records[move]?.localDisk }
+
     var freeze: LiveMigrationFreeze {
         LiveMigrationFreeze(
             vmIds: Set(records.values.map(\.vmId)), volumeIds: Set(records.values.flatMap(\.volumeIds)))
@@ -161,6 +164,16 @@ actor LiveMigrationCoordinator {
                 }
                 records[record.id] = record
                 logger.info("Taking part in a live migration", metadata: metadata(record))
+            } else if let disk = record.localDisk, records[record.id]?.localDisk != disk {
+                // A target may have received a placeholder before its VM was
+                // projectable. A plan may only be installed before prepare.
+                guard records[record.id]?.phase == .preparing, workers[record.id] == nil,
+                    records[record.id]?.localDisk == nil
+                else {
+                    journalFailure = "local migration assignment changed"
+                    return
+                }
+                records[record.id] = record
             } else if let endpoint = record.peerEndpoint {
                 records[record.id]?.peerEndpoint = endpoint
             }
@@ -178,6 +191,9 @@ actor LiveMigrationCoordinator {
                 }
                 if isShared { continue }
                 do {
+                    if let disk = record.localDisk, record.phase == .arrived || record.phase == .retained {
+                        try await host.finishLocalDisk(disk, move: record.id, remove: false)
+                    }
                     try await host.migrationClosed(record)
                     records[record.id] = nil
                 } catch {
@@ -262,6 +278,11 @@ actor LiveMigrationCoordinator {
     /// yet, and the guest stays as it is.
     private func settleSource(_ record: LiveMigrationRecord) async throws -> Bool {
         let id = record.id
+        if record.localDisk != nil, record.phase == .handedOver,
+            directive(id) != .releaseSource, directive(id) != .keepSource
+        {
+            return false
+        }
         if directive(id) == .releaseSource {
             try await release(id)
             return true
@@ -302,6 +323,7 @@ actor LiveMigrationCoordinator {
                 try transition(id, to: .retained)
                 return true
             }
+            if record.localDisk != nil { return false }
             switch try await askTarget(record) {
             case .running:
                 try await release(id)
@@ -319,7 +341,17 @@ actor LiveMigrationCoordinator {
 
     private func release(_ id: UUID) async throws {
         guard let vmId = records[id]?.vmId else { return }
+        if records[id]?.localDisk != nil {
+            guard directive(id) == .releaseSource else { throw LiveMigrationError.unexpectedMessage }
+            switch try await host.guestPresence(vmId) {
+            case .running, .sending: throw LiveMigrationError.notEligible("source guest still executing")
+            case .suspended, .stopped, .absent: break
+            }
+        }
         try await host.releaseGuest(vmId)
+        if let disk = records[id]?.localDisk {
+            try await host.finishLocalDisk(disk, move: id, remove: true)
+        }
         records[id]?.lastError = nil
         try transition(id, to: .released)
     }
@@ -386,6 +418,9 @@ actor LiveMigrationCoordinator {
             throw LiveMigrationError.notEligible("the VM is not running without an active job")
         }
         try Task.checkCancellation()
+        if let disk = record.localDisk {
+            try await host.prepareLocalSource(disk, vmId: record.vmId, move: id)
+        }
         let outgoing = try await host.beginOutgoing(migrationId: id, vmId: record.vmId)
         do {
             try await transfer(record, endpoint: endpoint, control: control, outgoing: outgoing)
@@ -436,7 +471,7 @@ actor LiveMigrationCoordinator {
         case .running(let cookie):
             // Best effort: `release` removes whatever this leaves.
             try? await outgoing.confirm(moved: true, cookie: cookie)
-            try await release(id)
+            if record.localDisk == nil { try await release(id) }
         case .absent(let reason):
             try await outgoing.confirm(moved: false, cookie: Data())
             throw LiveMigrationError.refusedByTarget(reason ?? "it could not start the VM")
@@ -449,7 +484,11 @@ actor LiveMigrationCoordinator {
     /// domain-wide abort could race a new job even after checking job stats.
     private func registerRelay(_ close: @escaping @Sendable () -> Void, for id: UUID) throws {
         guard directive(id) == .run else { throw LiveMigrationError.cancelled }
-        closeRelays[id] = close
+        let previous = closeRelays[id]
+        closeRelays[id] = {
+            previous?()
+            close()
+        }
     }
 
     /// Runs the source hypervisor's send and the relay that carries it.
@@ -459,6 +498,9 @@ actor LiveMigrationCoordinator {
     ) async throws -> Data {
         let (group, logger, timing) = (group, logger, timing)
         let svid = try await host.currentSVID()
+        guard (record.localDisk != nil) == (outgoing.diskSocket != nil) else {
+            throw LiveMigrationError.unexpectedMessage
+        }
         let (listening, signal) = AsyncStream.makeStream(of: Void.self)
         enum Step: Sendable {
             case relayed
@@ -478,35 +520,48 @@ actor LiveMigrationCoordinator {
             closeRelays[record.id] = nil
         }
         return try await withThrowingTaskGroup(of: Step.self) { tasks in
-            tasks.addTask {
-                defer { signal.finish() }
-                try await SPIFFEPeerLink.dial(
-                    endpoint, expectedPeer: record.peerSPIFFEID, svid: svid, on: group, logger: logger
-                ) { stream in
-                    try await stream.send(LiveMigrationEnvelope(.stream(migrationId: record.id)).encoded())
-                    guard case .streamReady = try await Self.reply(on: stream, within: timing.reply) else {
-                        throw LiveMigrationError.unexpectedMessage
+            let paths = [outgoing.socketPath] + (outgoing.diskSocket.map { [$0] } ?? [])
+            let count = paths.count
+            for (index, path) in paths.enumerated() {
+                tasks.addTask {
+                    do {
+                        try await SPIFFEPeerLink.dial(
+                            endpoint, expectedPeer: record.peerSPIFFEID, svid: svid, on: group, logger: logger
+                        ) { stream in
+                            let message: LiveMigrationMessage = index == 0
+                                ? .stream(migrationId: record.id) : .diskStream(migrationId: record.id)
+                            try await stream.send(LiveMigrationEnvelope(message).encoded())
+                            guard case .streamReady = try await Self.reply(on: stream, within: timing.reply) else {
+                                throw LiveMigrationError.unexpectedMessage
+                            }
+                            try await self.registerRelay(stream.closeConnection, for: record.id)
+                            try await SPIFFEPeerLink.relayAccepted(
+                                at: path,
+                                peer: stream, on: group, listening: { signal.yield() })
+                        }
+                        return .relayed
+                    } catch {
+                        signal.finish()
+                        throw error
                     }
-                    try await self.registerRelay(stream.closeConnection, for: record.id)
-                    try await SPIFFEPeerLink.relayAccepted(
-                        at: outgoing.socketPath, peer: stream, on: group, listening: { signal.yield() })
                 }
-                return .relayed
             }
             tasks.addTask {
                 var ready = listening.makeAsyncIterator()
-                guard await ready.next() != nil else { throw SPIFFEPeerLinkError.closed }
+                for _ in 0..<count {
+                    guard await ready.next() != nil else { throw SPIFFEPeerLinkError.closed }
+                }
                 return .sent(cookie: try await outgoing.perform(accepted: accepted))
             }
             defer { tasks.cancelAll() }
 
             // Both have to end well. The hypervisor is done when it has written
             // the last byte, which may still be on its way through the relay.
-            var relayed = false
+            var relayed = 0
             var result: Data?
             while let step = try await tasks.next() {
                 switch step {
-                case .relayed: relayed = true
+                case .relayed: relayed += 1
                 case .sent(let cookie):
                     result = cookie
                     tasks.addTask {
@@ -514,7 +569,7 @@ actor LiveMigrationCoordinator {
                         throw SPIFFEPeerLinkError.timedOut("the guest's last memory to reach the target")
                     }
                 }
-                if relayed, let result { return result }
+                if relayed == count, let result { return result }
             }
             throw LiveMigrationError.unexpectedMessage
         }
@@ -593,6 +648,14 @@ actor LiveMigrationCoordinator {
                 case .offer(let offer):
                     await receive(offer, from: peer, control: stream)
                     return
+                case .diskStream(let id):
+                    guard let path = incoming[id]?.diskSocket, records[id]?.peerSPIFFEID == peer,
+                        records[id]?.phase == .transferring, records[id]?.localDisk != nil,
+                        diskStreams.insert(id).inserted
+                    else { throw LiveMigrationError.unexpectedMessage }
+                    try await stream.send(LiveMigrationEnvelope(.streamReady).encoded())
+                    try await SPIFFEPeerLink.relayConnected(to: path, peer: stream, on: group)
+                    return
                 case .stream(let id):
                     guard let session = incoming[id], records[id]?.peerSPIFFEID == peer,
                         records[id]?.phase == .transferring
@@ -656,7 +719,10 @@ actor LiveMigrationCoordinator {
 
     /// Validate the entire disk set before journaling anything that would
     /// authorize cleanup. The offer comes from a peer, not desired state.
-    static func checkDisks(requested: [VolumeSpec], states: [DesiredVolumeState], offered: [VolumeSpec]) throws {
+    static func checkDisks(
+        requested: [VolumeSpec], states: [DesiredVolumeState], offered: [VolumeSpec],
+        localDisk: MigrationDisk? = nil
+    ) throws {
         func identities(_ values: [String]) throws -> Set<UUID> {
             var ids: Set<UUID> = []
             for value in values {
@@ -673,6 +739,7 @@ actor LiveMigrationCoordinator {
             throw LiveMigrationError.notEligible("migration volumes differ from the VM's disks")
         }
         for state in states {
+            if let localDisk, MigrationDisk(state) == localDisk { continue }
             guard state.desiredStatus == .present, case .ceph = state.storage.value else {
                 throw LiveMigrationError.notEligible("migration requires shared Ceph volumes")
             }
@@ -696,7 +763,7 @@ actor LiveMigrationCoordinator {
             guard assignment.hasVm else { throw LiveMigrationError.unexpectedMessage }
             try Self.checkDisks(
                 requested: assignment.vm.spec.volumes.values, states: assignment.volumes.values,
-                offered: offer.entry.spec.volumes.values)
+                offered: offer.entry.spec.volumes.values, localDisk: records[id]?.localDisk)
             // Recorded first, so a restart knows there may be something to undo.
             try transition(id, to: .transferring)
             let session = try await host.prepareIncoming(assignment, offer: offer)
@@ -711,12 +778,14 @@ actor LiveMigrationCoordinator {
                 else { throw LiveMigrationError.unexpectedMessage }
                 // From here the guest may start. Cancelling now could only
                 // lose the answer, so the call is left to finish.
+                if succeeded, records[id]?.localDisk != nil { try transition(id, to: .handedOver) }
                 cookie = try await Task { try await session.finish(succeeded: succeeded, cookie: sourceCookie) }.value
             } catch {
                 failure = error
             }
             await session.close()
             incoming[id] = nil
+            diskStreams.remove(id)
         } catch {
             failure = error
         }
@@ -752,7 +821,17 @@ actor LiveMigrationCoordinator {
                         try transition(id, to: .absent)
                         return
                     }
-                    switch try await host.guestPresence(vmId) {
+                    let presence = try await host.guestPresence(vmId)
+                    if records[id]?.localDisk != nil,
+                        (phase == .handedOver && presence != .running)
+                            || (phase != .handedOver && (presence == .running || presence == .sending))
+                    {
+                        // Finish may already have allowed writes. Absence on
+                        // restart cannot authorize discarding the newer bytes.
+                        try await Task.sleep(for: timing.settleRetry)
+                        continue
+                    }
+                    switch presence {
                     case .running, .sending:
                         records[id]?.lastError = nil
                         try transition(id, to: .arrived)
@@ -765,6 +844,9 @@ actor LiveMigrationCoordinator {
                         break
                     case .suspended, .stopped, .absent:
                         try await host.discardIncoming(vmId)
+                        if let disk = records[id]?.localDisk {
+                            try await host.finishLocalDisk(disk, move: id, remove: true)
+                        }
                         try transition(id, to: .absent)
                         return
                     }

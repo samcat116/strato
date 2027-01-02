@@ -5,6 +5,9 @@ public enum AgentProtocolCompatibility {
     public static let major: UInt32 = 1
     public static let sessionHeader = "Strato-Agent-Session"
 
+    /// Local file mirroring over the pinned migration link. Agents opt in independently.
+    public static let localDiskMigration = "migration/local-disk-v1"
+
     /// Opt in to receiving request trace context at registration.
     public static let requestTraces = "observability/request-traces-v1"
 
@@ -18,7 +21,7 @@ public enum AgentProtocolCompatibility {
             peeredSite,
             bgpSite, vmGuestIdentity, sandboxStreams, sandboxFiles, cephImageBase, cephLiveClone, volumeRestore,
             volumeSnapshotExport, cephCluster, cephObserver, sandboxDiskSize, companionDependencies, requestTraces,
-            objectStorage, privateObjectStorage, cephObjectGateway, ipv6OnlyNetworks, updatePreview,
+            objectStorage, privateObjectStorage, cephObjectGateway, ipv6OnlyNetworks, updatePreview, localDiskMigration,
         ]
         return offer
     }

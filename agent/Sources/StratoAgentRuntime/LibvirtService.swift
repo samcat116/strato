@@ -642,12 +642,12 @@ actor LibvirtService: HypervisorService {
     /// Begins sending a VM away. The caller owns the returned session and the
     /// connection inside it.
     func beginOutgoingMigration(
-        vmId: String,
+        vmId: String, move: UUID, local: VolumeSpec?,
         makeOffer: (_ domainXML: String, _ persistentXML: String, _ cookie: Data) throws -> LiveMigrationOffer
     ) async throws -> LibvirtOutgoingMigration {
         do {
             return try await LibvirtOutgoingMigration.begin(
-                uri: uri, vmId: vmId,
+                uri: uri, vmId: vmId, move: move, local: local,
                 vmDirectory: VMDirectoryLayout.directory(vmStoragePath: vmStoragePath, vmId: vmId), logger: logger,
                 makeOffer: makeOffer)
         } catch {
@@ -698,7 +698,8 @@ actor LibvirtService: HypervisorService {
         do {
             return try await LibvirtIncomingMigration.prepare(
                 uri: uri, vmId: vmId, vmDirectory: vmDirectory, domainXML: domainXML, persistentXML: persistentXML,
-                cookie: offer.cookie, logger: logger)
+                cookie: offer.cookie, logger: logger, move: offer.migrationId,
+                local: spec.volumes.values.first { if case .file = $0.attachment.value { true } else { false } })
         } catch {
             throw LibvirtFailure.hypervisorError(error, vmId: vmId, operation: "receive")
         }

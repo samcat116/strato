@@ -155,6 +155,97 @@ public actor FileSystemStorageBackend: StorageBackend {
         "\(volumeStoragePath)/\(volumeId)/snapshots/\(snapshotId).qcow2"
     }
 
+    // MARK: - Local live migration
+
+    /// The marker pins cleanup to this attempt and this file. Never call
+    /// deleteVolume here: that would also delete snapshots and adopted paths.
+    private func migrationIdentity(_ path: String) throws -> Data {
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), info.st_nlink == 1 else {
+            throw LiveMigrationError.notEligible("expected a single regular managed disk")
+        }
+        return Data("\(info.st_dev):\(info.st_ino)".utf8)
+    }
+
+    public func stageMigrationDisk(_ disk: MigrationDisk, move: UUID, source: DiskAttachment?) async throws
+        -> DiskAttachment
+    {
+        let id = disk.id.uuidString
+        let directory = volumeDirectory(volumeId: id)
+        let path = volumePath(volumeId: id, format: disk.format)
+        let marker = directory + "/.migration-" + move.uuidString
+        let attachment = DiskAttachment.file(path: path, format: disk.format)
+        if let source {
+            var status = stat()
+            guard source == attachment, lstat(directory, &status) == 0,
+                status.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR),
+                try FileManager.default.contentsOfDirectory(atPath: directory) == [(path as NSString).lastPathComponent]
+            else { throw LiveMigrationError.notEligible("the disk has snapshots or unmanaged state") }
+            let before = try migrationIdentity(path)
+            let info = try await queryImageInfo(path: path, format: disk.format.protocolValue)
+            guard info.virtualSize == disk.size, info.format == disk.format.protocolValue,
+                info.backingFilename == nil, info.backingFilenameFormat == nil, info.encrypted != true,
+                info.snapshots?.isEmpty ?? true, before == (try migrationIdentity(path))
+            else { throw LiveMigrationError.notEligible("unsupported disk size, snapshot or backing chain") }
+        } else {
+            // Install the marker before publishing the canonical path. A
+            // crash can leave staging data, never an unmarked serving copy.
+            guard mkdir(directory, 0o750) == 0 else {
+                throw LiveMigrationError.notEligible("the destination disk directory is unavailable")
+            }
+            let staging = path + ".partial." + move.uuidString
+            let writer = DurableFileWriter()
+            do {
+                let result = try await runQemuImg(["create", "-f", disk.format.protocolValue, staging, "\(disk.size)"])
+                guard result.terminationStatus == 0 else {
+                    throw LiveMigrationError.notEligible("could not create the destination disk")
+                }
+                try writer.write(migrationIdentity(staging), to: marker)
+                try writer.publish(stagingPath: staging, to: path)
+                return attachment
+            } catch {
+                _ = unlink(staging)
+                _ = rmdir(directory)
+                throw error
+            }
+        }
+        try DurableFileWriter().write(migrationIdentity(path), to: marker)
+        return attachment
+    }
+
+    public func finishMigrationDisk(_ disk: MigrationDisk, move: UUID, remove: Bool) throws {
+        let directory = volumeDirectory(volumeId: disk.id.uuidString)
+        let path = volumePath(volumeId: disk.id.uuidString, format: disk.format)
+        let marker = directory + "/.migration-" + move.uuidString
+        var status = stat()
+        guard lstat(directory, &status) == 0 else {
+            if errno == ENOENT { return }
+            throw LiveMigrationError.notEligible("cannot inspect migration disk directory")
+        }
+        guard status.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) else {
+            throw LiveMigrationError.notEligible("migration disk directory changed")
+        }
+        guard lstat(marker, &status) == 0 else {
+            if errno == ENOENT { return }
+            throw LiveMigrationError.notEligible("cannot inspect migration disk marker")
+        }
+        guard status.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { throw LiveMigrationError.manifestUnwritable }
+        let writer = DurableFileWriter()
+        if remove {
+            if lstat(path, &status) == 0 {
+                guard try migrationIdentity(path) == Data(contentsOf: URL(fileURLWithPath: marker)),
+                    unlink(path) == 0
+                else { throw LiveMigrationError.notEligible("migration disk changed before cleanup") }
+            } else if errno != ENOENT {
+                throw LiveMigrationError.notEligible("cannot inspect migration disk")
+            }
+            try writer.synchronizeRemoval(at: path)
+        }
+        guard unlink(marker) == 0 else { throw LiveMigrationError.manifestUnwritable }
+        try writer.synchronizeRemoval(at: marker)
+        if remove, rmdir(directory) == 0 { try writer.synchronizeRemoval(at: directory) }
+    }
+
     // MARK: - Volume Creation
 
     public func createVolume(volumeId: String, sizeBytes: Int64, format: DiskFormat) async throws -> DiskAttachment {
@@ -1222,6 +1313,8 @@ private struct QemuImgInfo: Decodable {
     let actualSize: Int64
     let dirty: Bool?
     let encrypted: Bool?
+    let snapshots: [Snapshot]?
+    struct Snapshot: Decodable {}
     let backingFilename: String?
     let backingFilenameFormat: String?
 
@@ -1232,6 +1325,7 @@ private struct QemuImgInfo: Decodable {
         case actualSize = "actual-size"
         case dirty = "dirty-flag"
         case encrypted
+        case snapshots
         case backingFilename = "backing-filename"
         case backingFilenameFormat = "backing-filename-format"
     }

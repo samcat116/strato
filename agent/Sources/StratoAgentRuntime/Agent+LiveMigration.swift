@@ -86,6 +86,26 @@ extension Agent: LiveMigrationHost {
 
     // MARK: Source
 
+    func prepareLocalSource(_ disk: MigrationDisk, vmId: String, move: UUID) async throws {
+        guard LocalMigrationSettings.enabled, let backend = storageBackend as? FileSystemStorageBackend,
+            let entry = migratingEntry(vmId),
+            let volume = entry.spec.volumes.values.first(where: { $0.volumeID == disk.id.uuidString })
+        else { throw LiveMigrationError.notEligible("no managed local migration source") }
+        await messageQueue.waitForQueuedWork(key: "volume/" + disk.id.uuidString)
+        _ = try await backend.stageMigrationDisk(disk, move: move, source: volume.attachment)
+    }
+
+    func finishLocalDisk(_ disk: MigrationDisk, move: UUID, remove: Bool) async throws {
+        guard let backend = storageBackend as? FileSystemStorageBackend else {
+            throw LiveMigrationError.notEligible("local migration storage is unavailable")
+        }
+        try await backend.finishMigrationDisk(disk, move: move, remove: remove)
+        if remove {
+            volumeSizes[disk.id.uuidString] = nil
+            volumeCommittedSizes[disk.id.uuidString] = nil
+        }
+    }
+
     func beginOutgoing(migrationId: UUID, vmId: String) async throws -> any OutgoingMigration {
         guard let entry = migratingEntry(vmId), entry.hypervisorType == .qemu else {
             throw LiveMigrationError.notEligible("this host does not run the VM under QEMU")
@@ -97,7 +117,13 @@ extension Agent: LiveMigrationHost {
             ? try Data(contentsOf: URL(fileURLWithPath: seedPath)) : nil
         let chassisName = entry.spec.networks.values.isEmpty ? nil : try await networkService?.chassisName()
         let cpuFeatures = HostCPUFeatures.current().sorted()
-        return try await requireLibvirt().beginOutgoingMigration(vmId: vmId) { domainXML, persistentXML, cookie in
+        let local = entry.spec.volumes.values.filter { if case .file = $0.attachment.value { true } else { false } }
+        let planned = await liveMigrations?.localDisk(for: migrationId)
+        guard local.count == (planned == nil ? 0 : 1), local.first?.volumeID == planned?.id.uuidString else {
+            throw LiveMigrationError.notEligible("local disks differ from the migration assignment")
+        }
+        return try await requireLibvirt().beginOutgoingMigration(
+            vmId: vmId, move: migrationId, local: local.first) { domainXML, persistentXML, cookie in
             LiveMigrationOffer(
                 migrationId: migrationId, vmId: vmId, domainXML: domainXML, persistentXML: persistentXML,
                 cookie: cookie, vmDirectory: vmDirectory, chassisName: chassisName, cpuFeatures: cpuFeatures,
@@ -168,6 +194,12 @@ extension Agent: LiveMigrationHost {
         }
         let libvirt = try requireLibvirt()
 
+        if let state = desired.volumes.values.first(where: { MigrationDisk($0) != nil }) {
+            guard let local = offer.entry.spec.volumes.values.first(where: { $0.volumeID == state.volumeID }),
+                try DomainMigrationXML.copyTarget(in: offer.domainXML, volume: local)
+                    == DomainMigrationXML.copyTarget(in: offer.persistentXML, volume: local)
+            else { throw LiveMigrationError.notEligible("the local disk mapping changed") }
+        }
         let volumes = try await incomingVolumes(desired, running: offer.entry.spec)
         // The guest arrives with the size it is running with, which is what
         // this host has to account for and what the next sync diffs against.
@@ -202,8 +234,7 @@ extension Agent: LiveMigrationHost {
             tapInterfaces: Set(taps))
     }
 
-    /// The VM's volumes as this host reaches them. Only shared storage
-    /// qualifies: nothing here copies a disk.
+    /// Resolve RBD locally and reserve an exclusive empty file for the NBD mirror.
     private func incomingVolumes(_ desired: DesiredVMMigration, running: VMSpec) async throws -> [VolumeSpec] {
         let states = Dictionary(
             desired.volumes.values.map { (validatedProtocolUUID($0.volumeID), $0) },
@@ -214,7 +245,29 @@ extension Agent: LiveMigrationHost {
         var volumes: [VolumeSpec] = []
         for volume in desired.vm.spec.volumes.values {
             let id = validatedProtocolUUID(volume.volumeID)
-            guard let state = states[id], case .ceph = state.storage.value else {
+            guard let state = states[id] else { throw LiveMigrationError.unexpectedMessage }
+            if let disk = MigrationDisk(state) {
+                guard LocalMigrationSettings.enabled, let backend = storageBackend as? FileSystemStorageBackend,
+                    let move = UUID(uuidString: desired.migrationID),
+                    let offered = running.volumes.values.first(where: { $0.volumeID == volume.volumeID }),
+                    case .file(let file) = offered.attachment.value,
+                    file.path == (await backend.volumePath(volumeId: volume.volumeID, format: disk.format)),
+                    file.format == disk.format
+                else { throw LiveMigrationError.notEligible("the target requires the same managed disk layout") }
+                await messageQueue.waitForQueuedWork(key: "volume/" + volume.volumeID)
+                let reservation = HostReservation(diskBytes: disk.size)
+                let claim = try capacityAdmissionLedger.claim(
+                    reservation, desiredWorkloadReservation: reservation, snapshot: await rawHostCapacitySnapshot(),
+                    agentName: initialAgentID, workloadID: "volume:" + volume.volumeID)
+                defer { capacityAdmissionLedger.release(claim) }
+                var realized = volume
+                realized.attachment = try await backend.stageMigrationDisk(disk, move: move, source: nil)
+                try await backend.prepareAttachmentForQEMU(realized.attachment)
+                volumeCommittedSizes[volume.volumeID] = disk.size
+                volumes.append(realized.withAppliedBlockPolicy(policies[id] ?? nil))
+                continue
+            }
+            guard case .ceph = state.storage.value else {
                 throw LiveMigrationError.notEligible("volume \(volume.volumeID) is not on storage both hosts share")
             }
             let backend = try await requireStorageBackend(volumeId: volume.volumeID, desired: state)

@@ -17,6 +17,39 @@ import Testing
 @Suite("Live migration coordinator", .timeLimit(.minutes(1)))
 struct LiveMigrationCoordinatorTests {
 
+    @Test("Separate authenticated disk and memory streams leave cleanup to the committed verdict")
+    func localDiskRelay() async throws {
+        try await withPair { pair in
+            pair.enableLocalDisk()
+            try await pair.assign()
+            try await pair.wait("target arrival") { await pair.target.observed.first?.phase == .arrived }
+            #expect(pair.world.receivedBytes == FakeWorld.memoryBytes)
+            #expect(pair.world.events.contains(.diskCopied))
+            try await pair.restartSource(peerEndpoint: "127.0.0.1:1")
+            await pair.applySource(.cancel)
+            #expect(!pair.world.events.contains(.removedSource))
+            await pair.applySource(.releaseSource)
+            #expect(try await pair.settled() == .init(source: .released, target: .arrived))
+            #expect(pair.world.events.filter { $0 == .removedSource }.count == 1)
+            #expect(!pair.world.events.contains(.removedTarget))
+        }
+    }
+
+    @Test("Cancelling a local copy cleans up the target and preserves the source disk")
+    func cancelLocalCopy() async throws {
+        try await withPair { pair in
+            pair.enableLocalDisk()
+            pair.sourceHost.stallSend()
+            try await pair.assign()
+            try await pair.wait("transfer") { pair.world.guest(on: .source) == .sending }
+            await pair.applySource(.cancel)
+            await pair.applyTarget(.cancel)
+            #expect(try await pair.settled() == .init(source: .retained, target: .absent))
+            #expect(!pair.world.events.contains(.removedSource))
+            #expect(pair.world.events.contains(.removedTarget))
+        }
+    }
+
     @Test("A guest moves: it runs on the target, leaves the source, and both sides say so")
     func movesAGuest() async throws {
         try await withPair { pair in
@@ -633,13 +666,27 @@ struct LiveMigrationCoordinatorTests {
             await target.resume()
         }
 
+        private var disks: [DesiredVolumeState] = []
+
+        func enableLocalDisk() {
+            let id = UUID()
+            disks = [
+                DesiredVolumeState(
+                    volumeId: id, desiredStatus: .present, generation: 1, sizeBytes: 4096,
+                    format: "raw", storage: .local)
+            ]
+            sourceHost.setDisk(id)
+            targetHost.setDisk(id)
+        }
+
         func applyTarget(_ directive: VMMigrationDirective, peer: String = Pair.sourceID) async {
             let vm = DesiredVMState(
                 vmId: vmId, hypervisorType: .qemu,
-                spec: VMSpec(cpus: 1, memoryBytes: 1 << 30, boot: .disk(firmware: nil)), desiredStatus: .running,
+                spec: VMSpec(cpus: 1, memoryBytes: 1 << 30, boot: .disk(firmware: nil))
+                    .withVolumes(targetHost.diskSpecs), desiredStatus: .running,
                 generation: 3)
             let entry = DesiredVMMigration.target(
-                migrationId: migrationId, directive: directive, peerSPIFFEID: peer, vm: vm, volumes: [])
+                migrationId: migrationId, directive: directive, peerSPIFFEID: peer, vm: vm, volumes: disks)
             let volumeId = volumeId
             await target.apply([entry], volumeIds: { _ in [volumeId] })
         }
@@ -647,10 +694,11 @@ struct LiveMigrationCoordinatorTests {
         func applySource(_ directive: VMMigrationDirective, endpoint: String? = nil) async {
             var address = endpoint
             if address == nil { address = try? await targetEndpoint(patience: .milliseconds(50)) }
-            let entry = DesiredVMMigration.source(
+            var entry = DesiredVMMigration.source(
                 migrationId: migrationId, vmId: vmId, directive: directive, peerSPIFFEID: Self.targetID,
                 peerEndpoint: address ?? fallbackEndpoint)
             let volumeId = volumeId
+            entry.volumes.values = disks
             await source.apply([entry], volumeIds: { _ in [volumeId] })
         }
 
@@ -708,7 +756,9 @@ struct LiveMigrationCoordinatorTests {
 /// The one guest, seen from outside both hosts.
 private final class FakeWorld: Sendable {
     enum Side: Sendable { case source, target }
-    enum Event: Sendable, Equatable { case prepared, paused, starting, arrived, discarded, released }
+    enum Event: Sendable, Equatable { case prepared, paused, starting, arrived, discarded, released
+        case diskCopied, removedSource, removedTarget
+    }
 
     static let memoryBytes = 3_000_000
 
@@ -796,6 +846,17 @@ private final class FakeHost: LiveMigrationHost {
     func waitForVMLane(_ vmId: String) async { faults.withLock { $0.onLane }?() }
     func guestPresence(_ vmId: String) async throws -> MigratingGuestPresence { world.guest(on: side) }
 
+    private let localID = Mutex<UUID?>(nil)
+    func setDisk(_ id: UUID) { localID.withLock { $0 = id } }
+    var diskSpecs: [VolumeSpec] {
+        localID.withLock { $0.map { [VolumeSpec(volumeId: $0, deviceName: .disk(0))] } ?? [] }
+    }
+
+    func prepareLocalSource(_ disk: MigrationDisk, vmId: String, move: UUID) async throws {}
+    func finishLocalDisk(_ disk: MigrationDisk, move: UUID, remove: Bool) async throws {
+        if remove { world.record(side == .source ? .removedSource : .removedTarget) }
+    }
+
     func beginOutgoing(migrationId: UUID, vmId: String) async throws -> any OutgoingMigration {
         FakeOutgoing(
             host: self, socketPath: socket,
@@ -803,7 +864,8 @@ private final class FakeHost: LiveMigrationHost {
                 migrationId: migrationId, vmId: vmId, domainXML: "<domain/>", persistentXML: "<domain/>",
                 cookie: Data("begin".utf8), vmDirectory: "/vms/a", chassisName: "chassis-a", cpuFeatures: [],
                 entry: VMManifestEntry(
-                    hypervisorType: .qemu, spec: VMSpec(cpus: 1, memoryBytes: 1 << 30, boot: .disk(firmware: nil))),
+                    hypervisorType: .qemu,
+                    spec: VMSpec(cpus: 1, memoryBytes: 1 << 30, boot: .disk(firmware: nil)).withVolumes(diskSpecs)),
                 seedISO: nil))
     }
     func resumeGuest(_ vmId: String) async throws { world.place(.running, on: side) }
@@ -850,9 +912,22 @@ private struct FakeOutgoing: OutgoingMigration {
     let host: FakeHost
     let socketPath: String
     let offer: LiveMigrationOffer
+    var diskSocket: String? { host.diskSpecs.isEmpty ? nil : socketPath + ".nbd" }
 
     func perform(accepted: LiveMigrationAcceptance) async throws -> Data {
         #expect(accepted.cookie == Data("prepare".utf8))
+        if let diskSocket {
+            let disk = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+                .connect(unixDomainSocketPath: diskSocket) { channel in
+                    channel.eventLoop.makeCompletedFuture {
+                        try NIOAsyncChannel<ByteBuffer, ByteBuffer>(wrappingChannelSynchronously: channel)
+                    }
+                }
+            try await disk.executeThenClose { _, outbound in
+                try await outbound.write(ByteBuffer(repeating: 0x7A, count: 4096))
+                try await disk.channel.writeAndFlush(ByteBuffer()).get()
+            }
+        }
         let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .connect(unixDomainSocketPath: socketPath) { channel in
                 channel.eventLoop.makeCompletedFuture {
@@ -904,16 +979,23 @@ private final class FakeIncoming: IncomingMigration {
     let acceptance = LiveMigrationAcceptance(
         cookie: Data("prepare".utf8), domainXML: "<domain/>", persistentXML: "<domain/>")
     private let reading: Task<Int, any Error>
+    private let diskReading: Task<Int, any Error>?
+    var diskSocket: String? { diskReading == nil ? nil : socketPath + ".nbd" }
 
     init(host: FakeHost, socketPath: String) async throws {
         self.host = host
         self.socketPath = socketPath
+        reading = try await Self.read(socketPath)
+        diskReading = host.diskSpecs.isEmpty ? nil : try await Self.read(socketPath + ".nbd")
+    }
+
+    private static func read(_ socketPath: String) async throws -> Task<Int, any Error> {
         unlink(socketPath)
         let server = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .bind(unixDomainSocketPath: socketPath) { channel in
                 channel.eventLoop.makeCompletedFuture { try AcceptedConnection(wrapping: channel) }
             }
-        reading = Task {
+        return Task {
             try await server.executeThenClose { accepted in
                 for try await connection in accepted {
                     return try await connection.claim().executeThenClose { inbound, _ in
@@ -935,6 +1017,10 @@ private final class FakeIncoming: IncomingMigration {
             throw FakeFailure(text: "the source gave up")
         }
         #expect(cookie == Data("perform".utf8))
+        if let diskReading {
+            #expect(try await diskReading.value == 4096)
+            host.world.record(.diskCopied)
+        }
         let count = try await reading.value
         host.world.receive(count)
         if host.current.startFails {
@@ -945,6 +1031,7 @@ private final class FakeIncoming: IncomingMigration {
         return Data("finish".utf8)
     }
     func close() async {
+        diskReading?.cancel()
         reading.cancel()
         host.world.dropIncoming()
     }
