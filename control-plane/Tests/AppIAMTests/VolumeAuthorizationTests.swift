@@ -131,4 +131,44 @@ final class VolumeAuthorizationTests {
             #expect(placed?.conditions.degraded != nil)
         }
     }
+
+    @Test("A block for production covers the volumes and snapshots there, and no others")
+    func environmentBlock() async throws {
+        try await withProjectApp(prefix: "volume-env") { app, builder, fixture in
+            let projectID = try fixture.project.requireID()
+            try await saveBlock(
+                ["volume:delete", "volume:snapshot"], at: IAMNode(type: .project, id: projectID),
+                when: #"resource has environment && resource.environment == "production""#, on: app.db)
+            let version = try await PolicySetVersionService.current(on: app.db)
+            await app.cedarPolicySet.rebuild(version: version, on: app.db)
+
+            for (environment, blocked) in [("production", true), ("development", false)] {
+                let volume = try await builder.createVolume(
+                    name: "\(environment)-data", project: fixture.project, environment: environment,
+                    createdBy: fixture.user)
+                let volumeID = try volume.requireID()
+                let snapshot = VolumeSnapshot(
+                    name: "one", description: "", volumeID: volumeID, projectID: projectID,
+                    environment: environment, size: volume.size, createdByID: nil)
+                try await snapshot.save(on: app.db)
+                let snapshotID = try snapshot.requireID()
+
+                func status(_ method: HTTPMethod, _ path: String) async throws -> HTTPStatus {
+                    var status = HTTPStatus.internalServerError
+                    try await app.test(method, path) { req in
+                        req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                    } afterResponse: {
+                        status = $0.status
+                    }
+                    return status
+                }
+
+                #expect(try await status(.GET, "/api/volumes/\(volumeID)") == .ok)
+                let expected: HTTPStatus = blocked ? .forbidden : .accepted
+                #expect(
+                    try await status(.DELETE, "/api/volumes/\(volumeID)/snapshots/\(snapshotID)") == expected)
+                #expect(try await status(.DELETE, "/api/volumes/\(volumeID)") == expected)
+            }
+        }
+    }
 }

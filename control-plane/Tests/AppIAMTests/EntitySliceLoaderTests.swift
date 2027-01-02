@@ -130,6 +130,61 @@ final class EntitySliceLoaderTests {
         }
     }
 
+    /// A policy for an environment doesn't reach a resource whose environment the
+    /// check doesn't know. So this asks the database which tables have one.
+    @Test("Every resource that is in an environment brings it to the check")
+    func everyEnvironmentIsRead() async throws {
+        try await withApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let tree = try await buildTree(builder, prefix: "Environments")
+            let projectID = try tree.project.requireID()
+            let user = try await builder.createUser(username: "env-user", email: "env@example.com")
+            let sandbox = try await builder.createSandbox(
+                name: "env-sandbox", project: tree.project, environment: "production")
+            let volume = try await builder.createVolume(
+                name: "env-volume", project: tree.project, environment: "production", createdBy: user)
+            let volumeSnapshot = VolumeSnapshot(
+                name: "one", description: "", volumeID: try volume.requireID(), projectID: projectID,
+                environment: "production", size: volume.size, createdByID: nil)
+            try await volumeSnapshot.save(on: app.db)
+            let vmSnapshot = VMSnapshot(
+                name: "one", vmID: try tree.vm.requireID(), projectID: projectID, environment: "production",
+                agentId: nil, createdByID: nil)
+            try await vmSnapshot.save(on: app.db)
+            let sandboxSnapshot = SandboxSnapshot(
+                name: "one", sandboxID: try sandbox.requireID(), projectID: projectID, environment: "production",
+                agentId: nil, createdByID: nil)
+            try await sandboxSnapshot.save(on: app.db)
+            let nodes = [
+                tree.vmNode,
+                IAMNode(type: .sandbox, id: try sandbox.requireID()),
+                IAMNode(type: .volume, id: try volume.requireID()),
+                IAMNode(type: .volumeSnapshot, id: try volumeSnapshot.requireID()),
+                IAMNode(type: .vmSnapshot, id: try vmSnapshot.requireID()),
+                IAMNode(type: .sandboxSnapshot, id: try sandboxSnapshot.requireID()),
+            ]
+
+            let tables = Set(
+                try await app.db.requireSQL().raw(
+                    """
+                    SELECT table_name::text FROM information_schema.columns
+                    WHERE table_schema = current_schema() AND column_name = 'environment'
+                    """
+                ).all().map { try $0.decode(column: "table_name", as: String.self) })
+            #expect(
+                Set(nodes.map(\.type)) == Set(IAMNodeType.allCases.filter { $0.table.map(tables.contains) ?? false }),
+                "Add a resource of each type that has an environment")
+
+            let slices = try await EntitySliceLoader.load(
+                nodes.map { IAMCheckTarget(principal: .user(try user.requireID()), node: $0) }, on: app.db)
+            for (target, slice) in slices {
+                #expect(
+                    entity(slice, slice.resource)?.attrs["environment"] == .string("production"),
+                    "\(target.node.type.rawValue)")
+            }
+        }
+    }
+
     @Test("A dangling node yields a one-entity chain and no grants — under-report, never invent")
     func danglingNode() async throws {
         try await withApp { app in
