@@ -12,8 +12,9 @@ import Vapor
 /// (#2222).
 @Suite("Released addresses", .serialized, .postgresFixture)
 struct ReleasedAddressTests {
-    /// A network with room for five addresses after its gateway.
+    /// A network with room for five addresses after its gateway, by default.
     private func withNetwork(
+        subnet: String = "10.9.0.0/29",
         _ body: (Application, LogicalNetwork, VM, Project) async throws -> Void
     ) async throws {
         try await withTestApp { app in
@@ -22,7 +23,7 @@ struct ReleasedAddressTests {
             let project = try await builder.createProject(
                 name: "Addresses", description: "", organization: organization)
             let network = try await builder.createNetwork(
-                name: "small", project: project, subnet: "10.9.0.0/29", gateway: "10.9.0.1")
+                name: "small", project: project, subnet: subnet, gateway: "10.9.0.1")
             network.subnet6 = "fd42:9::/64"
             network.gateway6 = "fd42:9::1"
             try await network.save(on: app.db)
@@ -78,6 +79,26 @@ struct ReleasedAddressTests {
             #expect(third.ipv6 == "fd42:9::102")
             // Of IPv6, only the highest release is kept.
             #expect(try await releasedCount(app) == 3)
+        }
+    }
+
+    @Test("The highest release is the highest address, not the last one in the alphabet")
+    func addressesCompareAsNumbers() async throws {
+        try await withNetwork(subnet: "10.9.0.0/24") { app, network, vm, _ in
+            let networkID = try network.requireID()
+            for address in ["10.9.0.9", "10.9.0.11", "10.9.0.10", "fd42:9::fff", "fd42:9::1000", "fd42:9::200"] {
+                try await app.db.requireSQL().raw(
+                    """
+                    INSERT INTO released_addresses (logical_network_id, address, released_at)
+                    VALUES (\(bind: networkID), \(bind: address)::inet, now())
+                    """
+                ).run()
+            }
+            let taken = try await takeNIC(0, for: vm, on: network, app: app)
+            #expect(taken.ipv4 == "10.9.0.12")
+            #expect(taken.ipv6 == "fd42:9::1001")
+            // All three of IPv4, and the highest of IPv6.
+            #expect(try await releasedCount(app) == 4)
         }
     }
 
