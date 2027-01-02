@@ -427,11 +427,12 @@ public struct HostSetupPlanner {
         // The agent looks for firecracker, so it goes last.
         for program in ["jailer", "firecracker"]
         where await host.version(of: "\(directory)/\(program)") != wanted {
-            downloads += [
-                HostSoftwareDownload(
+            guard
+                let download = HostSoftwareDownload(
                     entry, version: version, architecture: architecture, versionArguments: ["--version"],
                     path: "\(directory)/\(program)", program: program)
-            ].compactMap { $0 }
+            else { return [] }
+            downloads.append(download)
         }
         guard !downloads.isEmpty else { return [] }
         return [
