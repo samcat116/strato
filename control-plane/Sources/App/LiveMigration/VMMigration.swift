@@ -328,6 +328,11 @@ struct VMMigrationFreeze: Sendable {
 
     /// Call it with the VM's row locked, which is what a start waits for.
     static func requireSettled(vmID: UUID, on db: any Database) async throws {
+        // The pending push is a durable VM-wide exclusion shared by volume
+        // mutations, device attachment, VM state changes and checkpoints.
+        guard try await VolumeSnapshot.query(on: db)
+            .filter(\.$liveBackupVMID == vmID).filter(\.$storagePath == nil).first() == nil
+        else { throw Abort(.conflict, reason: "A live volume backup is pending on this VM") }
         guard try await VMMigration.active(forVM: vmID, on: db) == nil else {
             throw Abort(.conflict, reason: refusal)
         }

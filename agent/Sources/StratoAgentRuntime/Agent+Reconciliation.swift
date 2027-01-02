@@ -779,6 +779,9 @@ extension Agent: ReconcileActuator {
     }
 
     private func performStep(_ step: ReconcileStep, item: ReconcileWorkItem) async throws {
+        if item.kind != .sandbox, let backup = try pendingBackup(), backup.conflicts(with: item) {
+            throw ConvergenceError.blocked("a volume backup still owns this disk or VM")
+        }
         if item.kind.isSnapshotArtifact {
             try await performSnapshot(step, item: item)
             return

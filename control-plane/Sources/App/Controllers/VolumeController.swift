@@ -1270,7 +1270,8 @@ struct VolumeController: RouteCollection {
         let request = try req.content.decodeValidated(CreateSnapshotRequest.self)
 
         let pool = try await VolumeService.pool(of: volume, on: req.db)
-        try Self.requireSnapshottable(volume, in: pool)
+        let liveVM = pool?.mode != .ceph && request.consistency == "crashConsistent" ? volume.$vm.id : nil
+        if liveVM == nil { try Self.requireSnapshottable(volume, in: pool) }
 
         // The agent is *recorded* on the snapshot rather than re-derived per
         // request: a desired entry has to appear in exactly one agent's sync,
@@ -1305,6 +1306,10 @@ struct VolumeController: RouteCollection {
             createdByID: req.actingUserID
         )
         snapshot.annotations = request.annotations ?? volume.annotations
+        snapshot.liveBackupVMID = liveVM
+        // All supported capture mechanisms provide at least a disk crash point.
+        // No current implementation quiesces guest filesystems.
+        snapshot.captureConsistency = "crashConsistent"
 
         let project = try await volume.project(on: req.db)
 
@@ -1322,7 +1327,11 @@ struct VolumeController: RouteCollection {
             }
             try volume.requireNotTerminating()
             try await VMMigrationFreeze.requireSettled(volume, on: db)
-            try Self.requireSnapshottable(volume, in: pool)
+            if let liveVM {
+                try await Self.requireLiveBackup(volume, vmID: liveVM, agentID: agentId, on: db)
+            } else {
+                try Self.requireSnapshottable(volume, in: pool)
+            }
             snapshot.size = volume.size
             try await QuotaEnforcementService.reserveSnapshotStorage(
                 for: project, environment: volume.environment, size: volume.size, on: db)
@@ -1361,6 +1370,28 @@ struct VolumeController: RouteCollection {
             ])
 
         return try AcceptedMutation(SnapshotResponse(from: snapshot), accepted).acceptedResponse()
+    }
+
+    /// The volume is locked first, then the VM, as in migration admission.
+    private static func requireLiveBackup(_ volume: Volume, vmID: UUID, agentID: String, on db: any Database)
+        async throws
+    {
+        guard volume.$vm.id == vmID, volume.status == .attached, volume.isConverged,
+            volume.attachedAgentId == agentID, volume.restoreSnapshotID == nil, !volume.readonly,
+            let vm = try await VM.find(vmID, on: db), try await vm.lockAndRefresh(on: db),
+            vm.hypervisorId == agentID, vm.hypervisorType == .qemu, vm.isConverged,
+            vm.status == .running, vm.desiredStatus == .running,
+            let id = UUID(uuidString: agentID),
+            try await AgentProtocolSession.load(agentID: id, on: db).agreement.capabilities.contains(
+                AgentProtocolCompatibility.liveVolumeBackup)
+        else {
+            throw Abort(.conflict, reason: "Live backup requires a settled running QEMU VM on a capable agent")
+        }
+        try await VMMigrationFreeze.requireSettled(vmID: vmID, on: db)
+        let checkpoints = try await VMSnapshot.query(on: db).filter(\.$vm.$id == vmID).all()
+        guard checkpoints.allSatisfy({ $0.isConverged }) else {
+            throw Abort(.conflict, reason: "A checkpoint operation is pending")
+        }
     }
 
     private static func requireSnapshottable(_ volume: Volume, in pool: StoragePool?) throws {

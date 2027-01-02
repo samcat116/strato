@@ -1178,6 +1178,32 @@ struct FileSystemStorageBackendTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: "\(root)/vol-1/snapshots").isEmpty)
     }
 
+    @Test("Only a completed backup of the expected size is published and replay preserves its bytes")
+    func pushPublication() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = SubprocessRecorder()
+        let backend = makeBackend(root: root, recorder: recorder)
+        var job = VolumeBackup(snapshot: UUID(), volume: UUID(), vm: UUID(), domainID: 3, bytes: 4096)
+        let staging = try await backend.pushDestination(job, preparing: true)
+        try qcow2Image.write(to: URL(fileURLWithPath: staging))
+        let path = "\(root)/\(job.volume.uuidString)/snapshots/\(job.snapshot.uuidString).qcow2"
+        let submitting = job
+        await #expect(throws: StorageBackendError.self) { _ = try await backend.publishPush(submitting) }
+        job.phase = .completed
+        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2", virtualSize: 2048))
+        let completed = job
+        await #expect(throws: StorageBackendError.self) { _ = try await backend.publishPush(completed) }
+        #expect(!FileManager.default.fileExists(atPath: path))
+        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2", virtualSize: 4096))
+        #expect(try await backend.publishPush(completed) == path)
+        let restarted = makeBackend(root: root, recorder: recorder)
+        #expect(try await restarted.publishPush(completed) == path)
+        #expect(!FileManager.default.fileExists(atPath: staging))
+        #expect(FileManager.default.contents(atPath: path) == qcow2Image)
+        #expect(await recorder.invocations.allSatisfy { $0.arguments.first == "info" })
+    }
+
     @Test func deleteSnapshotIsIdempotent() async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }

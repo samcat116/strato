@@ -435,10 +435,11 @@ A volume snapshot is its own resource with a generation, an agent, and a finaliz
 
 - **Local snapshots share nothing with the volume.** Writing the volume, deleting a sibling
   snapshot, or retrying a capture cannot change one. The source format is detected per volume.
-- **Local snapshots need a detached volume** because a copy read while a guest writes is torn. The
-  API refuses with `409` (`Volume.canSnapshot(in:)`), and the agent refuses a capture whose entry
-  names an attached VM (`DesiredSnapshotCapture.attachedVMId`), since the volume may have been
-  attached after the request.
+- **Production local snapshots need a detached volume.** A file copy under guest writes can
+  tear. Only a dedicated Linux lab build can negotiate a full libvirt push backup of a running
+  QEMU disk, and it requires an explicit `"consistency": "crashConsistent"` request.
+- **Consistency** is reported as `crashConsistent` once a newly requested snapshot has a confirmed
+  artifact. Pending and unclassified legacy snapshots omit the field. No mode freezes the guest.
 - **A Ceph snapshot or clone of a volume in use is crash-consistent.** It holds what a disk would
   after a power loss; Strato does not freeze the guest's filesystems. A snapshot covers one volume,
   so two volumes of one VM are captured at different moments.

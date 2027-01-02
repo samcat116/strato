@@ -1,9 +1,31 @@
 # Live volume snapshots and crash recovery
 
 Proposal for [#2163](https://github.com/samcat116/strato/issues/2163).
-**Disabled pending lab evidence.** No new capability is advertised. Attached local
-capture still returns 409. Existing Ceph capture stays crash-consistent. Do not
-switch either path to guest freeze as part of a rolling upgrade.
+**Production disabled pending lab evidence.** A Linux agent built with
+`swift build --package-path agent -Xswiftc -DSTRATO_LAB_LIVE_BACKUP` for a
+disposable lab can negotiate `storage/live-volume-backup-v1` for QEMU.
+Standard builds and simulations cannot. Upgrade all control-plane replicas
+and apply migrations before registering a lab agent. Do not downgrade while
+an operation is outstanding or allow other libvirt job managers on the host.
+
+POST /api/volumes/:id/snapshot with
+`{"name":"live-test","consistency":"crashConsistent"}` on a settled running
+guest with a writable attached local disk. The same request without consistency
+must return 409. Poll the volume snapshots list for convergence and verify
+`consistency` appears only after capture. Unknown consistency requests must
+fail. Existing Ceph capture stays crash-consistent. Quiescence is unsupported.
+
+The lab implementation takes one push at a time per agent. A partial unique
+index retains the per-VM owner until the agent reports a storage path or confirms
+deletion. The agent writes `volume-backup.json` alongside its VM manifest.
+The job binds snapshot, VM, volume, live domain ID, size and a random staging
+attempt. A confirmed begin or exact active XML match authorizes monitoring.
+An idle domain alone never permits publication. A durable completion receipt
+allows replay of publication and inventory after restart. On cancellation let
+the writer finish, then discard the attempt. Never abort a domain job by name.
+An unresolved submission, changed domain or unreadable journal can keep the
+host backup slot fenced. Inspect the daemon and journal on a disposable host
+before recovery. Do not clear the journal to force another attempt.
 
 ## Ownership shared with migration and resize
 
@@ -17,9 +39,9 @@ Today the capture planner takes the snapshot and parent volume lanes, plus the
 VM lane when the holder is known. The migration journal excludes both the parent
 disk and named holder at planning and again before storage capture. Current Ceph
 desired entries omit the holder to preserve behavior on older agents. The final
-check and backend call are separate. **These guards do not make live capture safe.**
+check and backend call are separate. The lab requires Strato to be the sole disk job manager.
 
-Before enabling, use this acquisition order for every participant.
+Before production rollout, extend these guards to every participant in this order.
 
 1. In the admission transaction use the existing volume-before-VM lock order
    from VMMigration.lockVolumes. Lock affected volume rows in UUID order, then the
@@ -136,8 +158,8 @@ freeze/thaw counts, covered mounts and an uninterrupted receipt to report
 filesystem consistency. Legacy facts stay unknown. Keep capture single-volume.
 No application or cross-volume consistency is implied.
 
-For new live requests default to refusing missing QGA. A future explicit
-crash-consistent option can bypass freeze on confirmed absence. Never downgrade
+The lab path always skips freeze and explicitly requests crash consistency.
+For a future quiesced request refuse missing QGA by default. Never downgrade
 a timeout, partial freeze or failed thaw. Version the protocol, capability,
 OpenAPI, generated clients and observed facts together before changing admission.
 

@@ -1742,6 +1742,16 @@ extension Strato_Agent_V1_DesiredSnapshotCapture {
             }
         }
     }
+    var _jsonLiveBackup: Bool? {
+        get { hasLiveBackup ? (liveBackup) : nil }
+        set {
+            if let value = newValue {
+                self.liveBackup = value
+            } else {
+                clearLiveBackup()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredSnapshotExport {

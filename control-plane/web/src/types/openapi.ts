@@ -1772,7 +1772,7 @@ export interface paths {
         put?: never;
         /**
          * Snapshot a volume
-         * @description Captures the volume's data at one moment. In a Ceph pool the volume can be attached to a running VM. The snapshot then holds what a disk would after a power loss: writes the guest had not flushed yet are missing. In a local pool the volume must be detached. Asynchronous — refetch the snapshot until its `conditions` converge.
+         * @description Captures the volume's data at one moment. In a Ceph pool the volume can be attached to a running VM. The snapshot then holds what a disk would after a power loss: writes the guest had not flushed yet are missing. Local volumes require detachment unless a lab-enabled host accepts an explicit crashConsistent live backup of a running QEMU guest. Asynchronous — refetch the snapshot until its `conditions` converge.
          */
         post: operations["createVolumeSnapshot"];
         delete?: never;
@@ -8659,6 +8659,11 @@ export interface components {
             annotations?: components["schemas"]["ResourceAnnotations"];
         };
         CreateVolumeSnapshotRequest: {
+            /**
+             * @description Explicitly accept a disk crash point without guest freeze. Required for live local backup.
+             * @enum {string}
+             */
+            consistency?: "crashConsistent";
             name: string;
             description?: string;
             labels?: components["schemas"]["ResourceLabels"];
@@ -8781,6 +8786,11 @@ export interface components {
             };
         };
         VolumeSnapshot: {
+            /**
+             * @description Confirmed disk consistency. Absent for pending or unclassified legacy captures.
+             * @enum {string}
+             */
+            consistency?: "crashConsistent";
             /** Format: uuid */
             id?: string;
             name: string;

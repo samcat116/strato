@@ -16,8 +16,7 @@ import AppTestSupport
 /// live volume. The operation reported success and returned a valid-looking
 /// path for a snapshot that captured nothing.
 ///
-/// The endpoint now refuses an attached volume outright rather than returning
-/// a silently-wrong point-in-time image.
+/// The default request must keep refusing an attached local volume.
 @Suite("Volume Snapshot Guard Tests", .serialized, .postgresFixture)
 struct VolumeSnapshotGuardTests {
 
@@ -72,6 +71,71 @@ struct VolumeSnapshotGuardTests {
 
     private func snapshotBody() -> CreateSnapshotRequest {
         CreateSnapshotRequest(name: "guard-snapshot", description: "taken under test", ttlSeconds: nil)
+    }
+
+    @Test("Quiescence is never silently downgraded to a crash point")
+    func rejectQuiesced() async throws {
+        try await withVolume(status: .available) { app, volume, token in
+            try await app.test(.POST, "/api/volumes/\(volume.id!)/snapshot") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                var body = self.snapshotBody()
+                body.consistency = "quiesced"
+                try req.content.encode(body)
+            } afterResponse: { res in
+                #expect(res.status == .badRequest)
+            }
+            #expect(try await VolumeSnapshot.query(on: app.db).count() == 0)
+        }
+    }
+
+    @Test("Running boot disk requires explicit crash consistency and agent capability", arguments: [true, false])
+    func liveBackup(capable: Bool) async throws {
+        try await withVolume(status: .available) { app, volume, token in
+            let builder = TestDataBuilder(db: app.db)
+            let agent = try await builder.registerAgent(
+                on: app, named: "backup-host",
+                hypervisors: [
+                    HypervisorSupport(type: .qemu, available: true, accelerated: true, supportsSnapshots: true)
+                ],
+                protocolCapabilities: capable ? [AgentProtocolCompatibility.liveVolumeBackup] : [])
+            let project = try #require(try await Project.find(volume.$project.id, on: app.db))
+            let vm = try await builder.createVM(name: "backup-vm", project: project)
+            vm.hypervisorId = agent
+            vm.hypervisorType = .qemu
+            vm.status = .running
+            vm.desiredStatus = .running
+            vm.observedGeneration = vm.generation
+            try await vm.save(on: app.db)
+            let boot = try await attachBootVolume(to: vm, on: agent, using: app.db)
+            let path = "/api/volumes/\(try boot.requireID())/snapshot"
+            for explicit in [false, true] {
+                try await app.test(.POST, path) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    var body = self.snapshotBody()
+                    if explicit { body.consistency = "crashConsistent" }
+                    try req.content.encode(body)
+                } afterResponse: { res in
+                    #expect(res.status == (capable && explicit ? .accepted : .conflict))
+                }
+            }
+            let rows = try await VolumeSnapshot.query(on: app.db).all()
+            #expect(rows.count == (capable ? 1 : 0))
+            guard capable else { return }
+            let row = try #require(rows.first)
+            #expect(row.liveBackupVMID == vm.id)
+            #expect(SnapshotResponse(from: row).consistency == nil)
+            let desired = try await app.desiredStateAssembler.assemble(agentId: agent)
+            let snapshot = try #require(desired.snapshots.values.first)
+            #expect(snapshot.capture.liveBackup)
+            #expect(snapshot.capture.attachedVmID == vm.id?.uuidString)
+            await #expect(throws: Abort.self) {
+                try await VMMigrationFreeze.requireSettled(vmID: vm.requireID(), on: app.db)
+            }
+            row.applyCapturedFacts(ObservedSnapshotFacts(sizeBytes: 4096, storagePath: "/test/copy.qcow2"))
+            try await row.save(on: app.db)
+            #expect(SnapshotResponse(from: row).consistency == "crashConsistent")
+            try await VMMigrationFreeze.requireSettled(vmID: vm.requireID(), on: app.db)
+        }
     }
 
     @Test("Snapshotting a stopped VM's attached volume is refused with 409")

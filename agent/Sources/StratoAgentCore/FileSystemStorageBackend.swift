@@ -1264,3 +1264,46 @@ private struct QemuImgInfo: Decodable {
         case backingFilenameFormat = "backing-filename-format"
     }
 }
+
+extension FileSystemStorageBackend {
+    /// Never ask qemu-img to copy the live source. Only libvirt writes staging.
+    public func pushDestination(_ job: VolumeBackup, preparing: Bool) throws -> String {
+        let path = snapshotPath(volumeId: job.volume.uuidString, snapshotId: job.snapshot.uuidString)
+        let staging = job.stagingPath(for: path)
+        if preparing {
+            guard job.bytes > 0, !FileManager.default.fileExists(atPath: path),
+                !FileManager.default.fileExists(atPath: staging)
+            else { throw StorageBackendError.snapshotFailed("backup destination already exists or size is unknown") }
+            try requireCopyCapacity(
+                requiredBytes: job.bytes, destinationPath: staging, destinationDirectory: volumeStoragePath,
+                operation: "back up volume")
+            try DurableFileWriter().createDirectory(at: (path as NSString).deletingLastPathComponent)
+        }
+        return staging
+    }
+
+    public func publishPush(_ job: VolumeBackup) async throws -> String {
+        guard job.phase == .completed else { throw StorageBackendError.snapshotFailed("unconfirmed backup") }
+        let path = snapshotPath(volumeId: job.volume.uuidString, snapshotId: job.snapshot.uuidString)
+        let staging = job.stagingPath(for: path)
+        let published = FileManager.default.fileExists(atPath: path)
+        guard published != FileManager.default.fileExists(atPath: staging) else {
+            throw StorageBackendError.snapshotFailed("ambiguous backup publication")
+        }
+        let candidate = published ? path : staging
+        try requireIndependentSnapshot(at: candidate, failure: StorageBackendError.snapshotFailed)
+        let info = try await queryImageInfo(path: candidate, format: "qcow2")
+        guard info.virtualSize == job.bytes, info.dirty != true, info.backingFilename == nil else {
+            throw StorageBackendError.snapshotFailed("invalid size or state of completed volume backup")
+        }
+        try Task.checkCancellation()
+        if !published { try publishItem(staging, path) }
+        return path
+    }
+
+    public func discardPush(_ job: VolumeBackup) throws {
+        let path = try pushDestination(job, preparing: false)
+        do { try FileManager.default.removeItem(atPath: path) }
+        catch where FileSystemError.isFileNotFound(error) {}
+    }
+}

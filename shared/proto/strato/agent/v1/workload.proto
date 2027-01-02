@@ -1483,6 +1483,9 @@ message DesiredSnapshotCapture {
   // Optional:
   // Format: uuid.
   optional string attached_vm_id = 2;
+  // Use an independent full libvirt push backup of the named running holder.
+  // Optional:
+  optional bool live_backup = 3;
 }
 
 // "This artifact should also exist in the control plane's object store."

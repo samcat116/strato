@@ -46,6 +46,14 @@ final class VolumeSnapshot: Model, @unchecked Sendable {
     @Field(key: "annotations")
     var annotations: [String: String]
 
+    // Never derive the authorized live holder from a later attachment.
+    @OptionalField(key: "live_backup_vm_id")
+    var liveBackupVMID: UUID?
+
+    // Null on legacy rows. Exposed only once the agent reports the artifact.
+    @OptionalField(key: "capture_consistency")
+    var captureConsistency: String?
+
     // Parent volume
     @Parent(key: "volume_id")
     var volume: Volume
@@ -259,6 +267,8 @@ extension VolumeSnapshot: SnapshotArtifactResource {
         desiredStatus = committed.desiredStatus
         agentId = committed.agentId
         storagePath = committed.storagePath
+        liveBackupVMID = committed.liveBackupVMID
+        captureConsistency = committed.captureConsistency
         observedSizeBytes = committed.observedSizeBytes
         expiresAt = committed.expiresAt
         exportDesired = committed.exportDesired
@@ -326,8 +336,12 @@ struct CreateSnapshotRequest: Content, ValidatedRequestBody {
     /// Omitted takes those of what the snapshot is of.
     var labels: [String: String]? = nil
     var annotations: [String: String]? = nil
+    var consistency: String? = nil
 
     mutating func validate() throws {
+        guard consistency == nil || consistency == "crashConsistent" else {
+            throw Abort(.badRequest, reason: "Only crashConsistent volume snapshots are supported")
+        }
         name = try Validate.name(name)
         try Validate.labels(labels, annotations: annotations)
         try Validate.text(description)
@@ -335,6 +349,7 @@ struct CreateSnapshotRequest: Content, ValidatedRequestBody {
 }
 
 struct SnapshotResponse: Content {
+    let consistency: String?
     let id: UUID?
     let name: String
     let description: String
@@ -369,6 +384,7 @@ struct SnapshotResponse: Content {
     let createdAt: Date?
 
     init(from snapshot: VolumeSnapshot) {
+        self.consistency = snapshot.storagePath == nil ? nil : snapshot.captureConsistency
         self.id = snapshot.id
         self.name = snapshot.name
         self.labels = snapshot.labels

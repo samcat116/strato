@@ -39,7 +39,16 @@ extension DesiredStateAssembler {
         }
         let exporting = volumeSnapshots.filter { $0.exportDesired && $0.exportedAt == nil }
         let exportBases = try await VolumeSnapshotExportService.bases(for: exporting.compactMap(\.id), on: db)
+        let hasPush = volumeSnapshots.contains { $0.liveBackupVMID != nil && $0.desiredStatus == .present }
+        var canPush = false
+        if hasPush, let id = UUID(uuidString: agentId) {
+            let session = try await AgentProtocolSession.load(agentID: id, on: db)
+            canPush = session.agreement.capabilities.contains(AgentProtocolCompatibility.liveVolumeBackup)
+        }
         for snapshot in volumeSnapshots {
+            // A downgraded peer must never reinterpret a push as an offline
+            // copy. Omission is not a tombstone. Explicit deletion still works.
+            if snapshot.liveBackupVMID != nil && snapshot.desiredStatus == .present && !canPush { continue }
             guard let snapshotId = snapshot.id else { continue }
             guard let storage = snapshotVolumeStorage[snapshot.$volume.id] else {
                 throw Abort(
@@ -63,7 +72,9 @@ extension DesiredStateAssembler {
                     // even under a writing guest, so a Ceph entry names no
                     // holder and older agents capture it too.
                     capture: DesiredSnapshotCapture(
-                        attachedVMId: storage == .local ? attachedVMIds[snapshot.$volume.id] : nil),
+                        attachedVMId: snapshot.liveBackupVMID
+                            ?? (storage == .local ? attachedVMIds[snapshot.$volume.id] : nil),
+                        liveBackup: snapshot.liveBackupVMID != nil && canPush),
                     volumeStorage: storage,
                     // Gone once the copy is complete, so that no agent uploads
                     // it again.

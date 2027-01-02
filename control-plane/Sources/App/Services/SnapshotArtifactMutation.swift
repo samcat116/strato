@@ -106,8 +106,11 @@ enum SnapshotArtifactMutation {
         let finalReassignedAgentId = effectiveReassignedAgentId
         let effectiveAgentId = finalReassignedAgentId ?? artifact.agentId
         let agentCanConverge = await agentConvergesSnapshots(effectiveAgentId, app: app)
+        // A disconnected agent may still have a running push. Its journal,
+        // not loss of the connection, determines when staging can be removed.
+        let needsBackupReceipt = (artifact as? VolumeSnapshot)?.liveBackupVMID != nil
         let strategy: ResourceMutation.Dispatch =
-            agentCanConverge
+            agentCanConverge || needsBackupReceipt
             ? .stateSync
             : .directResolution { @Sendable db in
                 if artifact.agentId != nil {

@@ -87,6 +87,9 @@ extension Agent: LiveMigrationHost {
     // MARK: Source
 
     func beginOutgoing(migrationId: UUID, vmId: String) async throws -> any OutgoingMigration {
+        guard try pendingBackup()?.vm.uuidString != vmId else {
+            throw LiveMigrationError.notEligible("a volume backup owns the VM")
+        }
         guard let entry = migratingEntry(vmId), entry.hypervisorType == .qemu else {
             throw LiveMigrationError.notEligible("this host does not run the VM under QEMU")
         }
@@ -151,7 +154,9 @@ extension Agent: LiveMigrationHost {
     // MARK: Target
 
     func canReceive(_ vmId: String) async throws -> Bool {
-        guard manifestReadFailure == nil, migratingEntry(vmId) == nil, quarantinedWorkloads[vmId] == nil else {
+        guard try pendingBackup()?.vm.uuidString != vmId, manifestReadFailure == nil,
+            migratingEntry(vmId) == nil, quarantinedWorkloads[vmId] == nil
+        else {
             return false
         }
         return try await guestPresence(vmId) == .absent

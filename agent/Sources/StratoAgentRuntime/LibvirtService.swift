@@ -3236,3 +3236,81 @@ actor LibvirtService: HypervisorService {
         return disks
     }
 }
+
+extension LibvirtService {
+    func backupDomainID(vm: UUID) async throws -> Int32 {
+        let id = vm.uuidString
+        let dom = try await domain(id)
+        guard dom.id > 0, try await state(of: dom, vmId: id) == LibvirtDomain.State.running.rawValue else {
+            throw ConvergenceError.blocked("a live backup requires a running domain")
+        }
+        return dom.id
+    }
+
+    func planBackup(_ job: VolumeBackup, source: String, format: String, destination: String) async throws
+        -> DomainVolumeBackup
+    {
+        let id = job.vm.uuidString
+        let dom = try await domain(id)
+        guard dom.id == job.domainID else { throw ConvergenceError.blocked("backup domain changed") }
+        return try DomainVolumeBackup(
+            domainXML: try await domainXML(dom, vmId: id), vm: job.vm, volumeID: job.volume.uuidString,
+            path: source, format: format, destination: destination)
+    }
+
+    func requireBackupIdle(_ job: VolumeBackup, plan: DomainVolumeBackup) async throws {
+        let id = job.vm.uuidString
+        let dom = try await domain(id)
+        guard dom.id == job.domainID, try await state(of: dom, vmId: id) == LibvirtDomain.State.running.rawValue else {
+            throw ConvergenceError.blocked("backup domain is no longer running")
+        }
+        try await call("libvirt-job", vmId: id) { client, deadline in
+            guard try await client.domainGetJobStats(dom: dom, flags: 0, deadline: deadline).type == 0 else {
+                throw ConvergenceError.blocked("a domain job prevents backup")
+            }
+            for target in plan.targets {
+                let block = try await client.domainGetBlockJobInfo(dom: dom, path: target, flags: 0, deadline: deadline)
+                guard block.found == 0 else { throw ConvergenceError.blocked("a disk job prevents backup") }
+            }
+        }
+    }
+
+    func beginBackup(_ job: VolumeBackup, plan: DomainVolumeBackup) async throws {
+        let id = job.vm.uuidString
+        let dom = try await domain(id)
+        guard dom.id == job.domainID else { throw ConvergenceError.blocked("backup domain changed") }
+        try await call("libvirt-backup-begin", vmId: id) { client, deadline in
+            // Clear any previous terminal receipt before submitting. Strato
+            // must be the sole job manager on a lab domain.
+            _ = try await client.domainGetJobStats(
+                dom: dom, flags: LibvirtDomain.jobStatsCompleted, deadline: deadline)
+            try await client.domainBackupBegin(
+                dom: dom, backupXML: plan.xml, checkpointXML: nil, flags: 0, deadline: deadline)
+        }
+    }
+
+    /// Reconnect only to an active push naming this attempt's unique destination.
+    /// Completed stats identify the operation but not the target file, so an
+    /// idle domain on first observation after a crash cannot prove success.
+    func backupProgress(_ job: VolumeBackup, plan: DomainVolumeBackup, witnessed: Bool) async throws
+        -> DomainVolumeBackup.Progress
+    {
+        let id = job.vm.uuidString
+        let dom = try await domain(id)
+        guard dom.id == job.domainID else { throw ConvergenceError.blocked("backup domain changed") }
+        return try await call("libvirt-job", vmId: id) { client, deadline in
+            let current = try await client.domainGetJobStats(dom: dom, flags: 0, deadline: deadline)
+            if current.type != 0 {
+                guard (current.type == 1 || current.type == 2), DomainVolumeBackup.isBackup(current.params),
+                    try plan.owns(await client.domainBackupGetXMLDesc(dom: dom, flags: 0, deadline: deadline))
+                else { throw ConvergenceError.blocked("another or unrecognized job owns the domain") }
+                return .running
+            }
+            guard witnessed else { return .unknown }
+            // KEEP_COMPLETED leaves the receipt available for diagnosis.
+            let done = try await client.domainGetJobStats(
+                dom: dom, flags: LibvirtDomain.jobStatsCompleted | 2, deadline: deadline)
+            return DomainVolumeBackup.terminal(type: done.type, params: done.params, witnessed: witnessed)
+        }
+    }
+}
