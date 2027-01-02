@@ -159,7 +159,9 @@ struct LoadBalancerCommand: AsyncParsableCommand {
 
     struct BackendDelete: APIResultCommand {
         static let configuration = CommandConfiguration(
-            commandName: "backend-delete", abstract: "Delete a load balancer backend.")
+            commandName: "backend-delete",
+            abstract: "Remove a backend without draining. Existing connections may time out.",
+            discussion: "Completion confirms the membership change only. It does not guarantee a TCP reset.")
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Load balancer id.") var loadBalancer: String
         @Argument(help: "Backend id.") var backend: String

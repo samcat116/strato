@@ -245,7 +245,20 @@ final class LoadBalancerControllerTests {
                 #expect(current.generation == 5)
             }
             let backend = try #require(try await LoadBalancerBackend.query(on: app.db).first())
-            try await app.test(.DELETE, "\(path)/backends/\(try backend.requireID())") { request in
+            let removal = "\(path)/backends/\(try backend.requireID())"
+            for query in ["?drain=true", "?drainTimeoutSeconds=10", ""] {
+                try await app.test(.DELETE, removal + query) { request in
+                    request.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    if query.isEmpty { try request.content.encode(["drain": true]) }
+                } afterResponse: { response in
+                    #expect(response.status == .badRequest)
+                    #expect(response.body.string.contains("draining"))
+                }
+                let unchanged = try #require(try await LoadBalancer.find(id, on: app.db))
+                #expect(unchanged.generation == 5)
+                #expect(try await LoadBalancerBackend.query(on: app.db).count() == 1)
+            }
+            try await app.test(.DELETE, removal) { request in
                 request.headers.bearerAuthorization = BearerAuthorization(token: token)
             } afterResponse: { response in
                 #expect(response.status == .noContent)
@@ -255,6 +268,29 @@ final class LoadBalancerControllerTests {
             #expect(current.observedState == .pending)
             #expect(try await LoadBalancerListener.query(on: app.db).count() == 0)
             #expect(try await LoadBalancerBackend.query(on: app.db).count() == 0)
+
+            // A delayed retry of the original removal must not target a replacement at the same IP.
+            async let addReplacement: Void = {
+                try await app.test(.POST, "\(path)/backends") { request in
+                    request.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try request.content.encode(
+                        CreateLoadBalancerBackendRequest(vmId: nil, nicIndex: nil, ipAddress: "10.40.0.20"))
+                } afterResponse: { response in
+                    #expect(response.status == .ok)
+                }
+            }()
+            async let retryRemoval: Void = {
+                try await app.test(.DELETE, removal) { request in
+                    request.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { response in
+                    #expect(response.status == .notFound)
+                }
+            }()
+            _ = try await (addReplacement, retryRemoval)
+            let replacement = try #require(try await LoadBalancerBackend.query(on: app.db).first())
+            #expect(replacement.id != backend.id)
+            let afterRetry = try #require(try await LoadBalancer.find(id, on: app.db))
+            #expect(afterRetry.generation == 7)
         }
     }
 
