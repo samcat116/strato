@@ -28,6 +28,7 @@ struct LiveMigrationProgress: Sendable, Equatable {
 /// connection the migration is tied to until `close`.
 protocol OutgoingMigration: Sendable {
     var offer: LiveMigrationOffer { get }
+    var diskSocket: String? { get }
     /// Where the source's hypervisor will connect to send the guest.
     var socketPath: String { get }
     /// Sends the guest. Returning means the guest is paused here and complete
@@ -43,6 +44,7 @@ protocol OutgoingMigration: Sendable {
 /// The target hypervisor's half of one migration.
 protocol IncomingMigration: Sendable {
     var acceptance: LiveMigrationAcceptance { get }
+    var diskSocket: String? { get }
     /// Where this host's hypervisor listens for the guest.
     var socketPath: String { get }
     /// Starts the guest, or discards it. The answer is what `guestPresence`
@@ -63,8 +65,9 @@ protocol LiveMigrationHost: Sendable {
     func guestPresence(_ vmId: String) async throws -> MigratingGuestPresence
 
     // Source
+    func prepareLocalSource(_ disk: MigrationDisk, vmId: String, move: UUID) async throws
+    func finishLocalDisk(_ disk: MigrationDisk, move: UUID, remove: Bool, source: Bool) async throws
     func beginOutgoing(migrationId: UUID, vmId: String) async throws -> any OutgoingMigration
-    func abortOutgoing(_ vmId: String) async
     func resumeGuest(_ vmId: String) async throws
     /// Removes everything of the guest from this host except what it shares
     /// with the target: its disks and its logical switch ports.

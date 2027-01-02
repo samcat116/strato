@@ -9,6 +9,30 @@ import Testing
 /// unchanged, every host path its own, and nothing that reaches past the VM.
 @Suite("Domain XML for live migration")
 struct DomainMigrationXMLTests {
+    @Test("Only the named writable local file is copied alongside RBD and the seed")
+    func localCopy() throws {
+        let id = UUID()
+        let volume = VolumeSpec(
+            volumeId: id, deviceName: .disk(1), attachment: .file(path: "/managed/disk", format: .qcow2))
+        let xml = """
+            <domain><devices>
+              <disk type="network" device="disk"><source protocol="rbd"/></disk>
+              <disk type="file" device="disk"><readonly/><source file="/seed"/></disk>
+              <disk type="file" device="disk">
+                <driver name="qemu" type="qcow2"/><source file="/managed/disk"/>
+                <serial>vol-\(id.uuidString.lowercased())</serial><target dev="vdb" bus="virtio"/>
+              </disk>
+            </devices></domain>
+            """
+        #expect(try DomainMigrationXML.copyTarget(in: xml, volume: volume) == "vdb")
+        for extra in ["<mirror/>", "<backingStore><source file='/other'/></backingStore>", "<readonly/>"] {
+            let unsafe = xml.replacingOccurrences(of: "<serial>", with: extra + "<serial>")
+            #expect(throws: DomainMigrationXMLError.self) {
+                try DomainMigrationXML.copyTarget(in: unsafe, volume: volume)
+            }
+        }
+    }
+
     private static let vmId = DomainXMLBuilderTests.vmId
     private static let sourceDirectory = DomainXMLBuilderTests.vmDirectory
     private static let targetDirectory = "/srv/strato/\(vmId)"
@@ -156,11 +180,30 @@ struct DomainMigrationXMLTests {
         }
     }
 
-    @Test("A VM with a disk that only its current host has does not move")
-    func refusesLocalDisks() throws {
-        let local = try DomainXMLBuilder.build(DomainXMLBuilderTests.input(spec: DomainXMLBuilderTests.spec()))
-        #expect(throws: DomainMigrationXMLError.refused("it has a disk that only exists on its current host")) {
-            try DomainMigrationXML.retargeting(local, to: Self.destination())
+    @Test("A writable local disk must match the image prepared on the target")
+    func requiresPreparedLocalDisk() throws {
+        let file = DiskAttachment.file(path: "/managed/disk", format: .qcow2)
+        let local = try DomainXMLBuilder.build(
+            DomainXMLBuilderTests.input(
+                spec: DomainXMLBuilderTests.spec(),
+                disks: [ResolvedDisk(attachment: file, bootOrder: 0, volumeId: Self.volumeId)]))
+
+        func prepared(_ attachment: DiskAttachment) -> DomainMigrationXML.Destination {
+            .init(
+                vmId: Self.vmId, sourceVMDirectory: Self.sourceDirectory, vmDirectory: Self.targetDirectory,
+                firmwareCodePath: nil, vsockCID: nil, attachments: [Self.volumeId: attachment], tapInterfaces: Self.taps
+            )
+        }
+
+        let moved = try DomainMigrationXML.retargeting(local, to: prepared(file))
+        #expect(moved.contains("/managed/disk"))
+        for destination in [
+            Self.destination(), prepared(.file(path: "/managed/other", format: .qcow2)),
+            prepared(.file(path: "/managed/disk", format: .raw)),
+        ] {
+            #expect(throws: DomainMigrationXMLError.refused("a local disk is not the image this host prepared")) {
+                try DomainMigrationXML.retargeting(local, to: destination)
+            }
         }
     }
 }

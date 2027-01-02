@@ -351,6 +351,32 @@ final class VMLiveMigrationTests {
         }
     }
 
+    @Test("The API refuses resize and snapshot requests while the volume moves")
+    func movingDiskRefusesWrites() async throws {
+        try await withLab { lab in
+            _ = try await lab.start()
+            let volume = try await lab.currentVolume()
+            let id = try volume.requireID()
+            for operation in ["resize", "snapshot"] {
+                try await lab.app.test(.POST, "/api/volumes/\(id)/\(operation)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: lab.fixture.token)
+                    if operation == "resize" {
+                        try req.content.encode(ResizeVolumeRequest(sizeGB: Int(volume.sizeGB) + 1))
+                    } else {
+                        try req.content.encode(CreateSnapshotRequest(name: "busy", description: "", ttlSeconds: nil))
+                    }
+                } afterResponse: { response in
+                    #expect(response.status == .conflict, "\(operation): \(response.body.string)")
+                    #expect(response.body.string.contains("being moved"), "\(operation): \(response.body.string)")
+                }
+            }
+            let after = try await lab.currentVolume()
+            #expect(after.size == volume.size)
+            #expect(after.generation == volume.generation)
+            #expect(try await VolumeSnapshot.query(on: lab.app.db).filter(\.$volume.$id == id).count() == 0)
+        }
+    }
+
     @Test("Other changes to a moving VM are refused through the API")
     func mutationsAreRefused() async throws {
         try await withLab { lab in
@@ -431,6 +457,165 @@ final class VMLiveMigrationTests {
     }
 
     // MARK: - API
+
+    @Test("The API requires durable running arrival and matching inventory", arguments: [VMStatus.running, .shutdown])
+    func localOwnership(_ reportedStatus: VMStatus) async throws {
+        try await withLiveMigrationLab(localMigration: true) { lab in
+            let db = lab.app.db
+            let target = try #require(UUID(uuidString: lab.target))
+            let pool = try await StoragePool.defaultPool(on: db)
+            let id = try lab.volume.requireID()
+            let disk = try await lab.currentVolume()
+            disk.$pool.id = try pool.requireID()
+            disk.reconcilerAgentId = nil
+            disk.diskAttachment = nil
+            try await disk.save(on: db)
+            let replica = VolumeReplica(
+                volumeID: id, agentId: lab.source, diskAttachment: .file(path: "/managed/volume.raw", format: .raw),
+                state: .healthy, generation: 1)
+            try await replica.create(on: db)
+
+            try await lab.app.test(.POST, "/api/vms/\(try lab.vmID)/migrate") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: lab.fixture.token)
+            } afterResponse: { response in
+                #expect(response.status == .accepted, "\(response.body.string)")
+            }
+            let move = try #require(await VMMigration.active(forVM: lab.vmID, on: db))
+            #expect(move.localDisk?.volumeID == id)
+            let charges = try #require(await AgentResourceAdmission.find(target, on: db))
+            #expect(charges.state.amounts.disk == disk.size)
+            let outgoing = try #require(try await lab.desired(lab.source).migrations.values.first)
+            #expect(outgoing.volumes.values.map(\.volumeID) == [id.uuidString])
+            try await lab.report(
+                lab.target, move, .handedOver, vmStatus: .shutdown, holdsVolume: true, attachment: replica.diskAttachment)
+            try await lab.report(
+                lab.target, move, .arrived, vmStatus: .paused, holdsVolume: true, attachment: replica.diskAttachment)
+            try await lab.report(
+                lab.target, move, .arrived, vmStatus: .running, holdsVolume: true,
+                attachment: .file(path: "/wrong/volume.raw", format: .raw))
+            #expect(try await lab.currentVM().hypervisorId == lab.source)
+            #expect(try await lab.directive(lab.source) == .run)
+            await expectConflict("own verdict") {
+                _ = try await lab.service.cancel(move.requireID(), targetIsGone: true, on: db)
+            }
+            _ = try await lab.service.cancel(move.requireID(), on: db)
+            try await lab.report(
+                lab.target, move, .arrived, vmStatus: reportedStatus, holdsVolume: true, attachment: replica.diskAttachment)
+            #expect(try await lab.currentVM().hypervisorId == lab.target)
+            #expect(try await VolumeReplica.find(replica.id, on: db)?.agentId == lab.target)
+            #expect(try await lab.currentVolume().reconcilerAgentId == nil)
+            #expect(try await lab.directive(lab.source) == .releaseSource)
+            await lab.service.sweep(at: .testing(Date().addingTimeInterval(86400)))
+            #expect(try await lab.current(move).status == .completing)
+            try await lab.report(lab.source, move, .released)
+            try await lab.report(lab.target, move, .arrived, vmStatus: reportedStatus, holdsVolume: true)
+            #expect(try await lab.current(move).status == .succeeded)
+        }
+    }
+
+    @Test("Mixed storage copies only the local disk and waits for destination cleanup on cancellation")
+    func cancelMixedStorage() async throws {
+        try await withLiveMigrationLab(localMigration: true) { lab in
+            let db = lab.app.db
+            let pool = try await StoragePool.defaultPool(on: db)
+            let disk = try await lab.builder.createVolume(
+                name: "data", project: lab.fixture.project, format: .raw, status: .attached, generation: 1,
+                observedGeneration: 1, poolID: pool.requireID(), vmID: lab.vmID, deviceName: "disk1",
+                attachedAgentID: lab.source, createdBy: lab.user)
+            let id = try disk.requireID()
+            let replica = VolumeReplica(
+                volumeID: id, agentId: lab.source, diskAttachment: .file(path: "/managed/data.raw", format: .raw),
+                state: .healthy, generation: 1)
+            try await replica.create(on: db)
+            let move = try await lab.start()
+            let outgoing = try #require(try await lab.desired(lab.source).migrations.values.first)
+            let incoming = try #require(try await lab.desired(lab.target).migrations.values.first)
+            #expect(outgoing.volumes.values.map(\.volumeID) == [id.uuidString])
+            #expect(incoming.volumes.values.count == 2)
+            _ = try await lab.service.cancel(move.requireID(), on: db)
+            try await lab.report(lab.source, move, .retained, vmStatus: .running, holdsVolume: true)
+            await lab.service.sweep(at: .testing(Date().addingTimeInterval(86400)))
+            #expect(try await lab.current(move).status == .reverting)
+            let charges = try #require(await AgentResourceAdmission.find(move.targetAgentID, on: db))
+            #expect(charges.state.amounts.disk == disk.size)
+            try await lab.report(lab.target, move, .absent)
+            #expect(try await lab.current(move).status == .cancelled)
+            #expect(try await lab.currentVM().hypervisorId == lab.source)
+            #expect(try await VolumeReplica.find(replica.id, on: db)?.agentId == lab.source)
+            #expect(try await lab.currentVolume().reconcilerAgentId == lab.source)
+        }
+    }
+
+    @Test("A local data disk alongside Ceph blocks the API and drain before reservation")
+    func mixedStorage() async throws {
+        try await withLab { lab in
+            let pool = try await StoragePool.defaultPool(on: lab.app.db)
+            let disk = try await lab.builder.createVolume(
+                name: "local-data", project: lab.fixture.project, status: .attached, generation: 1,
+                observedGeneration: 1, poolID: pool.requireID(), vmID: lab.vmID, deviceName: "disk1",
+                attachedAgentID: lab.source, createdBy: lab.user)
+            let replica = VolumeReplica(volumeID: try disk.requireID(), agentId: lab.source, state: .healthy)
+            try await replica.create(on: lab.app.db)
+
+            try await lab.app.test(.POST, "/api/vms/\(try lab.vmID)/migrate") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: lab.fixture.token)
+            } afterResponse: { response in
+                #expect(response.status == .conflict)
+                #expect(response.body.string.contains("local-data"))
+            }
+            let refusals = try await lab.service.refusals(for: [lab.vm], on: lab.app.db)
+            let vmID = try lab.vmID
+            #expect(refusals[vmID]?.cause == .vm)
+            #expect(try await VMMigration.query(on: lab.app.db).count() == 0)
+            #expect(await lab.reservedOnTarget() == 0)
+            #expect(try await lab.currentVolume().attachedAgentId == lab.source)
+            #expect(try await VolumeService.replicas(of: disk, on: lab.app.db).map(\.agentId) == [lab.source])
+        }
+    }
+
+    @Test("A Ceph pool label cannot override an outstanding local replica")
+    func ambiguousStorage() async throws {
+        try await withLab { lab in
+            let copy = VolumeReplica(volumeID: try lab.volume.requireID(), agentId: lab.source, state: .faulted)
+            try await copy.create(on: lab.app.db)
+            await expectConflict("local replica") { _ = try await lab.start() }
+            #expect(await lab.reservedOnTarget() == 0)
+        }
+    }
+
+    @Test("A snapshot must finish before its volume can change hands")
+    func snapshotInFlight() async throws {
+        try await withLab { lab in
+            let snapshot = VolumeSnapshot(
+                name: "pending", description: "", volumeID: try lab.volume.requireID(),
+                projectID: try lab.fixture.project.requireID(), environment: lab.volume.environment,
+                size: lab.volume.size, agentId: lab.source, createdByID: lab.user.id)
+            try await snapshot.create(on: lab.app.db)
+            await expectConflict("not been applied") { _ = try await lab.start() }
+            #expect(await lab.reservedOnTarget() == 0)
+            snapshot.status = .available
+            snapshot.observedGeneration = snapshot.generation
+            try await snapshot.save(on: lab.app.db)
+            _ = try await lab.start()
+        }
+    }
+
+    @Test("A stale attachment blocks admission until the source confirms it")
+    func staleAttachment() async throws {
+        try await withLab { lab in
+            let disk = try await lab.currentVolume()
+            disk.attachedAgentId = nil
+            try await disk.save(on: lab.app.db)
+            await expectConflict("not attached") { _ = try await lab.start() }
+            #expect(await lab.reservedOnTarget() == 0)
+            disk.attachedAgentId = lab.source
+            try await disk.save(on: lab.app.db)
+            let migration = try await lab.start()
+            try await lab.report(lab.target, migration, .arrived, vmStatus: .running)
+            #expect(try await lab.currentVolume().attachedAgentId == lab.target)
+            #expect(await lab.reservedOnTarget() == 0)
+        }
+    }
 
     @Test("The API starts, shows and cancels a move")
     func apiRoundTrip() async throws {

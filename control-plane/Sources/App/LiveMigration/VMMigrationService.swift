@@ -1,5 +1,6 @@
 import Fluent
 import Foundation
+import SQLKit
 import StratoShared
 import Vapor
 
@@ -41,6 +42,7 @@ struct VMMigrationService {
         let candidates = try await candidates(for: subject, named: targetAgentID, on: db)
 
         let budget = VMMigration.transferBudget(memoryBytes: vm.memory)
+            + Double(subject.localDisk?.size ?? 0) / Double(8 << 20)
         let requirements = Self.requirements(for: subject)
         // The reservation goes by the move rather than the VM, so that the end
         // of one attempt never releases the room of the next.
@@ -70,6 +72,7 @@ struct VMMigrationService {
                 let currentSubject = try await Subject.load(current, on: tx)
                 guard current.generation == subject.vm.generation,
                     currentSubject.sourceID == subject.sourceID,
+                    currentSubject.localDisk == subject.localDisk,
                     Set(currentSubject.volumes.compactMap(\.id)) == lockedVolumes,
                     Self.requirements(for: currentSubject) == requirements,
                     try await Agent.acceptsNewWork(selected, on: tx),
@@ -83,6 +86,15 @@ struct VMMigrationService {
                 let migration = VMMigration(
                     id: id, vmID: vmID, sourceAgentID: subject.sourceID, targetAgentID: targetID,
                     requestedByID: requestedByID, deadline: now.addingTimeInterval(budget))
+                if let disk = currentSubject.localDisk {
+                    var claim = PlacementCommitment(
+                        kind: .volume, workloadID: disk.volumeID, generation: disk.generation,
+                        bootVolumeID: disk.volumeID, amount: .init(memory: 0, disk: disk.size))
+                    claim.migrationID = id
+                    guard try await ResourceAdmissionService.stagePlacement(claim, agentID: targetID, on: tx)
+                    else { throw VMMoveRefusal.changedMeanwhile }
+                    migration.localDisk = disk
+                }
                 try await migration.create(on: tx)
                 return migration
             }
@@ -132,6 +144,7 @@ struct VMMigrationService {
         let source: Agent
         let sourceID: UUID
         let volumes: [Volume]
+        let localDisk: VMMigration.LocalDisk?
         let hasInterfaces: Bool
         /// The hosts whose agents are too old for a network of the VM.
         let outdatedHosts: Set<UUID>
@@ -148,6 +161,10 @@ struct VMMigrationService {
         let networks: [UUID: [UUID]]
         let networkLimits: [UUID: IPv6OnlyNetworkSupport.Limit]
         let volumes: [UUID: [Volume]]
+        let withPendingSnapshots: Set<UUID>
+        let copies: [UUID: [VolumeReplica]]
+        let snapshots: Set<UUID>
+        let diskSources: Set<UUID>
         let sources: [UUID: Agent]
         let instant: ClusterInstant
 
@@ -158,6 +175,10 @@ struct VMMigrationService {
                 .filter(\.$status ~~ VMMigrationStatus.active).all().map(\.$vm.id)
             let checkpoints = try await VMSnapshot.query(on: db).filter(\.$vm.$id ~~ vmIDs).all().map(\.$vm.id)
             let volumes = try await Volume.query(on: db).filter(\.$vm.$id ~~ vmIDs).with(\.$pool).all()
+            let volumeIDs = volumes.compactMap(\.id)
+            let copies = try await VolumeService.allReplicas(volumeIDs: volumeIDs, on: db)
+            let snapshots: [VolumeSnapshot] = volumeIDs.isEmpty
+                ? [] : try await VolumeSnapshot.query(on: db).filter(\.$volume.$id ~~ volumeIDs).all()
             let interfaces = try await VMNetworkInterface.query(on: db).filter(\.$vm.$id ~~ vmIDs).all()
             let sources =
                 sourceIDs.isEmpty ? [] : try await Agent.query(on: db).filter(\.$id ~~ Array(sourceIDs)).all()
@@ -167,6 +188,9 @@ struct VMMigrationService {
                 networkLimits: try await IPv6OnlyNetworkSupport.limits(
                     ofNetworkIDs: Set(interfaces.map(\.logicalNetworkID)), on: db),
                 volumes: Dictionary(grouping: volumes.filter { $0.$vm.id != nil }, by: { $0.$vm.id! }),
+                withPendingSnapshots: Set(snapshots.filter { !$0.isConverged }.map(\.$volume.id)),
+                copies: copies, snapshots: Set(snapshots.map(\.$volume.id)),
+                diskSources: try await VMMigrationService.diskHosts(sourceIDs, on: db),
                 sources: Dictionary(
                     sources.compactMap { agent in agent.id.map { ($0, agent) } }, uniquingKeysWith: { one, _ in one }),
                 // Read after the rows, so that nothing they carry is in its future.
@@ -199,12 +223,37 @@ struct VMMigrationService {
             }
 
             let volumes = volumes[vmID] ?? []
+            var localDisk: VMMigration.LocalDisk?
             for volume in volumes {
-                guard volume.pool?.mode == .ceph else {
+                let volumeID = try volume.requireID()
+                if let pool = volume.pool, pool.mode == .local {
+                    guard let source = vm.hypervisorId, let sourceID = UUID(uuidString: source),
+                        diskSources.contains(sourceID), pool.backing == .filesystem,
+                        pool.memberAgentIds.isEmpty || pool.memberAgentIds.contains(source),
+                        localDisk == nil, !volume.readonly, volume.size > 0, !snapshots.contains(volumeID),
+                        let rows = copies[volumeID], rows.count == 1, let replica = rows.first,
+                        replica.agentId == source, replica.state == .healthy,
+                        case .file(let file) = replica.diskAttachment?.value,
+                        file.format.protocolValue == volume.format.rawValue
+                    else {
+                        throw VMMoveRefusal.stays(
+                            "volume '\(volume.name)' is not in a Ceph pool and cannot be copied safely.")
+                    }
+                    localDisk = .init(
+                        volumeID: volumeID, replicaID: try replica.requireID(), size: volume.size,
+                        generation: volume.generation)
+                } else if volume.pool?.mode != .ceph {
                     throw VMMoveRefusal.stays(
                         "volume '\(volume.name)' is not in a Ceph pool, so no other host can reach it.")
                 }
-                guard volume.isConverged, volume.desiredStatus == .present else {
+                // Pool mode alone cannot authorize a shared-disk handoff.
+                // Even a faulted replica still represents host-owned storage.
+                guard volume.pool?.mode != .ceph || copies[volumeID] == nil else {
+                    throw VMMoveRefusal.stays("volume '\(volume.name)' still has a local replica.")
+                }
+                guard volume.isConverged, volume.desiredStatus == .present, volume.restoreSnapshotID == nil,
+                    !withPendingSnapshots.contains(try volume.requireID())
+                else {
                     throw VMMoveRefusal(
                         .passing, "an earlier change to volume '\(volume.name)' has not been applied yet.")
                 }
@@ -215,6 +264,9 @@ struct VMMigrationService {
 
             guard let sourceID = vm.hypervisorId.flatMap(UUID.init(uuidString:)), let source = sources[sourceID] else {
                 throw VMMoveRefusal.stays("it is not placed on a host.")
+            }
+            for volume in volumes where volume.attachedAgentId != vm.hypervisorId {
+                throw VMMoveRefusal(.passing, "volume '\(volume.name)' is not attached on its current host.")
             }
             guard source.isOnline(at: instant), !source.administrativelyOffline else {
                 throw VMMoveRefusal(.passing, "its host is offline.")
@@ -232,15 +284,30 @@ struct VMMigrationService {
                 throw VMMoveRefusal(.hosts, "\(refusal).")
             }
             return Subject(
-                vm: vm, source: source, sourceID: sourceID, volumes: volumes, hasInterfaces: hasInterfaces,
+                vm: vm, source: source, sourceID: sourceID, volumes: volumes, localDisk: localDisk,
+                hasInterfaces: hasInterfaces,
                 outdatedHosts: Set(limits.flatMap(\.outdated).map(\.id)))
         }
+    }
+
+    private static func diskHosts(_ ids: Set<UUID>, on db: any Database) async throws -> Set<UUID> {
+        guard !ids.isEmpty else { return [] }
+        let sql = try db.requireSQL()
+        let rows = try await sql.raw(
+            """
+            SELECT id FROM agents WHERE id = ANY(\(bind: Array(ids)))
+                AND protocol_session_id = inventory_session_id AND NOT administratively_offline
+                AND protocol_agreed_capabilities::jsonb
+                    @> to_jsonb(\(bind: AgentProtocolCompatibility.localDiskMigration)::text)
+            """
+        ).all()
+        return Set(try rows.map { try $0.decode(column: "id", as: UUID.self) })
     }
 
     private static func requirements(for subject: Subject) -> VMPlacementRequirements {
         SchedulerService.placementRequirements(
             for: subject.vm, architecture: subject.source.cpuArchitecture,
-            siteID: subject.hasInterfaces ? subject.source.$site.id : nil, diskBytes: 0,
+            siteID: subject.hasInterfaces ? subject.source.$site.id : nil, diskBytes: subject.localDisk?.size ?? 0,
             keepingAdmission: true)
     }
 
@@ -292,6 +359,7 @@ struct VMMigrationService {
     /// Everything that decides whether hosts can take the VMs of one project.
     private struct TargetFacts {
         let agents: [UUID: Agent]
+        let diskTargets: Set<UUID>
         let serving: Set<UUID>
         /// The VMs of which a host may still hold something from an earlier move.
         let leftovers: [UUID: Set<UUID>]
@@ -316,7 +384,7 @@ struct VMMigrationService {
                 leftovers[migration.targetAgentID, default: []].insert(migration.$vm.id)
             }
             return TargetFacts(
-                agents: byID,
+                agents: byID, diskTargets: try await VMMigrationService.diskHosts(Set(byID.keys), on: db),
                 serving: Set(try await agents.serving(projectID: projectID, on: db).compactMap(\.id)),
                 leftovers: leftovers, instant: try await ClusterClock.read(on: db))
         }
@@ -357,6 +425,11 @@ struct VMMigrationService {
                 return "its agent is too old for the VM's network, which has no IPv4"
             }
             for volume in subject.volumes {
+                if let pool = volume.pool, pool.mode == .local {
+                    guard diskTargets.contains(targetID),
+                        pool.memberAgentIds.isEmpty || pool.memberAgentIds.contains(targetID.uuidString)
+                    else { return "it cannot receive a local disk in this pool" }
+                }
                 guard
                     StoragePool.agentCanReach(agent: target, pool: volume.pool, replicaAgentIds: [], at: instant)
                 else { return "it cannot reach the VM's Ceph pool" }
@@ -391,6 +464,9 @@ struct VMMigrationService {
             case .failed, .cancelled: throw Abort(.conflict, reason: "This move has already ended.")
             }
             if targetIsGone {
+                guard migration.localDisk == nil else {
+                    throw Abort(.conflict, reason: "A local disk transfer requires the target's own verdict.")
+                }
                 if let target = try await Agent.find(migration.targetAgentID, on: tx), target.isOnline(at: instant) {
                     throw Abort(.conflict, reason: "The target host is online, so it can answer for itself.")
                 }
@@ -424,12 +500,25 @@ struct VMMigrationService {
             }
             let target = migration.targetAgentID.uuidString
             moved = try await GuestIdentityAudit.Subject.certified(.init(vm), on: tx)
+            if let disk = migration.localDisk {
+                guard let replica = try await VolumeReplica.find(disk.replicaID, on: tx),
+                    replica.agentId == source, replica.$volume.id == disk.volumeID, replica.state == .healthy,
+                    let volume = try await Volume.find(disk.volumeID, on: tx),
+                    volume.$vm.id == migration.$vm.id, volume.generation == disk.generation, volume.size == disk.size
+                else { throw VMMoveRefusal.changedMeanwhile }
+                // Both agents require the same canonical path. Preserve the
+                // replica identity, health and generation across the move.
+                replica.agentId = target
+                try await replica.save(on: tx)
+            }
             vm.hypervisorId = target
             try await vm.save(on: tx)
             for volume in try await Volume.query(on: tx).filter(\.$vm.$id == vm.requireID()).sort(\.$id).all() {
-                guard try await volume.lockAndRefresh(on: tx) else { continue }
+                guard try await volume.lockAndRefresh(on: tx), volume.$vm.id == migration.$vm.id else {
+                    throw Abort(.conflict, reason: "A migrating volume changed ownership during the move.")
+                }
                 volume.attachedAgentId = target
-                volume.reconcilerAgentId = target
+                volume.reconcilerAgentId = volume.id == migration.localDisk?.volumeID ? nil : target
                 try await volume.save(on: tx)
             }
             app.logger.notice("A VM moved to another agent", metadata: metadata(migration))

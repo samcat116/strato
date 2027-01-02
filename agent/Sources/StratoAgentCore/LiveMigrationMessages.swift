@@ -41,6 +41,7 @@ public enum LiveMigrationMessage: Codable, Sendable {
     /// Source to target, on a second connection: what follows `streamReady` is
     /// the hypervisor's own migration stream.
     case stream(migrationId: UUID)
+    case diskStream(migrationId: UUID)
     case streamReady
     /// Source to target: the source's hypervisor is done sending.
     case finish(succeeded: Bool, cookie: Data)

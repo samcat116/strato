@@ -642,12 +642,12 @@ actor LibvirtService: HypervisorService {
     /// Begins sending a VM away. The caller owns the returned session and the
     /// connection inside it.
     func beginOutgoingMigration(
-        vmId: String,
+        vmId: String, move: UUID, local: VolumeSpec?,
         makeOffer: (_ domainXML: String, _ persistentXML: String, _ cookie: Data) throws -> LiveMigrationOffer
     ) async throws -> LibvirtOutgoingMigration {
         do {
             return try await LibvirtOutgoingMigration.begin(
-                uri: uri, vmId: vmId,
+                uri: uri, vmId: vmId, move: move, local: local,
                 vmDirectory: VMDirectoryLayout.directory(vmStoragePath: vmStoragePath, vmId: vmId), logger: logger,
                 makeOffer: makeOffer)
         } catch {
@@ -698,7 +698,8 @@ actor LibvirtService: HypervisorService {
         do {
             return try await LibvirtIncomingMigration.prepare(
                 uri: uri, vmId: vmId, vmDirectory: vmDirectory, domainXML: domainXML, persistentXML: persistentXML,
-                cookie: offer.cookie, logger: logger)
+                cookie: offer.cookie, logger: logger, move: offer.migrationId,
+                local: spec.volumes.values.first { if case .file = $0.attachment.value { true } else { false } })
         } catch {
             throw LibvirtFailure.hypervisorError(error, vmId: vmId, operation: "receive")
         }
@@ -722,23 +723,6 @@ actor LibvirtService: HypervisorService {
             try await client.domainGetJobStats(dom: dom, flags: 0, deadline: deadline).type
         }
         return job == 0 ? .running : .sending
-    }
-
-    /// Asks the daemon to stop sending. The guest keeps running here if it had
-    /// not left yet; the presence afterwards says which.
-    func abortMigration(vmId: String) async {
-        do {
-            let dom = try await domain(vmId)
-            try await call("libvirt-abort-job", vmId: vmId) { client, deadline in
-                try await client.domainAbortJob(dom: dom, deadline: deadline)
-            }
-        } catch let error where LibvirtFailure.isOperationInvalid(error) || LibvirtFailure.isDomainMissing(error) {
-            // Nothing was being sent any more.
-        } catch {
-            logger.warning(
-                "Could not abort a live migration",
-                metadata: ["strato.vm.id": .string(vmId), "error": .string(error.localizedDescription)])
-        }
     }
 
     // MARK: - Domain lookup
@@ -1379,6 +1363,18 @@ actor LibvirtService: HypervisorService {
         }
 
         VMDirectoryLayout.removeDirectory(vmStoragePath: vmStoragePath, vmId: vmId, logger: logger)
+    }
+
+    func arrivalInventory(_ vmId: String) async throws -> MigrationArrivalInventory {
+        let dom = try await domain(vmId)
+        let raw = try await state(of: dom, vmId: vmId)
+        let persistent = try await inactiveDomainXML(dom, vmId: vmId)
+        let current = try await domainXML(dom, vmId: vmId)
+        let after = try await domain(vmId)
+        guard dom.id == after.id, try await state(of: after, vmId: vmId) == raw else {
+            throw LiveMigrationError.notEligible("the arriving domain changed during inventory")
+        }
+        return MigrationArrivalInventory(rawState: raw, persistent: persistent, current: current)
     }
 
     func getVMStatus(vmId: String) async throws -> VMStatus {

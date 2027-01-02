@@ -710,7 +710,9 @@ extension Agent {
             observed.append(
                 ObservedVMState(
                     vmId: uuid,
-                    status: .unknown,
+                    status: await recoveredArrivalStatus(vmId) { id in
+                        try await self.libvirtService?.arrivalInventory(id)
+                    },
                     observedGeneration: facts.observedGeneration,
                     convergencePhase: facts.phase,
                     lastError: facts.lastError,

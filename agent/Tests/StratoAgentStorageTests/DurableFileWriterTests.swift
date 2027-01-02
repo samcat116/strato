@@ -400,6 +400,17 @@ struct DurableFileWriterTests {
                 == 0o600)
     }
 
+    @Test("Exclusive volume creation syncs the store before returning")
+    func exclusiveDirectoryOrdering() throws {
+        let calls = RecordingDurableFileSystemCalls(existingDirectories: ["/root"])
+        try DurableFileWriter(systemCalls: calls).createExclusiveDirectory(at: "/root/disk", permissions: 0o750)
+        #expect(
+            calls.events == [
+                .createDirectory("/root/disk", permissions: 0o750),
+                .openDirectory("/root"), .synchronizeDirectory(20), .close(20),
+            ])
+    }
+
     @Test("Every newly created directory is synchronized through its parent")
     func newDirectoryOrdering() throws {
         let calls = RecordingDurableFileSystemCalls(existingDirectories: ["/root"])

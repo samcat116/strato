@@ -57,6 +57,7 @@ struct PlacementCommitment: Codable, Sendable {
     let workloadID: UUID
     let generation: Int64
     let bootVolumeID: UUID?
+    var migrationID: UUID?
     var promised: ReservationAmounts
     var uncovered: ReservationAmounts
 

@@ -97,6 +97,12 @@ public final class SPIFFEPeerStream: @unchecked Sendable {
         self.pinnedPeer = pinnedPeer
     }
 
+    /// A cancellation handle for this connection only. Capture the thread-safe
+    /// channel without sharing the stream's mutable buffers.
+    package var closeConnection: @Sendable () -> Void {
+        { [channel] in channel.close(promise: nil) }
+    }
+
     /// The identity the peer proved in the TLS handshake. On a listener this is
     /// only known once the handshake is over, so read a message first.
     public func peerSPIFFEID() async throws -> String {
@@ -141,6 +147,15 @@ public final class SPIFFEPeerStream: @unchecked Sendable {
                 // What an agent that was killed leaves behind.
                 throw SPIFFEPeerLinkError.closed
             }
+        }
+    }
+
+    /// Wait for a sender-first protocol without consuming its first bytes.
+    /// The relay forwards the buffered prefix before reading another chunk.
+    package func waitForRelayData() async throws {
+        while buffered.readableBytes == 0 {
+            guard var chunk = try await inbound.next() else { throw SPIFFEPeerLinkError.closed }
+            buffered.writeBuffer(&chunk)
         }
     }
 

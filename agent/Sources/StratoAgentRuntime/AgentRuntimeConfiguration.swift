@@ -87,6 +87,9 @@ struct AgentRuntimeConfiguration: Sendable {
 
     var protocolOffer: Strato_Agent_V1_ProtocolOffer {
         var offer = AgentProtocolCompatibility.localOffer
+        if !LocalMigrationSettings.enabled {
+            offer.capabilities.removeAll { $0 == AgentProtocolCompatibility.localDiskMigration }
+        }
         if !exportsTraces {
             offer.capabilities.removeAll { $0 == AgentProtocolCompatibility.requestTraces }
         }

@@ -24,14 +24,27 @@ extension DesiredStateAssembler {
         for migration in migrations {
             let id = try migration.requireID()
             let vmID = migration.$vm.id
+            if migration.localDisk != nil {
+                let session = try await AgentProtocolSession.load(agentID: agentID, on: db)
+                guard session.agreement.capabilities.contains(AgentProtocolCompatibility.localDiskMigration) else {
+                    throw Abort(.conflict, reason: "Restore the local migration capable agent before continuing.")
+                }
+            }
             if migration.sourceAgentID == agentID, let directive = migration.sourceDirective {
                 let target = peers[migration.targetAgentID]
-                entries.append(
-                    .source(
+                var outgoing = DesiredVMMigration.source(
                         migrationId: id, vmId: vmID, directive: directive,
                         // A verdict needs no peer. Before one, the target
                         // cannot be deregistered.
-                        peerSPIFFEID: target?.identity.key ?? "", peerEndpoint: target?.liveMigrationEndpoint))
+                        peerSPIFFEID: target?.identity.key ?? "", peerEndpoint: target?.liveMigrationEndpoint)
+                if let disk = migration.localDisk {
+                    outgoing.volumes.values = try await desiredVolumes(
+                        ids: [disk.volumeID], attachedTo: { _ in true }, on: db, imageGrants: &imageGrants)
+                    guard outgoing.volumes.values.count == 1,
+                        case .local = outgoing.volumes.values.first?.storage.value
+                    else { throw VMMoveRefusal.changedMeanwhile }
+                }
+                entries.append(outgoing)
             }
             if migration.targetAgentID == agentID, let directive = migration.targetDirective {
                 let source = peers[migration.sourceAgentID]?.identity.key ?? ""

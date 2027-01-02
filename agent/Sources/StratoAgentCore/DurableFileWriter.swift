@@ -160,6 +160,14 @@ struct DurableFileWriter: Sendable {
         }
     }
 
+    /// For a new managed volume, an existing directory is a collision.
+    /// Persist the name in the store before allowing any writes inside.
+    func createExclusiveDirectory(at path: String, permissions: CInt) throws {
+        try requireSuccess(
+            systemCalls.createDirectory(at: path, permissions: permissions), operation: "mkdir", path: path)
+        try synchronizeParentDirectory(of: path)
+    }
+
     /// Durably publishes a complete file already staged beside `path`.
     func publish(stagingPath: String, to path: String) throws {
         try systemCalls.synchronizeFile(at: stagingPath)

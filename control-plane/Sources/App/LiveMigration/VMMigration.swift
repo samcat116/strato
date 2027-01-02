@@ -69,6 +69,13 @@ final class VMMigration: Model, @unchecked Sendable {
     @ID(key: .id) var id: UUID?
     @Parent(key: "vm_id") var vm: VM
     /// Not foreign keys: the record outlives a host that is later removed.
+    struct LocalDisk: Codable, Sendable, Equatable {
+        let volumeID: UUID
+        let replicaID: UUID
+        let size: Int64
+        let generation: Int64
+    }
+    @OptionalField(key: "local_disk") var localDisk: LocalDisk?
     @Field(key: "source_agent_id") var sourceAgentID: UUID
     @Field(key: "target_agent_id") var targetAgentID: UUID
     @Enum(key: "status") var status: VMMigrationStatus
@@ -151,7 +158,7 @@ extension VMMigration {
         case .reverting:
             // `released` here means that the guest itself is gone.
             if sourcePhase == .retained || sourcePhase == .released { sourceSettled = true }
-            if sourceSettled { finish(revertedStatus, at: now) }
+            if sourceSettled, localDisk == nil || targetPhase == .absent { finish(revertedStatus, at: now) }
         case .succeeded:
             if sourcePhase == .released { sourceSettled = true }
         case .failed, .cancelled:
@@ -171,6 +178,8 @@ extension VMMigration {
     /// that does not answer leaves no safe step to take.
     func expire(at now: Date) -> Bool {
         guard deadline <= now else { return false }
+        // The last physical copy and its charge cannot expire on a timer.
+        if localDisk != nil, status == .reverting || status == .completing { return false }
         switch status {
         case .running:
             error = "The move did not finish in time."
