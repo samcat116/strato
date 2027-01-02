@@ -62,6 +62,40 @@ public struct LoadBalancerServiceMonitorObservation: Sendable, Equatable {
 }
 
 public enum LoadBalancerBackendHealthMapper {
+    /// Only OVN logical ports with a probe source can produce a monitor.
+    public static func needsWatch(_ desired: DesiredLoadBalancer) -> Bool {
+        desired.healthCheck.enabled && !desired.listeners.values.isEmpty
+            && desired.backends.values.contains { $0.hasVmID && $0.hasNicIndex && $0.hasHealthCheckSourceIp }
+    }
+
+    /// Merge a single Southbound snapshot into the last successful placements.
+    /// A failed or expired read is absence of evidence, never an OVN "error".
+    /// Keep timestamps fresh for routine reports without waking on every tick.
+    public static func refresh(
+        _ observations: inout [ObservedLoadBalancerState],
+        watching: [UUID: DesiredLoadBalancer],
+        monitors: [LoadBalancerServiceMonitorObservation]?,
+        observedAt: Date
+    ) -> Set<String> {
+        var changed = Set<String>()
+        for index in observations.indices {
+            let old = observations[index]
+            guard old.status == .active, let id = UUID(uuidString: old.id),
+                let desired = watching[id], desired.generation == old.observedGeneration
+            else { continue }
+            let updated = map(desired: desired, monitors: monitors ?? [], observedAt: observedAt)
+            guard old.backends.values.map(\.id) == updated.map(\.id) else { continue }
+            if old.backends.values.map(\.healthStatus) != updated.map(\.healthStatus)
+                || (monitors != nil && old.hasLastError)
+            {
+                changed.insert(old.id)
+            }
+            observations[index].backends.values = updated
+            if monitors != nil { observations[index].clearLastError() }
+        }
+        return changed
+    }
+
     /// Map materialized OVN service monitors to stable Strato backend ids. One
     /// backend can have a monitor per listener; any error/offline listener
     /// makes the backend unhealthy, while it is online only when every
@@ -250,7 +284,7 @@ public enum LoadBalancerReconciler {
                 } catch {
                     healthError = "Backend health observation failed: \(error.localizedDescription)"
                     backendHealth = placement.desired.backends.values.map {
-                        ObservedLoadBalancerBackend(id: validatedProtocolUUID($0.id), healthStatus: .error)
+                        ObservedLoadBalancerBackend(id: validatedProtocolUUID($0.id), healthStatus: .unknown)
                     }
                 }
                 results.append(

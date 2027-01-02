@@ -40,6 +40,9 @@ extension NetworkServiceLinux {
             logger.error("Invalid network desired state; skipping reconciliation")
             return .noOpinion
         }
+        // Drain the old writer before changing tenure or replacing placements.
+        await stopBackendWatch()
+        lastObservedLoadBalancers = nil
         self.siteUplink = await acceptedUplink(siteUplink, networks: networks, authoritative: authoritative)
         topologyAuthority = authoritative
         topologyEpoch = authoritative ? networkController?.epoch : nil
@@ -924,6 +927,13 @@ extension NetworkServiceLinux {
             let accepted = networkGenerationLedger.acceptedGeneration(for: validatedProtocolUUID(network.networkID))
             return accepted.map { $0 > network.generation } ?? false
         }
+        // Prepare and place can have identical translator policy. A delayed
+        // prepare must not restore the old gateway order on the controller.
+        if usesTranslationBridge, stale.contains(where: { $0.externalAccess }),
+            site?.gatewayChassisNames != siteUplink?.gatewayChassisNames
+        {
+            return siteUplink
+        }
         if !stale.isEmpty, site?.optionalTranslation != siteUplink?.optionalTranslation {
             return siteUplink
         }
@@ -1002,7 +1012,6 @@ extension NetworkServiceLinux {
                         current.filter(\.externalAccess).map { validatedProtocolUUID($0.networkID) })))
         }
 
-        await stopBackendWatch()
         let loadBalancerOutcome = await LoadBalancerReconciler.reconcileWithOutcome(
             networks: current,
             actuator: self,

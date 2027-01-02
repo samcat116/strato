@@ -134,6 +134,8 @@ actor Agent {
     /// each desired-state message and included in every later observed report,
     /// so a persistent failure remains visible between syncs.
     var observedNetworkFabric = NetworkReconcileOutcome.noOpinion
+    /// Re-registration sends a baseline before the first fresh fabric pass.
+    var membershipRegistration: UInt64?
     /// What OVN calls this host, whether its uplink works, whose OVN database it
     /// is configured with, and its addresses, for the heartbeat. The dependency
     /// observation loop refreshes them.
@@ -324,6 +326,9 @@ actor Agent {
     // applies them in receive order, so a late one would overwrite a newer
     // report's view with stale observations (issue #516).
     var observedReportEpoch: UInt64 = 0
+    var backendHealthSession: String?
+    var pendingHealthReports: Set<String> = []
+    var reportingBackendHealth = false
     /// The volume reads that reports have started. Each has a number, so that a
     /// late one never replaces what a newer one already told the control plane.
     var volumeReportReads = VolumeReportReads()

@@ -108,7 +108,8 @@ extension NetworkServiceLinux {
         isConnected = false
         stopGatewayWatch()
         // Not waited for: what it waits for can be a connection that closes below.
-        backendWatchTask?.cancel()
+        invalidateBackendWatch()
+        lastObservedLoadBalancers = nil
         let attempt = connecting
         let healthAttempt = southboundConnecting
         attempt?.cancel()

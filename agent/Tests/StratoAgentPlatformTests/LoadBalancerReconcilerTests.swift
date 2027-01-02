@@ -59,6 +59,79 @@ struct LoadBalancerReconcilerTests {
             loadBalancers: loadBalancers)
     }
 
+    @Test("Only changed health wakes a report, including monitor loss, disconnect and recovery")
+    func refreshWithoutDesiredStateChanges() {
+        let lb = desired()
+        let watched = [loadBalancerID: lb]
+        var states = [
+            ObservedLoadBalancerState(
+                id: loadBalancerID, observedGeneration: 7, status: .active,
+                backends: [.init(id: backendID, healthStatus: .unknown)]),
+            ObservedLoadBalancerState(id: UUID(), observedGeneration: 7, status: .active),
+        ]
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        func tick(_ status: String?) -> Set<String> {
+            now.addTimeInterval(2)
+            let monitors = status.map {
+                [
+                    LoadBalancerServiceMonitorObservation(
+                        ipAddress: "10.1.0.20", port: 6443, protocolName: "tcp",
+                        logicalPort: OVNNaming.vmPortName(vmId: vmID.uuidString, nicIndex: 1),
+                        sourceIP: "10.1.0.1", status: $0)
+                ]
+            }
+            return LoadBalancerBackendHealthMapper.refresh(
+                &states, watching: watched, monitors: monitors, observedAt: now)
+        }
+
+        #expect(LoadBalancerBackendHealthMapper.needsWatch(lb))
+        #expect(!LoadBalancerBackendHealthMapper.needsWatch(desired(healthCheckEnabled: false)))
+        #expect(!LoadBalancerBackendHealthMapper.needsWatch(desired(listeners: [])))
+        #expect(!LoadBalancerBackendHealthMapper.needsWatch(desired(backends: [])))
+        #expect(tick("online") == [lb.id])
+        #expect(tick("online").isEmpty)
+        #expect(states[0].backends.values[0].lastCheckedAt.date == now)
+        #expect(tick("offline") == [lb.id])
+        #expect(states[0].backends.values[0].healthStatus == .offline)
+        #expect(tick("error") == [lb.id])
+        #expect(states[0].backends.values[0].healthStatus == .error)
+        #expect(tick("online") == [lb.id])
+        #expect(tick(nil) == [lb.id])
+        #expect(states[0].backends.values[0].healthStatus == .unknown)
+        #expect(!states[0].backends.values[0].hasLastCheckedAt)
+        #expect(tick(nil).isEmpty)
+        #expect(tick("online") == [lb.id])
+        #expect(states[0].backends.values[0].healthStatus == .online)
+        #expect(states[0].observedGeneration == 7)
+        #expect(states[1].backends.values.isEmpty)
+    }
+
+    @Test("A late poll cannot change deleted, replaced, failed or superseded placements")
+    func staleHealthPoll() {
+        let lb = desired()
+        let online = ObservedLoadBalancerBackend(id: backendID, healthStatus: .online)
+        let active = ObservedLoadBalancerState(
+            id: loadBalancerID, observedGeneration: 7, status: .active, backends: [online])
+        var replacement = active
+        replacement.backends.values[0].id = UUID().uuidString
+        var newer = active
+        newer.observedGeneration += 1
+        var failed = active
+        failed.status = .error
+        for original in [[], [replacement], [newer], [failed]] {
+            var states = original
+            let changed = LoadBalancerBackendHealthMapper.refresh(
+                &states, watching: [loadBalancerID: lb], monitors: [], observedAt: Date())
+            #expect(changed.isEmpty)
+            #expect(states == original)
+        }
+        var states = [active]
+        let changed = LoadBalancerBackendHealthMapper.refresh(
+            &states, watching: [loadBalancerID: lb], monitors: [], observedAt: Date())
+        #expect(changed == [lb.id])
+        #expect(states[0].backends.values[0].healthStatus == .unknown)
+    }
+
     @Test("Southbound service monitors report online and offline backend health")
     func mapsServiceMonitorHealth() throws {
         let firstBackendID = UUID()

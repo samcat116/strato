@@ -648,7 +648,9 @@ extension Agent {
     /// confirms deletions.
     ///
     /// `lateVolumes` is a volume read that an earlier report did not wait for.
-    func sendObservedStateReport(lateVolumes: VolumeReportReads.Finished? = nil) async {
+    func sendObservedStateReport(
+        lateVolumes: VolumeReportReads.Finished? = nil, changedLoadBalancers: Set<String>? = nil
+    ) async {
         guard assignedAgentID != nil, let agreement = protocolAgreement, let reconciler else { return }
 
         observedReportEpoch += 1
@@ -812,7 +814,6 @@ extension Agent {
             ? []
             : await reconciler.confirmedAbsences().omittingListed(
                 vms: observed, sandboxes: sandboxes, volumes: volumes, snapshots: snapshots)
-        let loadBalancers = await networkService?.observedLoadBalancers()
         let gateways = await networkService?.currentGateways() ?? [:]
         let networks = observedNetworkFabric.networks?.map { network in
             var network = network
@@ -871,10 +872,10 @@ extension Agent {
             // every checkpoint row it holds for this agent, and a checkpoint is
             // a point in time nothing can recreate (STR-150).
             snapshots: snapshots,
-            loadBalancers: loadBalancers,
             networks: networks,
             securityGroups: observedNetworkFabric.securityGroups,
-            portMemberships: observedNetworkFabric.portMemberships,
+            portMemberships: membershipRegistration == registrationGeneration
+                ? observedNetworkFabric.portMemberships : nil,
             storageDevices: storageDevices,
             // Finished deletions, said out loud (STR-386). An omission alone
             // is refused as unproven right after a restart, and an agent with
@@ -892,6 +893,13 @@ extension Agent {
         }
         if agreement.capabilities.contains(AgentProtocolCompatibility.objectStorage) {
             report.optionalObjectStorage = await objectStorage?.observed
+        }
+        // Read health last so a slow inventory cannot replay an earlier poll.
+        // A registration baseline must never reuse the previous session's cache.
+        if let states = await networkService?.observedLoadBalancers(),
+            backendHealthSession == agreement.inventorySessionID
+        {
+            report.loadBalancers.values = states.filter { changedLoadBalancers?.contains($0.id) ?? true }
         }
         // A newer report started while this one was assembling — which is
         // exactly what happens when this one overran its budget and was
@@ -920,6 +928,11 @@ extension Agent {
         } catch {
             logger.error("Failed to send observed-state report: \(error)")
         }
+        guard epoch == observedReportEpoch, membershipRegistration == registrationGeneration,
+            protocolAgreement?.inventorySessionID == agreement.inventorySessionID,
+            manifestStatus?.inventoryComplete != false
+        else { return }
+        await desiredStatePoller?.refreshAppliedMemberships(observed)
     }
 
     /// Reads this host's volumes for a report, but waits only a few seconds.
@@ -1319,5 +1332,24 @@ extension Agent {
         }
 
         return observed
+    }
+}
+
+extension Agent {
+    /// Keep the poller independent of slow inventory reads. The report still
+    /// needs a complete VM inventory, but only changed LBs need database locks.
+    func queueBackendHealthReport(_ ids: Set<String>, session: String) {
+        guard session == backendHealthSession, session == protocolAgreement?.inventorySessionID else { return }
+        pendingHealthReports.formUnion(ids)
+        guard !reportingBackendHealth else { return }
+        reportingBackendHealth = true
+        Task {
+            defer { reportingBackendHealth = false }
+            while !pendingHealthReports.isEmpty, !shutdownRequested {
+                let changed = pendingHealthReports
+                pendingHealthReports.removeAll()
+                await sendObservedStateReport(changedLoadBalancers: changed)
+            }
+        }
     }
 }

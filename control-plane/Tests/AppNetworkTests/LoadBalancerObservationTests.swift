@@ -250,7 +250,7 @@ struct LoadBalancerObservationTests {
                     }
                 #expect(row.observedGeneration == expectedObserved)
                 let backend = try #require(try await LoadBalancerBackend.find(fixture.backend.requireID(), on: app.db))
-                #expect(backend.healthStatus == (change == "mutation" ? .offline : .unknown))
+                #expect(backend.healthStatus == .unknown)
             } catch {
                 // The transaction has unwound before awaiting the worker, so a
                 // failed assertion cannot strand a task on our own row lock.

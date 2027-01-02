@@ -253,10 +253,16 @@ struct ObservedStateApplier {
             try await applyObservedSecurityGroups(
                 securityGroups, reportedBy: report.agentID, at: instant, on: db)
         }
+        let reported = Dictionary(
+            try report.vms.values.map { (try UUID(protocolString: $0.vmID), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
         if report.hasPortMemberships {
-            let portMemberships = report.portMemberships.values
             try await applyObservedPortMemberships(
-                portMemberships, reportedBy: report.agentID, at: instant, on: db)
+                report.portMemberships.values, reportedBy: report.agentID,
+                vms: report.hasManifestStatus && !report.manifestStatus.inventoryComplete ? [:] : reported,
+                at: instant, on: db)
         }
 
         // A report from an agent that cannot read its own workload manifest
@@ -292,11 +298,6 @@ struct ObservedStateApplier {
                     && UUID(uuidString: entry.workloadID).map(migrating.expectedLeftovers.contains) == true
             }
         }
-
-        let reported = Dictionary(
-            try report.vms.values.map { (try UUID(protocolString: $0.vmID), $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
 
         // Decide what the agent is holding that no sync accounted for
         // (STR-98) before touching the workloads themselves: a claim recorded
@@ -612,6 +613,9 @@ struct ObservedStateApplier {
                 loadBalancer.lastError = observed.optionalLastError
                 try await loadBalancer.save(on: tx)
 
+                // The convergence cursor can lag desired state. A health result
+                // for old listeners or port mappings cannot describe the new ones.
+                guard observed.observedGeneration == loadBalancer.generation else { return }
                 for backendObservation in observed.backends.values {
                     let health: LoadBalancerBackendHealth =
                         switch backendObservation.healthStatus {
@@ -694,7 +698,13 @@ struct ObservedStateApplier {
                 }
                 // Not a part of convergence: OVN moves a gateway by itself, also
                 // while the network's own state is old or failed.
-                if network.gatewayChassis != observed.optionalGatewayChassis {
+                let placementGeneration =
+                    observed.status == .active && observed.observedGeneration == network.generation
+                    ? network.generation : nil
+                if network.gatewayChassis != observed.optionalGatewayChassis
+                    || network.gatewayObservedGeneration != placementGeneration
+                {
+                    network.gatewayObservedGeneration = placementGeneration
                     network.gatewayChassis = observed.optionalGatewayChassis
                     try await network.save(on: tx)
                 }
@@ -796,45 +806,67 @@ struct ObservedStateApplier {
     func applyObservedPortMemberships(
         _ observations: [ObservedPortMembershipState],
         reportedBy agentId: String,
+        vms: [UUID: ObservedVMState],
         at instant: ClusterInstant,
         on db: any Database
     ) async throws {
         for observed in observations {
+            let interfaceID = try UUID(protocolString: observed.interfaceID)
             try await db.transaction { tx in
+                try await SecurityGroupService.lockMembership(interfaceID: interfaceID, on: tx)
                 if let nic = try await VMNetworkInterface.query(on: tx)
-                    .filter(\.$id == (try UUID(protocolString: observed.interfaceID)))
+                    .filter(\.$id == interfaceID)
                     .with(\.$vm)
                     .first()
                 {
                     guard nic.vm.hypervisorId == agentId else { return }
-                    // The attach/detach handlers take this same transaction-
-                    // scoped lock before changing the join rows and
-                    // invalidating status. Whichever side commits last has
-                    // therefore validated the membership it persists.
-                    try await SecurityGroupService.lockMembership(
-                        interfaceID: (try UUID(protocolString: observed.interfaceID)), on: tx)
+                    guard nic.detachGeneration == nil else { return }
+                    if let attach = nic.attachGeneration {
+                        // A port name can be reused. Only a current manifest
+                        // for this exact NIC may carry its membership verdict.
+                        let vmID = nic.$vm.id
+                        let suffix = nic.orderIndex == 0 ? "" : "-\(nic.orderIndex)"
+                        guard let vm = vms[vmID], vm.observedGeneration == nic.vm.generation,
+                            vm.observedGeneration >= attach, vm.optionalFailedGeneration != vm.observedGeneration,
+                            vm.hasAppliedNetworkInterfaceIds,
+                            vm.appliedNetworkInterfaceIds.values.contains(interfaceID.uuidString),
+                            observed.portName == "vm-\(vmID.uuidString)\(suffix)"
+                        else { return }
+                    }
                     let current = try await VMInterfaceSecurityGroup.query(on: tx)
-                        .filter(\.$interface.$id == (try UUID(protocolString: observed.interfaceID)))
+                        .filter(\.$interface.$id == interfaceID)
                         .all()
                         .map { $0.$securityGroup.id }
                         .sorted { $0.uuidString < $1.uuidString }
                     guard current == (try observed.securityGroupIds.values.map { try UUID(protocolString: $0) }) else {
                         return
                     }
-                    recordMembership(observed, at: instant, on: nic)
+                    // A blocked readback has no actuator error. Recognize
+                    // the old agent's cached pre-create diagnostic too.
+                    let waiting =
+                        observed.status == .error && observed.optionalFailureClassification == .blocked
+                        && (!observed.hasLastError
+                            || observed.lastError == "logical switch port \(observed.portName) does not exist yet")
+                    if waiting {
+                        nic.securityGroupStatus = "pending"
+                        nic.securityGroupLastError = nil
+                        nic.securityGroupLastErrorAt = nil
+                    } else {
+                        recordMembership(observed, at: instant, on: nic)
+                    }
                     try await nic.save(on: tx)
+                    // The reporting agent re-fetches on applied NIC evidence.
+                    // This observation does not change desired state or its ETag.
                     return
                 }
                 if let nic = try await SandboxNetworkInterface.query(on: tx)
-                    .filter(\.$id == (try UUID(protocolString: observed.interfaceID)))
+                    .filter(\.$id == interfaceID)
                     .with(\.$sandbox)
                     .first()
                 {
                     guard nic.sandbox.hypervisorId == agentId else { return }
-                    try await SecurityGroupService.lockMembership(
-                        interfaceID: (try UUID(protocolString: observed.interfaceID)), on: tx)
                     let current = try await SandboxInterfaceSecurityGroup.query(on: tx)
-                        .filter(\.$interface.$id == (try UUID(protocolString: observed.interfaceID)))
+                        .filter(\.$interface.$id == interfaceID)
                         .all()
                         .map { $0.$securityGroup.id }
                         .sorted { $0.uuidString < $1.uuidString }
