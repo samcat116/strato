@@ -81,6 +81,12 @@ export function DecisionsSection() {
                   </TableCell>
                   <TableCell className="font-mono text-foreground/80">
                     {entry.action ?? "—"}
+                    {(entry.itemCount ?? 1) > 1 && (
+                      <span className="font-sans text-muted-foreground">
+                        {" "}
+                        · {entry.itemCount?.toLocaleString()} items
+                      </span>
+                    )}
                   </TableCell>
                   <TableCell title={entry.subject}>
                     {name ?? (

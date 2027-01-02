@@ -1272,9 +1272,18 @@ decision lands in `iam_decision_logs`, separate from the mutation
 - **Cedar-side failures are verdicts** (`skipped`, `error`). A replica that
   never compiled its set shows up as `skipped` rows.
 - **Coverage.** Every check `IAMAuthorizer` evaluates is recorded.
+- **A list is recorded with counts.** When a `GET` checks many items at once to
+  decide which ones to show, the items of one type that got the same verdict
+  from the same policies share one row: `item_count` says how many, and
+  `node_id` is empty. `allow` counts what could be shown, `deny` what was left
+  out. The row doesn't say which items they were. Long lists are checked in
+  batches, and each batch writes its own rows. An item that is alone with its
+  outcome keeps its id. Checks of single resources, and batches in requests that
+  change something, always name each resource. Without this, a dashboard of
+  3,000 hosts wrote 3,000 rows at every refresh.
 - **Reading.** `GET /api/iam/decision-logs` (`platform:readDecisions`), and
   `/summary`, which buckets by action, verdict, and tier over a bounded window
-  (`?sinceHours`, default 24).
+  (`?sinceHours`, default 24) and counts every item of a list.
 - **System admins appear in the log.** They are allowed by the
   `platform-system-admin` policy inside the evaluator. `AuditMiddleware`
   derives its `adminBypass` marker from the determining policy ids.

@@ -42,8 +42,13 @@ final class IAMDecisionLog: Model, @unchecked Sendable {
     @OptionalField(key: "node_type")
     var nodeType: String?
 
+    /// Nil when the entry stands for several items of a list.
     @OptionalField(key: "node_id")
     var nodeID: UUID?
+
+    /// How many items got this decision: one, unless a read filtered a list.
+    @Field(key: "item_count")
+    var itemCount: Int
 
     /// The organization containing the checked node, from the slice's
     /// ancestor chain.
@@ -90,7 +95,9 @@ final class IAMDecisionLog: Model, @unchecked Sendable {
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
-    init() {}
+    init() {
+        itemCount = 1
+    }
 }
 
 extension IAMDecisionLog {

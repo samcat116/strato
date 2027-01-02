@@ -11,7 +11,8 @@ import Vapor
 //
 // Every check `IAMAuthorizer` evaluates is recorded in `iam_decision_logs` —
 // off the request path, in a background task — with its canonical action and
-// node, the deciding policy, the tier, and the policy-set version.
+// node, the deciding policy, the tier, and the policy-set version. A list is
+// recorded with counts instead of one entry per item.
 
 /// Decision-log configuration, from the environment.
 struct IAMDecisionLogConfig: Sendable {
@@ -110,14 +111,15 @@ final class DatabaseIAMDecisionBackend: IAMDecisionBackend, Sendable {
             let insert = sql.insert(into: IAMDecisionLog.schema)
                 .columns(
                     "id", "request_id", "path", "method", "subject", "action", "node_type",
-                    "node_id", "organization_id", "decision", "determining_policies", "tier",
+                    "node_id", "item_count", "organization_id", "decision", "determining_policies", "tier",
                     "cedar_errors", "policy_version",
                     "credential_type", "credential_id", "created_at")
             for entry in entries {
                 insert.values(
                     SQLBind(entry.id), SQLBind(entry.requestID), SQLBind(entry.path),
                     SQLBind(entry.method), SQLBind(entry.subject), SQLBind(entry.action),
-                    SQLBind(entry.nodeType), SQLBind(entry.nodeID), SQLBind(entry.organizationID),
+                    SQLBind(entry.nodeType), SQLBind(entry.nodeID), SQLBind(entry.itemCount),
+                    SQLBind(entry.organizationID),
                     SQLBind(entry.decision), SQLBind(entry.determiningPoliciesJSON),
                     SQLBind(entry.tier), SQLBind(entry.cedarErrors), SQLBind(entry.policyVersion),
                     SQLBind(entry.credentialType),
@@ -307,8 +309,13 @@ actor IAMDecisionQueue {
 struct IAMDecisionRecord: Sendable {
     let subject: String
     let action: String
-    let node: IAMNode
-    let organizationID: UUID?
+    let nodeType: IAMNodeType
+    /// The item decided on. Nil for an entry that stands for several.
+    private(set) var nodeID: UUID?
+    /// How many items got this decision.
+    private(set) var itemCount = 1
+    /// Nil also for an entry whose items belong to several organizations.
+    private(set) var organizationID: UUID?
     let decision: CedarCheckDecision
     let policyVersion: Int
     /// The API key or CLI session the request arrived on, when it arrived on
@@ -316,6 +323,52 @@ struct IAMDecisionRecord: Sendable {
     /// doing" is the question an audit asks first.
     let credential: CredentialReference?
     let context: IAMCheckContext
+
+    init(
+        subject: String, action: String, node: IAMNode, organizationID: UUID?, decision: CedarCheckDecision,
+        policyVersion: Int, credential: CredentialReference?, context: IAMCheckContext
+    ) {
+        self.subject = subject
+        self.action = action
+        self.nodeType = node.type
+        self.nodeID = node.id
+        self.organizationID = organizationID
+        self.decision = decision
+        self.policyVersion = policyVersion
+        self.credential = credential
+        self.context = context
+    }
+
+    /// The decisions of one batch, with one entry for all items of a type that
+    /// got the same verdict from the same policies. An item that is alone with
+    /// its outcome keeps its id.
+    ///
+    /// Evaluation errors name the item, so they can't separate entries, or a
+    /// single broken policy would write one for each item again. An entry keeps
+    /// the errors of one of its items.
+    static func combined(_ records: [IAMDecisionRecord]) -> [IAMDecisionRecord] {
+        struct Outcome: Hashable {
+            let nodeType: IAMNodeType
+            let allowed: Bool
+            let policies: [String]
+            let failed: Bool
+        }
+        let groups = Dictionary(grouping: records) { record in
+            Outcome(
+                nodeType: record.nodeType, allowed: record.decision.allowed,
+                policies: record.decision.determiningPolicyIDs.sorted(),
+                failed: !record.decision.evaluationErrors.isEmpty)
+        }
+        return groups.values.compactMap { group in
+            guard var entry = group.first, group.count > 1 else { return group.first }
+            entry.nodeID = nil
+            entry.itemCount = group.count
+            if group.contains(where: { $0.organizationID != entry.organizationID }) {
+                entry.organizationID = nil
+            }
+            return entry
+        }
+    }
 }
 
 /// Writes the decision log.
@@ -363,8 +416,7 @@ final class IAMDecisionRecorder: Sendable {
 
     /// Queue a check's decisions for the drain. Returns as soon as they are
     /// buffered — the only thing the request path pays for its decision rows.
-    /// A batched list decision (#687) produces a row per item and rides the
-    /// same drain as a lone check's single row.
+    /// The entries of a batch ride the same drain as a lone check's single row.
     func record(_ records: [IAMDecisionRecord]) async {
         guard !records.isEmpty else { return }
         await enqueue(records.map(PendingIAMDecision.evaluated))
@@ -547,8 +599,9 @@ final class IAMDecisionRecorder: Sendable {
         entry.method = record.context.method
         entry.subject = record.subject
         entry.action = record.action
-        entry.nodeType = record.node.type.rawValue
-        entry.nodeID = record.node.id
+        entry.nodeType = record.nodeType.rawValue
+        entry.nodeID = record.nodeID
+        entry.itemCount = record.itemCount
         entry.organizationID = record.organizationID
         entry.policyVersion = record.policyVersion
         entry.decision = record.decision.allowed ? "allow" : "deny"

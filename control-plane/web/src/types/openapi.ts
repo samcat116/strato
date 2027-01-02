@@ -6214,7 +6214,7 @@ export interface paths {
         };
         /**
          * List authorization decision-log entries
-         * @description Every authorization check records a decision row; this endpoint reads those rows, newest first. Use the oldest row's id as `beforeId` to continue across equal timestamps. System administrators only — rows span organizations and this is an operator tool, not a customer surface.
+         * @description Every authorization check records a decision row; this endpoint reads those rows, newest first. A read that filters a list records one row per outcome, with the number of items in `itemCount`, not one per item. Use the oldest row's id as `beforeId` to continue across equal timestamps. System administrators only — rows span organizations and this is an operator tool, not a customer surface.
          */
         get: operations["listIAMDecisionLogs"];
         put?: never;
@@ -6234,7 +6234,7 @@ export interface paths {
         };
         /**
          * Summarize decision-log entries by canonical decision
-         * @description Groups decision rows by canonical action, verdict, and tier, largest buckets first, so one glance says how each check class is deciding. Time-bounded on purpose (`sinceHours`): the log takes a row per authorization check, so an unbounded aggregate would scan the whole retention window. System administrators only.
+         * @description Groups decision rows by canonical action, verdict, and tier, largest buckets first, so one glance says how each check class is deciding. A list counts with all its items. Time-bounded on purpose (`sinceHours`): the log takes a row per authorization check, so an unbounded aggregate would scan the whole retention window. System administrators only.
          */
         get: operations["getIAMDecisionLogSummary"];
         put?: never;
@@ -13252,7 +13252,7 @@ export interface components {
             /** @description The newest version-log entry, absent when the log is empty. */
             latest?: components["schemas"]["IAMPolicySetVersion"];
         };
-        /** @description One canonical authorization decision record. `action`, `nodeType`, and `nodeID` identify the exact question Cedar evaluated. A node-less credential refusal has no action or node. `credentialType`/`credentialID` name the API key or CLI session the request arrived on, on allows as well as denies (STR-115). */
+        /** @description One canonical authorization decision record. `action`, `nodeType`, and `nodeID` identify the exact question Cedar evaluated. A node-less credential refusal has no action or node. An entry for several items of a list has no `nodeID`. `credentialType`/`credentialID` name the API key or CLI session the request arrived on, on allows as well as denies (STR-115). */
         IAMDecisionLogEntry: {
             /** Format: uuid */
             id: string;
@@ -13268,6 +13268,8 @@ export interface components {
             nodeType?: string;
             /** Format: uuid */
             nodeID?: string;
+            /** @description How many items got this decision. More than 1 only when a request that changes nothing filtered a list: `allow` then counts the items it could show, and `deny` the ones it left out. */
+            itemCount?: number;
             /**
              * @description The credential the request authenticated with — `api_key` or `cli_session`. Absent for a browser session or an agent JWT-SVID.
              * @enum {string}
@@ -13275,7 +13277,10 @@ export interface components {
             credentialType?: "api_key" | "cli_session";
             /** Format: uuid */
             credentialID?: string;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description Absent also when the items of a list belong to several organizations.
+             */
             organizationID?: string;
             /** @description `allow`, `deny`, or `credential_restricted` for current rows. Older retained rows can contain a historical decision value. */
             decision: string;

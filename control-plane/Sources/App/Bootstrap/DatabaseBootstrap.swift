@@ -421,5 +421,6 @@ extension Application {
         migrations.add(AddGatewayHandoff())
         // #2274: which agents have proven a version.
         migrations.add(AddAgentVerifiedVersion())
+        migrations.add(AddDecisionLogItemCount())
     }
 }
