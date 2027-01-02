@@ -113,6 +113,13 @@ struct ObjectStorageRoleTests {
             let ready = try await space.send(.GET, "\(path)/buckets")
             #expect(try ready.content.decode([Site].self).first?.status == .ready)
 
+            // An API-only registration cannot change which local workloads use the site role.
+            let foreignPath = "\(path)/registrations/\(try foreign.requireID())"
+            #expect(try await space.send(.DELETE, foreignPath).status == .noContent)
+            let unchanged = try await space.send(.GET, "\(path)/buckets").content.decode([Site].self)
+            #expect(unchanged.first?.roleArn == site.roleArn)
+            #expect(unchanged.first?.status == .ready)
+
             let removal = "\(path)/registrations/\(try registration.requireID())"
             #expect(try await space.send(.DELETE, removal).status == .noContent)
             try await space.report(desired)
@@ -426,6 +433,63 @@ struct ObjectStorageRoleTests {
             try await VM.query(on: database).filter(\.$id == vm.requireID())
                 .set(\.$hypervisorId, to: old.uuidString).update()
             #expect(try await current(vm, space).issue?.contains("too old") == true)
+        }
+    }
+
+    @Test("Independent gateway roles ignore stale and cross-site reports")
+    func serviceRoleSites() async throws {
+        try await withVM { a, _ in
+            let f = a.fixture
+            let db = f.app.db
+            let site = try await f.builder.createSite(
+                name: "Another site", organizationScope: .organization(try #require(f.project.$organization.id)))
+            let second = ManagedCephFixture(
+                app: f.app, builder: f.builder, site: site, project: f.project, token: f.token,
+                memberToken: f.memberToken)
+            let agent = try await second.addAgent("b", capabilities: [AgentProtocolCompatibility.objectStorage])
+            let b = ObjectStorageSpace(fixture: second, agent: agent)
+            let gateway = #"{"endpoint":"https://b.example.com","accessKey":"admin","secretKey":"secret"}"#
+            #expect(try await b.send(.PUT, "/api/sites/\(try site.requireID())/object-storage", gateway).status == .ok)
+            try await b.reserve(for: f.project)
+            let one = try await a.made("test-one")
+            let two = try await b.made("test-two")
+            let owner = ServiceAccount(name: "ci", projectID: try f.project.requireID())
+            try await owner.create(on: db)
+            let id = try owner.requireID()
+            let domain = f.app.controlPlaneConfiguration.requiredString(.spireTrustDomain)
+            try await WorkloadRegistration(
+                spiffeID: "spiffe://\(domain)/ci/build", kind: .serviceAccount, serviceAccountID: id
+            ).create(on: db)
+            let path = "/api/service-accounts/\(id)/buckets"
+            typealias Entry = ServiceAccountController.BucketSite
+            func at(_ s: ObjectStorageSpace) async throws -> Entry {
+                let list = try await a.send(.GET, path).content.decode([Entry].self)
+                return try #require(list.first { $0.siteId == s.fixture.site.id })
+            }
+            for bucket in [one, two] {
+                #expect(try await a.send(.PUT, "\(path)/\(bucket.id)", #"{"access":"read"}"#).status == .ok)
+            }
+            let old = try await a.desired()
+            let other = try await b.desired()
+            let roleA = try #require(try await wanted(a).first)
+            let roleB = try #require(try await wanted(b).first)
+            #expect(roleA.reads.values == [one.name])
+            #expect(roleB.reads.values == [two.name])
+            #expect(roleA.roleID != roleB.roleID)
+            try await b.report(old)
+            #expect(try await at(a).status == .pending)
+            try await b.report(other)
+            let readyB = try await at(b)
+            #expect(readyB.status == .ready)
+            #expect(try await a.send(.PUT, "\(path)/\(one.id)", #"{"access":"readWrite"}"#).status == .ok)
+            try await a.report(old)
+            #expect(try await at(a).status == .pending)
+            try await a.report(a.desired())
+            #expect(try await at(a).status == .ready)
+            #expect(try await a.send(.DELETE, "\(path)/\(one.id)").status == .ok)
+            #expect(try await at(a).status == .deleting)
+            #expect(try await at(b).roleArn == readyB.roleArn)
+            #expect(try await at(b).status == .ready)
         }
     }
 }

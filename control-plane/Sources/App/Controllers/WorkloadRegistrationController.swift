@@ -206,7 +206,7 @@ struct WorkloadRegistrationController: RouteCollection {
             }
             try await registration.delete(on: db)
             if let owner = registration.$serviceAccount.id {
-                try await ServiceBucketRoles.identitiesChanged(owner, on: db)
+                try await ServiceBucketRoles.identityChanged(registration.spiffeID, for: owner, on: db)
             }
 
             // Whether or not it could have certificates: this ends its JWT-SVIDs

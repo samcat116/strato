@@ -313,7 +313,7 @@ struct ServiceAccountController: RouteCollection {
         try await req.db.transaction { db in
             try await change.confirm(on: db)
             try await registration.delete(on: db)
-            try await ServiceBucketRoles.identitiesChanged(accountID, on: db)
+            try await ServiceBucketRoles.identityChanged(registration.spiffeID, for: accountID, on: db)
         }
         await ServiceBucketRoles.notify(accountID, req)
         return .noContent

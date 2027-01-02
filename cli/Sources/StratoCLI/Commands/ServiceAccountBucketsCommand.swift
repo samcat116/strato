@@ -39,7 +39,10 @@ extension ServiceAccountCommand {
         struct Revoke: APIResultCommand {
             static let configuration = CommandConfiguration(
                 abstract: "Revoke a service account bucket grant.",
-                discussion: "Wait for the gateway to reconcile the change.")
+                discussion: """
+                    This rotates the role ARN for other grants at this site. Wait for ready, then refresh
+                    AWS_ROLE_ARN in those workloads. Existing sessions may remain valid until expiry.
+                    """)
             @OptionGroup var global: GlobalOptions
             @Argument(help: "Service account id.") var id: String
             @Argument(help: "Bucket id.") var bucket: String

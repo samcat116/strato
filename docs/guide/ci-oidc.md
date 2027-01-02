@@ -67,8 +67,13 @@ Use an S3 request to check access. RGW 20.2.6 does not provide
 strato service-account buckets revoke "$SERVICE_ACCOUNT" "$BUCKET_ID"
 ```
 
-After changing SPIFFE registrations or removing a bucket, refresh the
-affected role ARNs. The agent removes superseded roles during reconciliation.
+Adding or removing an eligible local SPIFFE identity changes the role ARN
+at every affected site. Removing a bucket grant changes the ARN at that
+site, including for workloads using its other buckets. Run
+`strato service-account buckets show "$SERVICE_ACCOUNT"` again. Once a site
+is ready, update `AWS_ROLE_ARN` and restart clients that read it only at startup.
+Changing the JWT-SVID file alone cannot update the configured ARN.
+The agent removes superseded roles during reconciliation.
 A disconnected gateway may still accept calls. Treat issued credentials as
 potentially usable through expiry until revocation has been verified on the
 deployed gateway.

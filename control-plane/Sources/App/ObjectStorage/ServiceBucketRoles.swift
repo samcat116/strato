@@ -141,14 +141,16 @@ enum ServiceBucketRoles {
                     """
                 ).run()
             }
-            guard try await sql.raw(
-                """
-                INSERT INTO service_bucket_grants (role_id, bucket_id, access)
-                VALUES (\(bind: roleID), \(bind: bucketID), \(bind: access.rawValue))
-                ON CONFLICT (role_id, bucket_id) DO UPDATE SET access = EXCLUDED.access
-                WHERE service_bucket_grants.access <> EXCLUDED.access RETURNING role_id
-                """
-            ).first() != nil else { return false }
+            guard
+                try await sql.raw(
+                    """
+                    INSERT INTO service_bucket_grants (role_id, bucket_id, access)
+                    VALUES (\(bind: roleID), \(bind: bucketID), \(bind: access.rawValue))
+                    ON CONFLICT (role_id, bucket_id) DO UPDATE SET access = EXCLUDED.access
+                    WHERE service_bucket_grants.access <> EXCLUDED.access RETURNING role_id
+                    """
+                ).first() != nil
+            else { return false }
             let bucketCount = try await sql.raw(
                 "SELECT count(*) AS total FROM service_bucket_grants WHERE role_id = \(bind: roleID)"
             ).first()
@@ -158,12 +160,14 @@ enum ServiceBucketRoles {
                 throw Abort(.conflict, reason: "Too many buckets for one role")
             }
         } else {
-            guard existing != nil, try await sql.raw(
-                """
-                DELETE FROM service_bucket_grants WHERE role_id = \(bind: roleID)
-                    AND bucket_id = \(bind: bucketID) RETURNING role_id
-                """
-            ).first() != nil else { return false }
+            guard existing != nil,
+                try await sql.raw(
+                    """
+                    DELETE FROM service_bucket_grants WHERE role_id = \(bind: roleID)
+                        AND bucket_id = \(bind: bucketID) RETURNING role_id
+                    """
+                ).first() != nil
+            else { return false }
         }
         if existing != nil {
             try await sql.raw(
@@ -218,18 +222,20 @@ enum ServiceBucketRoles {
             guard try await subjectCount(owner, domain: domain, on: db) <= DesiredObjectRole.maxServiceSubjects else {
                 throw Abort(.conflict, reason: "An account with bucket access can have at most 20 local SPIFFE IDs")
             }
-            try await identitiesChanged(owner, on: db)
+            try await identityChanged(subject, for: owner, on: db)
             return
         }
     }
 
-    /// Replacement IDs cascade to the grants. A removed identity's credentials
-    /// must never attach to a replacement role, even on immediate re-registration.
-    static func identitiesChanged(_ owner: UUID, on db: any Database) async throws {
+    /// Rotate only roles whose trust statements can include this subject.
+    /// A foreign or unsupported registration does not change local SDK configuration.
+    static func identityChanged(_ subject: String, for owner: UUID, on db: any Database) async throws {
+        guard DesiredObjectRole.supportsSubject(subject) else { return }
         try await db.requireSQL().raw(
             """
             UPDATE service_bucket_roles SET id = gen_random_uuid(), generation = generation + 1,
                 last_error = NULL WHERE service_account_id = \(bind: owner)
+                AND starts_with(\(bind: subject), 'spiffe://' || trust_domain || '/')
             """
         ).run()
     }

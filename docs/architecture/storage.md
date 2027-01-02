@@ -809,8 +809,8 @@ external API trusts provide no statements. Losing all eligible identities
 removes the role. Changing issuer or domain requires removing grants and
 granting them again. Gateway providers are shared and never pruned by ARN.
 
-Changing registrations rotates the primary key and cascades it to the
-grants in the same transaction. Removing a grant also rotates that site's
+Changing an eligible SPIFFE registration rotates the affected role IDs and
+cascades them to the grants in the same transaction. Removing a grant also rotates that site's
 role. Reports must match the new ID, account and generation. A failed
 cleanup blocks publishing a replacement. This does not rely on enforcement
 of a session time cutoff. Verify prior sessions, immediate regrant, restart

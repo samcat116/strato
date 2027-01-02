@@ -21,7 +21,7 @@ extension ObjectGatewayClient {
     private static let rolePrefix = "vm-"
 
     /// Makes the gateway have the role as it is wanted. Repeating it changes
-    /// nothing. A change also applies to credentials that were given out before.
+    /// nothing. Policy convergence alone does not establish the fate of existing sessions.
     func realize(
         _ role: DesiredObjectRole, in account: DesiredObjectAccount, issuer: String?, as manager: S3Credentials
     ) async throws {
@@ -73,14 +73,15 @@ extension ObjectGatewayClient {
     func deleteRoles(except names: [String] = [], as manager: S3Credentials) async throws {
         let wanted = Set(names)
         for name in try await roleNames(as: manager) where !wanted.contains(name) {
-            let service = name.hasPrefix("strato-sa-")
+            let service =
+                name.hasPrefix("strato-sa-")
                 && UUID(uuidString: String(name.dropFirst("strato-sa-".count))) != nil
             guard name.hasPrefix(Self.rolePrefix) || service else { continue }
             try await deleteRole(name, as: manager)
         }
     }
 
-    /// Whoever had credentials for the role can do nothing from then on.
+    /// Remove the policy and role. Treat already issued STS credentials as potentially valid until expiry.
     private func deleteRole(_ name: String, as manager: S3Credentials) async throws {
         for (action, parameters) in [
             ("DeleteRolePolicy", ["RoleName": name, "PolicyName": Self.policyName]),
