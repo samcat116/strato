@@ -58,7 +58,9 @@ Org
   `ResourceQuota.validate()`). A violation is `400`, not `403`: structural
   illegality is a type error, not an authorization outcome.
 - **`environment` is an attribute on resources, not a container.** It has no
-  inheritance of its own.
+  inheritance of its own. VMs, sandboxes, volumes and the snapshots of all three
+  have one. A create is decided on the project, which has none, so a condition on
+  the environment doesn't apply to it.
 - Agents and sites are org- or folder-scoped resources.
 - **Node ids are never reused** (UUIDv4). An orphaned binding on a recycled id
   would silently start granting again.

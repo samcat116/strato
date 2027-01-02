@@ -367,12 +367,12 @@ enum IAMResourceTree {
             return try await projectParents(Image.schema)
 
         case .volume:
-            return try await projectParents(Volume.schema)
+            return try await projectParents(Volume.schema, hasEnvironment: true)
 
         case .volumeSnapshot:
             // A snapshot references its volume by attribute, not as a parent
             // (docs/architecture/iam.md) — its container is the project.
-            return try await projectParents(VolumeSnapshot.schema)
+            return try await projectParents(VolumeSnapshot.schema, hasEnvironment: true)
 
         case .sandboxSnapshot:
             return try await projectParents(SandboxSnapshot.schema, hasEnvironment: true)
