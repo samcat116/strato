@@ -39,8 +39,8 @@ public actor ObjectStorageManager {
     private var realizedBuckets: [String: (bucket: DesiredObjectBucket, at: ContinuousClock.Instant)] = [:]
     private var realizedKeys: [String: (key: DesiredObjectKey, at: ContinuousClock.Instant)] = [:]
     private var realizedRoles: [String: (role: DesiredObjectRole, at: ContinuousClock.Instant)] = [:]
-    /// The accounts that have just these roles.
-    private var tidiedRoles: [String: (roleIDs: [String], at: ContinuousClock.Instant)] = [:]
+    /// A role can lose its identity without changing its ID.
+    private var tidiedRoles: [String: (roleIDs: [String], issuers: Set<String>, at: ContinuousClock.Instant)] = [:]
     /// Since when the gateway is known to give out temporary credentials.
     private var temporaryCredentialsAt: ContinuousClock.Instant?
     private var emptying: [String: Emptying] = [:]
@@ -374,15 +374,25 @@ public actor ObjectStorageManager {
         let isOld = { (at: ContinuousClock.Instant) in self.now() >= at + Self.accountInterval }
         let issuer = settings.optionalIdentityIssuer
         let roleIDs = roles.map(\.roleID).sorted()
+        var issuers: Set<String> = []
+        if let issuer, roles.contains(where: {
+            $0.optionalSpiffeID != nil && (!$0.reads.values.isEmpty || !$0.writes.values.isEmpty)
+        }) {
+            issuers.insert(issuer)
+        }
         let last = tidiedRoles[account.accountID]
         var problem: (any Error)?
-        if last?.roleIDs != roleIDs || last.map({ isOld($0.at) }) ?? true {
+        if last?.roleIDs != roleIDs || last?.issuers != issuers || last.map({ isOld($0.at) }) ?? true {
             tidiedRoles[account.accountID] = nil
             do {
                 let manager = try await manager(of: account, client)
                 try await client.deleteRoles(except: roleIDs, as: manager)
-                if let issuer, !roles.isEmpty { try await client.trust(issuer, in: account, as: manager) }
-                if desired == settings { tidiedRoles[account.accountID] = (roleIDs, now()) }
+                // A bucket-only account may have unrelated providers. Only
+                // manage providers when managing roles, as before.
+                if !roles.isEmpty, issuer != nil {
+                    try await client.reconcileIssuers(issuers, in: account, as: manager)
+                }
+                if desired == settings { tidiedRoles[account.accountID] = (roleIDs, issuers, now()) }
             } catch {
                 problem = error
             }

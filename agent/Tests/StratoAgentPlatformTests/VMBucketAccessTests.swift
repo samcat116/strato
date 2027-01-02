@@ -85,13 +85,38 @@ struct ObjectStorageRoleTests {
         await manager.stop()
     }
 
+    @Test("Removing one provider preserves every provider still in use")
+    func sharedProviders() async throws {
+        let gateway = BucketGateway()
+        let settings = DesiredObjectStorage.test()
+        let account = try #require(settings.accounts.values.first)
+        let manager = S3Credentials(accessKey: "MK", secretKey: "MS")
+        let client = ObjectGatewayClient(
+            endpoint: settings.endpoint, adminEndpoint: settings.adminEndpoint, administrator: manager,
+            transport: gateway)
+        let second = "https://strato.example.com/api/public/identity-v2"
+        let both: Set<String> = [Self.issuer, second]
+        try await client.reconcileIssuers(both, in: account, as: manager)
+        let providers = Set(both.map { ObjectGatewayClient.providerARN($0, in: account) })
+        #expect(gateway.state.withLock { $0.issuers } == providers)
+        try await client.reconcileIssuers(both, in: account, as: manager)
+        try await client.reconcileIssuers([Self.issuer], in: account, as: manager)
+        let kept = ObjectGatewayClient.providerARN(Self.issuer, in: account)
+        #expect(gateway.state.withLock { $0.issuers } == [kept])
+        let changes = gateway.state.withLock { $0.changes }
+        #expect(
+            changes == ["CreateOpenIDConnectProvider", "CreateOpenIDConnectProvider", "DeleteOpenIDConnectProvider"])
+    }
+
     @Test("A VM without an identity can't use its role")
     func revoked() async throws {
         let gateway = BucketGateway()
         let manager = ObjectStorageManager(gateway, clock: clock)
         _ = try await report(manager, [role()])
         _ = try await report(manager, [role(spiffeID: nil)])
-        #expect(gateway.state.withLock { $0.roles.isEmpty })
+        #expect(gateway.state.withLock { $0.roles.isEmpty && $0.issuers.isEmpty })
+        _ = try await report(manager, [role()])
+        #expect(gateway.state.withLock { $0.roles.count == 1 && $0.issuers.count == 1 })
         await manager.stop()
     }
 
@@ -457,8 +482,9 @@ struct RealRoleTests {
             }
             for bucket in buckets { try await client.realize(bucket, in: account, as: manager) }
             try await client.checkTemporaryCredentials(as: manager)
-            try await client.trust("https://old.example.com/api/public/identity", in: account, as: manager)
-            for _ in 0..<2 { try await client.trust(issuer.url, in: account, as: manager) }
+            let old = "https://old.example.com/api/public/identity"
+            try await client.reconcileIssuers([old, issuer.url], in: account, as: manager)
+            for _ in 0..<2 { try await client.reconcileIssuers([issuer.url], in: account, as: manager) }
 
             let (id, vm) = (UUID(), "spiffe://strato.local/vm/\(UUID().uuidString.lowercased())")
             func realize(reads: [Int], writes: [Int], as spiffeID: String? = vm) async throws {
@@ -507,9 +533,44 @@ struct RealRoleTests {
             try await realize(reads: [1], writes: [])
             #expect(try await status("PUT", 1, "/a", mine) == 403)
             #expect(try await status("GET", 1, "/a", mine) == 200)
+
+            // Replace the trusted subject without changing the role or grants.
+            // A new exchange by the old subject must fail. Exercise the proposed
+            // session cutoff on the real gateway, not the in-memory IAM fixture.
+            let replacement = vm + "-replacement"
+            try await realize(reads: [1], writes: [], as: replacement)
+            await #expect(throws: ObjectGatewayError.self) { _ = try await session(issuer.token(for: vm)) }
+            let before = try await session(issuer.token(for: replacement))
+            #expect(try await status("GET", 1, "/a", before) == 200)
+
+            // Derive the boundary from the gateway's clock. This exchange
+            // requests 3600 seconds. Round the issue time up to the next second.
+            let cutoff = before.expiresAt.addingTimeInterval(-3599).formatted(.iso8601)
+            let deny = #"{"Effect":"Deny","Action":"s3:*","Resource":"*","Condition":"#
+                + #"{"DateLessThanEquals":{"aws:TokenIssueTime":"\#(cutoff)"}}}"#
+            let policy = try #require(
+                ObjectGatewayClient.policy(reads: [buckets[1].name], writes: [], tenant: account.tenant))
+            let updated = policy.replacing(#""Statement":["#, with: #""Statement":[\#(deny),"#)
+            let response = try await client.iam(
+                "PutRolePolicy",
+                [
+                    "RoleName": DesiredObjectRole.name(roleId: id.uuidString),
+                    "PolicyName": ObjectGatewayClient.policyName, "PolicyDocument": updated,
+                ], as: manager)
+            try #require(response.status == 200)
+            #expect(try await status("GET", 1, "/a", mine) == 403)
+            #expect(try await status("GET", 1, "/a", before) == 403)
+            try await Task.sleep(for: .seconds(2))
+            let after = try await session(issuer.token(for: replacement))
+            #expect(try await status("GET", 1, "/a", after) == 200)
+            #expect(try await status("GET", 2, "", after) == 403)
+            #expect(try await status("GET", 1, "/a", mine) == 403)
+
             try await realize(reads: [1], writes: [], as: nil)
             #expect(try await status("GET", 1, "/a", mine) == 403)
             await #expect(throws: ObjectGatewayError.self) { _ = try await session(issuer.token(for: vm)) }
+
+            #expect(try await status("GET", 1, "/a", after) == 403)
 
             // The account goes with a role that is left.
             try await realize(reads: [1], writes: [])

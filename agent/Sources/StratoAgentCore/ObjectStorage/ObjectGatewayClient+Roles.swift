@@ -84,41 +84,44 @@ extension ObjectGatewayClient {
         return names
     }
 
-    // MARK: The issuer
+    // MARK: Issuers
 
-    /// Makes the account trust the issuer's tokens for object storage, and those
-    /// of no other issuer.
-    func trust(_ issuer: String, in account: DesiredObjectAccount, as manager: S3Credentials) async throws {
-        let operation = "trust the identity tokens' issuer"
-        let provider = Self.providerARN(issuer, in: account)
-        guard try await !forgetIssuers(except: provider, as: manager) else { return }
-        // The gateway insists on a thumbprint, but only looks at it when it can't
-        // check the issuer's certificate otherwise.
-        let created = try await iam(
-            "CreateOpenIDConnectProvider",
-            [
-                "Url": issuer, "ClientIDList.member.1": InstanceBucketAccess.audience,
-                "ThumbprintList.member.1": String(repeating: "0", count: 40),
-            ], as: manager)
-        guard created.status == 200 || Self.errorCode(created) == "EntityAlreadyExists" else {
-            throw refusal(created, to: operation)
+    /// Reconcile once per account. Reconciling each role separately would
+    /// remove the providers still needed by other roles.
+    func reconcileIssuers(
+        _ issuers: Set<String>, in account: DesiredObjectAccount, as manager: S3Credentials
+    ) async throws {
+        let wanted = Set(issuers.map { Self.providerARN($0, in: account) })
+        let known = try await forgetIssuers(except: wanted, as: manager)
+        for issuer in issuers.sorted() where !known.contains(Self.providerARN(issuer, in: account)) {
+            // Strato publishes bare keys. This placeholder does not authorize
+            // certificate-bearing keys from an external provider.
+            let created = try await iam(
+                "CreateOpenIDConnectProvider",
+                [
+                    "Url": issuer, "ClientIDList.member.1": InstanceBucketAccess.audience,
+                    "ThumbprintList.member.1": String(repeating: "0", count: 40),
+                ], as: manager)
+            guard created.status == 200 || Self.errorCode(created) == "EntityAlreadyExists" else {
+                throw refusal(created, to: "trust the identity tokens' issuer")
+            }
         }
     }
 
-    /// Returns whether the account knows `provider`.
+    /// Returns the provider ARNs that were kept.
     @discardableResult
-    func forgetIssuers(except provider: String? = nil, as manager: S3Credentials) async throws -> Bool {
+    func forgetIssuers(except providers: Set<String> = [], as manager: S3Credentials) async throws -> Set<String> {
         let response = try await iam("ListOpenIDConnectProviders", [:], as: manager)
         guard response.status == 200 else { throw refusal(response, to: "list identity providers") }
-        let known = Self.values(of: "Arn", in: response)
-        for other in known where other != provider {
+        let known = Set(Self.values(of: "Arn", in: response))
+        for other in known.subtracting(providers).sorted() {
             let response = try await iam(
                 "DeleteOpenIDConnectProvider", ["OpenIDConnectProviderArn": other], as: manager)
             guard response.status == 200 || Self.errorCode(response) == "NoSuchEntity" else {
                 throw refusal(response, to: "forget an identity provider")
             }
         }
-        return provider.map(known.contains) ?? false
+        return known.intersection(providers)
     }
 
     /// Finds out whether the gateway gives out temporary credentials, and takes

@@ -360,6 +360,24 @@ struct ExternalOIDCVerifierTests {
         }
     }
 
+    @Test("Storage tokens cannot be exchanged for API access, even with a matching legacy trust or a second audience")
+    func storageAudience() async throws {
+        try await withIssuer { f in
+            var token = f.token
+            token.aud = .init(values: ["strato", "strato-object-storage"])
+            let mixed = try await f.exchange(try await f.signer.sign(token))
+            #expect(mixed.0 == .badRequest)
+            #expect(try JSONDecoder().decode(OAuthErrorResponse.self, from: mixed.1).error == "invalid_grant")
+
+            try await ServiceAccountOIDCTrust.query(on: f.app.db).filter(\.$id == f.trustID)
+                .set(\.$audience, to: "strato-object-storage").update()
+            token.aud = "strato-object-storage"
+            let legacy = try await f.exchange(try await f.signer.sign(token))
+            #expect(legacy.0 == .badRequest)
+            #expect(try JSONDecoder().decode(OAuthErrorResponse.self, from: legacy.1).error == "invalid_grant")
+        }
+    }
+
     @Test("Unknown accounts and every failed trust match give the same OAuth error")
     func exchangeRefusals() async throws {
         try await withIssuer { f in

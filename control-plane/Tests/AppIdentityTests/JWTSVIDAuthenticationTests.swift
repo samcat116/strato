@@ -104,6 +104,10 @@ struct JWTSVIDAuthenticationTests {
                 "another relying party",
                 try await signer.sign(subject: subject, audience: ["spiffe://strato.local/some-other-service"])
             ),
+            (
+                "also addressed to object storage",
+                try await signer.sign(subject: subject, audience: [Self.audience, "strato-object-storage"])
+            ),
             // Signed by *our* authorities but naming another domain's identity:
             // one domain's keys must never speak for another's namespace.
             (

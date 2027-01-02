@@ -279,6 +279,10 @@ final class ServiceAccountAPITests {
                 (.init(name: "ci", issuer: github, subject: legacy, claims: ["repository_id": "abc"]), "numeric"),
                 (.init(name: "ci", issuer: github, subject: "repo:org@1/repo@2:ref:*"), "Wildcard"),
                 (.init(name: "ci", issuer: "https://gitlab.com", subject: "ci", audience: "?"), "Wildcard"),
+                (
+                    .init(name: "ci", issuer: "https://gitlab.com", subject: "ci", audience: "strato-object-storage"),
+                    "reserved"
+                ),
                 (.init(name: "ci", issuer: "https://gitlab.com", subject: "ci", claims: ["ref": "*"]), "Wildcard"),
                 (.init(name: "ci", issuer: "http://gitlab.com", subject: "ci"), "HTTPS"),
                 (.init(name: "ci", issuer: "https://example.invalid", subject: "ci"), "allowed"),

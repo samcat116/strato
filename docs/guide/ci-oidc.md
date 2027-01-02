@@ -15,6 +15,17 @@ on your workstation and sign in as a project policy administrator before setup.
 The UI has the same trust controls under **Project integrations → Service
 accounts → Identities**.
 
+The audience `strato-object-storage` is reserved for the S3 gateway. Request
+separate tokens for separate services. Strato rejects API sign-in with any
+outside OIDC token or JWT-SVID that includes this audience, even alongside
+the API audience. If an existing API trust uses the reserved value, replace
+it with a trust for the public origin and update the job before upgrading.
+
+An API trust alone gives no direct S3 access. For web identity exchanges at
+the gateway, the gateway must reach the issuer's discovery document and
+signing keys over HTTPS, and the job must reach the gateway for both STS
+and S3. Direct service account exchanges at the gateway are not yet enabled.
+
 ## GitHub Actions
 
 1. Create a repository and protect its `main` branch in GitHub. In Strato,

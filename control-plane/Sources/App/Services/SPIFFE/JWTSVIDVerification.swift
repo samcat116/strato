@@ -196,6 +196,9 @@ struct JWTSVIDVerifiers: Sendable {
             throw JWTSVIDVerificationError.rejected("signature or claim verification failed")
         }
 
+        guard !claims.aud.values.contains(InstanceBucketAccess.audience) else {
+            throw JWTSVIDVerificationError.rejected("object storage tokens cannot authenticate to the control plane")
+        }
         guard claims.aud.values.contains(audience) else {
             throw JWTSVIDVerificationError.rejected(
                 "token audience does not include this control plane ('\(audience)')")
