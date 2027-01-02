@@ -861,6 +861,28 @@ extension NetworkServiceLinux {
     }
     #endif
 
+    /// Converges the DHCP rows of every network. Those with DHCP off go last and
+    /// share a new read: nothing else tells a row that a VM's start added since
+    /// the pass read the table from one that doesn't exist.
+    func convergeDHCP(for networks: [DesiredNetworkState]) async -> [ReconcileStepFailure] {
+        var failures: [ReconcileStepFailure] = []
+        for dhcpEnabled in [true, false] {
+            #if os(Linux)
+            if !dhcpEnabled { forgetPassRead(\.dhcpOptions) }
+            #endif
+            for network in networks where network.dhcpEnabled == dhcpEnabled {
+                if let failure = await attemptDHCPConvergence(for: network, dhcpEnabled: dhcpEnabled) {
+                    failures.append(
+                        ReconcileStepFailure(
+                            message: failure.message,
+                            classification: failure.classification,
+                            affectedNetworkIds: [validatedProtocolUUID(network.networkID)]))
+                }
+            }
+        }
+        return failures
+    }
+
     /// Best-effort per-network DHCP row convergence; a failing network is
     /// logged and left for the next full desired-state payload, like other
     /// reconcile steps.
@@ -1033,17 +1055,7 @@ extension NetworkServiceLinux {
         // createVMNetwork, so this is the path that reaches a live network
         // whose DHCP config changed — including deleting its rows when DHCP is
         // turned off (their weak refs clear every port's binding).
-        for network in current {
-            if let failure = await attemptDHCPConvergence(
-                for: network, dhcpEnabled: network.dhcpEnabled)
-            {
-                networkFailures.append(
-                    ReconcileStepFailure(
-                        message: failure.message,
-                        classification: failure.classification,
-                        affectedNetworkIds: [validatedProtocolUUID(network.networkID)]))
-            }
-        }
+        networkFailures.append(contentsOf: await convergeDHCP(for: current))
 
         // DNS zones (STR-39), converged here for the DHCP rows' reason and on
         // the same terms: records change when a VM anywhere in the site is

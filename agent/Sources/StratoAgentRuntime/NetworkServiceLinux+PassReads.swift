@@ -14,6 +14,8 @@ import SwiftOVN
 /// A table kept here may be out of date: VMs start during a pass, and the gateway
 /// watch moves gateways. So it only ever answers that a row is there and needs no
 /// change. Anything else reads the table again and decides from that.
+/// The one exception is a network with DHCP off, which needs its rows to be gone:
+/// see `convergeDHCP(for:)`.
 struct NorthboundPassReads {
     /// By the network that owns the row.
     var dhcpOptions: [UUID: [OVNDHCPOptions]]?

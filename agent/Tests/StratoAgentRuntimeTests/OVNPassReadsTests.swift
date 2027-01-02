@@ -39,11 +39,7 @@ final class OVNPassReadsTests {
                             networks: networks,
                             actuator: OVNUplinkSwitchTests.Uplink(agent: agent, gatewayHost: "host-a"),
                             logger: .init(label: "test"))
-                        for network in networks {
-                            if let failure = await agent.attemptDHCPConvergence(for: network, dhcpEnabled: true) {
-                                failures?.append(failure)
-                            }
-                        }
+                        failures?.append(contentsOf: await agent.convergeDHCP(for: networks))
                         return failures
                     }
                     #expect(failures?.map(\.message) == [])
@@ -97,18 +93,31 @@ final class OVNPassReadsTests {
             let manager = try await northbound.manager()
             let networks = projects(2)
             await agent.withSharedPassReads {
-                #expect(await agent.attemptDHCPConvergence(for: networks[0], dhcpEnabled: true) == nil)
-                #expect(await other.attemptDHCPConvergence(for: networks[1], dhcpEnabled: true) == nil)
-                #expect(await agent.attemptDHCPConvergence(for: networks[1], dhcpEnabled: true) == nil)
+                #expect(await agent.convergeDHCP(for: [networks[0]]).isEmpty)
+                #expect(await other.convergeDHCP(for: [networks[1]]).isEmpty)
+                #expect(await agent.convergeDHCP(for: [networks[1]]).isEmpty)
             }
             #expect(try await manager.getDHCPOptions().count == 2)
+        }
+    }
 
-            // Turning DHCP off has to find the row that came later, too.
+    @Test("A network with DHCP off loses a row that appeared during the pass")
+    func rowOfDisabledNetworkAddedDuringPass() async throws {
+        try await RealNorthbound.withServer(on: group) { northbound in
+            let agent = try await northbound.agent()
+            let other = try await northbound.agent()
+            let manager = try await northbound.manager()
+            let on = projects(2)
+            let off = DesiredNetworkState(
+                networkId: validatedProtocolUUID(on[1].networkID), name: on[1].name, subnet: on[1].subnet, gateway: on[1].gateway,
+                routerKey: on[1].routerKey, externalAccess: true, dhcpEnabled: false, generation: 2)
             await agent.withSharedPassReads {
-                #expect(await agent.attemptDHCPConvergence(for: networks[0], dhcpEnabled: false) == nil)
-                #expect(await agent.attemptDHCPConvergence(for: networks[0], dhcpEnabled: true) == nil)
+                #expect(await agent.convergeDHCP(for: [on[0], off]).isEmpty)
+                #expect(await other.convergeDHCP(for: [on[1]]).isEmpty)
+                #expect(await agent.convergeDHCP(for: [on[0], off]).isEmpty)
             }
-            #expect(try await manager.getDHCPOptions().count == 2)
+            let owners = try await manager.getDHCPOptions().map { DHCPRowIdentity.ownerNetworkID($0.external_ids) }
+            #expect(owners == [validatedProtocolUUID(on[0].networkID)])
         }
     }
 

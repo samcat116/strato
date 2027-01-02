@@ -190,7 +190,8 @@ re-designated.
   by name. Where a pass has to look up a row by its UUID or its network, it keeps
   the table it read (`NorthboundPassReads`), so that the work grows with the number
   of networks and not with its square. A kept table only confirms that a row needs
-  no change. Anything else reads the table again first. Code that changes such a row
+  no change. Anything else reads the table again first, and the networks with DHCP off
+  share one new read, because their rows have to be gone. Code that changes such a row
   in place has to call `forgetPassRead`.
 - **Routers.** Networks of a project share one logical router, identified by
   `routerKey` (`project-<id>`), which gives cross-switch east-west routing and
