@@ -553,7 +553,7 @@ Replica-local. `kind` says whose logs.
 | `strato_workload_log_queue_bytes` | gauge | `kind` | Their size |
 | `strato_workload_log_batch_duration_seconds` | timer | `kind` | How long a batch took |
 | `strato_workload_log_push_failures_total` | counter | `kind` | Loki didn't accept a batch |
-| `strato_workload_log_dropped_total` | counter | `kind`, `reason` | Messages lost, for example because Loki was away (`backend_unavailable`, `push_failed`) or because the agent doesn't own the workload (`unowned`) |
+| `strato_workload_log_dropped_total` | counter | `kind`, `reason` | Messages lost, for example because Loki was away (`backend_unavailable`, `push_failed`), because the agent doesn't own the workload (`unowned`), or because the database couldn't say so (`ownership_check_failed`) |
 
 ### Interactive sessions (console and exec)
 

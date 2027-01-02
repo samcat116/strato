@@ -1086,8 +1086,12 @@ agent identity, and a 128-byte per-entry allowance. Overflow evicts oldest;
 an entry larger than the budget is rejected without evicting useful lines.
 These are lossy workload logs: shedding never closes the authenticated agent
 socket or affects exec/console sessions. Cached negative ownership answers are
-rejected before enqueue. Cache misses are checked by one serial worker, with a
-hard 1,024-pair cache bound and a 30-second TTL. Resource IDs over
+rejected before enqueue. One serial worker checks all cache misses of a batch
+together: one query for the workloads, and one for agents that no longer have a
+socket on this replica. Answers live 30 seconds. The cache holds at most 1,024
+pairs; when it is full, a new pair replaces an expired or else a random one, so
+somewhat more active pairs than that still mostly hit. A check that fails drops
+the lines it was for, but isn't cached as an answer. Resource IDs over
 256 UTF-8 bytes or agent keys over 1,024 bytes are rejected before retaining
 cache keys; ordinary UUID IDs and authenticated identities fit these limits.
 
@@ -1107,8 +1111,8 @@ Replica-local metrics use bounded kind/reason labels:
 `strato_workload_log_queue_depth`, `strato_workload_log_queue_bytes`,
 `strato_workload_log_dropped_total`, `strato_workload_log_push_failures_total`,
 and `strato_workload_log_batch_duration_seconds`. Aggregate queue gauges by sum
-across replicas. Drop reasons distinguish overflow, unowned, backend unavailable,
-failed push, and shutdown. Payload estimates bound retained queue data rather
-than claiming an exact allocator/RSS measurement. A non-cooperative injected
-push closure can retain one active batch until it returns; production uses the
-HTTP client's deadline and task cancellation.
+across replicas. Drop reasons distinguish overflow, unowned, failed ownership
+check, backend unavailable, failed push, and shutdown. Payload estimates bound
+retained queue data rather than claiming an exact allocator/RSS measurement. A
+non-cooperative injected push closure can retain one active batch until it
+returns; production uses the HTTP client's deadline and task cancellation.
