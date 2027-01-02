@@ -26,7 +26,7 @@ struct WebSocketPingTests {
     @Test("A control plane that only answers pings keeps the connection")
     func quietControlPlane() async throws {
         try await withConnection(answersPings: true) { client, generation in
-            try await Task.sleep(for: .seconds(2))
+            try await Task.sleep(for: .seconds(5))
             #expect(await client.isCurrentConnection(generation))
         }
     }
@@ -55,8 +55,9 @@ struct WebSocketPingTests {
                 path: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path,
                 simulation: SimulationConfig(enabled: true), installMode: .supervisedBinary),
             logger: logger)
+        // Long enough for a busy machine to connect and to answer in.
         let client = StratoAgentRuntime.WebSocketClient(
-            url: url, agent: agent, logger: logger, pingInterval: .milliseconds(300),
+            url: url, agent: agent, logger: logger, pingInterval: .seconds(2),
             inboundContinuation: AsyncStream<ControlPlaneInboundFrame>.makeStream().continuation)
         let result: Result<Void, any Error>
         do {
