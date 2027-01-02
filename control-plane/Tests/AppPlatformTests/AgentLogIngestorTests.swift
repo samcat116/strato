@@ -447,6 +447,33 @@ struct AgentLogIngestorTests {
         ingestor.shutdown()
     }
 
+    @Test("A cached answer that expires during a check that fails isn't used any more")
+    func expiryDuringFailedCheck() async {
+        struct Failed: Error {}
+        let clock = NIOLockedValueBox(Date())
+        let pushed = NIOLockedValueBox<[String]>([])
+        let ingestor = SandboxLogIngestor(
+            logger: Logger(label: "test"), now: { clock.withLockedValue { $0 } },
+            checkOwnership: { sources in
+                guard sources.contains(where: { $0.resourceID == "new" }) else { return Set(sources) }
+                clock.withLockedValue { $0 = $0.addingTimeInterval(SandboxLogIngestor.ownershipTTL + 1) }
+                throw Failed()
+            },
+            push: { messages in pushed.withLockedValue { $0.append(contentsOf: messages.map(\.message)) } }
+        )
+        ingestor.enqueue(makeMessage(sandboxId: "known", line: "before"), fromAgentKey: "a")
+        #expect(await poll { pushed.withLockedValue { $0 } == ["before"] })
+        let start = clock.withLockedValue { $0 }
+        ingestor.enqueue(makeMessage(sandboxId: "new", line: "lost"), fromAgentKey: "a")
+        ingestor.enqueue(makeMessage(sandboxId: "known", line: "expired"), fromAgentKey: "a")
+        #expect(await poll { clock.withLockedValue { $0 } > start && ingestor.queueSnapshot.count == 0 })
+        // A later line is asked about again, and nothing was pushed before it.
+        ingestor.enqueue(makeMessage(sandboxId: "known", line: "after"), fromAgentKey: "a")
+        #expect(await poll { pushed.withLockedValue { $0.contains("after") } })
+        #expect(pushed.withLockedValue { $0 } == ["before", "after"])
+        ingestor.shutdown()
+    }
+
     @Test("A hung check keeps the queue bounded and ends at shutdown")
     func hungCheck() async {
         let started = NIOLockedValueBox(false)

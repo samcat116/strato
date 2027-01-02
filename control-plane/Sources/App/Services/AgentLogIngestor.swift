@@ -232,9 +232,10 @@ final class AgentLogIngestor<Message: AgentLoggedResourceMessage>: Sendable {
         of sources: [AgentLogSource], state: StateBox, now: @Sendable () -> Date, check: OwnershipCheck
     ) async -> [AgentLogSource: Bool] {
         var checked: [AgentLogSource: Bool] = [:]
+        var failed = false
         while true {
-            // Cached answers are read again after each check, since they can
-            // expire while it waits for the database.
+            // Cached answers are read again after each check, also a failed one,
+            // since they can expire while it waits for the database.
             var resolved = checked
             var misses: [AgentLogSource] = []
             var seen: Set<AgentLogSource> = []
@@ -248,8 +249,11 @@ final class AgentLogIngestor<Message: AgentLoggedResourceMessage>: Sendable {
                     }
                 }
             }
-            guard !misses.isEmpty, !Task.isCancelled else { return resolved }
-            guard let owned = try? await check(misses) else { return resolved }
+            guard !misses.isEmpty, !failed, !Task.isCancelled else { return resolved }
+            guard let owned = try? await check(misses) else {
+                failed = true
+                continue
+            }
             state.value.withLock { state in
                 let now = now()
                 for source in misses {
