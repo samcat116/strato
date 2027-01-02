@@ -57,6 +57,16 @@ struct ResolverHostPortPlanTests {
         #expect(attach.contains("external_ids:strato-resolver-addresses=169.254.1.0,fd00:ec2:1::100"))
     }
 
+    @Test("Open vSwitch is asked for the same MAC address that OVN tells the guests")
+    func ovsHoldsTheMAC() {
+        // `ip link set` alone loses to udev, which can write its own address
+        // after it (#2392).
+        let plan = plan()
+        #expect(plan.ovsAttach.contains(#"mac="02:03:3f:25:04:e0""#))
+        #expect(
+            argv(plan.setup).contains("/sbin/ip link set dev \(plan.interfaceName) address 02:03:3f:25:04:e0"))
+    }
+
     @Test("The MAC namespace is disjoint from every other derived MAC")
     func macNamespace() {
         #expect(OVNNaming.resolverPortMAC(networkId: networkId).hasPrefix("02:03:"))
@@ -415,17 +425,19 @@ struct ResolverHostNetworkTests {
     private let device = "rsv3f2504e04f89"
     private let pair = ["169.254.1.0", "fd00:ec2:1::100"]
 
-    private func link(up: Bool = true, addresses: String) -> String {
+    private func link(
+        up: Bool = true, mac: String = "02:03:3f:25:04:e0", addresses: String
+    ) -> String {
         """
         [{"ifindex":7,"ifname":"\(device)","flags":["BROADCAST","MULTICAST"\(up ? #","UP","LOWER_UP""# : "")],\
-        "mtu":1500,"operstate":"UNKNOWN","link_type":"ether","address":"02:03:9a:0c:03:05",\
+        "mtu":1500,"operstate":"UNKNOWN","link_type":"ether","address":"\(mac)",\
         "addr_info":[\(addresses)]}]
         """
     }
     private let bothAddresses = """
         {"family":"inet","local":"169.254.1.0","prefixlen":32,"scope":"global","label":"rsv3f2504e04f89"},\
         {"family":"inet6","local":"fd00:ec2:1::100","prefixlen":128,"scope":"global"},\
-        {"family":"inet6","local":"fe80::3:9aff:fe0c:305","prefixlen":64,"scope":"link"}
+        {"family":"inet6","local":"fe80::3:3fff:fe25:4e0","prefixlen":64,"scope":"link"}
         """
     private func rules(_ source: String) -> String {
         """
@@ -471,6 +483,13 @@ struct ResolverHostNetworkTests {
         #expect(try !isIntact(rules6: "[]"))
         #expect(try !isIntact(routes4: "[]"))
         #expect(try !isIntact(routes6: "[]"))
+    }
+
+    @Test("A port that udev gave another MAC address is not intact")
+    func foreignMAC() throws {
+        // Everything else is in place, but the host drops what the guests send
+        // (#2392).
+        #expect(try !isIntact(link: link(mac: "8e:1b:5c:40:7d:12", addresses: bothAddresses)))
     }
 
     @Test("Rules and routes for something else don't count")

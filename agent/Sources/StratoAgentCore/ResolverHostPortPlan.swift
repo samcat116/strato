@@ -92,7 +92,8 @@ public struct ResolverHostPortPlan: Sendable, Equatable {
         var setup: [NetnsCommand] = [
             // The guest sends to the MAC OVN's ARP/ND responder advertised for
             // the logical port, so the netdev has to own that MAC or the frames
-            // are dropped as not-for-us.
+            // are dropped as not-for-us. `ovsAttach` asks Open vSwitch for the
+            // same one; this also repairs a port that already had the setting.
             ip(["link", "set", "dev", device, "address", mac], []),
             ip(["link", "set", "dev", device, "up"], []),
         ]
@@ -214,6 +215,10 @@ public struct ResolverHostPortPlan: Sendable, Equatable {
             ovsAttach: [
                 timeout, "--may-exist", "add-port", bridge, device,
                 "--", "set", "Interface", device, "type=internal",
+                // Open vSwitch puts this address back whenever something changes
+                // it. udev does: it gives a new device an address of its own, and
+                // can do so after `setup` has run (#2392).
+                "mac=\"\(mac)\"",
                 "external_ids:iface-id=\(logicalPort)",
                 "external_ids:\(ChassisServicePlan.managedKey)=\(ChassisServicePlan.managedValue)",
                 "external_ids:\(ChassisServicePlan.roleKey)=\(roleValue)",
@@ -307,6 +312,8 @@ public struct ObservedResolverHostPort: Equatable, Sendable {
 public struct ResolverHostNetwork: Sendable, Equatable {
     /// The addresses of each device that is up.
     private var addresses: [String: Set<String>] = [:]
+    /// The MAC address of each device that is up.
+    private var macAddresses: [String: String] = [:]
     /// The routing tables that a rule selects by source address.
     private var tables: [String: Set<String>] = [:]
     /// The devices that each routing table has a default route to.
@@ -323,6 +330,7 @@ public struct ResolverHostNetwork: Sendable, Equatable {
         }
         let ifname: String?
         let flags: [String]?
+        let address: String?
         let addr_info: [Address]?
     }
 
@@ -352,6 +360,7 @@ public struct ResolverHostNetwork: Sendable, Equatable {
         for link in try decode(LinkJSON.self, addressJSON) {
             guard let name = link.ifname, link.flags?.contains("UP") == true else { continue }
             addresses[name] = Set((link.addr_info ?? []).compactMap(\.local))
+            macAddresses[name] = link.address
         }
         for rule in try decode(RuleJSON.self, ruleJSON) + decode(RuleJSON.self, ruleJSON6) {
             guard let source = rule.src, rule.srclen == nil, let table = rule.table else { continue }
@@ -372,10 +381,12 @@ public struct ResolverHostNetwork: Sendable, Equatable {
         [ipv6 ? "-6" : "-4", "-j", "route", "show", "table", "all", "default"]
     }
 
-    /// Whether `device` is up with these addresses, and replies from each of
-    /// them still leave through it.
+    /// Whether `device` is up with these addresses and the MAC address that OVN
+    /// tells the guests, and replies from each address still leave through it.
     public func isIntact(_ device: String, networkId: UUID, addresses expected: [String]) -> Bool {
-        guard let actual = addresses[device], actual.isSuperset(of: expected) else { return false }
+        guard let actual = addresses[device], actual.isSuperset(of: expected),
+            macAddresses[device] == OVNNaming.resolverPortMAC(networkId: networkId)
+        else { return false }
         guard let v4 = expected.first(where: IPFamily.ipv4.matches),
             let table = ResolverHostPortPlan.routingTable(networkId: networkId, address: v4).map(String.init)
         else { return true }
@@ -389,7 +400,7 @@ public struct ResolverHostNetwork: Sendable, Equatable {
 public enum ResolverHostPortAction: Equatable, Sendable {
     /// Run the (idempotent) setup plan: no interface yet, one built for a
     /// different address pair than the network now has, or one that lost its
-    /// addresses or routing.
+    /// addresses, MAC address or routing.
     case realize(networkId: UUID, addresses: [String])
     /// Remove the interface and the routing that named its addresses. Carries
     /// the *observed* pair, so teardown deletes the rules that actually exist
