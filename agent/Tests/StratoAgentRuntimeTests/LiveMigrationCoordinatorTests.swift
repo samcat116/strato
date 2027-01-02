@@ -23,6 +23,10 @@ struct LiveMigrationCoordinatorTests {
             pair.enableLocalDisk()
             try await pair.assign()
             try await pair.wait("target arrival") { await pair.target.observed.first?.phase == .arrived }
+            let events = pair.world.events
+            let started = try #require(events.firstIndex(of: .memoryStarted))
+            let connected = try #require(events.firstIndex(of: .memoryConnected))
+            #expect(started < connected, "Opening the memory socket early can block QEMU's NBD negotiation")
             #expect(pair.world.receivedBytes == FakeWorld.memoryBytes)
             #expect(pair.world.events.contains(.diskCopied))
             try await pair.restartSource(peerEndpoint: "127.0.0.1:1")
@@ -791,8 +795,9 @@ struct LiveMigrationCoordinatorTests {
 /// The one guest, seen from outside both hosts.
 private final class FakeWorld: Sendable {
     enum Side: Sendable { case source, target }
-    enum Event: Sendable, Equatable { case prepared, paused, starting, arrived, discarded, released
-        case diskCopied, removedSource, removedTarget, retiredMarker
+    enum Event: Sendable, Equatable {
+        case prepared, paused, starting, arrived, discarded, released
+        case memoryStarted, memoryConnected, diskCopied, removedSource, removedTarget, retiredMarker
     }
 
     static let memoryBytes = 3_000_000
@@ -976,6 +981,7 @@ private struct FakeOutgoing: OutgoingMigration {
         host.world.place(.sending, on: host.side)
         do {
             try await channel.executeThenClose { _, outbound in
+                host.world.record(.memoryStarted)
                 try await outbound.write(ByteBuffer(repeating: 0x42, count: FakeWorld.memoryBytes / 2))
                 // libvirt's call is not cancellable; it ends with the job or
                 // with the socket.
@@ -1024,11 +1030,13 @@ private final class FakeIncoming: IncomingMigration {
     init(host: FakeHost, socketPath: String) async throws {
         self.host = host
         self.socketPath = socketPath
-        reading = try await Self.read(socketPath)
+        reading = try await Self.read(socketPath) { host.world.record(.memoryConnected) }
         diskReading = host.diskSpecs.isEmpty ? nil : try await Self.read(socketPath + ".nbd")
     }
 
-    private static func read(_ socketPath: String) async throws -> Task<Int, any Error> {
+    private static func read(
+        _ socketPath: String, connected: @escaping @Sendable () -> Void = {}
+    ) async throws -> Task<Int, any Error> {
         unlink(socketPath)
         let server = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .bind(unixDomainSocketPath: socketPath) { channel in
@@ -1037,6 +1045,7 @@ private final class FakeIncoming: IncomingMigration {
         return Task {
             try await server.executeThenClose { accepted in
                 for try await connection in accepted {
+                    connected()
                     return try await connection.claim().executeThenClose { inbound, _ in
                         var count = 0
                         for try await chunk in inbound { count += chunk.readableBytes }

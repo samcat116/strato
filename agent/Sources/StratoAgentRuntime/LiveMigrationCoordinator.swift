@@ -532,7 +532,8 @@ actor LiveMigrationCoordinator {
                         try await SPIFFEPeerLink.dial(
                             endpoint, expectedPeer: record.peerSPIFFEID, svid: svid, on: group, logger: logger
                         ) { stream in
-                            let message: LiveMigrationMessage = index == 0
+                            let message: LiveMigrationMessage =
+                                index == 0
                                 ? .stream(migrationId: record.id) : .diskStream(migrationId: record.id)
                             try await stream.send(LiveMigrationEnvelope(message).encoded())
                             guard case .streamReady = try await Self.reply(on: stream, within: timing.reply) else {
@@ -665,6 +666,14 @@ actor LiveMigrationCoordinator {
                         records[id]?.phase == .transferring
                     else { throw LiveMigrationError.unexpectedMessage }
                     try await stream.send(LiveMigrationEnvelope(.streamReady).encoded())
+                    if session.diskSocket != nil {
+                        // QEMU can block its NBD server waiting for the migration header.
+                        // Libvirt sends that header only after the disk mirror is ready.
+                        try await stream.waitForRelayData()
+                        guard incoming[id] != nil, records[id]?.phase == .transferring else {
+                            throw LiveMigrationError.unexpectedMessage
+                        }
+                    }
                     try await SPIFFEPeerLink.relayConnected(to: session.socketPath, peer: stream, on: group)
                     return
                 default:

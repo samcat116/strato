@@ -150,6 +150,15 @@ public final class SPIFFEPeerStream: @unchecked Sendable {
         }
     }
 
+    /// Wait for a sender-first protocol without consuming its first bytes.
+    /// The relay forwards the buffered prefix before reading another chunk.
+    package func waitForRelayData() async throws {
+        while buffered.readableBytes == 0 {
+            guard var chunk = try await inbound.next() else { throw SPIFFEPeerLinkError.closed }
+            buffered.writeBuffer(&chunk)
+        }
+    }
+
     /// Copies bytes both ways between this connection and a local socket until
     /// either side ends, then closes both.
     ///
