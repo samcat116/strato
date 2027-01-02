@@ -3734,6 +3734,37 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/load-balancers/{loadBalancerId}/backends/{backendId}/retire:
+    parameters:
+      - $ref: "#/components/parameters/LoadBalancerID"
+      - $ref: "#/components/parameters/LoadBalancerBackendID"
+    post:
+      operationId: retireLoadBalancerBackend
+      summary: Remove a checked TCP backend after an observed offline interval
+      description: |
+        Stop accepting new connections in the application first. Requires VM backends,
+        one shared backend port and a fresh online peer. Poll with the same generation
+        until 204. A 202 schedules no deletion. No TCP reset is sent.
+      tags: [Load Balancers]
+      parameters:
+        - name: generation
+          in: query
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: graceSeconds
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1, maximum: 3600 }
+      responses:
+        "202":
+          description: Waiting for sufficient offline and peer health observations.
+        "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
   /api/floating-ip-pools:
     get:
       operationId: listFloatingIPPools

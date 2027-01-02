@@ -282,6 +282,104 @@ final class LoadBalancerControllerTests {
         }
     }
 
+    @Test("Retirement counts fresh offline samples at one generation and requires an online peer")
+    func cooperativeRetirement() async throws {
+        try await withLoadBalancerTestApp { app, organization, project, token in
+            let builder = TestDataBuilder(db: app.db)
+            let site = Site(name: "retire-site", organizationScope: .organization(try organization.requireID()))
+            try await site.save(on: app.db)
+            let controller = try await builder.createAgent(named: "controller", siteID: site.requireID())
+            site.$networkControllerAgent.id = try controller.requireID()
+            try await site.save(on: app.db)
+            let network = LogicalNetwork(
+                name: "retire-network", subnet: "10.50.0.0/24", gateway: "10.50.0.1",
+                projectID: try project.requireID(), siteID: try site.requireID())
+            try await network.save(on: app.db)
+            let lb = LoadBalancer(
+                name: "api", projectID: try project.requireID(), logicalNetworkID: try network.requireID(),
+                vip: "10.50.0.10", protocolName: .tcp,
+                healthCheck: .init(
+                    enabled: true, intervalSeconds: 2, timeoutSeconds: 1, successThreshold: 1, failureThreshold: 2))
+            try await lb.save(on: app.db)
+            let id = try lb.requireID()
+            let listener = LoadBalancerListener(loadBalancerID: id, port: 80, backendPort: 8080)
+            try await listener.save(on: app.db)
+
+            func attach(_ name: String) async throws -> UUID {
+                let vm = try await builder.createVM(name: name, project: project)
+                let nic = VMNetworkInterface(
+                    vmID: try vm.requireID(), logicalNetworkID: try network.requireID(),
+                    macAddress: MACAllocator.generateCandidate().description)
+                try await nic.save(on: app.db)
+                let backend = LoadBalancerBackend(loadBalancerID: id, interfaceID: try nic.requireID())
+                try await backend.save(on: app.db)
+                return try backend.requireID()
+            }
+            let target = try await attach("old")
+            let peer = try await attach("peer")
+            let path = "/api/load-balancers/\(id)"
+            func attempt(_ expected: HTTPStatus, generation: Int = 1, grace: Int = 5) async throws {
+                let url = "\(path)/backends/\(target)/retire?generation=\(generation)&graceSeconds=\(grace)"
+                try await app.test(.POST, url) { request in
+                    request.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { response in
+                    #expect(response.status == expected)
+                }
+            }
+            let now = Date()
+            func sample(
+                _ secondsAgo: Double, _ health: ObservedLoadBalancerBackendHealth = .offline,
+                other: ObservedLoadBalancerBackendHealth = .online, generation: Int64 = 1
+            ) async throws {
+                let date = now.addingTimeInterval(-secondsAgo)
+                let observation = ObservedLoadBalancerState(
+                    id: id, observedGeneration: generation, status: .active,
+                    backends: [
+                        .init(id: target, healthStatus: health, lastCheckedAt: date),
+                        .init(id: peer, healthStatus: other, lastCheckedAt: date),
+                    ])
+                try await ObservedStateApplier(app: app).applyObservedLoadBalancers(
+                    [observation], reportedBy: controller.requireID().uuidString, on: app.db)
+            }
+
+            try await attempt(.badRequest, grace: 0)
+            try await attempt(.badRequest, grace: 3601)
+            try await sample(130)
+            try await sample(120)
+            try await attempt(.accepted)  // expired
+            try await sample(45)
+            try await attempt(.accepted)  // controller gap
+            try await sample(40, .unknown)
+            try await sample(39)
+            try await attempt(.accepted)  // missing monitor broke the streak
+            try await sample(30, other: .offline)
+            try await attempt(.accepted)  // no healthy peer
+            try await sample(28, .online)
+            try await sample(26)
+            try await attempt(.accepted)  // recovery broke the streak
+            try await sample(20)
+
+            try await app.test(.PUT, "\(path)/listeners/\(try listener.requireID())") { request in
+                request.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try request.content.encode(UpdateLoadBalancerListenerRequest(port: 80, backendPort: 8081))
+            } afterResponse: { response in
+                #expect(response.status == .ok)
+            }
+            try await attempt(.conflict)
+            try await attempt(.accepted, generation: 2)
+            try await sample(10, generation: 2)
+            try await attempt(.accepted, generation: 2)
+            try await sample(1, generation: 2)
+            try await attempt(.noContent, generation: 2)
+            try await attempt(.conflict, generation: 2)
+            let current = try #require(try await LoadBalancer.find(id, on: app.db))
+            #expect(current.generation == 3)
+            #expect(current.observedState == .pending)
+            #expect(try await LoadBalancerBackend.find(target, on: app.db) == nil)
+            #expect(try await LoadBalancerBackend.find(peer, on: app.db) != nil)
+        }
+    }
+
     @Test("GET follows same-generation monitor changes and expires stale evidence")
     func backendHealthChanges() async throws {
         try await withLoadBalancerTestApp { app, organization, project, token in

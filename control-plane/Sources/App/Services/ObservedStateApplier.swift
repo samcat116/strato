@@ -641,7 +641,15 @@ struct ObservedStateApplier {
                 // The convergence cursor can lag desired state. A health result
                 // for old listeners or port mappings cannot describe the new ones.
                 guard observed.observedGeneration == loadBalancer.generation else { return }
+                let lbID = try loadBalancer.requireID()
+                // Read only existing windows. A missing backend in a partial
+                // report breaks its streak without changing its health verdict.
+                let windows = try await LoadBalancerBackend.query(on: tx)
+                    .filter(\.$loadBalancer.$id == lbID).filter(\.$offlineSince != nil).all()
+                var byID = try Dictionary(uniqueKeysWithValues: windows.map { (try $0.requireID(), $0) })
                 for backendObservation in observed.backends.values {
+                    let backendID = try UUID(protocolString: backendObservation.id)
+                    let previous = byID.removeValue(forKey: backendID)
                     let health: LoadBalancerBackendHealth =
                         switch backendObservation.healthStatus {
                         case .unknown: .unknown
@@ -651,18 +659,29 @@ struct ObservedStateApplier {
                         case .unspecified, .UNRECOGNIZED:
                             throw Abort(.unprocessableEntity, reason: "Unknown backend health")
                         }
+                    let sample = backendObservation.optionalLastCheckedAt?.date
+                    var start: Date?
+                    if loadBalancer.observedState == .active, loadBalancer.lastError == nil,
+                        health == .offline, let sample
+                    {
+                        start = previous?.offlineStart(for: loadBalancer.generation, sample: sample) ?? sample
+                    }
                     // Health reports own only these columns. Keep that
                     // ownership explicit and scope the write to this LB;
                     // missing or concurrently deleted backends stay absent.
                     try await LoadBalancerBackend.query(on: tx)
-                        .filter(\.$id == (try UUID(protocolString: backendObservation.id)))
-                        .filter(\.$loadBalancer.$id == (try UUID(protocolString: observed.id)))
+                        .filter(\.$id == backendID)
+                        .set(\.$offlineSince, to: start)
+                        .set(\.$offlineGeneration, to: start == nil ? nil : loadBalancer.generation)
+                        .filter(\.$loadBalancer.$id == lbID)
                         .set(\.$healthStatus, to: health)
-                        .set(
-                            \.$lastHealthCheckAt,
-                            to: backendObservation.optionalLastCheckedAt?.date
-                        )
+                        .set(\.$lastHealthCheckAt, to: sample)
                         .update()
+                }
+                if !byID.isEmpty {
+                    try await LoadBalancerBackend.query(on: tx)
+                        .filter(\.$loadBalancer.$id == lbID).filter(\.$id ~~ Array(byID.keys))
+                        .set(\.$offlineSince, to: nil).set(\.$offlineGeneration, to: nil).update()
                 }
             }
         }

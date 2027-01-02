@@ -313,3 +313,32 @@ For `site uplink-update` and `site addresses-update`, include both address famil
 Project-wide quotas accept `maxLoadBalancers`. Omit this field and `maxNetworks` for environment-specific quotas.
 
 Audit commands cap the end of the query at the client’s start time so events recorded by the search stay outside subsequent pages. Use `strato iam decisions --before` with an ISO 8601 timestamp for a strict time bound. For the next page, pass the last decision’s ID to `--before-id` instead. This keeps entries with identical timestamps and requires a control plane that supports the ID cursor.
+
+
+## Retire a TCP backend during a rolling replacement
+
+Use cooperative retirement when the application can close its listening
+socket and keep serving accepted connections. Start the replacement and
+confirm it is online. Stop accepting connections on the old backend first.
+Leave the old process and its VM running, then run
+
+```sh
+strato load-balancer backend-retire "$LB" "$BACKEND" --grace-seconds 30 --timeout 120
+```
+
+This requires OVN health checks, a VM backend, a healthy VM peer and one
+shared TCP backend port. During the interval the backend stays configured
+so OVN can retain the reply path. New requests can still fail until health
+checks detect the closed listener and forwarding rules converge.
+
+The grace (1–3600 seconds) measures observed offline time, including time
+already offline. It takes at least two reports. A recovery, missing verdict,
+or stale gap restarts the interval. Any configuration generation change
+stops this command. A timeout stops polling without scheduling a deletion.
+Check membership after an interrupted request because the last attempt may
+have committed. On older servers the command fails without falling back to
+immediate deletion.
+
+Choose a grace long enough for outstanding requests. Strato does not count
+active connections or force TCP resets. Connections still open when membership
+is removed may stall. Ordinary `backend-delete` still removes immediately.

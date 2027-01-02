@@ -225,6 +225,22 @@ final class LoadBalancerBackend: Model, @unchecked Sendable {
     @OptionalField(key: "last_health_check_at")
     var lastHealthCheckAt: Date?
 
+    @OptionalField(key: "offline_since")
+    var offlineSince: Date?
+
+    @OptionalField(key: "offline_generation")
+    var offlineGeneration: Int64?
+
+    /// Count only the span between actual samples. Waiting on one old offline
+    /// result cannot finish a retirement, even after a controller restart.
+    func offlineStart(for generation: Int64, sample: Date) -> Date {
+        guard healthStatus == .offline, offlineGeneration == generation,
+            let offlineSince, let lastHealthCheckAt, offlineSince <= lastHealthCheckAt,
+            (0...Agent.dependencyObservationStaleAfter).contains(sample.timeIntervalSince(lastHealthCheckAt))
+        else { return sample }
+        return offlineSince
+    }
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 

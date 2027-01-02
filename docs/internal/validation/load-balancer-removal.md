@@ -8,13 +8,12 @@ unrecognized options and immediately remove the backend.
 [OVN's northbound schema](https://www.ovn.org/support/dist-docs/ovn-nb.5.html)
 describes VIP endpoint selection and optional CT flushing on backend changes.
 It gives no timed per-backend drain or guarantee of sending a TCP RST to a
-client with an established connection. Keep the capability off pending a
-verified implementation. A stale monitor or a successful row write cannot
+client with an established connection. Strato therefore offers cooperative retirement only. A stale monitor or a successful row write cannot
 prove that a connection survived.
 
 ## Disposable lab only
 
-Use Python 3.11+ on two backend VMs and a client. Keep the VMs up throughout.
+Use Python 3.11+ on two Linux backend VMs and a client. Keep the VMs up throughout.
 Run on A, then repeat on B with its own IP and label B.
 
 ```sh
@@ -57,7 +56,29 @@ after cutover. For every original A socket distinguish replies, EOF, reset,
 and timeout. Confirm a reset with a client-visible RST in the capture. A broken
 pipe, EOF, lost mapping or timeout does not count.
 
-## Remaining acceptance before advertising drain
+## Cooperative retirement
+
+Start over with both labels online and 12 active sockets. Record the PID of
+the fixture server on A. On A only, run `kill -USR1 "$SERVER_PID"` and wait
+for "Listener closed". Leave the process and VM running. In the CLI run
+
+```sh
+strato load-balancer backend-retire "$LB" "$A_ID" --grace-seconds 30 --timeout 90
+```
+
+Capture the transition to an offline Service_Monitor and the corresponding
+Southbound flows. During the 30 s interval, require fresh connections to
+reach only B once the new selection takes effect and existing A and B
+connections to keep returning their original labels. Allow some A clients
+to finish before removal. Check that A stays in the Northbound VIP until
+retirement succeeds. Repeat with a timeout shorter than the grace starting
+while A is online. Confirm membership persists without further attempts.
+Restart the agent mid-window, interrupt evidence beyond its freshness limit,
+change a listener, and race a same-IP re-add with an old request in separate
+runs. Require new evidence after a gap and rejection of stale generations.
+Do not infer a reset or full dataplane convergence from membership alone.
+
+## Remaining acceptance before advertising automatic drain
 
 - Reproduce immediate removal first. Require prompt RST on cut A flows.
   Also add and remove an unrelated backend and require all old flows to survive.

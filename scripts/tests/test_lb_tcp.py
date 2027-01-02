@@ -2,7 +2,10 @@
 import asyncio
 import io
 import json
+import signal
 import socket
+import sys
+from pathlib import Path
 import struct
 import unittest
 
@@ -58,3 +61,34 @@ class TCPTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(json.loads(output.getvalue()), dict(
                 flow="new", start=10, sent=12, at=13, event="reply", backend="A"
             ))
+
+    async def test_quiesce_listener(self):
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            port = reservation.getsockname()[1]
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, str(Path(__file__).with_name("lb_tcp.py")), "serve",
+            "127.0.0.1", str(port), "--label", "A", stdout=asyncio.subprocess.PIPE,
+        )
+        try:
+            async with asyncio.timeout(5):
+                while True:
+                    try:
+                        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                        break
+                    except ConnectionRefusedError:
+                        await asyncio.sleep(0.02)
+                try:
+                    self.assertEqual(await exchange(reader, writer, 1), ("reply", "A"))
+                    process.send_signal(signal.SIGUSR1)
+                    self.assertEqual(await process.stdout.readline(), b"Listener closed\n")
+                    with self.assertRaises(ConnectionRefusedError):
+                        await asyncio.open_connection("127.0.0.1", port)
+                    self.assertEqual(await exchange(reader, writer, 1), ("reply", "A"))
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
+        finally:
+            if process.returncode is None:
+                process.terminate()
+            await process.wait()

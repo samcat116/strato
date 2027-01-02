@@ -3,6 +3,7 @@ import argparse
 import asyncio
 import json
 import math
+import signal
 import time
 from contextlib import suppress
 
@@ -97,8 +98,17 @@ async def main():
         server = await asyncio.start_server(
             lambda r, w: echo(r, w, args.label), args.host, args.port
         )
+        # In the Linux fixture SIGUSR1 models a graceful application shutdown.
+        # Stop listening but leave accepted sockets alive until clients finish.
+        stopped = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        loop.add_signal_handler(signal.SIGUSR1, stopped.set)
         async with server:
-            await server.serve_forever()
+            await stopped.wait()
+            server.close()
+            print("Listener closed", flush=True)
+            # Python 3.11 wait_closed may return before accepted sockets finish.
+            await asyncio.Event().wait()
     else:
         end = time.monotonic() + args.seconds
         await asyncio.gather(*(probe(args, flow, end) for flow in [*range(12), "new"]))

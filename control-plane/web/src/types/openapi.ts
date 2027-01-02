@@ -2243,6 +2243,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/load-balancers/{loadBalancerId}/backends/{backendId}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The load balancer's id. */
+                loadBalancerId: components["parameters"]["LoadBalancerID"];
+                /** @description The load balancer backend's id. */
+                backendId: components["parameters"]["LoadBalancerBackendID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a checked TCP backend after an observed offline interval
+         * @description Stop accepting new connections in the application first. Requires VM backends,
+         *     one shared backend port and a fresh online peer. Poll with the same generation
+         *     until 204. A 202 schedules no deletion. No TCP reset is sent.
+         */
+        post: operations["retireLoadBalancerBackend"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/floating-ip-pools": {
         parameters: {
             query?: never;
@@ -18679,6 +18706,38 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    retireLoadBalancerBackend: {
+        parameters: {
+            query: {
+                generation: number;
+                graceSeconds: number;
+            };
+            header?: never;
+            path: {
+                /** @description The load balancer's id. */
+                loadBalancerId: components["parameters"]["LoadBalancerID"];
+                /** @description The load balancer backend's id. */
+                backendId: components["parameters"]["LoadBalancerBackendID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Waiting for sufficient offline and peer health observations. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            204: components["responses"]["NoContent"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listFloatingIPPools: {
