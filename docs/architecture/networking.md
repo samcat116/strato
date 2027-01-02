@@ -414,9 +414,9 @@ The lost default route was measured on 2027-01-02 in the same lab.
 - Open translated connections survive a single Tayga restart, with a pause of
   about 1.7 s. Every gateway move resets them, also the move back.
 - The agent reports a lost default route after 0.9 to 1.0 s at the LAN site and
-  3.1 to 3.8 s at the BGP site. When its restart coincided with the loss, it took
-  16.9 s. At the LAN site, the gateway moves back about 68 s after the route
-  returns, without a gap.
+  3.1 to 3.8 s at the BGP site. When the agent restarted at the moment of the loss,
+  its report took 16.9 s of the 17.5 s gap. At the LAN site, the gateway moves back
+  about 68 s after the route returns, without a gap.
 - An agent that restarts while the route is missing keeps Tayga running. This was
   tested at the LAN site only.
 - If Tayga fails on both hosts, the gateway stays where it is. Native IPv6 and
