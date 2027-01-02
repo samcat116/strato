@@ -436,6 +436,25 @@ enum Telemetry {
             factory: factory)
     }
 
+    /// How long one step of a pass of ``AgentMaintenanceLoop`` took.
+    static func recordMaintenanceStage(_ stage: String, took: Duration, factory: (any MetricsFactory)? = nil) {
+        let label = "strato_maintenance_stage_duration_seconds"
+        let timer =
+            if let factory {
+                Timer(label: label, dimensions: [("stage", stage)], factory: factory)
+            } else {
+                Timer(label: label, dimensions: [("stage", stage)])
+            }
+        timer.recordSeconds(took.asSeconds)
+    }
+
+    /// How much later than planned a pass of ``AgentMaintenanceLoop`` started.
+    static func recordMaintenanceDelay(schedule: String, late: Duration, factory: (any MetricsFactory)? = nil) {
+        recordGauge(
+            label: "strato_maintenance_delay_seconds", dimensions: [("schedule", schedule)],
+            value: max(0, late.asSeconds), factory: factory)
+    }
+
     /// Observed-state reports that wait on this replica, over all agents.
     static func recordWaitingReports(
         count: Int, bytes: Int, oldestAge: Duration, factory: (any MetricsFactory)? = nil

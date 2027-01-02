@@ -68,7 +68,10 @@ into `launchAgent`. Bootstrap resolves `AgentRuntimeConfiguration` once; the
   plane also uses to pin the SPIRE server's identity.
 - **`WebSocketClient`** (actor, runtime target): WebSocketKit with a
   16 MiB max frame, inbound frames decoded and yielded into an `AsyncStream`
-  to preserve arrival order, and a connection-scoped 20s heartbeat.
+  to preserve arrival order, and a connection-scoped 20s heartbeat. It also
+  pings the control plane every 10 seconds, and an unanswered ping closes the
+  connection: a replica that lost its power or its network closes nothing, and
+  TCP alone would notice after about 15 minutes.
   Connection loss triggers `Agent.runReconnectLoop`: exponential backoff
   (1s → 30s cap, with jitter), re-registering on success; a
   registration-rejected error is terminal (the node's SPIRE identity is no

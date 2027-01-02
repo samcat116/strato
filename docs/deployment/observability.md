@@ -324,6 +324,8 @@ FROM hashed;
 | `strato_observed_reports_waiting_bytes` | gauge | — | Their size as they came in. Agents are disconnected at 256 MiB |
 | `strato_observed_reports_oldest_waiting_seconds` | gauge | — | How long the oldest of them has waited. Recorded whenever a report comes in or starts |
 | `strato_observed_reports_overload_total` | counter | `action` = `merged` \| `refused` | A report came in while an older one of the agent was still waiting. `merged`: it replaced the older one, which it covers. `refused`: there was no room, and the agent was disconnected and has to report again |
+| `strato_maintenance_delay_seconds` | gauge | `schedule` = `liveness` \| `sweeps` | How much later than planned the last pass of the replica's background work started. `liveness` marks silent agents offline, `sweeps` is everything else. Both are planned every 30 seconds; a value that stays above zero means that a pass takes longer than that |
+| `strato_maintenance_stage_duration_seconds` | timer | `stage` = `stale_agents`, `stuck_convergence`, … | How long each step of a pass took |
 | `control_plane_clock_offset_seconds` | gauge | — | Signed PostgreSQL-minus-replica wall-clock offset, emitted by every replica each maintenance tick. Warn beyond an absolute value of 1 second; destructive sweeps are fenced beyond 30 seconds |
 | `strato_volume_io_configured_limit_total` | gauge | `agent`, `dimension` = `iops` \| `bytes_per_second` | Sum of configured per-volume ceilings on the agent. Compare with the applied total; a mismatch means desired policy is not in force |
 | `strato_volume_io_applied_limit_total` | gauge | `agent`, `dimension` = `iops` \| `bytes_per_second` | Sum of ceilings the agent read back from libvirt |
@@ -685,7 +687,7 @@ Enabling traces only gets spans as far as the collector; see
   times. It ends long after the request's server span, which covers only the time
   until the `202`.
 - **The agent's work** on a request — see [Into the agent](#into-the-agent).
-- **Background work** — one root span per round of the agent maintenance loop,
+- **Background work** — one root span per round of each agent maintenance loop,
   webhook and SSF delivery, audit, IAM and session upkeep, and per message that an
   agent sends (`agent heartbeat`, `agent observed state`, …).
 - **`fluent.query`** — one client span per database query, with

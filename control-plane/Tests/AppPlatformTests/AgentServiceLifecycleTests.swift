@@ -1,3 +1,4 @@
+import Synchronization
 import Testing
 import Vapor
 import Fluent
@@ -119,6 +120,120 @@ final class AgentServiceLifecycleTests {
                 uniqueKeysWithValues: metrics.recorders.filter { $0.label == "strato_agent_up" }
                     .map { ($0.dimensions[0].1, $0.lastValue) })
             #expect(up == ["silent": 0, "late": 1, "prompt": 1])
+        }
+    }
+
+    @Test("when many hosts go silent without Valkey, one lookup is tried, and two replicas report each loss once")
+    func largeOutage() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Large Outage Org")
+            let organizationID = try organization.requireID()
+            try await WebhookSubscription(
+                organizationID: organizationID, projectID: nil, name: "presence", url: "https://example.com/hook",
+                eventTypes: [.agentDisconnected], signingSecret: app.secretsEncryption.encrypt("whsec_presence"),
+                createdByID: builder.createUser().requireID()
+            ).save(on: app.db)
+            let count = 2 * AgentMaintenanceLoop.staleAgentBatchSize + 20
+            for index in 0..<count {
+                _ = try await builder.createAgent(
+                    named: "silent-\(index)", status: .online, lastHeartbeat: Date().addingTimeInterval(-120),
+                    organizationScope: .organization(organizationID))
+            }
+            _ = try await builder.createAgent(
+                named: "talking", status: .online, lastHeartbeat: Date(),
+                organizationScope: .organization(organizationID))
+
+            let lookups = Mutex(0)
+            let gate = CoordinationFailureGate(
+                threshold: 1, cooldown: .zero, maxCooldown: .zero,
+                probe: {
+                    lookups.withLock { $0 += 1 }
+                    throw StoreUnavailableError()
+                })
+            _ = try? await gate.run(operation: "outage") { throw StoreUnavailableError() }
+            app.coordination = CoordinationService(
+                store: InMemoryCoordinationStore(), logger: app.logger, failureGate: gate)
+
+            let replicas = (0..<2).map { _ in AgentMaintenanceLoop(app: app, interval: .seconds(3600)) }
+            async let first: Void = replicas[0].checkStaleAgents()
+            async let second: Void = replicas[1].checkStaleAgents()
+            _ = await (first, second)
+            // What one replica skipped was in the other's hands.
+            #expect(try await Agent.query(on: app.db).filter(\.$status == .offline).count() == count)
+            #expect(try await Agent.query(on: app.db).filter(\.$status == .online).all().map(\.name) == ["talking"])
+            #expect(try await WebhookDelivery.query(on: app.db).count() == count)
+            #expect(lookups.withLock { $0 } <= 2)
+        }
+    }
+
+    @Test("a silent agent whose row is in use doesn't hold up the others, and is marked on the next pass")
+    func busySilentAgent() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Busy Row Org")
+            func agent(_ name: String) async throws -> UUID {
+                try await builder.createAgent(
+                    named: name, status: .online, lastHeartbeat: Date().addingTimeInterval(-120),
+                    organizationScope: .organization(organization.requireID())
+                ).requireID()
+            }
+            let busy = try await agent("busy")
+            let free = try await agent("free")
+            @Sendable func status(_ id: UUID) async throws -> AgentStatus? {
+                try await Agent.find(id, on: app.db)?.status
+            }
+
+            try await app.db.transaction { tx in
+                try await tx.requireSQL().raw("SELECT id FROM agents WHERE id = \(bind: busy) FOR UPDATE").run()
+                await app.agentMaintenance.checkStaleAgents()
+                #expect(try await status(free) == .offline)
+                #expect(try await status(busy) == .online)
+            }
+            await app.agentMaintenance.checkStaleAgents()
+            #expect(try await status(busy) == .offline)
+        }
+    }
+
+    @Test("silent agents are noticed while another sweep is stuck")
+    func livenessHasItsOwnSchedule() async throws {
+        // One connection holds the lock and one waits for it.
+        try await withTestApp(maxConnectionsPerEventLoop: 4) { app in
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Stuck Sweep Org")
+            let scope = OrganizationScope.organization(try organization.requireID())
+            let loop = AgentMaintenanceLoop(app: app, interval: .milliseconds(20))
+
+            @Sendable func noticeWhileSweepsWait() async throws {
+                _ = try await pollUntil {
+                    try await app.db.requireSQL().raw(
+                        """
+                        SELECT 1 FROM pg_locks
+                        WHERE NOT granted AND relation = 'ceph_clusters'::regclass
+                          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                        """
+                    ).first()
+                }
+                let agent = try await builder.createAgent(
+                    named: "silent", status: .online, lastHeartbeat: Date().addingTimeInterval(-120),
+                    organizationScope: scope)
+                _ = try await pollUntil {
+                    try await Agent.find(agent.requireID(), on: app.db)?.status == .offline ? true : nil
+                }
+            }
+
+            do {
+                try await app.db.transaction { tx in
+                    // The sweeps read this table, the liveness check doesn't.
+                    try await tx.requireSQL().raw("LOCK TABLE ceph_clusters IN ACCESS EXCLUSIVE MODE").run()
+                    await loop.start()
+                    try await noticeWhileSweepsWait()
+                }
+            } catch {
+                await loop.shutdown()
+                throw error
+            }
+            await loop.shutdown()
         }
     }
 

@@ -175,7 +175,7 @@ struct GuestExecSessionRenewalTests {
         }
     }
 
-    @Test("Renewal continues while the general maintenance actor is blocked on a database row")
+    @Test("Renewal continues while the general maintenance actor is blocked on a database lock")
     func delayedMaintenance() async throws {
         let app = try await Application.makeForTesting(maxConnectionsPerEventLoop: 4)
         let release = RenewalLatch()
@@ -188,16 +188,10 @@ struct GuestExecSessionRenewalTests {
             let sql = try #require(app.db as? any SQLDatabase)
             let leases = try await seed(count: 1, on: sql)
             _ = try attach(leases[0], to: app.guestExecSessionManager)
-            let builder = TestDataBuilder(db: app.db)
-            let organization = try await builder.createOrganization(name: "Renewal Org")
-            let agent = try await builder.createAgent(
-                named: "renewal-stale-agent", status: .online, lastHeartbeat: Date().addingTimeInterval(-120),
-                organizationScope: .organization(try organization.requireID()))
-            let agentID = try agent.requireID()
             holder = Task {
                 try await app.db.transaction { db in
                     let sql = try #require(db as? any SQLDatabase)
-                    _ = try await sql.raw("SELECT id FROM agents WHERE id = \(bind: agentID) FOR UPDATE").all()
+                    try await sql.raw("LOCK TABLE ceph_clusters IN ACCESS EXCLUSIVE MODE").run()
                     await locked.open()
                     await release.wait()
                 }
@@ -210,7 +204,7 @@ struct GuestExecSessionRenewalTests {
             repeat {
                 blocked =
                     try await sql.raw(
-                        "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'transactionid'"
+                        "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'relation'"
                     ).first(decoding: Count.self)?.count ?? 0 > 0
                 if !blocked { try await Task.sleep(for: .milliseconds(10)) }
             } while !blocked && ContinuousClock.now < deadline
@@ -231,7 +225,6 @@ struct GuestExecSessionRenewalTests {
                 if !renewed { try await Task.sleep(for: .milliseconds(10)) }
             } while !renewed && ContinuousClock.now < deadline
             #expect(renewed)
-            #expect(try await Agent.find(agentID, on: app.db)?.status == .online)
         } catch {
             await release.open()
             try? await holder?.value

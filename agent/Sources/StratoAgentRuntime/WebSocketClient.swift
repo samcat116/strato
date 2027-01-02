@@ -74,6 +74,15 @@ final class LockedWebSocket: Sendable {
 }
 
 actor WebSocketClient {
+    /// How often the agent asks the control plane for a sign of life. One that
+    /// is still unanswered when the next is due closes the connection, so a
+    /// replica that vanished without closing it is noticed after 10 to 20
+    /// seconds. Without this only TCP would notice, after about 15 minutes, and
+    /// the host would be offline until then. Together with a reconnect it has to
+    /// stay below the control plane's limit of 60 seconds without a heartbeat.
+    static let defaultPingInterval: TimeAmount = .seconds(10)
+
+    private let pingInterval: TimeAmount
     private var url: String
     private weak var agent: Agent?
     private let logger: Logger
@@ -111,8 +120,10 @@ actor WebSocketClient {
     init(
         url: String, agent: Agent, logger: Logger, tlsConfiguration: TLSConfiguration? = nil,
         spiffePinning: SPIFFEPeerPinning? = nil,
+        pingInterval: TimeAmount = defaultPingInterval,
         inboundContinuation: AsyncStream<ControlPlaneInboundFrame>.Continuation
     ) {
+        self.pingInterval = pingInterval
         self.url = url
         self.agent = agent
         self.logger = logger
@@ -179,6 +190,7 @@ actor WebSocketClient {
             let wsHolderRef = self.wsHolder
             let loggerRef = self.logger
             let inboundRef = self.inboundContinuation
+            let pingInterval = self.pingInterval
 
             // Fires once the connection is established (and, for wss://, the
             // control plane's pinned SPIFFE identity verified). Capture self
@@ -226,6 +238,7 @@ actor WebSocketClient {
                     }
                 }
 
+                ws.pingInterval = pingInterval
                 loggerRef.info("WebSocket connection established and ready")
 
                 // Resume to indicate successful connection

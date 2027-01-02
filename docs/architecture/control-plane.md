@@ -655,11 +655,21 @@ report gets a new field whose loss would matter, add it to
 
 ## Background work
 
-`AgentMaintenanceLoop` ticks every 30 seconds (injectable for tests). Each
-tick reads one instant from PostgreSQL, so a replica's wall clock cannot
-expire data early, then runs:
+`AgentMaintenanceLoop` runs two loops on every replica, each with a pass every
+30 seconds (injectable for tests), counted from the start of the last pass. One
+watches the agents: stale-agent detection (60-second heartbeat threshold) and
+fleet metrics. It never waits for the other, so a slow sweep doesn't keep a
+silent agent online.
 
-- stale-agent detection (60-second heartbeat threshold) and fleet metrics;
+Silent agents are looked up and marked 50 at a time. If Valkey doesn't answer,
+the pass stops asking and goes by the heartbeats in PostgreSQL. The write checks
+each heartbeat again against the database clock, so an agent that was heard in
+the meantime stays online. It skips rows that are locked, leaving them to the
+next pass, and only the replica whose write hit reports the loss.
+
+The other loop reads one instant from PostgreSQL per pass, so a replica's wall
+clock cannot expire data early, then runs:
+
 - pub/sub subscription re-arming;
 - the sweeps: stuck convergence, steady-state divergence, stranded volume
   attachments, Ceph image bases, live-migration deadlines, hosts that are

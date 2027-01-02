@@ -295,6 +295,9 @@ enum SiteNetworkAuthority {
     ) async -> Bool {
         guard let agentID = agent.id, canAuthorTopology(agent, at: instant) else { return false }
         do {
+            // Nearly every registration ends here. The agents of a site may come
+            // back all at once, so this must not make them wait for each other.
+            guard try await !Site.hasNetworkController(siteID, on: db) else { return false }
             // A second assignment can race the post-registration nudge.
             // Serialize with moves out of this site and manual designation.
             let site = try await db.transaction { tx -> Site? in
