@@ -165,16 +165,26 @@ extension NetworkServiceLinux: SecurityGroupActuator {
         (group.acls?.count ?? 0) >= mandatoryACLCounts[group.name, default: 0]
     }
 
+    /// Whether a port may join the group.
+    ///
+    /// The site's network controller writes the ACLs, and its release can be older
+    /// or newer than this host's. So another revision is no reason to refuse the
+    /// group, and only the ACL count of this release's own revision is known.
     static func hasMembershipACLs(_ group: OVNPortGroup) -> Bool {
-        guard isManaged(group.external_ids), hasRequiredACLCount(group),
-            let generation = group.external_ids?[generationKey].flatMap(Int64.init),
-            group.external_ids?[builderRevisionKey].flatMap(Int64.init) == SecurityGroupACLBuilder.aclSchemaRevision
+        guard isManaged(group.external_ids),
+            let generation = group.external_ids?[generationKey].flatMap(Int64.init), generation > 0,
+            let builderRevision = group.external_ids?[builderRevisionKey].flatMap(Int64.init)
         else { return false }
+        let ownRevision: Int64
         switch group.name {
-        case OVNNaming.dropPortGroupName: return generation >= SecurityGroupACLBuilder.dropGroupRevision
-        case OVNNaming.metadataDenyPortGroupName: return generation >= SecurityGroupACLBuilder.metadataDenyGroupRevision
-        default: return generation > 0
+        case OVNNaming.dropPortGroupName: ownRevision = SecurityGroupACLBuilder.dropGroupRevision
+        case OVNNaming.metadataDenyPortGroupName: ownRevision = SecurityGroupACLBuilder.metadataDenyGroupRevision
+        default: return true
         }
+        guard generation == ownRevision, builderRevision == SecurityGroupACLBuilder.aclSchemaRevision else {
+            return !(group.acls ?? []).isEmpty
+        }
+        return hasRequiredACLCount(group)
     }
     #endif
 

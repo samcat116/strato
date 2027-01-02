@@ -373,6 +373,24 @@ final class OVNTopologyHandoverFenceTests {
         }
     }
 
+    /// The site's network controller writes the ACLs, maybe in another release.
+    @Test("Ports join groups whose ACLs another release wrote", arguments: [-1, 1] as [Int64])
+    func membershipAcrossReleases(skew: Int64) {
+        func group(generation: Int64, builder: Int64?, acls: Int) -> OVNPortGroup {
+            var ids = ["strato-managed": "true", NetworkServiceLinux.generationKey: String(generation)]
+            ids[NetworkServiceLinux.builderRevisionKey] = builder.map { String($0) }
+            return OVNPortGroup(
+                name: OVNNaming.dropPortGroupName, acls: (0..<acls).map { _ in UUID().uuidString }, external_ids: ids)
+        }
+        let generation = SecurityGroupACLBuilder.dropGroupRevision
+        let builder = SecurityGroupACLBuilder.aclSchemaRevision
+        #expect(NetworkServiceLinux.hasMembershipACLs(group(generation: generation + skew, builder: builder, acls: 1)))
+        #expect(NetworkServiceLinux.hasMembershipACLs(group(generation: generation, builder: builder + skew, acls: 1)))
+        #expect(!NetworkServiceLinux.hasMembershipACLs(group(generation: generation + skew, builder: builder, acls: 0)))
+        #expect(!NetworkServiceLinux.hasMembershipACLs(group(generation: generation + skew, builder: nil, acls: 1)))
+        #expect(!NetworkServiceLinux.hasMembershipACLs(group(generation: generation, builder: builder, acls: 1)))
+    }
+
     // MARK: - Harness
 
     private func withNorthbound(_ body: (RealNorthbound) async throws -> Void) async throws {
