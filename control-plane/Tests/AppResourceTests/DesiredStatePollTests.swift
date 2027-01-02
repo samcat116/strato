@@ -448,7 +448,9 @@ struct DesiredStatePollTests {
     /// when one of them changes and the doorbell rings for it. No poll is parked yet to hear it (#2292).
     @Test("A doorbell that is delivered during an assembly isn't lost")
     func doorbellDuringAssembly() async throws {
-        try await withRunningPollApp { app, port in
+        // The lock and the poll that waits for it each hold a connection, and
+        // all of them can be on one event loop.
+        try await withRunningPollApp(maxConnectionsPerEventLoop: 4) { app, port in
             self.enableSPIRE(on: app)
             let agent = try await self.registerAgentRow(app: app, name: "poll-agent")
             app.desiredStatePollHoldWindow = .seconds(30)
@@ -476,7 +478,10 @@ struct DesiredStatePollTests {
                     try await Task.sleep(for: .milliseconds(5))
                     isWaiting =
                         try await sql.raw(
-                            "SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'sandboxes'::regclass"
+                            """
+                            SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'sandboxes'::regclass
+                                AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                            """
                         ).first() != nil
                 }
                 #expect(isWaiting)
@@ -692,8 +697,10 @@ struct DesiredStatePollTests {
 
 /// A real bound HTTP server, needed for the XFCC provenance check (which
 /// demands a loopback remote address).
-private func withRunningPollApp(_ test: (Application, Int) async throws -> Void) async throws {
-    try await withTestApp { app in
+private func withRunningPollApp(
+    maxConnectionsPerEventLoop: Int = 2, _ test: (Application, Int) async throws -> Void
+) async throws {
+    try await withTestApp(maxConnectionsPerEventLoop: maxConnectionsPerEventLoop) { app in
         app.desiredStatePollRandomUnit = { 1 }
         try await app.server.start(address: .hostname("127.0.0.1", port: 0))
 

@@ -402,10 +402,9 @@ extension DesiredStateAssembler {
             .sorted { $0.id < $1.id }
     }
 
-    /// Floating IPs (issue #344) the desired-state sync should carry, keyed by
-    /// the attached NIC's network name: each becomes a `dnat_and_snat` rule on
-    /// that network's router. Only attachments to VMs placed on `agentIDs` —
-    /// the hosts whose topology the receiving agent authors.
+    /// The load balancers of the given networks, by network. Every poll of a
+    /// site's controller reads them all, so the number of queries must not grow
+    /// with the number of load balancers (#2269).
     func desiredLoadBalancers(
         networkIDs: Set<UUID>, on db: any Database
     ) async throws -> [UUID: [DesiredLoadBalancer]] {
@@ -414,57 +413,21 @@ extension DesiredStateAssembler {
             .filter(\.$logicalNetwork.$id ~~ networkIDs)
             .sort(\.$id)
             .all()
-        var byNetwork: [UUID: [DesiredLoadBalancer]] = [:]
-        var gatewaysByNetwork: [UUID: String?] = [:]
-        for row in rows {
-            guard let loadBalancerID = row.id else { continue }
-            let listeners = try await LoadBalancerListener.query(on: db)
-                .filter(\.$loadBalancer.$id == loadBalancerID)
+        let ids = rows.compactMap(\.id)
+        guard !ids.isEmpty else { return [:] }
+        let listeners = Dictionary(
+            grouping: try await LoadBalancerListener.query(on: db)
+                .filter(\.$loadBalancer.$id ~~ ids)
                 .sort(\.$port)
                 .sort(\.$id)
-                .all()
-            let backendRows = try await LoadBalancerBackend.query(on: db)
-                .filter(\.$loadBalancer.$id == loadBalancerID)
-                .sort(\.$id)
-                .all()
-            var backends: [DesiredLoadBalancerBackend] = []
-            for backend in backendRows {
-                guard let backendID = backend.id else { continue }
-                if let address = backend.address {
-                    backends.append(DesiredLoadBalancerBackend(id: backendID, ipAddress: address))
-                    continue
-                }
-                guard let interfaceID = backend.$interface.id,
-                    let interface = try await VMNetworkInterface.query(on: db)
-                        .filter(\.$id == interfaceID)
-                        .with(\.$addresses)
-                        .first(),
-                    interface.detachGeneration == nil,
-                    let address = interface.ipv4Address?.address
-                else {
-                    // A NIC that is being detached leaves the desired OVN set
-                    // now. Its backend goes with the NIC's row, once the agent
-                    // confirms the detach.
-                    continue
-                }
-                let backendNetworkID = interface.logicalNetworkID
-                let healthCheckSourceIP: String?
-                if let cached = gatewaysByNetwork[backendNetworkID] {
-                    healthCheckSourceIP = cached
-                } else {
-                    let gateway = try await LogicalNetwork.find(backendNetworkID, on: db)?.gateway
-                    gatewaysByNetwork[backendNetworkID] = gateway
-                    healthCheckSourceIP = gateway
-                }
-                backends.append(
-                    DesiredLoadBalancerBackend(
-                        id: backendID,
-                        ipAddress: address,
-                        vmId: interface.$vm.id,
-                        nicIndex: interface.orderIndex,
-                        networkId: backendNetworkID,
-                        healthCheckSourceIP: healthCheckSourceIP))
-            }
+                .all(),
+            by: \.$loadBalancer.id)
+        let backends = Dictionary(
+            grouping: try await reachableBackends(ofLoadBalancers: ids, on: db), by: \.loadBalancerID)
+
+        var byNetwork: [UUID: [DesiredLoadBalancer]] = [:]
+        for row in rows {
+            guard let loadBalancerID = row.id else { continue }
             let desired = DesiredLoadBalancer(
                 id: loadBalancerID,
                 name: row.name,
@@ -477,18 +440,49 @@ extension DesiredStateAssembler {
                     timeoutSeconds: row.healthCheckTimeoutSeconds,
                     successThreshold: row.healthCheckSuccessThreshold,
                     failureThreshold: row.healthCheckFailureThreshold),
-                listeners: listeners.compactMap { listener in
+                listeners: (listeners[loadBalancerID] ?? []).compactMap { listener in
                     listener.id.map {
                         DesiredLoadBalancerListener(
                             id: $0, port: listener.port, backendPort: listener.backendPort)
                     }
                 },
-                backends: backends)
+                backends: (backends[loadBalancerID] ?? []).map(\.desired))
             byNetwork[row.$logicalNetwork.id, default: []].append(desired)
         }
         return byNetwork
     }
 
+    /// A NIC that is being detached leaves the desired OVN set now. Its backend
+    /// goes with the NIC's row, once the agent confirms the detach.
+    private func reachableBackends(
+        ofLoadBalancers ids: [UUID], on db: any Database
+    ) async throws -> [ReachableBackend] {
+        try await db.requireSQL().raw(
+            """
+            SELECT b.id, b.load_balancer_id, b.address, NULL::uuid AS vm_id, NULL::bigint AS order_index,
+                NULL::uuid AS network_id, NULL::text AS gateway
+            FROM load_balancer_backends b
+            WHERE b.load_balancer_id = ANY(\(bind: ids)) AND b.address IS NOT NULL
+            UNION ALL
+            SELECT b.id, b.load_balancer_id, a.address, n.vm_id, n.order_index, n.logical_network_id, w.gateway
+            FROM load_balancer_backends b
+            JOIN vm_network_interfaces n ON n.id = b.interface_id AND n.detach_generation IS NULL
+            JOIN logical_networks w ON w.id = n.logical_network_id
+            CROSS JOIN LATERAL (
+                SELECT address FROM vm_interface_addresses
+                WHERE interface_id = n.id AND family = \(bind: IPFamily.ipv4.protocolValue)
+                LIMIT 1
+            ) a
+            WHERE b.load_balancer_id = ANY(\(bind: ids)) AND b.address IS NULL
+            ORDER BY id
+            """
+        ).all(decoding: ReachableBackend.self)
+    }
+
+    /// Floating IPs (issue #344) the desired-state sync should carry, keyed by
+    /// the attached NIC's network name: each becomes a `dnat_and_snat` rule on
+    /// that network's router. Only attachments to VMs placed on `agentIDs` —
+    /// the hosts whose topology the receiving agent authors.
     func desiredFloatingIPs(
         forAgentIDs agentIDs: Set<String>, networkIDs: Set<UUID>, on db: any Database
     ) async throws -> [UUID: [DesiredFloatingIP]] {
@@ -560,6 +554,31 @@ private struct AttachedFloatingIP: Decodable {
         case vmID = "vm_id"
         case orderIndex = "order_index"
         case logicalIP = "logical_ip"
+    }
+}
+
+private struct ReachableBackend: Decodable {
+    let id: UUID
+    let loadBalancerID: UUID
+    let address: String
+    /// Only for a NIC.
+    let vmID: UUID?
+    let orderIndex: Int?
+    let networkID: UUID?
+    let gateway: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, address, gateway
+        case loadBalancerID = "load_balancer_id"
+        case vmID = "vm_id"
+        case orderIndex = "order_index"
+        case networkID = "network_id"
+    }
+
+    var desired: DesiredLoadBalancerBackend {
+        DesiredLoadBalancerBackend(
+            id: id, ipAddress: address, vmId: vmID, nicIndex: orderIndex, networkId: networkID,
+            healthCheckSourceIP: gateway)
     }
 }
 
