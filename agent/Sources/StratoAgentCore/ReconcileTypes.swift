@@ -417,6 +417,8 @@ public struct ReconcileWorkItem: Sendable {
     public let steps: [ReconcileStep]
     /// What the control plane asked for.
     public let target: ReconcileTarget
+    /// A moving volume still has to grow under its current owner's lane.
+    var resizeHolder: String?
     /// What this host will have applied for the workload's edges once this item
     /// completes (STR-151), or nil when there is nothing to record.
     ///
@@ -484,6 +486,7 @@ public struct ReconcileWorkItem: Sendable {
         case .sandbox: return ["sandbox/" + id]
         case .volume:
             var keys = ["volume/" + id]
+            if let resizeHolder { keys.append(resizeHolder) }
             if let desiredVolume, desiredVolume.hasSource, desiredVolume.source.hasSourceVolumeID {
                 let sourceVolumeId = desiredVolume.source.sourceVolumeID
                 keys.append(Self.lane(kind: .volume, id: sourceVolumeId))

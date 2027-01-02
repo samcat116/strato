@@ -149,7 +149,7 @@ public struct LiveMigrationFreeze: Sendable, Equatable {
 
     public static let none = LiveMigrationFreeze()
 
-    func covers(_ item: ReconcileWorkItem) -> Bool {
+    public func covers(_ item: ReconcileWorkItem) -> Bool {
         if item.kind == .volume, contains(item.id, in: volumeIds) { return true }
         // A volume or snapshot item that needs a VM to itself names that VM as
         // one of its lanes.

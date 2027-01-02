@@ -260,9 +260,15 @@ extension Reconciler {
         tombstones: [DesiredWorkloadTombstone] = [],
         clearableFailures: [String: Int64] = [:]
     ) -> ReconcilePlan {
-        planCore(
+        var plan = planCore(
             desired: desired, tombstones: tombstones, present: present, lastApplied: lastApplied,
             clearableFailures: clearableFailures)
+        for index in plan.items.indices where plan.items[index].steps.contains(.resize) {
+            if case .managed(let facts) = present[plan.items[index].id] {
+                plan.items[index].resizeHolder = facts.attachedVMId
+            }
+        }
+        return plan
     }
 
     /// Compute the snapshot-artifact convergence plan for one sync (STR-150).

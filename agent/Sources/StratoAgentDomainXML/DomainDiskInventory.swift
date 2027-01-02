@@ -33,11 +33,13 @@ public struct DomainDisk: Sendable, Equatable {
     /// `<source protocol='…'>` of a `type='network'` disk — `rbd` for a Ceph
     /// volume — and nil for every local disk.
     public let sourceProtocol: String?
+    /// Network source identity, including the RBD pool and namespace.
+    public let sourceName: String?
 
     public init(
         target: String, bus: String? = nil, type: String? = nil, device: String? = nil,
         sourceFile: String? = nil, serial: String? = nil, driverType: String? = nil,
-        readonly: Bool = false, sourceProtocol: String? = nil
+        readonly: Bool = false, sourceProtocol: String? = nil, sourceName: String? = nil
     ) {
         self.target = target
         self.bus = bus
@@ -48,6 +50,7 @@ public struct DomainDisk: Sendable, Equatable {
         self.driverType = driverType
         self.readonly = readonly
         self.sourceProtocol = sourceProtocol
+        self.sourceName = sourceName
     }
 
     /// The volume this disk realizes, read back from its serial, or nil for a
@@ -217,6 +220,7 @@ private final class DiskCollector: NSObject, XMLParserDelegate {
     private var serial: String?
     private var driverType: String?
     private var readonly = false
+    private var sourceName: String?
     private var sourceProtocol: String?
     private var inDisk = false
     /// Character data of the `<serial>` currently open, if any. Accumulated
@@ -240,6 +244,7 @@ private final class DiskCollector: NSObject, XMLParserDelegate {
             serial = nil
             driverType = nil
             readonly = false
+            sourceName = nil
             sourceProtocol = nil
             return
         }
@@ -250,6 +255,7 @@ private final class DiskCollector: NSObject, XMLParserDelegate {
             bus = attributes["bus"]
         case "source":
             sourceFile = attributes["file"]
+            sourceName = attributes["name"]
             sourceProtocol = attributes["protocol"]
         case "driver": driverType = attributes["type"]
         case "readonly": readonly = true
@@ -284,7 +290,7 @@ private final class DiskCollector: NSObject, XMLParserDelegate {
                 DomainDisk(
                     target: target, bus: bus, type: type, device: device, sourceFile: sourceFile,
                     serial: serial, driverType: driverType, readonly: readonly,
-                    sourceProtocol: sourceProtocol))
+                    sourceProtocol: sourceProtocol, sourceName: sourceName))
         }
     }
 }

@@ -523,6 +523,7 @@ extension Agent {
         if let storageBackends {
             do {
                 let inventory = try await storageBackends.localInventory()
+                let holders = recordedVolumeAttachments()
                 for (volumeId, attachment) in inventory {
                     if configuration.simulation?.enabled != true {
                         if case .file(let file) = attachment.value {
@@ -536,8 +537,12 @@ extension Agent {
                     }
                     if volumeCommittedSizes[volumeId] == nil {
                         let info = try await storageBackends.localVolumeInfo(attachment: attachment)
-                        volumeSizes[volumeId] = info.virtualSize
-                        volumeCommittedSizes[volumeId] = max(0, info.virtualSize)
+                        // Capacity inventory knows the image size only. Leave
+                        // attached devices to volumeVirtualSize for live read-back.
+                        if holders[volumeId] == nil, volumeSizes[volumeId] == nil {
+                            volumeSizes[volumeId] = info.virtualSize
+                        }
+                        volumeCommittedSizes[volumeId] = max(volumeCommittedSizes[volumeId] ?? 0, info.virtualSize)
                     }
                 }
                 volumeCommittedSizes = volumeCommittedSizes.filter { inventory[$0.key] != nil }
