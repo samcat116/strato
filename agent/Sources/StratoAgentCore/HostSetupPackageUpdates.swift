@@ -33,7 +33,7 @@ struct HostPackageUpdate: Equatable, Sendable {
     let installed: String
     let available: String
     /// Whether a security update is among the versions in between.
-    let fixesSecurity: Bool
+    var fixesSecurity: Bool
 }
 
 extension HostSetupPlanner {
@@ -47,10 +47,11 @@ extension HostSetupPlanner {
         var updates = await host.packageUpdates(
             for: HostNetworkService.all.flatMap(\.entry.packages).map(\.name))
         var unlisted: [HostPackageUpdate] = []
-        for update in await unlistedPackageUpdates() {
+        for var update in await unlistedPackageUpdates() {
             if let known = updates.firstIndex(where: { $0.name == update.name }) {
                 guard await host.isVersion(updates[known].available, olderThan: update.available) else { continue }
-                updates.remove(at: known)
+                // It has the fixes of the versions before it.
+                update.fixesSecurity = updates.remove(at: known).fixesSecurity
             }
             unlisted.append(update)
         }

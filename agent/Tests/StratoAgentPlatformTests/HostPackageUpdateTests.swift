@@ -45,8 +45,9 @@ struct HostPackageUpdateTests {
             var policies: [Bool] = []
         }
 
-        init() throws {
+        init(missing package: String? = nil) throws {
             var setup = try HostSetupTestHost()
+            if let package { setup.packages.remove(package) }
             try setup.bringUpToDate()
             setup.aptPlan = nil
             self.setup = setup
@@ -311,6 +312,29 @@ struct HostPackageUpdateTests {
                 "apt-get -q update", Self.apt + "--only-upgrade --download-only ovn-host ovn-common",
                 Self.apt + "--only-upgrade ovn-host ovn-common",
             ])
+    }
+
+    @Test("An update from Strato's source in place of Ubuntu's security update is one too")
+    func packageSourceFixesSecurity() async throws {
+        let packages = try hostWithSource()
+        defer { packages.setup.remove() }
+        packages.offer(["ovn-host": "26.03.1-0", "ovn-common": "26.03.1-0"])
+        let change = try #require(try await packages.plan().changes.last)
+        #expect(change.fixesSecurity)
+        #expect(
+            change.summary
+                == "Install a security update of OVN: 26.03.0-2 to \(Self.fromStrato), from Strato's package source.")
+    }
+
+    @Test("Where the central service runs, the plan says that a missing OVN package updates it too")
+    func missingPackage() async throws {
+        let packages = try PackageHost(missing: "ovn-host")
+        defer { packages.setup.remove() }
+        try packages.setup.write("VERSION_CODENAME=resolute\n", to: "/etc/os-release")
+        packages.change { ($0.packages["ovn-host"], $0.packages["ovn-central"]) = (nil, ["26.03.0-2"]) }
+        let change = try #require(try await packages.plan().changes.first { $0.id == "packages" })
+        #expect(change.needsOperator)
+        #expect(change.interrupts.hasPrefix("This also updates ovn-central, ovn-common."))
     }
 
     @Test("Without a connection to the source, Strato goes on and an operator's update fails before it starts")

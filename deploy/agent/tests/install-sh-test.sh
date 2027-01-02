@@ -502,6 +502,17 @@ NOT_UPDATED="$(
 )"
 check "a second run doesn't update what VMs' networks run on" "frr-pythontools ovn-common ovn-host" \
   "$(printf '%s\n' "$NOT_UPDATED" | tr ' ' '\n' | grep -E '^(ovn|openvswitch|frr)' | sort | xargs)"
+# ovn_install <what apt returns for the installed version>
+ovn_install() (
+  # shellcheck disable=SC2034  # read by install_deps, sourced from install.sh
+  INSTALL_DEPS=1
+  eval "apt-get() { [ \"\$2\" != --simulate ] || return $1; echo \"\$*\"; }"
+  dpkg-query() { echo 26.03.0-2; }
+  package_installed() { [ "$1" = ovn-common ]; }
+  install_deps | tr ' ' '\n' | grep '^ovn' | sort -u | xargs
+)
+check "a host with OVN's central service gets ovn-host in the same version" "ovn-host=26.03.0-2" "$(ovn_install 0)"
+check "or in the one that apt has" ovn-host "$(ovn_install 100)"
 check "and does update the rest, as before" socat "$(printf '%s\n' "$NOT_UPDATED" | tr ' ' '\n' | grep -x socat)"
 
 # --- upgrade_spire_agent -----------------------------------------------------

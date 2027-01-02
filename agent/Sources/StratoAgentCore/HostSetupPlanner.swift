@@ -204,6 +204,11 @@ public struct HostSetupPlanner {
             if case .possible(let others, _) = simulation { updated += others }
         }
         let names = missing.map(\.name)
+        // Once apt knows Strato's source, these come along: they need each other in
+        // the same version.
+        if names.contains(where: { HostPackageSource.versions[$0] != nil }) {
+            updated += await unlistedPackageUpdates().map(\.name).filter { !updated.contains($0) }
+        }
         let brought = HostSoftwareCatalog.document.software.filter { entry in
             entry.provisioning == .apt && enabled.contains(entry.installWhen)
                 && entry.packages.contains { names.contains($0.name) }

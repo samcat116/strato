@@ -1270,12 +1270,19 @@ apt_packages() {
 
 install_deps() {
   [ "$INSTALL_DEPS" -eq 1 ] || { log "Skipping package install (--no-deps)"; return 0; }
-  local pkgs
+  local pkgs ovn=""
+  # OVN's packages need each other in the same version. Where the site's central
+  # service runs already, a newer one from Strato's source would update that too.
+  if package_installed ovn-common; then
+    ovn="$(dpkg-query -W -f '${Version}' ovn-common)"
+    apt-get -q --simulate install "ovn-host=$ovn" >/dev/null 2>&1 || ovn=""
+  fi
   # apt would update the ones that are there, and VMs can notice that for these.
   # `strato-agent host setup` does it with more care.
   mapfile -t pkgs < <(apt_packages | grep -vx cephadm | while read -r pkg; do
     case "$pkg" in
-      ovn-* | openvswitch-* | frr*) package_installed "$pkg" || echo "$pkg" ;;
+      ovn-*) package_installed "$pkg" || echo "$pkg${ovn:+=$ovn}" ;;
+      openvswitch-* | frr*) package_installed "$pkg" || echo "$pkg" ;;
       *) echo "$pkg" ;;
     esac
   done)
