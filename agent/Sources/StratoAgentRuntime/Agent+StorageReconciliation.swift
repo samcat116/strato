@@ -639,7 +639,9 @@ extension Agent {
         guard let current = try? await backend.volumeInfo(attachment: disk).virtualSize, current >= 0 else {
             throw ConvergenceError.blocked("cannot read the current size of volume \(item.id)")
         }
-        volumeSizes[item.id] = current
+        // A matching backing size alone must not clear a failed live
+        // read-back on the next plan.
+        if live == nil || current != desired.sizeBytes { volumeSizes[item.id] = current }
         if desired.storage == .local {
             volumeCommittedSizes[item.id] = max(current, volumeCommittedSizes[item.id] ?? 0)
         }
@@ -665,16 +667,19 @@ extension Agent {
         guard !(await liveMigrationFreeze()).covers(item) else {
             throw ConvergenceError.blocked("volume growth is waiting for live migration")
         }
-        // Retain the admitted promise even on an ambiguous RPC timeout. A
-        // retry probes the actual size and does not charge the delta twice.
-        if desired.storage == .local {
-            volumeCommittedSizes[item.id] = max(desired.sizeBytes, volumeCommittedSizes[item.id] ?? 0)
+        // Keep a provisional claim through preflight. Only transfer it to
+        // the durable disk promise once a write can have an uncertain result.
+        let willWrite: @Sendable () async -> Void = {
+            if desired.storage == .local {
+                await self.commitVolumeGrowth(item.id, bytes: desired.sizeBytes)
+            }
         }
         if let live {
             try await live.service.growDisk(
                 vmId: live.vmId, volumeId: item.id, attachment: disk,
-                backing: current, requested: desired.sizeBytes)
+                backing: current, requested: desired.sizeBytes, willWrite: willWrite)
         } else {
+            await willWrite()
             try await backend.resizeVolume(attachment: disk, newSizeBytes: desired.sizeBytes)
         }
         let observed = try await backend.volumeInfo(attachment: disk).virtualSize
@@ -682,6 +687,10 @@ extension Agent {
         guard observed == desired.sizeBytes else {
             throw ConvergenceError.blocked("volume \(item.id) has not reached its requested size")
         }
+    }
+
+    private func commitVolumeGrowth(_ id: String, bytes: Int64) {
+        volumeCommittedSizes[id] = max(bytes, volumeCommittedSizes[id] ?? 0)
     }
 
     /// Puts a volume back to one of its snapshots (STR-12). The work item holds

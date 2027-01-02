@@ -75,6 +75,12 @@ struct LiveVolumeGrowthTests {
         }
     }
 
+    @Test("Cold recovery requires the live device to confirm a completed backing write")
+    func coldRecovery() throws {
+        #expect(throws: ConvergenceError.self) { try LiveVolumeGrowth.confirmedSize(backing: 4096, live: 1024) }
+        #expect(try LiveVolumeGrowth.confirmedSize(backing: 4096, live: 4096) == 4096)
+    }
+
     @Test("An unconfirmed write cannot report success")
     func unconfirmed() async {
         await #expect(throws: ConvergenceError.self) {

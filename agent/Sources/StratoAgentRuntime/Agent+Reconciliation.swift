@@ -506,7 +506,8 @@ extension Agent: ReconcileActuator {
         var presence: [String: VolumePresence] = [:]
         for (volumeId, disk) in inventory {
             let attachment = attachments[volumeId]
-            let sizeBytes = await volumeVirtualSize(volumeId: volumeId, attachment: disk)
+            let sizeBytes = await volumeVirtualSize(
+                volumeId: volumeId, attachment: disk, vmId: attachments[volumeId]?.vmId)
             let appliedLimits: VolumeIOLimits?
             var observedRate: VolumeIOObservedRate?
             let attachedHypervisor = attachment.flatMap {
@@ -595,7 +596,8 @@ extension Agent: ReconcileActuator {
                         + error.localizedDescription)
             }
             guard let disk = found else { continue }
-            let sizeBytes = await volumeVirtualSize(volumeId: volumeId, attachment: disk)
+            let sizeBytes = await volumeVirtualSize(
+                volumeId: volumeId, attachment: disk, vmId: attachments[volumeId]?.vmId)
             let restoredGeneration = desired.hasRestore ? await volumeRestoredGeneration(desired) : nil
             facts[volumeId] = ObservedVolumeFacts(
                 attachment: disk, sizeBytes: sizeBytes, attachedVMId: attachments[volumeId]?.vmId,
@@ -716,15 +718,22 @@ extension Agent: ReconcileActuator {
     /// a guess. What nil must *not* do is pass silently — an item that runs no
     /// steps records its generation as applied, which is how an unreadable
     /// volume used to report a grow it never attempted as converged (STR-199).
-    func volumeVirtualSize(volumeId: String, attachment: DiskAttachment) async -> Int64? {
+    func volumeVirtualSize(volumeId: String, attachment: DiskAttachment, vmId: String?) async -> Int64? {
         if let cached = volumeSizes[volumeId] { return cached }
         guard let storageBackends else { return nil }
         do {
             let storage = desiredVolumeStates[volumeId]?.storage ?? .local
             let storageBackend = try await storageBackends.backend(for: storage)
             let info = try await storageBackend.volumeInfo(attachment: attachment)
-            volumeSizes[volumeId] = info.virtualSize
-            return info.virtualSize
+            let size: Int64
+            if let vmId, let service = getHypervisorServiceForVM(vmId: vmId) as? LibvirtService {
+                size = try await service.confirmedDiskSize(
+                    vmId: vmId, volumeId: volumeId, attachment: attachment, backing: info.virtualSize)
+            } else {
+                size = info.virtualSize
+            }
+            volumeSizes[volumeId] = size
+            return size
         } catch {
             logger.debug(
                 "Could not read volume size; leaving its size unconverged",

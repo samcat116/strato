@@ -1966,9 +1966,27 @@ actor LibvirtService: HypervisorService {
         return try LiveVolumeGrowth.isLive(try await state(of: dom, vmId: vmId))
     }
 
-    func growDisk(vmId: String, volumeId: String, attachment: DiskAttachment, backing: Int64, requested: Int64)
-        async throws
+    /// A cold cache may be recovering a completed backing write whose
+    /// live read-back was interrupted. Confirm both before reporting it.
+    func confirmedDiskSize(vmId: String, volumeId: String, attachment: DiskAttachment, backing: Int64)
+        async throws -> Int64
     {
+        let dom = try await domain(vmId)
+        guard try LiveVolumeGrowth.isLive(try await state(of: dom, vmId: vmId)) else { return backing }
+        let target = try LiveVolumeGrowth.target(
+            volumeId: volumeId, attachment: attachment,
+            disks: try await domainDisks(dom, vmId: vmId), requireWritable: false)
+        let capacity = try await call("libvirt-block-info", vmId: vmId, seconds: StageBudget.statusQuerySeconds) {
+            client, deadline in
+            try await client.domainGetBlockInfo(dom: dom, path: target, flags: 0, deadline: deadline).capacity
+        }
+        return try LiveVolumeGrowth.confirmedSize(backing: backing, live: capacity)
+    }
+
+    func growDisk(
+        vmId: String, volumeId: String, attachment: DiskAttachment, backing: Int64, requested: Int64,
+        willWrite: @escaping @Sendable () async -> Void
+    ) async throws {
         try await perform("grow-disk", vmId: vmId) {
             let dom = try await domain(vmId)
             guard try LiveVolumeGrowth.isLive(try await state(of: dom, vmId: vmId)) else {
@@ -1989,6 +2007,7 @@ actor LibvirtService: HypervisorService {
                             dom: dom, path: target, flags: 0, deadline: deadline).capacity
                     },
                     resize: { bytes, flags in
+                        await willWrite()
                         try await client.domainBlockResize(
                             dom: dom, disk: target, size: bytes, flags: flags, deadline: deadline)
                     })

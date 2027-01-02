@@ -12,12 +12,15 @@ enum LiveVolumeGrowth {
         }
     }
 
-    static func target(volumeId: String, attachment: DiskAttachment, disks: [DomainDisk]) throws -> String {
+    static func target(
+        volumeId: String, attachment: DiskAttachment, disks: [DomainDisk], requireWritable: Bool = true
+    ) throws -> String {
         let matches = disks.filter { $0.volumeId == volumeId.lowercased() }
         guard matches.count == 1, let disk = matches.first, disk.device == "disk",
-            !disk.readonly, !disk.target.isEmpty, disks.filter({ $0.target == disk.target }).count == 1
+            (!requireWritable || !disk.readonly), !disk.target.isEmpty,
+            disks.filter({ $0.target == disk.target }).count == 1
         else {
-            throw ConvergenceError.blocked("cannot identify a unique writable disk for volume \(volumeId)")
+            throw ConvergenceError.blocked("cannot identify an eligible disk for volume \(volumeId)")
         }
         switch attachment.value {
         case .file(let file) where disk.type == "file" && disk.sourceFile == file.path
@@ -29,6 +32,13 @@ enum LiveVolumeGrowth {
         default:
             throw ConvergenceError.blocked("live disk source does not match volume \(volumeId)")
         }
+    }
+
+    static func confirmedSize(backing: Int64, live: UInt64) throws -> Int64 {
+        guard backing > 0, UInt64(backing) == live else {
+            throw ConvergenceError.blocked("live and backing disk capacities disagree")
+        }
+        return backing
     }
 
     /// The caller holds both reconciliation lanes. On older daemons the
@@ -47,9 +57,7 @@ enum LiveVolumeGrowth {
         guard requested >= backing, bytes >= current else {
             throw ConvergenceError.unsupported("refusing to shrink a live volume")
         }
-        guard current == UInt64(backing) else {
-            throw ConvergenceError.blocked("live and backing disk capacities disagree")
-        }
+        _ = try confirmedSize(backing: backing, live: current)
         if current == bytes { return }
         // VIR_DOMAIN_BLOCK_RESIZE_BYTES, plus EXTEND from libvirt 12.3.
         try await resize(bytes, version >= 12_003_000 ? 5 : 1)
