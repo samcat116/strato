@@ -109,8 +109,9 @@ final class OVNPassReadsTests {
             let manager = try await northbound.manager()
             let on = projects(2)
             let off = DesiredNetworkState(
-                networkId: validatedProtocolUUID(on[1].networkID), name: on[1].name, subnet: on[1].subnet, gateway: on[1].gateway,
-                routerKey: on[1].routerKey, externalAccess: true, dhcpEnabled: false, generation: 2)
+                networkId: validatedProtocolUUID(on[1].networkID), name: on[1].name, subnet: on[1].subnet,
+                gateway: on[1].gateway, routerKey: on[1].routerKey, externalAccess: true, dhcpEnabled: false,
+                generation: 2)
             await agent.withSharedPassReads {
                 #expect(await agent.convergeDHCP(for: [on[0], off]).isEmpty)
                 #expect(await other.convergeDHCP(for: [on[1]]).isEmpty)
