@@ -214,7 +214,7 @@ struct CurrentSchemaBaselineTests {
             // #2330 adds three columns.
             // #2274 adds one agents column.
             #expect(upgradedCounts.tables == 109)
-            #expect(upgradedCounts.columns == 1464)
+            #expect(upgradedCounts.columns == 1465)
             #expect(upgradedCounts.constraints == 564)
             #expect(upgradedCounts.indexes == 392)
             #expect(upgradedCounts.enums == baselineCounts.enums)

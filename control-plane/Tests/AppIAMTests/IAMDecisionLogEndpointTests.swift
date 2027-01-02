@@ -60,13 +60,15 @@ final class IAMDecisionLogEndpointTests {
         nodeType: IAMNodeType? = .virtualMachine,
         decision: String = "allow",
         tier: String? = "policy",
+        itemCount: Int = 1,
         age: TimeInterval = 0
     ) async throws -> IAMDecisionLog {
         let entry = IAMDecisionLog()
         entry.subject = UUID().uuidString
         entry.action = action
         entry.nodeType = nodeType?.rawValue
-        entry.nodeID = nodeType == nil ? nil : UUID()
+        entry.nodeID = nodeType == nil || itemCount > 1 ? nil : UUID()
+        entry.itemCount = itemCount
         entry.decision = decision
         entry.tier = tier
         entry.path = "/api/vms"
@@ -113,7 +115,7 @@ final class IAMDecisionLogEndpointTests {
     @Test("A system admin lists decision rows newest first, including node-less credential refusals")
     func listsNewestFirst() async throws {
         try await withApp { app, fixture in
-            try await insert(app, action: "vm:read", age: 3600)
+            try await insert(app, action: "vm:read", itemCount: 25, age: 3600)
             try await insert(app, action: "vm:delete", decision: "deny", tier: "default-deny", age: 60)
             try await insert(
                 app, action: nil, nodeType: nil, decision: "credential_restricted",
@@ -131,6 +133,8 @@ final class IAMDecisionLogEndpointTests {
                     #expect(rows.map(\.decision) == ["credential_restricted", "deny", "allow"])
                     let vm = IAMNodeType.virtualMachine.rawValue
                     #expect(rows.map(\.nodeType) == [nil, vm, vm])
+                    #expect(rows.map(\.itemCount) == [1, 1, 25])
+                    #expect(rows.map { $0.nodeID == nil } == [true, false, true])
                 })
         }
     }
@@ -214,10 +218,11 @@ final class IAMDecisionLogEndpointTests {
     @Test("The summary buckets decisions by canonical action, verdict, and tier")
     func summaryBuckets() async throws {
         try await withApp { app, fixture in
-            try await insert(app, action: "vm:read")
-            try await insert(app, action: "vm:read")
-            try await insert(
-                app, action: "vm:start", decision: "deny", tier: "policy")
+            // Two single checks are more rows than one list, but fewer decisions.
+            try await insert(app, action: "vm:read", itemCount: 25)
+            for _ in 0..<2 {
+                try await insert(app, action: "vm:start", decision: "deny", tier: "policy")
+            }
 
             try await app.test(
                 .GET, "/api/iam/decision-logs/summary",
@@ -231,9 +236,9 @@ final class IAMDecisionLogEndpointTests {
                     #expect(buckets.count == 2)
                     // Largest bucket first.
                     #expect(buckets.first?.action == "vm:read")
-                    #expect(buckets.first?.count == 2)
+                    #expect(buckets.first?.count == 25)
                     let blocked = buckets.first { $0.action == "vm:start" }
-                    #expect(blocked?.count == 1)
+                    #expect(blocked?.count == 2)
                     #expect(blocked?.decision == "deny")
                     #expect(blocked?.tier == "policy")
                 })

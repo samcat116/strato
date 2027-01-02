@@ -28,6 +28,8 @@ struct IAMDecisionLogController: RouteCollection {
         let action: String?
         let nodeType: String?
         let nodeID: UUID?
+        /// How many items the entry stands for. More than one only for a list.
+        let itemCount: Int
         let organizationID: UUID?
         let decision: String
         let determiningPolicies: [String]
@@ -50,6 +52,7 @@ struct IAMDecisionLogController: RouteCollection {
             self.action = entry.action
             self.nodeType = entry.nodeType
             self.nodeID = entry.nodeID
+            self.itemCount = entry.itemCount
             self.organizationID = entry.organizationID
             self.decision = entry.decision
             self.determiningPolicies = entry.determiningPolicies
@@ -112,6 +115,8 @@ struct IAMDecisionLogController: RouteCollection {
     /// decision counts bucketed by canonical action, verdict, and tier,
     /// largest buckets first.
     ///
+    /// A list counts with all its items, so the numbers are decisions, not rows.
+    ///
     /// Time-bounded on purpose. The log takes a row per authorization check,
     /// so an unbounded `GROUP BY` is a sequential scan over the whole retention
     /// window — the endpoint an operator refreshes most would be the one that
@@ -134,7 +139,7 @@ struct IAMDecisionLogController: RouteCollection {
 
         let rows = try await sql.raw(
             """
-            SELECT action, decision, tier, COUNT(*) AS count
+            SELECT action, decision, tier, SUM(item_count) AS count
             FROM iam_decision_logs
             WHERE created_at >= \(bind: since)
             GROUP BY action, decision, tier

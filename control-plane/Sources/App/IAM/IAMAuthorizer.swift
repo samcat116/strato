@@ -15,6 +15,10 @@ struct IAMCheckContext: Sendable {
     let path: String
     let method: String
     let requestID: String?
+
+    /// Whether the request changes nothing, so that checking many items at once
+    /// only decides what the response shows.
+    var isRead: Bool { method == "GET" || method == "HEAD" }
 }
 
 /// Per-request authorization state shared between the evaluator entry points
@@ -261,10 +265,13 @@ enum IAMAuthorizer {
     /// A list endpoint used to pay a full evaluation per row: a hundred VMs
     /// meant ~700 queries and a hundred decision-log inserts to answer one
     /// question a hundred times. Here the whole batch shares one entity-slice
-    /// load, and the decision rows go in as one insert.
+    /// load. A batch that only filters what a read shows is logged as one entry
+    /// per outcome (`IAMDecisionRecord.combined`): an entry per item was 3,000
+    /// rows each time a dashboard of 3,000 hosts refreshed. A batch on any other
+    /// request decides what may change, so it still names every item.
     ///
     /// The decisions are the same decisions the per-node path makes — same
-    /// evaluator, same compiled set, same recording — so a filtered list agrees
+    /// evaluator, same compiled set — so a filtered list agrees
     /// with the object route it links to. Nodes already decided this request
     /// are answered from `cache` and not re-recorded.
     ///
@@ -310,6 +317,7 @@ enum IAMAuthorizer {
                 principal: principal,
                 action: action,
                 nodes: pending,
+                combiningEntries: context.isRead,
                 context: context,
                 state: state,
                 cache: cache,
@@ -358,6 +366,7 @@ enum IAMAuthorizer {
         action: String,
         nodes: [IAMNode],
         newLabels: [String: String]? = nil,
+        combiningEntries: Bool = false,
         context: IAMCheckContext,
         state: IAMRequestAuthState,
         cache: IAMRequestCache?,
@@ -422,7 +431,7 @@ enum IAMAuthorizer {
                 ))
         }
 
-        await app.iamDecisionRecorder.record(records)
+        await app.iamDecisionRecorder.record(combiningEntries ? IAMDecisionRecord.combined(records) : records)
         return decisions
     }
 
@@ -495,7 +504,7 @@ extension Request {
     /// decided in one batch (#687).
     ///
     /// The list-filtering counterpart to `can` — same evaluator, same compiled
-    /// set, same decision log — for handlers that would otherwise loop `can`
+    /// set, and on a read one log entry per outcome — for handlers that would otherwise loop `can`
     /// per row and turn a page of results into hundreds of queries. Callers
     /// filter their own rows against the returned set, keeping their ordering
     /// and their DTO mapping.

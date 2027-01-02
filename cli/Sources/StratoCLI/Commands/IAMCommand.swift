@@ -63,7 +63,9 @@ struct IAMCommand: AsyncParsableCommand {
             transform: listFilterID)
         var beforeId: String?
 
-        var tableColumns: [String]? { ["id", "createdAt", "subject", "action", "decision", "nodeType", "nodeID"] }
+        var tableColumns: [String]? {
+            ["id", "createdAt", "subject", "action", "decision", "nodeType", "nodeID", "itemCount"]
+        }
 
         func validate() throws {
             if let before {

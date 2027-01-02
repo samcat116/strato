@@ -270,42 +270,99 @@ final class IAMBatchDecisionTests {
 
     // MARK: - Recording
 
-    @Test("A batched authorization records one row per node, and none for a memoized repeat")
-    func batchAuthorizationRecordsOneRowPerNode() async throws {
+    /// Scope the fixture's VMs for `user` twice in one request and return the rows it logged.
+    private func rowsScopingVMs(
+        _ fixture: Fixture, for user: User, action: String = "vm:read", method: String, on app: Application
+    ) async throws -> [IAMDecisionLog] {
+        let nodes = fixture.vms.map { IAMNode(type: .virtualMachine, id: $0.id!) }
+        let cache = IAMRequestCache()
+        let state = IAMRequestAuthState()
+        let context = IAMCheckContext(path: "/api/vms", method: method, requestID: UUID().uuidString)
+        func scope() async throws -> [IAMNode: Bool] {
+            try await IAMAuthorizer.authorize(
+                principal: .user(user.id!), action: action, nodes: nodes,
+                context: context, state: state, cache: cache, app: app, db: app.db
+            ).mapValues(\.allowed)
+        }
+
+        let first = try await scope()
+        #expect(first.count == nodes.count)
+        #expect(state.decisionEvaluated.withLockedValue { $0 })
+        // Every answer is memoized now, so nothing is recorded again.
+        let second = try await scope()
+        #expect(second == first)
+
+        await app.iamDecisionRecorder.flush()
+        return try await IAMDecisionLog.query(on: app.db).filter(\.$requestID == context.requestID).all()
+    }
+
+    @Test("Filtering a list for a read records one row per outcome, with the number of items")
+    func listRecordsOneRowPerOutcome() async throws {
+        try await withApp { app in
+            let fixture = try await buildFixture(app, prefix: "list")
+
+            let shown = try await rowsScopingVMs(fixture, for: fixture.admin, method: "GET", on: app)
+            let all = try #require(shown.first)
+            #expect(shown.count == 1)
+            #expect(all.decision == "allow")
+            #expect(all.itemCount == fixture.vms.count)
+            #expect(all.action == "vm:read")
+            #expect(all.nodeType == "virtual_machine")
+            #expect(all.nodeID == nil)
+            #expect(all.determiningPolicies == ["platform-system-admin"])
+            // The VMs belong to two organizations, and the row can name only one.
+            #expect(all.organizationID == nil)
+
+            let hidden = try await rowsScopingVMs(fixture, for: fixture.nobody, method: "GET", on: app)
+            #expect(hidden.map(\.decision) == ["deny"])
+            #expect(hidden.map(\.itemCount) == [fixture.vms.count])
+
+            // The outsider reads one of the three VMs, which is alone with its outcome.
+            let mixed = try await rowsScopingVMs(fixture, for: fixture.outsider, method: "GET", on: app)
+            #expect(mixed.map(\.itemCount).reduce(0, +) == fixture.vms.count)
+            let single = mixed.filter { $0.itemCount == 1 }
+            #expect(!single.isEmpty)
+            #expect(single.allSatisfy { $0.nodeID != nil && $0.organizationID != nil })
+        }
+    }
+
+    @Test("A batch in a request that can change something records one row per node")
+    func mutationRecordsOneRowPerNode() async throws {
         try await withApp { app in
             let fixture = try await buildFixture(app, prefix: "record")
-            let nodes = fixture.vms.map { IAMNode(type: .virtualMachine, id: $0.id!) }
-            let cache = IAMRequestCache()
-            let state = IAMRequestAuthState()
-            let context = IAMCheckContext(path: "/api/vms", method: "GET", requestID: "batch-test")
+            let rows = try await rowsScopingVMs(
+                fixture, for: fixture.admin, action: "vm:runCommand", method: "POST", on: app)
 
-            let first = try await IAMAuthorizer.authorize(
-                principal: .user(fixture.member.id!), action: "vm:read", nodes: nodes,
-                context: context, state: state, cache: cache, app: app, db: app.db)
-            #expect(first.count == nodes.count)
-            #expect(state.decisionEvaluated.withLockedValue { $0 })
-
-            // The same list again in the same request: every triple is
-            // memoized, so nothing is re-evaluated and nothing is re-recorded.
-            let second = try await IAMAuthorizer.authorize(
-                principal: .user(fixture.member.id!), action: "vm:read", nodes: nodes,
-                context: context, state: state, cache: cache, app: app, db: app.db)
-            let sameVerdicts = second.mapValues(\.allowed) == first.mapValues(\.allowed)
-            #expect(sameVerdicts)
-
-            await app.iamDecisionRecorder.flush()
-            let rows = try await IAMDecisionLog.query(on: app.db).count()
-            #expect(rows == nodes.count, "expected one row per node, got \(rows)")
+            #expect(Set(rows.compactMap(\.nodeID)) == Set(fixture.vms.compactMap(\.id)))
+            #expect(rows.allSatisfy { $0.itemCount == 1 && $0.organizationID != nil })
+            #expect(Set(rows.compactMap(\.action)) == ["vm:runCommand"])
 
             // And the whole batch cost one insert pass (#736): the rows ride
             // the shared queue, which hands the drain up to `maxBatchSize` of
             // them as a single multi-row statement.
             let writes = app.iamDecisionRecorder.writeCount.withLockedValue { $0 }
-            #expect(writes == 1, "expected one insert for \(nodes.count) decisions, got \(writes)")
-
-            let actions = Set(try await IAMDecisionLog.query(on: app.db).all().compactMap(\.action))
-            #expect(actions == ["vm:read"])
+            #expect(writes == 1, "expected one insert for \(rows.count) decisions, got \(writes)")
         }
+    }
+
+    @Test("Items that fail to evaluate share one row that keeps one of their errors")
+    func evaluationErrorsDoNotSplitAList() {
+        func record(_ errors: [String], allowed: Bool = false) -> IAMDecisionRecord {
+            IAMDecisionRecord(
+                subject: "someone", action: "vm:read", node: IAMNode(type: .virtualMachine, id: UUID()),
+                organizationID: nil,
+                decision: CedarCheckDecision(allowed: allowed, determiningPolicyIDs: [], evaluationErrors: errors),
+                policyVersion: 1, credential: nil,
+                context: IAMCheckContext(path: "/api/vms", method: "GET", requestID: nil))
+        }
+        let errors = ["VM a has no label", "VM b has no label"]
+        let entries = IAMDecisionRecord.combined([record([errors[0]]), record([errors[1]]), record([]), record([])])
+
+        #expect(entries.count == 2)
+        #expect(entries.allSatisfy { $0.itemCount == 2 })
+        let failed = entries.filter { !$0.decision.evaluationErrors.isEmpty }
+        #expect(failed.count == 1)
+        #expect(failed.allSatisfy { errors.contains($0.decision.evaluationErrors.joined()) })
     }
 
     @Test("Two canonical actions on one resource each log their own decision")
