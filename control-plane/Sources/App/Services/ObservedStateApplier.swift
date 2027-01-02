@@ -224,10 +224,13 @@ struct ObservedStateApplier {
 
     /// Apply one report, returning what the caller should do about the
     /// workloads the agent holds that no sync accounted for.
+    ///
+    /// Without `memory` every entry is applied, settled or not.
     @discardableResult
     func apply(
         _ report: ObservedStateReport,
         at instant: ClusterInstant,
+        remembering memory: ReportMemory? = nil,
         on database: (any Database)? = nil
     ) async throws -> UnrecognizedOutcome {
         try report.validateProtocol()
@@ -308,9 +311,11 @@ struct ObservedStateApplier {
         unrecognizedOutcome.desiredStateChanged = migrationOutcome.changed
         unrecognizedOutcome.peersToSync = migrationOutcome.peers
 
-        let dbVMs = try await VM.query(on: db)
-            .filter(\.$hypervisorId == report.agentID)
-            .all()
+        // What this report only repeats needs neither its row nor a lock.
+        let due = try memory?.due(in: report, reportedVMs: reported)
+        let hostVMs = VM.query(on: db).filter(\.$hypervisorId == report.agentID)
+        if let due { hostVMs.filter(\.$id ~~ Array(due.vms)) }
+        let dbVMs = (due?.vms.isEmpty == true ? [] : try await hostVMs.all())
             .filter { !migrating.covers($0) }
 
         // Sandboxes apply with the same shape as VMs: settled observations
@@ -372,7 +377,7 @@ struct ObservedStateApplier {
                 try reportedVolumeList.map { (try UUID(protocolString: $0.volumeID), $0) },
                 uniquingKeysWith: { first, _ in first }
             )
-            let dbVolumes = try await VolumeService.volumes(onAgent: report.agentID, on: db)
+            let dbVolumes = try await VolumeService.volumes(onAgent: report.agentID, only: due?.volumes, on: db)
                 .filter { !migrating.covers($0) }
             let accountedVolumeReservationIDs = dbVolumes.compactMap { volume -> String? in
                 guard let id = volume.id, volume.observedGeneration == 0,
@@ -394,7 +399,7 @@ struct ObservedStateApplier {
             for volume in dbVolumes {
                 guard let volumeID = volume.id else { continue }
                 if let observed = reportedVolumes[volumeID] {
-                    let desiredStateChanged = try await withLockedCurrent(
+                    let result = try await withLockedCurrent(
                         volume, reportedBy: report.agentID, on: db
                     ) {
                         volume, tx in
@@ -402,10 +407,16 @@ struct ObservedStateApplier {
                         let normalized = try await applyObservedVolumeState(
                             volume: volume, observed: observed, agentId: report.agentID,
                             at: instant, on: tx)
-                        return normalized || volume.generation != generation
+                        return (
+                            changed: normalized || volume.generation != generation,
+                            settled: memory != nil && SettledObservations.settles(volume, observed)
+                                ? try await InventoryVersions.current(of: volume, on: tx) : nil
+                        )
                     }
-                    unrecognizedOutcome.desiredStateChanged =
-                        unrecognizedOutcome.desiredStateChanged || desiredStateChanged == true
+                    if result?.changed == true { unrecognizedOutcome.desiredStateChanged = true }
+                    if let version = result?.settled {
+                        try memory?.settle(.volume, volumeID, at: version, SettledObservations.digest(of: observed))
+                    }
                 } else {
                     let abandonedCreate = try await withLockedCurrent(
                         volume, reportedBy: report.agentID, on: db
@@ -461,9 +472,19 @@ struct ObservedStateApplier {
                         vm: vm, observed: observed, interfaces: interfaces,
                         bootVolumes: !report.hasVolumes ? nil : bootVolumesByVMID[vmID] ?? [],
                         at: instant, on: tx)
-                    return (changed: vm.generation != generation, transitions: transitions)
+                    return (
+                        changed: vm.generation != generation, transitions: transitions,
+                        settled: memory != nil && SettledObservations.settles(vm, observed)
+                            ? try await InventoryVersions.current(of: vm, on: tx) : nil
+                    )
                 }
                 if let result {
+                    if let version = result.settled {
+                        try memory?.settle(
+                            .vm, vmID, at: version,
+                            SettledObservations.digest(of: observed, withVolumes: report.hasVolumes),
+                            telemetry: VMTelemetry(vm))
+                    }
                     if result.changed { unrecognizedOutcome.desiredStateChanged = true }
                     // Best-effort webhook failures must not abort the observation transaction.
                     for transition in result.transitions {
@@ -479,6 +500,10 @@ struct ObservedStateApplier {
                 }
             }
         }
+
+        try await memory?.recordTelemetry(
+            of: due?.settledVMs.filter { !migrating.vmIDs.contains($0) } ?? [], in: reported,
+            from: report.agentID, at: instant, on: db)
 
         try await ObjectStorageRoles.recordProblems(
             reported.compactMapValues(\.optionalBucketCredentialsProblem), from: report.agentID, on: db)
@@ -517,13 +542,13 @@ struct ObservedStateApplier {
             )
             try await applyObservedSnapshots(
                 VolumeSnapshot.self, reported: reported, agentId: report.agentID,
-                at: instant, on: db)
+                at: instant, remembering: memory, on: db)
             try await applyObservedSnapshots(
                 VMSnapshot.self, reported: reported, agentId: report.agentID,
-                at: instant, on: db)
+                at: instant, remembering: memory, on: db)
             try await applyObservedSnapshots(
                 SandboxSnapshot.self, reported: reported, agentId: report.agentID,
-                at: instant, on: db)
+                at: instant, remembering: memory, on: db)
         }
 
         return unrecognizedOutcome
@@ -810,7 +835,7 @@ struct ObservedStateApplier {
         at instant: ClusterInstant,
         on db: any Database
     ) async throws {
-        for observed in observations {
+        for observed in try await newPortMemberships(among: observations, on: db) {
             let interfaceID = try UUID(protocolString: observed.interfaceID)
             try await db.transaction { tx in
                 try await SecurityGroupService.lockMembership(interfaceID: interfaceID, on: tx)
@@ -841,13 +866,7 @@ struct ObservedStateApplier {
                     guard current == (try observed.securityGroupIds.values.map { try UUID(protocolString: $0) }) else {
                         return
                     }
-                    // A blocked readback has no actuator error. Recognize
-                    // the old agent's cached pre-create diagnostic too.
-                    let waiting =
-                        observed.status == .error && observed.optionalFailureClassification == .blocked
-                        && (!observed.hasLastError
-                            || observed.lastError == "logical switch port \(observed.portName) does not exist yet")
-                    if waiting {
+                    if isWaitingForPort(observed) {
                         nic.securityGroupStatus = "pending"
                         nic.securityGroupLastError = nil
                         nic.securityGroupLastErrorAt = nil
@@ -877,6 +896,52 @@ struct ObservedStateApplier {
                     try await nic.save(on: tx)
                 }
             }
+        }
+    }
+
+    /// A blocked readback has no actuator error. Recognize the old agent's
+    /// cached pre-create diagnostic too.
+    private func isWaitingForPort(_ observed: ObservedPortMembershipState) -> Bool {
+        observed.status == .error && observed.optionalFailureClassification == .blocked
+            && (!observed.hasLastError
+                || observed.lastError == "logical switch port \(observed.portName) does not exist yet")
+    }
+
+    /// Leaves out the observations that are on their interface's row already.
+    /// Recording one again changes nothing, whatever the checks under the
+    /// interface's lock say. An error is always recorded, for its time.
+    private func newPortMemberships(
+        among observations: [ObservedPortMembershipState], on db: any Database
+    ) async throws -> [ObservedPortMembershipState] {
+        guard !observations.isEmpty else { return [] }
+        let ids = try observations.map { try UUID(protocolString: $0.interfaceID) }
+        let vmInterfaces = try await VMNetworkInterface.query(on: db)
+            .filter(\.$id ~~ ids)
+            .filter(\.$securityGroupLastError == nil)
+            .filter(\.$securityGroupLastErrorAt == nil)
+            .field(\.$id).field(\.$securityGroupStatus)
+            .all()
+        let sandboxInterfaces = try await SandboxNetworkInterface.query(on: db)
+            .filter(\.$id ~~ ids)
+            .filter(\.$securityGroupLastError == nil)
+            .filter(\.$securityGroupLastErrorAt == nil)
+            .field(\.$id).field(\.$securityGroupStatus)
+            .all()
+        var vmStatus: [UUID: String] = [:]
+        for nic in vmInterfaces { vmStatus[try nic.requireID()] = nic.securityGroupStatus }
+        var sandboxStatus: [UUID: String] = [:]
+        for nic in sandboxInterfaces { sandboxStatus[try nic.requireID()] = nic.securityGroupStatus }
+        return zip(ids, observations).compactMap { id, observed in
+            if let status = vmStatus[id] {
+                let waiting = isWaitingForPort(observed)
+                let known =
+                    waiting ? status == "pending" : !observed.hasLastError && status == observed.status.protocolValue
+                return known ? nil : observed
+            }
+            if let status = sandboxStatus[id], !observed.hasLastError, status == observed.status.protocolValue {
+                return nil
+            }
+            return observed
         }
     }
 

@@ -264,9 +264,24 @@ extension AgentService {
 
         var inventoryCounts: [ObservedInventoryGuard.Section: ObservedInventoryGuard.Counts] = [:]
         var inventoryRefusal: String?
+        let memory: ReportMemory
+        do {
+            memory = ReportMemory(
+                settledObservations[agentKey] ?? SettledObservations(),
+                versions: try await InventoryVersions.read(onAgent: report.agentID, on: db))
+        } catch {
+            app.logger.error(
+                "Failed to read what is placed on the agent; report refused: \(error)",
+                metadata: ["strato.agent.id": .string(report.agentID)])
+            return nil
+        }
         if (!report.hasManifestStatus || report.manifestStatus.inventoryComplete) {
             do {
-                inventoryCounts = try await ObservedInventoryGuard.counts(for: report, on: db)
+                if let counts = try ObservedInventoryGuard.countsWithoutLoss(for: report, placed: memory.versions) {
+                    inventoryCounts = counts
+                } else {
+                    inventoryCounts = try await ObservedInventoryGuard.counts(for: report, on: db)
+                }
                 inventoryRefusal = ObservedInventoryGuard(configuration: app.controlPlaneConfiguration).refusal(
                     counts: inventoryCounts, acceptedSections: acceptedInventorySections[agentKey] ?? [])
             } catch {
@@ -412,7 +427,14 @@ extension AgentService {
         }
 
         do {
-            let outcome = try await app.observedStateApplier.apply(report, at: instant, on: db)
+            // Also after a failure: it holds no entry for what was not applied.
+            defer {
+                if observedInventorySessions[agentKey] == inventorySession {
+                    settledObservations[agentKey] = memory.settled
+                }
+            }
+            let outcome = try await app.observedStateApplier.apply(
+                report, at: instant, remembering: memory, on: db)
             if (!report.hasManifestStatus || report.manifestStatus.inventoryComplete),
                 observedInventorySessions[agentKey] == inventorySession
             {
@@ -443,16 +465,16 @@ extension AgentService {
         guard report.hasVolumes else { return }
         let observedVolumes = report.volumes.values
         do {
-            let volumes = try await VolumeService.volumes(onAgent: report.agentID, on: app.db)
+            let limits = try await VolumeService.ioLimits(onAgent: report.agentID, on: app.db)
             let observedByID = Dictionary(
                 observedVolumes.compactMap { observed in
                     UUID(uuidString: observed.volumeID).map { ($0, observed) }
                 },
                 uniquingKeysWith: { first, _ in first })
-            let samples = volumes.map { volume in
-                let observed = volume.id.flatMap { observedByID[$0] }
+            let samples = limits.map { volumeID, configured in
+                let observed = observedByID[volumeID]
                 return Telemetry.VolumeIOSample(
-                    configured: volume.ioLimits,
+                    configured: configured,
                     applied: observed.flatMap { $0.optionalIoLimits },
                     observedRate: observed.flatMap { $0.optionalIoObservedRate })
             }

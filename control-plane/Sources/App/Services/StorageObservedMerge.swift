@@ -364,23 +364,35 @@ extension ObservedStateApplier {
         reported: [UUID: ObservedSnapshotState],
         agentId: String,
         at instant: ClusterInstant,
+        remembering memory: ReportMemory? = nil,
         on db: Database
     ) async throws {
+        let kind = A.artifactKind.workloadKind
+        let due = try memory?.dueSnapshots(kind, reported: reported)
+        if due?.isEmpty == true { return }
         for artifact in try await A.placed(onAgent: agentId, on: db) {
-            guard let artifactID = artifact.id else { continue }
+            guard let artifactID = artifact.id, due?.contains(artifactID) != false else { continue }
             if let observed = reported[artifactID] {
                 // A kind mismatch means two families minted the same UUID,
                 // which cannot happen — but routing an entry to the wrong table
                 // would apply one family's facts to another's row, so it is
                 // checked rather than assumed.
                 guard observed.kind == A.artifactKind else { continue }
-                let shouldEnforceStorageQuota = try await withLockedCurrent(
+                let result = try await withLockedCurrent(
                     artifact, reportedBy: agentId, on: db
                 ) { artifact, tx in
-                    try await applyObservedSnapshotState(
+                    let footprintChanged = try await applyObservedSnapshotState(
                         artifact: artifact, observed: observed, at: instant, on: tx)
+                    return (
+                        enforcesQuota: footprintChanged,
+                        settled: memory != nil && SettledObservations.settles(artifact, observed)
+                            ? try await InventoryVersions.current(of: artifact, on: tx) : nil
+                    )
                 }
-                if shouldEnforceStorageQuota == true {
+                if let version = result?.settled {
+                    try memory?.settle(kind, artifactID, at: version, SettledObservations.digest(of: observed))
+                }
+                if result?.enforcesQuota == true {
                     // Start quota enforcement only after the row-locking
                     // transaction commits. A quota-triggered delete takes the
                     // lineage advisory lock before it locks this row.
