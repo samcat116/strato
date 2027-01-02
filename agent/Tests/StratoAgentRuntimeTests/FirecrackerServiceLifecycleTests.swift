@@ -97,9 +97,13 @@ struct FirecrackerServiceLifecycleTests {
 /// when the guest is told to shut down. It writes the size its guest started
 /// with to `<binary>.disk-size`. A snapshot load brings up the guest described
 /// in `<binary>.guest`: its vsock path, then the line it answers requests with.
+/// It reads every snapshot.
 let fakeFirecrackerScript = """
     #!/usr/bin/env python3
     import json, os, re, socket, sys, threading
+    if sys.argv[1] in ("--snapshot-version", "--describe-snapshot"):
+        print("v13.0.0")
+        sys.exit()
     path = sys.argv[sys.argv.index("--api-sock") + 1]
     state = "Not started"
     disk_size = None
