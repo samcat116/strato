@@ -5,7 +5,7 @@
 - **Deciders**: Sam Schmitt
 - **Scope**: STR-380, which Swift tests gate a pull request automatically
 - **Affects**: PR Validation (`build.yaml`), Full Test Suite (`main-tests.yaml`), PR evidence
-- **Updated**: 2026-12-23, the compile, protocol and frontend checks moved from PR Validation to Dagger. The decision is unchanged.
+- **Updated**: 2026-12-23, the compile, protocol and frontend checks moved from PR Validation to Dagger. The decision is unchanged. 2027-01-01, the Dagger checks run on every push in the homelab instead of on Dagger Cloud for every trail.
 
 ## Context
 
@@ -40,15 +40,15 @@ The Swift compile checks are named `*-build`, so a green check is not read as
 test evidence.
 
 What runs automatically before merge. The first five are
-[Dagger checks](../../development/dagger-ci.md), which run on every trail:
+[Dagger checks](../../development/dagger-ci.md), which run on every push:
 
 | Check | Trigger | What it proves |
 | --- | --- | --- |
-| `agent-build`, `cli-build`, `client-build` | every trail | Production targets compile on Linux |
-| `control-plane-build` | every trail | Production targets compile on Linux |
-| `agent-protocol` | every trail | `swift test` for the protocol peers and the shared `AgentProtocolCompatibilityTests` and `AgentProtobuf` suites |
-| `web-test` | every trail | Vitest unit and component tests |
-| `web-browser` | every trail | Playwright smoke tests against mocked APIs |
+| `agent-build`, `cli-build`, `client-build` | every push | Production targets compile on Linux |
+| `control-plane-build` | every push | Production targets compile on Linux |
+| `agent-protocol` | every push | `swift test` for the protocol peers and the shared `AgentProtocolCompatibilityTests` and `AgentProtobuf` suites |
+| `web-test` | every push | Vitest unit and component tests |
+| `web-browser` | every push | Playwright smoke tests against mocked APIs |
 | Sandbox guest `test-init` | `sandbox-guest/**` changes | Rust fmt, tests and Clippy for the sandbox init and VM guest agent |
 | Helm chart tests | `deploy/helm/**` changes | Lint, templates and security checks |
 

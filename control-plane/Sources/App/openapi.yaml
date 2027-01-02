@@ -17381,6 +17381,7 @@ components:
           format: uuid
           description: Optional organization to provision the invitee into up front.
         role:
+          type: string
           nullable: true
           allOf:
             - $ref: "#/components/schemas/IAMRole"
@@ -25241,6 +25242,7 @@ components:
           items:
             $ref: "#/components/schemas/OIDCRoleMapping"
         defaultRole:
+          type: string
           nullable: true
           allOf:
             - $ref: "#/components/schemas/IAMRole"
@@ -25307,6 +25309,7 @@ components:
           items:
             $ref: "#/components/schemas/OIDCRoleMapping"
         defaultRole:
+          type: string
           nullable: true
           allOf:
             - $ref: "#/components/schemas/IAMRole"
@@ -25361,6 +25364,7 @@ components:
           items:
             $ref: "#/components/schemas/OIDCRoleMapping"
         defaultRole:
+          type: string
           nullable: true
           allOf:
             - $ref: "#/components/schemas/IAMRole"

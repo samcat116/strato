@@ -2,13 +2,14 @@
 
 GitHub Actions handles what [Dagger](../../docs/development/dagger-ci.md) does
 not: path-specific pull request checks, main-branch and release builds, and the
-manual full test suite. The test suite runs on the self-hosted
-`swift-runners-strato` ARC scale set; everything else runs on GitHub-hosted
-runners. PR and main-branch workflows cancel superseded runs through
-`concurrency` groups.
+manual full test suite. The Dagger checks run on the self-hosted
+`dagger-runners-strato` ARC scale set and the test suite on
+`swift-runners-strato`; everything else runs on GitHub-hosted runners. PR and
+main-branch workflows cancel superseded runs through `concurrency` groups.
 
 | Workflow | File | Trigger |
 | --- | --- | --- |
+| Dagger Checks | `dagger.yaml` | Pushes to every branch; manual |
 | PR Validation | `build.yaml` | Pull requests |
 | Helm Chart Tests | `helm-test.yml` | Pull requests and pushes to `main` that touch the chart or the files it shares with Compose; manual |
 | Build Sandbox Guest Image | `sandbox-guest.yaml` | Pull requests touching `sandbox-guest/**`; `v*` tags; manual |
@@ -45,16 +46,18 @@ Two non-Swift test gates run on PRs: the Helm chart jobs (`helm-test.yml`) and
 the Rust `cargo fmt`/`test`/`clippy` gate for the sandbox init and VM guest
 daemons (`sandbox-guest.yaml`).
 
-## Dagger checks (not in this directory)
+## Workflows
+
+### Dagger Checks (`dagger.yaml`)
 
 Dagger runs the checks every change needs: Swift compilation and formatting, the
 agent protocol contract, frontend lint, tests and build, OpenAPI, and docs. They
-live in `.dagger/modules/strato-ci/`, run on Dagger Cloud for Entire Trails, and
-report as Entire Gates. `dagger check` runs the same ones locally with Docker.
-See [Dagger CI](../../docs/development/dagger-ci.md). The workflows below do not
-repeat them; do not add a check to both.
+live in `.dagger/modules/strato-ci/`, and this workflow only starts them on the
+`dagger-runners-strato` runners. `dagger check` runs the same ones locally with
+Docker. See [Dagger CI](../../docs/development/dagger-ci.md). The workflows below
+do not repeat them; do not add a check to both.
 
-## Workflows
+It runs on `push`, never on `pull_request`. See [Runners](#runners).
 
 ### PR Validation (`build.yaml`)
 
@@ -179,6 +182,21 @@ Dependabot is configured in [`.github/dependabot.yaml`](../dependabot.yaml).
 
 ## Runners
 
+This repository is public, and both self-hosted sets are in a home network. No
+`pull_request` workflow may use them, because it would run code from forks there. A
+fork's pull request can still change a workflow to name one of them, and GitHub runs
+the changed file. Only the approval of such runs stops that: under **Settings >
+Actions > General**, keep the approval for fork pull requests on **Require approval
+for all external contributors**, and read a pull request's workflow changes before
+approving its run.
+
+### ARC scale set: `dagger-runners-strato` (x64)
+
+Used by the Dagger checks only. A job has no Docker and no caches of its own. It
+gets the `dagger` program and a `DAGGER_ENGINE` that points at the engine beside it,
+where the work happens. See
+[Dagger CI](../../docs/development/dagger-ci.md#runs-on-every-push).
+
 ### ARC scale set: `swift-runners-strato` (x64)
 
 Used by:
@@ -188,9 +206,7 @@ Used by:
 - Release x64 Swift image binaries (`release.yaml`): the jemalloc-linked
   binaries that the container images copy in.
 
-No `pull_request` workflow runs on these runners. Keep it that way: a job
-triggered by a pull request would run unreviewed code on self-hosted
-infrastructure.
+A job gets a privileged Docker container, so it can take over the runner host.
 
 Jobs target the scale set with `runs-on: swift-runners-strato`. ARC scale-set
 runners match on exactly one label, the installation name, so never combine it
@@ -199,8 +215,8 @@ with `self-hosted`, `Linux`, or architecture labels.
 Swift jobs run directly on the runner pod, not in a job container, so the
 runner image must provide the pinned Swift toolchain. vapor/swiftly-action is
 not used on these runners because it breaks on ARC pods, where `$USER` is unset.
-The runner image is managed in the homelab repository (`roles/github_runner`),
-not here.
+The runner image is managed in the homelab repository, not here. Both scale sets
+are defined there in `nix/hosts/github-runner-2.nix`.
 
 Requirements for the runner image and pods:
 

@@ -3,7 +3,7 @@ run-name: "${{ inputs.validation_scope == 'agent-artifacts' && 'Agent artifacts'
 
 # The full Swift test suite, on demand only.
 #
-# Dagger compiles the production targets on every trail. Apart from the focused
+# Dagger compiles the production targets on every push. Apart from the focused
 # agent protocol tests it never builds or runs test targets (ADR 0011), and
 # nothing else in CI does either: this workflow has no push, pull_request or
 # schedule trigger, so it costs nothing until someone starts it from the Actions
