@@ -826,6 +826,10 @@ actor LiveMigrationCoordinator {
                         return
                     }
                     let presence = try await host.guestPresence(vmId)
+                    // Local ARRIVED attests to a running guest even if it
+                    // shuts down before the control plane sees inventory.
+                    // Only a positive running probe after durable handover
+                    // may journal this verdict. A job in progress cannot.
                     if records[id]?.localDisk != nil,
                         (phase == .handedOver && presence != .running)
                             || (phase != .handedOver && (presence == .running || presence == .sending))

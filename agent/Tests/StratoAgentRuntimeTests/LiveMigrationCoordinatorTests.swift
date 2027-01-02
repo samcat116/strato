@@ -35,6 +35,22 @@ struct LiveMigrationCoordinatorTests {
         }
     }
 
+    @Test("A local running arrival survives guest shutdown and agent restart before acknowledgement")
+    func shutdownAfterArrival() async throws {
+        try await withPair { pair in
+            pair.enableLocalDisk()
+            try await pair.assign()
+            try await pair.wait("target arrival") { await pair.target.observed.first?.phase == .arrived }
+            pair.world.place(.stopped, on: .target)
+            try await pair.restartTarget()
+            #expect(await pair.target.observed.first?.phase == .arrived)
+            #expect(!pair.world.events.contains(.removedSource))
+            #expect(!pair.world.events.contains(.removedTarget))
+            await pair.applySource(.releaseSource)
+            #expect(try await pair.settled() == .init(source: .released, target: .arrived))
+        }
+    }
+
     @Test("A coalesced next assignment retires the previous disk marker but keeps the ports")
     func consecutiveLocalMoves() async throws {
         try await withPair { pair in

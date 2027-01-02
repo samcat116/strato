@@ -35,12 +35,14 @@ extension ObservedStateApplier {
                 if let disk = migration.localDisk, agentID == migration.targetAgentID,
                     observed.role == .target, observed.phase == .arrived, migration.targetPhase != .arrived
                 {
-                    // The same report must identify this running VM and its
-                    // realized local attachment. A bare phase or a stale file
-                    // in the inventory cannot authorize source cleanup.
+                    // For local disks ARRIVED is durable proof that the
+                    // target saw the guest running after handover. It can
+                    // shut down before this report arrives. Still require
+                    // its identity and exact realized attachment together.
                     let guests = report.vms.values.filter { UUID(uuidString: $0.vmID) == migration.$vm.id }
                     let copies = report.volumes.values.filter { UUID(uuidString: $0.volumeID) == disk.volumeID }
-                    guard guests.count == 1, guests.first?.status == .running, copies.count == 1,
+                    guard guests.count == 1, let guest = guests.first,
+                        guest.status == .running || guest.status == .shutdown, copies.count == 1,
                         let copy = copies.first, copy.present, copy.sizeBytes == disk.size,
                         UUID(uuidString: copy.attachedVmID) == migration.$vm.id, case .file = copy.attachment.value,
                         let replica = try await VolumeReplica.find(disk.replicaID, on: tx),
