@@ -1075,6 +1075,6 @@ Replica-local metrics use bounded kind/reason labels:
 and `strato_workload_log_batch_duration_seconds`. Aggregate queue gauges by sum
 across replicas. Drop reasons distinguish overflow, unowned, failed ownership
 check, backend unavailable, failed push, and shutdown. Payload estimates bound
-retained queue data rather than claiming an exact allocator/RSS measurement. A non-cooperative injected
-push closure can retain one active batch until it returns; production uses the
-HTTP client's deadline and task cancellation.
+retained queue data rather than claiming an exact allocator/RSS measurement. A
+non-cooperative injected push closure can retain one active batch until it
+returns; production uses the HTTP client's deadline and task cancellation.
