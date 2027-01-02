@@ -251,6 +251,32 @@ struct WaitingReportTests {
         }
     }
 
+    @Test("A failed look at object storage doesn't hide what the last one saw")
+    func keepsObjectStorageFacts() {
+        var (old, new) = Self.reports(with: .volumes)
+        old.volumes = .init()
+        new.volumes = .init()
+        let account = UUID().uuidString
+        func storage(_ release: String, accounts: [String]) -> ObservedObjectStorage {
+            .with {
+                $0.gatewayID = Self.vmID.uuidString
+                $0.release = release
+                $0.accounts.values = accounts.map { id in .with { $0.accountID = id } }
+            }
+        }
+        old.objectStorage = storage("20.2.0", accounts: [account])
+        #expect(!new.saysEverything(in: old))
+        new.objectStorage = .with {
+            $0.gatewayID = Self.vmID.uuidString
+            $0.lastError = "timed out"
+        }
+        #expect(!new.saysEverything(in: old))
+        new.objectStorage = storage("20.2.1", accounts: [UUID().uuidString])
+        #expect(!new.saysEverything(in: old))
+        new.objectStorage = storage("20.2.1", accounts: [UUID().uuidString, account])
+        #expect(new.saysEverything(in: old))
+    }
+
     @Test("Partial sections and lost entries keep the older report waiting")
     func keepsListedEntries() {
         for outcome in [Outcome.vm, .volume, .loadBalancer] {

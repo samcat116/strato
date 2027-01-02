@@ -1,5 +1,6 @@
 import Foundation
 import StratoShared
+import SwiftProtobuf
 
 /// The observed-state reports of one agent that are accepted but not applied yet,
 /// in the order they came in.
@@ -122,7 +123,9 @@ extension ObservedStateReport {
             }
             // A health report only lists the load balancers that changed.
             && Self.covers(old.loadBalancers.values, by: loadBalancers.values, id: \.id)
-            && Self.covers(old.networks.values, by: networks.values, id: \.id)
+            && Self.covers(old.networks.values, by: networks.values, id: \.id) {
+                Self.hasFacts(of: $0, $1, [\.hasUplinkSwitch])
+            }
             && Self.covers(old.securityGroups.values, by: securityGroups.values, id: \.id)
             && Self.covers(old.portMemberships.values, by: portMemberships.values, id: \.interfaceID)
             && old.confirmedAbsences.values.allSatisfy(confirmedAbsences.values.contains)
@@ -167,8 +170,39 @@ extension ObservedStateReport {
             && (hasHostResourceTelemetry || !old.hasHostResourceTelemetry)
             && (hasAgentUpdateStatus || !old.hasAgentUpdateStatus)
             && (hasTeardownRefusal || !old.hasTeardownRefusal)
-            && (hasCephCluster || !old.hasCephCluster) && (hasCephObserver || !old.hasCephObserver)
-            && (hasObjectStorage || !old.hasObjectStorage)
+            && Self.keepsFields(of: old.optionalCephCluster, in: optionalCephCluster)
+            && Self.keepsFields(of: old.optionalCephObserver, in: optionalCephObserver)
+            && Self.keepsFields(of: old.optionalObjectStorage, in: optionalObjectStorage)
+    }
+
+    /// Whether `new` has every field and every list entry that `old` has, at any
+    /// depth. A failed look at Ceph or object storage leaves out what it
+    /// couldn't see. Few hosts have these sections, so the detour is affordable.
+    private static func keepsFields<Section: Message>(of old: Section?, in new: Section?) -> Bool {
+        guard let old else { return true }
+        guard let new, let old = try? JSONSerialization.jsonObject(with: old.jsonUTF8Data()),
+            let new = try? JSONSerialization.jsonObject(with: new.jsonUTF8Data())
+        else { return false }
+        return keepsFields(of: old, in: new)
+    }
+
+    private static func keepsFields(of old: Any, in new: Any) -> Bool {
+        if let old = old as? [String: Any] {
+            guard let new = new as? [String: Any] else { return false }
+            return old.allSatisfy { key, value in new[key].map { keepsFields(of: value, in: $0) } ?? false }
+        }
+        guard let old = old as? [Any] else { return true }
+        guard let new = new as? [Any] else { return false }
+        return old.allSatisfy { entry in
+            new.contains { identity(of: $0) == identity(of: entry) && keepsFields(of: entry, in: $0) }
+        }
+    }
+
+    /// What names a list entry: the entry itself if it is plain text.
+    private static func identity(of entry: Any) -> String? {
+        guard let fields = entry as? [String: Any] else { return entry as? String }
+        return ["id", "accountId", "bucketId", "keyId", "roleId", "hostname", "code"]
+            .compactMap { fields[$0] }.first.map { "\($0)" }
     }
 
     private func isAsComplete(as old: ObservedStateReport) -> Bool {
