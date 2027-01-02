@@ -92,14 +92,17 @@ extension Agent: LiveMigrationHost {
             let volume = entry.spec.volumes.values.first(where: { $0.volumeID == disk.id.uuidString })
         else { throw LiveMigrationError.notEligible("no managed local migration source") }
         await messageQueue.waitForQueuedWork(key: "volume/" + disk.id.uuidString)
+        guard case .file(let file) = volume.attachment.value, file.format == disk.format else {
+            throw LiveMigrationError.notEligible("the local disk no longer matches the copy plan")
+        }
         _ = try await backend.stageMigrationDisk(disk, move: move, source: volume.attachment)
     }
 
-    func finishLocalDisk(_ disk: MigrationDisk, move: UUID, remove: Bool) async throws {
+    func finishLocalDisk(_ disk: MigrationDisk, move: UUID, remove: Bool, source: Bool) async throws {
         guard let backend = storageBackend as? FileSystemStorageBackend else {
             throw LiveMigrationError.notEligible("local migration storage is unavailable")
         }
-        try await backend.finishMigrationDisk(disk, move: move, remove: remove)
+        try await backend.finishMigrationDisk(disk, move: move, remove: remove, source: source)
         if remove {
             volumeSizes[disk.id.uuidString] = nil
             volumeCommittedSizes[disk.id.uuidString] = nil

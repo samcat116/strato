@@ -5,6 +5,14 @@ import Testing
 
 @Suite("libvirt live migration sockets")
 struct LibvirtLiveMigrationTests {
+    @Test("A local mirror requires a positively idle disk")
+    func diskJobFence() throws {
+        try MigrationMirror.requireIdle(found: 0)
+        for result: Int32 in [1, -1, 2] {
+            #expect(throws: (any Error).self) { try MigrationMirror.requireIdle(found: result) }
+        }
+    }
+
     private let vmId = UUID().uuidString
 
     /// The pattern is what `virt-aa-helper` writes into every guest's AppArmor

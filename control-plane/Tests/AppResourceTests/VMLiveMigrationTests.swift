@@ -486,14 +486,19 @@ final class VMLiveMigrationTests {
             #expect(charges.state.amounts.disk == disk.size)
             let outgoing = try #require(try await lab.desired(lab.source).migrations.values.first)
             #expect(outgoing.volumes.values.map(\.volumeID) == [id.uuidString])
-            try await lab.report(lab.target, move, .arrived, vmStatus: .paused, holdsVolume: true)
+            try await lab.report(
+                lab.target, move, .arrived, vmStatus: .paused, holdsVolume: true, attachment: replica.diskAttachment)
+            try await lab.report(
+                lab.target, move, .arrived, vmStatus: .running, holdsVolume: true,
+                attachment: .file(path: "/wrong/volume.raw", format: .raw))
             #expect(try await lab.currentVM().hypervisorId == lab.source)
             #expect(try await lab.directive(lab.source) == .run)
             await expectConflict("own verdict") {
                 _ = try await lab.service.cancel(move.requireID(), targetIsGone: true, on: db)
             }
             _ = try await lab.service.cancel(move.requireID(), on: db)
-            try await lab.report(lab.target, move, .arrived, vmStatus: .running, holdsVolume: true)
+            try await lab.report(
+                lab.target, move, .arrived, vmStatus: .running, holdsVolume: true, attachment: replica.diskAttachment)
             #expect(try await lab.currentVM().hypervisorId == lab.target)
             #expect(try await VolumeReplica.find(replica.id, on: db)?.agentId == lab.target)
             #expect(try await lab.currentVolume().reconcilerAgentId == nil)
@@ -503,6 +508,39 @@ final class VMLiveMigrationTests {
             try await lab.report(lab.source, move, .released)
             try await lab.report(lab.target, move, .arrived, vmStatus: .running, holdsVolume: true)
             #expect(try await lab.current(move).status == .succeeded)
+        }
+    }
+
+    @Test("Mixed storage copies only the local disk and waits for destination cleanup on cancellation")
+    func cancelMixedStorage() async throws {
+        try await withLiveMigrationLab(localMigration: true) { lab in
+            let db = lab.app.db
+            let pool = try await StoragePool.defaultPool(on: db)
+            let disk = try await lab.builder.createVolume(
+                name: "data", project: lab.fixture.project, format: .raw, status: .attached, generation: 1,
+                observedGeneration: 1, poolID: pool.requireID(), vmID: lab.vmID, deviceName: "disk1",
+                attachedAgentID: lab.source, createdBy: lab.user)
+            let id = try disk.requireID()
+            let replica = VolumeReplica(
+                volumeID: id, agentId: lab.source, diskAttachment: .file(path: "/managed/data.raw", format: .raw),
+                state: .healthy, generation: 1)
+            try await replica.create(on: db)
+            let move = try await lab.start()
+            let outgoing = try #require(try await lab.desired(lab.source).migrations.values.first)
+            let incoming = try #require(try await lab.desired(lab.target).migrations.values.first)
+            #expect(outgoing.volumes.values.map(\.volumeID) == [id.uuidString])
+            #expect(incoming.volumes.values.count == 2)
+            _ = try await lab.service.cancel(move.requireID(), on: db)
+            try await lab.report(lab.source, move, .retained, vmStatus: .running, holdsVolume: true)
+            await lab.service.sweep(at: .testing(Date().addingTimeInterval(86400)))
+            #expect(try await lab.current(move).status == .reverting)
+            let charges = try #require(await AgentResourceAdmission.find(move.targetAgentID, on: db))
+            #expect(charges.state.amounts.disk == disk.size)
+            try await lab.report(lab.target, move, .absent)
+            #expect(try await lab.current(move).status == .cancelled)
+            #expect(try await lab.currentVM().hypervisorId == lab.source)
+            #expect(try await VolumeReplica.find(replica.id, on: db)?.agentId == lab.source)
+            #expect(try await lab.currentVolume().reconcilerAgentId == lab.source)
         }
     }
 

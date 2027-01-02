@@ -66,7 +66,7 @@ protocol LiveMigrationHost: Sendable {
 
     // Source
     func prepareLocalSource(_ disk: MigrationDisk, vmId: String, move: UUID) async throws
-    func finishLocalDisk(_ disk: MigrationDisk, move: UUID, remove: Bool) async throws
+    func finishLocalDisk(_ disk: MigrationDisk, move: UUID, remove: Bool, source: Bool) async throws
     func beginOutgoing(migrationId: UUID, vmId: String) async throws -> any OutgoingMigration
     func resumeGuest(_ vmId: String) async throws
     /// Removes everything of the guest from this host except what it shares

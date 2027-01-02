@@ -192,7 +192,7 @@ actor LiveMigrationCoordinator {
                 if isShared { continue }
                 do {
                     if let disk = record.localDisk, record.phase == .arrived || record.phase == .retained {
-                        try await host.finishLocalDisk(disk, move: record.id, remove: false)
+                        try await host.finishLocalDisk(disk, move: record.id, remove: false, source: record.role == .source)
                     }
                     try await host.migrationClosed(record)
                     records[record.id] = nil
@@ -350,7 +350,7 @@ actor LiveMigrationCoordinator {
         }
         try await host.releaseGuest(vmId)
         if let disk = records[id]?.localDisk {
-            try await host.finishLocalDisk(disk, move: id, remove: true)
+            try await host.finishLocalDisk(disk, move: id, remove: true, source: true)
         }
         records[id]?.lastError = nil
         try transition(id, to: .released)
@@ -845,7 +845,7 @@ actor LiveMigrationCoordinator {
                     case .suspended, .stopped, .absent:
                         try await host.discardIncoming(vmId)
                         if let disk = records[id]?.localDisk {
-                            try await host.finishLocalDisk(disk, move: id, remove: true)
+                            try await host.finishLocalDisk(disk, move: id, remove: true, source: false)
                         }
                         try transition(id, to: .absent)
                         return

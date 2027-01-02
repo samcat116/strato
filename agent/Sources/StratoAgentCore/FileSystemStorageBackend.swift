@@ -213,7 +213,7 @@ public actor FileSystemStorageBackend: StorageBackend {
         return attachment
     }
 
-    public func finishMigrationDisk(_ disk: MigrationDisk, move: UUID, remove: Bool) throws {
+    public func finishMigrationDisk(_ disk: MigrationDisk, move: UUID, remove: Bool, source: Bool = false) throws {
         let directory = volumeDirectory(volumeId: disk.id.uuidString)
         let path = volumePath(volumeId: disk.id.uuidString, format: disk.format)
         let marker = directory + "/.migration-" + move.uuidString
@@ -226,18 +226,29 @@ public actor FileSystemStorageBackend: StorageBackend {
             throw LiveMigrationError.notEligible("migration disk directory changed")
         }
         guard lstat(marker, &status) == 0 else {
-            if errno == ENOENT { return }
-            throw LiveMigrationError.notEligible("cannot inspect migration disk marker")
+            guard errno == ENOENT else {
+                throw LiveMigrationError.notEligible("cannot inspect migration disk marker")
+            }
+            // An unmarked destination may predate this move. On the
+            // source, only a completed unlink may be acknowledged again.
+            if source && remove, lstat(path, &status) == 0 || errno != ENOENT {
+                throw LiveMigrationError.notEligible("missing source migration disk marker")
+            }
+            return
         }
         guard status.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { throw LiveMigrationError.manifestUnwritable }
         let writer = DurableFileWriter()
         if remove {
-            if lstat(path, &status) == 0 {
-                guard try migrationIdentity(path) == Data(contentsOf: URL(fileURLWithPath: marker)),
-                    unlink(path) == 0
-                else { throw LiveMigrationError.notEligible("migration disk changed before cleanup") }
-            } else if errno != ENOENT {
-                throw LiveMigrationError.notEligible("cannot inspect migration disk")
+            let identity = try Data(contentsOf: URL(fileURLWithPath: marker))
+            // A restart can fall between writing the marker and publishing.
+            for candidate in source ? [path] : [path, path + ".partial." + move.uuidString] {
+                if lstat(candidate, &status) == 0 {
+                    guard try migrationIdentity(candidate) == identity, unlink(candidate) == 0 else {
+                        throw LiveMigrationError.notEligible("migration disk changed before cleanup")
+                    }
+                } else if errno != ENOENT {
+                    throw LiveMigrationError.notEligible("cannot inspect migration disk")
+                }
             }
             try writer.synchronizeRemoval(at: path)
         }

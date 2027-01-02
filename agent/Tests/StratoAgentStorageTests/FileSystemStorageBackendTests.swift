@@ -227,6 +227,9 @@ struct FileSystemStorageBackendTests {
         await #expect(throws: LiveMigrationError.self) {
             _ = try await backend.stageMigrationDisk(disk, move: UUID(), source: nil)
         }
+        await #expect(throws: LiveMigrationError.self) {
+            try await backend.finishMigrationDisk(disk, move: UUID(), remove: true, source: true)
+        }
         try await backend.finishMigrationDisk(disk, move: UUID(), remove: true)
         #expect(FileManager.default.fileExists(atPath: path))
         try FileManager.default.moveItem(atPath: path, toPath: path + ".saved")
@@ -236,10 +239,12 @@ struct FileSystemStorageBackendTests {
         }
         #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Data("replacement".utf8))
         try FileManager.default.removeItem(atPath: path)
-        try FileManager.default.moveItem(atPath: path + ".saved", toPath: path)
+        let staging = path + ".partial." + move.uuidString
+        try FileManager.default.moveItem(atPath: path + ".saved", toPath: staging)
         try await backend.finishMigrationDisk(disk, move: move, remove: true)
         try await backend.finishMigrationDisk(disk, move: move, remove: true)
         #expect(!FileManager.default.fileExists(atPath: path))
+        #expect(!FileManager.default.fileExists(atPath: staging))
     }
 
     @Test(arguments: [DiskFormat.qcow2, .raw])

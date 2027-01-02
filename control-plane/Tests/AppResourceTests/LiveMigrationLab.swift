@@ -49,7 +49,7 @@ struct LiveMigrationLab {
     func report(
         _ agent: String, _ migration: VMMigration? = nil, _ phase: VMMigrationPhase = .preparing,
         error: String? = nil, vmStatus: VMStatus? = nil, unrecognized: [UnrecognizedWorkload] = [],
-        holdsVolume: Bool = false
+        holdsVolume: Bool = false, attachment: DiskAttachment? = nil
     ) async throws -> ObservedStateApplier.UnrecognizedOutcome {
         var message = ObservedStateReport(
             agentId: agent,
@@ -61,7 +61,9 @@ struct LiveMigrationLab {
             volumes: holdsVolume
                 ? [
                     ObservedVolumeState(
-                        volumeId: try volume.requireID(), present: true, attachedVMId: try vmID, observedGeneration: 0)
+                        volumeId: try volume.requireID(), present: true, attachment: attachment,
+                        sizeBytes: attachment == nil ? nil : volume.size,
+                        attachedVMId: try vmID, observedGeneration: 0)
                 ]
                 : [])
         if let migration {

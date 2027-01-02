@@ -52,6 +52,14 @@ struct MigrationMirror: Sendable {
         ]
     }
 
+    // A failed RPC throws before this check. Only the explicit "no job"
+    // reply authorizes starting a mirror, including after agent restart.
+    static func requireIdle(found: Int32) throws {
+        guard found == 0 else {
+            throw LiveMigrationError.notEligible("active or unknown local disk job")
+        }
+    }
+
     static func resolve(_ local: VolumeSpec?, xml: String, move: UUID) throws -> Self? {
         guard let local else { return nil }
         guard LocalMigrationSettings.enabled else { throw LiveMigrationError.notEligible("disk copy is disabled") }
@@ -158,10 +166,13 @@ final class LibvirtOutgoingMigration: OutgoingMigration {
                 deadline: LibvirtMigration.deadline())
             let mirror = try MigrationMirror.resolve(local, xml: persistent, move: move)
             let flags = LibvirtMigration.flags | (mirror == nil ? 0 : LibvirtMigration.Flag.nonSharedDisk)
-            if let local {
+            if let local, let mirror {
+                let job = try await client.domainGetBlockJobInfo(
+                    dom: domain, path: mirror.target, flags: 0, deadline: LibvirtMigration.deadline())
+                try MigrationMirror.requireIdle(found: job.found)
                 let live = try await client.domainGetXMLDesc(
                     dom: domain, flags: 0, deadline: LibvirtMigration.deadline())
-                guard try DomainMigrationXML.copyTarget(in: live, volume: local) == mirror?.target else {
+                guard try DomainMigrationXML.copyTarget(in: live, volume: local) == mirror.target else {
                     throw LiveMigrationError.notEligible("the live disk mapping differs")
                 }
             }

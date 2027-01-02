@@ -32,12 +32,19 @@ extension ObservedStateApplier {
             guard let observed = observations[id] else { continue }
             let applied = try await VMMigration.withLocked(id, on: db) {
                 migration, vm, tx -> (migration: VMMigration, changed: Bool, moved: GuestIdentityAudit.Subject?)? in
-                if migration.localDisk != nil, observed.role == .target, observed.phase == .arrived,
-                    migration.targetPhase != .arrived
+                if let disk = migration.localDisk, agentID == migration.targetAgentID,
+                    observed.role == .target, observed.phase == .arrived, migration.targetPhase != .arrived
                 {
+                    // The same report must identify this running VM and its
+                    // realized local attachment. A bare phase or a stale file
+                    // in the inventory cannot authorize source cleanup.
                     let guests = report.vms.values.filter { UUID(uuidString: $0.vmID) == migration.$vm.id }
-                    guard guests.count == 1, guests.first?.status == .running,
-                        let disk = migration.localDisk, heldVolumes.contains(disk.volumeID)
+                    let copies = report.volumes.values.filter { UUID(uuidString: $0.volumeID) == disk.volumeID }
+                    guard guests.count == 1, guests.first?.status == .running, copies.count == 1,
+                        let copy = copies.first, copy.present, copy.sizeBytes == disk.size,
+                        UUID(uuidString: copy.attachedVmID) == migration.$vm.id, case .file = copy.attachment.value,
+                        let replica = try await VolumeReplica.find(disk.replicaID, on: tx),
+                        replica.diskAttachment == copy.attachment
                     else { return nil }
                 }
                 let before = (migration.sourceDirective, migration.targetDirective)

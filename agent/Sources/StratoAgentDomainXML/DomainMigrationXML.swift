@@ -58,9 +58,6 @@ public enum DomainMigrationXML {
         }
     }
 
-    /// Whether the guest runs on its host's own CPU. It may then be using
-    /// anything that CPU can do. Of any other CPU, libvirt knows every feature,
-    /// and it refuses the guest on a host that lacks one.
     /// Only a single managed writable virtio file may be mirrored. Neither
     /// the peer's file name nor the guest device index selects the volume.
     public static func copyTarget(in xml: String, volume: VolumeSpec) throws -> String {
@@ -94,6 +91,9 @@ public enum DomainMigrationXML {
         return result
     }
 
+    /// Whether the guest runs on its host's own CPU. It may then be using
+    /// anything that CPU can do. Of any other CPU, libvirt knows every feature,
+    /// and it refuses the guest on a host that lacks one.
     public static func usesHostCPU(_ xml: String) throws -> Bool {
         try DomainXMLNode.parse(xml).child(named: "cpu")?.attribute("mode") != "custom"
     }

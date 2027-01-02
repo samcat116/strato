@@ -853,7 +853,7 @@ private final class FakeHost: LiveMigrationHost {
     }
 
     func prepareLocalSource(_ disk: MigrationDisk, vmId: String, move: UUID) async throws {}
-    func finishLocalDisk(_ disk: MigrationDisk, move: UUID, remove: Bool) async throws {
+    func finishLocalDisk(_ disk: MigrationDisk, move: UUID, remove: Bool, source: Bool) async throws {
         if remove { world.record(side == .source ? .removedSource : .removedTarget) }
     }
 
