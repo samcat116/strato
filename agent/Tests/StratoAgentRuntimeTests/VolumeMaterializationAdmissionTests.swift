@@ -82,6 +82,49 @@ private actor FailingVolumeInfoBackend: StorageBackend {
 struct VolumeMaterializationAdmissionTests {
     private let gib: Int64 = 1_073_741_824
 
+    @Test("Volume reconciliation remeasures after lost reports and charges only admitted growth")
+    func staleResize() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("volume-materialization-admission-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let logger = Logger(label: "volume-materialization-admission-test")
+        let backend = MockStorageBackend(
+            logger: logger,
+            volumeStoragePath: root.appendingPathComponent("volumes").path)
+        let agent = Agent(
+            agentID: "hv-03",
+            webSocketURL: "ws://127.0.0.1:8080/agent",
+            configuration: runtimeTestConfiguration(
+                path: root.appendingPathComponent("vms").path,
+                volumeStoragePath: root.appendingPathComponent("volumes").path,
+                simulation: SimulationConfig(enabled: true, diskGB: 30)),
+            logger: logger)
+        await agent.installStorageBackendForAdmissionTest(backend)
+
+        let volumeId = UUID()
+        let disk = try await backend.createVolume(volumeId: volumeId.uuidString, sizeBytes: gib, format: .qcow2)
+        func resize(_ bytes: Int64) async throws {
+            let desired = DesiredVolumeState(
+                volumeId: volumeId, desiredStatus: .present, generation: 2, sizeBytes: bytes, format: "qcow2")
+            try await agent.performVolume(
+                .resize,
+                item: ReconcileWorkItem(
+                    kind: .volume, id: volumeId.uuidString, generation: 2, steps: [.resize], target: .volume(desired)))
+        }
+        try await resize(2 * gib)
+        // Model a completed grow with the agent's cache still at 2 GiB.
+        try await backend.resizeVolume(attachment: disk, newSizeBytes: 4 * gib)
+        await #expect(throws: ConvergenceError.self) { try await resize(3 * gib) }
+        try await resize(4 * gib)
+        await #expect(throws: HostCapacityAdmissionError.self) { try await resize(40 * gib) }
+        #expect(try await backend.volumeInfo(attachment: disk).virtualSize == 4 * gib)
+        let state = await agent.volumeAdmissionStateForTest(volumeId.uuidString)
+        #expect(state.virtualSize == 4 * gib)
+        #expect(state.committedSize == 4 * gib)
+        #expect(state.provisionalDiskBytes == 0)
+    }
+
     @Test("an inherited size rejected after materialization is rolled back")
     func rejectedInheritedSizeIsRolledBack() async throws {
         let root = FileManager.default.temporaryDirectory

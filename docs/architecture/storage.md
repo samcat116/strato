@@ -320,12 +320,20 @@ Resize is grow-only.
 
 - **Shrink** is refused: `400` from the API, and a permanent convergence failure on the agent.
 - **A detached volume, or one attached to a stopped VM,** grows.
-- **A volume attached to a running or paused VM** is accepted and then blocked. The agent grows
-  the image only when the owning VM is confirmed shut down. Otherwise it reports a `blocked`
-  failure that names the VM. A blocked failure uses up no attempt, so every sync retries, and the
-  grow lands when the guest stops or the volume is detached. The agent checks the VM's state
-  itself and does not rely on QEMU's image lock, which gives up silently on filesystems such as
-  NFS.
+- **Running or paused QEMU guests** can grow writable local and Ceph RBD disks, including
+  boot disks. The agent matches the live disk serial and source, checks for domain and block
+  jobs, and compares the backing size with the live capacity. It passes the new total in bytes
+  to [libvirt](https://libvirt.org/html/libvirt-libvirt-domain.html#virDomainBlockResize),
+  adding the extend-only flag on libvirt 12.3 and later. On older versions the comparison relies
+  on Strato having exclusive control of the disk. Do not resize it concurrently outside Strato.
+  [QEMU's RBD driver](https://github.com/qemu/qemu/blob/master/block/rbd.c) resizes the image
+  itself. The agent never runs an offline resize command alongside QEMU.
+- **Competing work** waits on the volume and VM queues, including volume snapshots and VM
+  checkpoints. A migration freeze, unknown VM state or conflicting job prevents the grow.
+  Other drivers wait for shutdown or detach. A paused guest can notice the change on resume.
+- **Retries** read the backing size again. A grow that finished before its report needs no
+  second write. The agent checks capacity after a live write. If the guest still shows the old
+  size, rescan the device before changing partitions.
 - **Detach wins over a pending grow.** A desired removal of an attachment is planned before the
   grow. An attachment that is moving keeps the grow first.
 - **The guest's filesystem is the user's job.** Growing the block device does not grow what is on

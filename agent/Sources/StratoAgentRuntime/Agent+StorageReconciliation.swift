@@ -605,105 +605,83 @@ extension Agent {
         guard let disk = try await backend.inspectVolume(volumeId: item.id) else {
             throw ConvergenceError.sourceNotReady("volume \(item.id) is not present on this agent")
         }
-        // The planner's cached size, not a fresh `qemu-img info` (STR-199).
-        //
-        // Two reasons, and the second is the load-bearing one. It is the same
-        // number the planner compared to decide this step was needed, so the
-        // actuator can no longer disagree with the plan it was handed. And a
-        // blocked grow is re-driven on *every* sync for as long as the guest
-        // runs, so a subprocess here would be a subprocess per volume per sync,
-        // indefinitely — the very cost this work argued was too high to pay for
-        // reporting the size in the first place. The cache is authoritative
-        // because every write path records the size it produced; the probe
-        // behind it fires once per volume, not once per attempt.
-        guard let current = await volumeVirtualSize(volumeId: item.id, attachment: disk) else {
-            // Blocked rather than transient: an image whose size cannot be read
-            // is not one to grow on a guess, and this is how the refusal
-            // reaches an operator instead of the item running no steps and
-            // recording the generation as converged.
-            throw ConvergenceError.blocked(
-                "cannot read the current size of volume \(item.id), so its size cannot be converged; "
-                    + "check the backing image with its storage client")
+        // The VM and volume lanes serialize checkpoint, snapshot and disk work.
+        // Recheck the migration journal in case a freeze followed planning.
+        guard !(await liveMigrationFreeze()).covers(item) else {
+            throw ConvergenceError.blocked("volume growth is waiting for live migration")
+        }
+        let live: (service: LibvirtService, vmId: String)?
+        if let holder = recordedVolumeAttachments()[item.id] {
+            let vmId = holder.vmId
+            guard item.laneKeys.contains(vmId), let service = getHypervisorServiceForVM(vmId: vmId) else {
+                throw ConvergenceError.blocked("cannot confirm the owner of volume \(item.id)")
+            }
+            if let libvirt = service as? LibvirtService {
+                guard let active = try? await libvirt.diskIsLive(vmId: vmId) else {
+                    throw ConvergenceError.blocked("cannot confirm the power state of VM \(vmId)")
+                }
+                live = active ? (libvirt, vmId) : nil
+            } else {
+                guard let status = try? await service.getVMStatus(vmId: vmId),
+                    status == .shutdown || status == .created
+                else {
+                    throw ConvergenceError.blocked(
+                        "VM \(vmId) is not confirmed shut down and its driver cannot grow a live disk")
+                }
+                live = nil
+            }
+        } else {
+            live = nil
+        }
+
+        // A lost reply can leave the planner's cache behind the actual image.
+        // Only probe on a planned resize, never on each steady-state sync.
+        guard let current = try? await backend.volumeInfo(attachment: disk).virtualSize, current >= 0 else {
+            throw ConvergenceError.blocked("cannot read the current size of volume \(item.id)")
+        }
+        volumeSizes[item.id] = current
+        if desired.storage == .local {
+            volumeCommittedSizes[item.id] = max(current, volumeCommittedSizes[item.id] ?? 0)
         }
         guard desired.sizeBytes >= current else {
-            // Shrinking a disk image truncates the guest's filesystem. There is
-            // no retry that makes this safe, so it is permanent: the control
-            // plane surfaces it as a degraded volume instead of a convergence
-            // that quietly never finishes.
             throw ConvergenceError.unsupported(
                 "refusing to shrink volume \(item.id) from \(current) to \(desired.sizeBytes) bytes")
         }
-        if desired.sizeBytes > current {
-            // Refuse to grow a volume some guest may still have open (STR-19).
-            //
-            // The only path here is `qemu-img resize`, and the only thing
-            // between it and a live hypervisor is the image lock — which
-            // `locking=auto` gives up on *quietly* wherever OFD locks do not
-            // work, NFS being the case to worry about. There the resize would
-            // not fail; it would rewrite qcow2 metadata underneath a running
-            // guest. So the agent checks rather than trusting a property of
-            // the filesystem, which is also what makes "the agent decides
-            // online vs offline" true rather than aspirational: until there is
-            // an online grow path, the agent's decision is *no*.
-            //
-            // Deliberately not `hasLiveSession`: that answers "does this
-            // service track the VM", and it keeps tracking one that is shut
-            // down — so it would refuse the offline grow of a stopped VM's
-            // disk, which is precisely the case that is safe. Only a definite
-            // `.shutdown` or `.created` proceeds. The latter is a Firecracker
-            // or Apple VM that has never started: its disk is grown to the
-            // requested size only after the create (STR-242), so refusing here
-            // would keep it from ever starting. A status this agent cannot read (no
-            // service for the VM, an unreachable monitor, a re-adopted VM
-            // whose process it has not claimed) refuses, because an
-            // unanswerable question about a live guest is not a no.
-            if let attachment = recordedVolumeAttachments()[item.id] {
-                var isDefinitelyStopped = false
-                if let service = getHypervisorServiceForVM(vmId: attachment.vmId),
-                    let status = try? await service.getVMStatus(vmId: attachment.vmId)
-                {
-                    isDefinitelyStopped = status == .shutdown || status == .created
-                }
-                // Blocked, not permanent (STR-199). The reason names a remedy —
-                // stop the guest, or detach — and the whole point of naming one
-                // is that applying it works: the block clears without anyone
-                // re-asking for the size, so the refusal must not enter either
-                // permanent suppression or transient backoff. Classified
-                // permanent, this guard reported what to do
-                // and then ignored an operator who did it, leaving a volume
-                // permanently short of a size nothing had withdrawn.
-                //
-                // Still not transient: an operator has to see the reason, and a
-                // transient failure would delay the next retry even after the
-                // operator applied the remedy.
-                guard isDefinitelyStopped else {
-                    throw ConvergenceError.blocked(
-                        "refusing to grow volume \(item.id): it is attached to VM "
-                            + "\(attachment.vmId), which is not confirmed shut down, and this agent "
-                            + "has no online grow path")
-                }
-            }
-            let claim: HostCapacityClaim?
-            if desired.storage == .local {
-                let committed = max(current, volumeCommittedSizes[item.id] ?? 0)
-                let currentReservation = HostReservation(diskBytes: committed)
-                let desiredReservation = HostReservation(diskBytes: desired.sizeBytes)
-                let raw = await rawHostCapacitySnapshot()
-                claim = try capacityAdmissionLedger.claim(
-                    .positiveDelta(from: currentReservation, to: desiredReservation),
-                    desiredWorkloadReservation: desiredReservation,
-                    snapshot: raw,
-                    agentName: initialAgentID, workloadID: item.id)
-            } else {
-                claim = nil
-            }
-            defer { capacityAdmissionLedger.release(claim) }
-            try await backend.resizeVolume(attachment: disk, newSizeBytes: desired.sizeBytes)
-            if desired.storage == .local {
-                volumeCommittedSizes[item.id] = desired.sizeBytes
-            }
+        if current == desired.sizeBytes, live == nil { return }
+
+        let claim: HostCapacityClaim?
+        if desired.storage == .local {
+            let committed = volumeCommittedSizes[item.id] ?? current
+            let reservation = HostReservation(diskBytes: desired.sizeBytes)
+            let raw = await rawHostCapacitySnapshot()
+            claim = try capacityAdmissionLedger.claim(
+                .positiveDelta(from: HostReservation(diskBytes: committed), to: reservation),
+                desiredWorkloadReservation: reservation, snapshot: raw,
+                agentName: initialAgentID, workloadID: "volume:\(item.id)")
+        } else {
+            claim = nil
         }
-        volumeSizes[item.id] = desired.sizeBytes
+        defer { capacityAdmissionLedger.release(claim) }
+        guard !(await liveMigrationFreeze()).covers(item) else {
+            throw ConvergenceError.blocked("volume growth is waiting for live migration")
+        }
+        // Retain the admitted promise even on an ambiguous RPC timeout. A
+        // retry probes the actual size and does not charge the delta twice.
+        if desired.storage == .local {
+            volumeCommittedSizes[item.id] = max(desired.sizeBytes, volumeCommittedSizes[item.id] ?? 0)
+        }
+        if let live {
+            try await live.service.growDisk(
+                vmId: live.vmId, volumeId: item.id, attachment: disk,
+                backing: current, requested: desired.sizeBytes)
+        } else {
+            try await backend.resizeVolume(attachment: disk, newSizeBytes: desired.sizeBytes)
+        }
+        let observed = try await backend.volumeInfo(attachment: disk).virtualSize
+        volumeSizes[item.id] = observed
+        guard observed == desired.sizeBytes else {
+            throw ConvergenceError.blocked("volume \(item.id) has not reached its requested size")
+        }
     }
 
     /// Puts a volume back to one of its snapshots (STR-12). The work item holds

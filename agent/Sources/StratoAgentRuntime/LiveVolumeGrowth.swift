@@ -1,0 +1,60 @@
+import StratoAgentCore
+import StratoShared
+
+enum LiveVolumeGrowth {
+    /// Only SHUTOFF is offline. VMStatus also reports SHUTDOWN while QEMU
+    /// is still exiting and can still own the image.
+    static func isLive(_ state: Int32) throws -> Bool {
+        switch LibvirtDomain.State(rawValue: state) {
+        case .running, .blocked, .paused: return true
+        case .shutoff: return false
+        default: throw ConvergenceError.blocked("cannot safely resize a disk in domain state \(state)")
+        }
+    }
+
+    static func target(volumeId: String, attachment: DiskAttachment, disks: [DomainDisk]) throws -> String {
+        let matches = disks.filter { $0.volumeId == volumeId.lowercased() }
+        guard matches.count == 1, let disk = matches.first, disk.device == "disk",
+            !disk.readonly, !disk.target.isEmpty, disks.filter({ $0.target == disk.target }).count == 1
+        else {
+            throw ConvergenceError.blocked("cannot identify a unique writable disk for volume \(volumeId)")
+        }
+        switch attachment.value {
+        case .file(let file) where disk.type == "file" && disk.sourceFile == file.path
+            && disk.driverType == file.format.protocolValue:
+            return disk.target
+        case .rbd(let rbd) where disk.type == "network" && disk.sourceProtocol == "rbd"
+            && disk.sourceName == "\(rbd.pool)/\(rbd.namespace)/\(rbd.image)" && disk.driverType == "raw":
+            return disk.target
+        default:
+            throw ConvergenceError.blocked("live disk source does not match volume \(volumeId)")
+        }
+    }
+
+    /// The caller holds both reconciliation lanes. On older daemons the
+    /// comparison is the only shrink guard. Never retry with weaker flags.
+    static func grow(
+        requested: Int64, backing: Int64, version: UInt64, domainJob: Int32, blockJob: Int32,
+        capacity: () async throws -> UInt64, resize: (UInt64, UInt32) async throws -> Void
+    ) async throws {
+        guard domainJob == 0, blockJob == 0 else {
+            throw ConvergenceError.blocked("a domain or block job prevents live volume growth")
+        }
+        let current = try await capacity()
+        guard current > 0, backing > 0, let bytes = UInt64(exactly: requested) else {
+            throw ConvergenceError.blocked("cannot confirm a positive disk capacity")
+        }
+        guard requested >= backing, bytes >= current else {
+            throw ConvergenceError.unsupported("refusing to shrink a live volume")
+        }
+        guard current == UInt64(backing) else {
+            throw ConvergenceError.blocked("live and backing disk capacities disagree")
+        }
+        if current == bytes { return }
+        // VIR_DOMAIN_BLOCK_RESIZE_BYTES, plus EXTEND from libvirt 12.3.
+        try await resize(bytes, version >= 12_003_000 ? 5 : 1)
+        guard try await capacity() == bytes else {
+            throw ConvergenceError.blocked("libvirt has not confirmed the requested disk capacity")
+        }
+    }
+}

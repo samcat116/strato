@@ -45,9 +45,12 @@ export function ResizeVolumeDialog({
   // "current" is the conflation that made a refused grow look applied.
   const growOutstanding =
     volume.observedSize != null && volume.observedSize < volume.size;
-  const sizeSummary = growOutstanding
-    ? `On disk: ${volume.observedSizeFormatted} (${volume.sizeFormatted} requested, not applied yet).`
-    : `Current size: ${volume.observedSizeFormatted ?? volume.sizeFormatted}.`;
+  const sizeSummary =
+    volume.observedSize == null || volume.observedSizeFormatted == null
+      ? `Requested size: ${volume.sizeFormatted}. Waiting for a disk size report.`
+      : growOutstanding
+        ? `On disk: ${volume.observedSizeFormatted} (${volume.sizeFormatted} requested, not applied yet).`
+        : `Current size: ${volume.observedSizeFormatted}.`;
   const { isLoading, run } = useAcceptedMutation();
   const [sizeGB, setSizeGB] = useState(String(currentSizeGB));
 
@@ -89,7 +92,9 @@ export function ResizeVolumeDialog({
           <DialogDescription className="text-muted-foreground">
             {sizeSummary} Volumes can only grow.
             {volume.vmId &&
-              " This one can't grow while its VM is running. Stop the VM or detach the volume, and the resize completes on its own."}
+              " Supported QEMU disks can grow while the VM runs. Other disks may need the VM to stop."}
+            {" "}After the disk grows, expand the partition if needed and grow
+            the filesystem inside the VM.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit}>

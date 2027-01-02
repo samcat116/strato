@@ -1961,6 +1961,41 @@ actor LibvirtService: HypervisorService {
         }
     }
 
+    func diskIsLive(vmId: String) async throws -> Bool {
+        let dom = try await domain(vmId)
+        return try LiveVolumeGrowth.isLive(try await state(of: dom, vmId: vmId))
+    }
+
+    func growDisk(vmId: String, volumeId: String, attachment: DiskAttachment, backing: Int64, requested: Int64)
+        async throws
+    {
+        try await perform("grow-disk", vmId: vmId) {
+            let dom = try await domain(vmId)
+            guard try LiveVolumeGrowth.isLive(try await state(of: dom, vmId: vmId)) else {
+                throw ConvergenceError.blocked("VM stopped during live volume growth")
+            }
+            let target = try LiveVolumeGrowth.target(
+                volumeId: volumeId, attachment: attachment, disks: try await domainDisks(dom, vmId: vmId))
+            try await call("libvirt-block-resize", vmId: vmId) { client, deadline in
+                let version = try await client.connectGetLibVersion(deadline: deadline)
+                let job = try await client.domainGetJobStats(dom: dom, flags: 0, deadline: deadline)
+                let blockJob = try await client.domainGetBlockJobInfo(
+                    dom: dom, path: target, flags: 0, deadline: deadline)
+                try await LiveVolumeGrowth.grow(
+                    requested: requested, backing: backing, version: version,
+                    domainJob: job.type, blockJob: blockJob.found,
+                    capacity: {
+                        try await client.domainGetBlockInfo(
+                            dom: dom, path: target, flags: 0, deadline: deadline).capacity
+                    },
+                    resize: { bytes, flags in
+                        try await client.domainBlockResize(
+                            dom: dom, disk: target, size: bytes, flags: flags, deadline: deadline)
+                    })
+            }
+        }
+    }
+
     /// Replaces a disk's live and persistent throttle and proves the result by
     /// reading the values back from libvirt before returning to reconciliation.
     func setDiskIOLimits(vmId: String, volumeId: String, limits: VolumeIOLimits?) async throws {

@@ -340,7 +340,7 @@ struct VolumeReconciliationTests {
     /// An attachment that is *moving* keeps the original order: the grow lands
     /// before the slot changes underneath it.
     @Test("A grow still precedes an attachment that is only moving")
-    func growStillPrecedesAMovingAttachment() {
+    func growStillPrecedesAMovingAttachment() throws {
         let id = UUID()
         let wanted = UUID()
         let actual = UUID()
@@ -357,6 +357,22 @@ struct VolumeReconciliationTests {
             ],
             lastApplied: [id.uuidString: 1])
         #expect(plan.items.first?.steps == [.resize])
+        let grow = try #require(plan.items.first)
+        #expect(LiveMigrationFreeze(vmIds: [actual.uuidString]).covers(grow))
+        #expect(LiveMigrationFreeze(vmIds: [wanted.uuidString]).covers(grow))
+        #expect(LiveMigrationFreeze(volumeIds: [id.uuidString]).covers(grow))
+        #expect(!LiveMigrationFreeze.none.covers(grow))
+        let snapshots = Reconciler.planSnapshots(
+            desired: [
+                DesiredSnapshotState(
+                    snapshotId: UUID(), kind: .vmCheckpoint, parentId: actual, desiredStatus: .present, generation: 1),
+                DesiredSnapshotState(
+                    snapshotId: UUID(), kind: .volumeSnapshot, parentId: id, desiredStatus: .present, generation: 1),
+            ], present: [:], lastApplied: [:])
+        #expect(snapshots.items.count == 2)
+        for capture in snapshots.items {
+            #expect(!Set(grow.laneKeys).isDisjoint(with: capture.laneKeys))
+        }
     }
 
     @Test("A volume whose desired attachment is unrealized is attached")

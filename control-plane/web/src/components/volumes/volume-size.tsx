@@ -5,9 +5,8 @@ import type { Volume } from "@/types/api";
  * was asked for (backend STR-199).
  *
  * A resize is accepted and then converges, so `size` moves immediately while
- * the image may not move for a long time — a grow against a running guest is
- * refused until the guest stops. Rendering `size` alone is how a grow that
- * never happened reads as one that did, so an outstanding grow shows as
+ * the image may stay smaller while another disk job runs. Rendering `size` alone
+ * could make an outstanding grow look complete. Show it as
  * `1 GiB → 3 GiB` instead.
  *
  * Only a *grow* gets the arrow. A volume larger than its requested size is the
@@ -18,7 +17,7 @@ import type { Volume } from "@/types/api";
 export function VolumeSize({ volume }: { volume: Volume }) {
   const observed = volume.observedSizeFormatted;
   if (observed == null || volume.observedSize == null) {
-    return <>{volume.sizeFormatted}</>;
+    return <span title="Waiting for a disk size report">{volume.sizeFormatted} requested</span>;
   }
 
   if (volume.observedSize < volume.size) {
