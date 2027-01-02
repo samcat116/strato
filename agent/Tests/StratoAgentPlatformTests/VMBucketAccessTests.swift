@@ -142,6 +142,11 @@ struct ObjectStorageRoleTests {
         service.serviceAccountSubjects.values = [subjects[1]]
         _ = try await report(manager, [role(), service])
         #expect(gateway.state.withLock { $0.roles[old] == nil && $0.roles[name]?.trust == vm.trust })
+        service.serviceAccountSubjects.values = []
+        let revoked = try await report(manager, [role(), service], buckets: ["assets", "unrelated"])
+        #expect(revoked.roles.values.last?.hasLastError == true)
+        #expect(revoked.buckets.values.allSatisfy { !$0.hasLastError })
+        #expect(gateway.state.withLock { $0.roles.count == 1 && $0.buckets["unrelated"] != nil })
         for invalid in ["spiffe://strato.local/ci/*", "spiffe://strato.local/vm/1", "repo:owner/repo", ""] {
             service.serviceAccountSubjects.values = [invalid]
             let result = try await report(manager, [role(), service])

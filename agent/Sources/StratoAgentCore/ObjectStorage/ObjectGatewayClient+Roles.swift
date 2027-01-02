@@ -1,7 +1,18 @@
 import Foundation
 import StratoShared
 
-/// What VMs may do without an access key (#1682).
+extension DesiredObjectRole {
+    /// A role with no eligible identity must be removed even when its grants remain.
+    func hasUsableIdentity(issuer: String) -> Bool {
+        guard hasServiceAccountSubjects else { return hasSpiffeID }
+        let subjects = serviceAccountSubjects.values
+        return !hasSpiffeID && DesiredObjectRole.supportsIssuer(issuer)
+            && (1...DesiredObjectRole.maxServiceSubjects).contains(subjects.count)
+            && subjects.allSatisfy(DesiredObjectRole.supportsSubject)
+    }
+}
+
+/// What VMs and service accounts may do without an access key.
 ///
 /// Each VM has a role in the project's account, `vm-` and an ID of Strato's. The gateway
 /// gives temporary credentials for it to whoever has an identity token of that
@@ -23,11 +34,8 @@ extension ObjectGatewayClient {
         let trust: String
         if role.hasServiceAccountSubjects {
             let subjects = role.serviceAccountSubjects.values
-            guard !role.hasSpiffeID, DesiredObjectRole.supportsIssuer(issuer),
-                !subjects.isEmpty, subjects.count <= 20, subjects.allSatisfy(DesiredObjectRole.supportsSubject)
-            else {
-                try await deleteRole(name, as: manager)
-                throw ObjectGatewayError.unexpectedAnswer("validate a service account role")
+            guard role.hasUsableIdentity(issuer: issuer) else {
+                return try await deleteRole(name, as: manager)
             }
             trust = try Self.serviceTrust(subjects, issuer: issuer, account: account)
         } else if let spiffeID = role.optionalSpiffeID {

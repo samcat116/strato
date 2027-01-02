@@ -280,7 +280,7 @@ struct ServiceAccountController: RouteCollection {
             try await req.db.transaction { db in
                 try await change.confirm(on: db)
                 try await registration.save(on: db)
-                try await ServiceBucketRoles.identitiesChanged(accountID, on: db)
+                try await ServiceBucketRoles.identityAdded(spiffeID, to: accountID, on: db)
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             // One identity, one principal: the registry is a function.

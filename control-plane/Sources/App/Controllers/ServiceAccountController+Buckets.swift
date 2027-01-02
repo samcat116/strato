@@ -83,7 +83,7 @@ extension ServiceAccountController {
                 issuer: req.application.identityTokenIssuer?.discovery.issuer,
                 domain: req.application.controlPlaneConfiguration.requiredString(.spireTrustDomain))
             var problem = row.problem
-            if !grants.isEmpty, !(1...20).contains(subjects.count) {
+            if !grants.isEmpty, !(1...DesiredObjectRole.maxServiceSubjects).contains(subjects.count) {
                 problem = "Check the HTTPS issuer and registered local SPIFFE identities"
             }
             let status: ObjectStorageAccountStatus

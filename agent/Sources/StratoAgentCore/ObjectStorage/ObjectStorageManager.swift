@@ -376,10 +376,7 @@ public actor ObjectStorageManager {
         let roleNames = roles.map(\.gatewayName).sorted()
         var issuers: Set<String> = []
         if let issuer, roles.contains(where: {
-            let hasIdentity = $0.hasServiceAccountSubjects
-                ? DesiredObjectRole.supportsIssuer(issuer) && !$0.serviceAccountSubjects.values.isEmpty
-                : $0.hasSpiffeID
-            return hasIdentity && (!$0.reads.values.isEmpty || !$0.writes.values.isEmpty)
+            $0.hasUsableIdentity(issuer: issuer) && (!$0.reads.values.isEmpty || !$0.writes.values.isEmpty)
         }) {
             issuers.insert(issuer)
         }
@@ -413,7 +410,10 @@ public actor ObjectStorageManager {
                 // Without these the role is right, but of no use.
                 if !role.reads.values.isEmpty || !role.writes.values.isEmpty {
                     if let problem { throw problem }
-                    if issuer == nil { throw ObjectGatewayError.noIssuer }
+                    guard let issuer else { throw ObjectGatewayError.noIssuer }
+                    if role.hasServiceAccountSubjects, !role.hasUsableIdentity(issuer: issuer) {
+                        throw ObjectGatewayError.noServiceIdentity
+                    }
                     if temporaryCredentialsAt.map(isOld) ?? true {
                         temporaryCredentialsAt = nil
                         try await client.checkTemporaryCredentials(as: manager(of: account, client))

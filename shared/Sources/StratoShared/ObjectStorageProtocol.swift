@@ -240,6 +240,8 @@ extension Strato_Agent_V1_DesiredObjectRole {
         return issuer.wholeMatch(of: #/https://[A-Za-z0-9._:/-]+/#) != nil
     }
 
+    public static let maxServiceSubjects = 20
+
     public static func supportsSubject(_ subject: String) -> Bool {
         guard subject.utf8.count <= 512,
             subject.wholeMatch(of: #/spiffe://[a-z0-9._-]+(/[a-zA-Z0-9._-]+)+/#) != nil

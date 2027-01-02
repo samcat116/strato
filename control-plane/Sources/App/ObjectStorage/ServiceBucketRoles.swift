@@ -124,10 +124,8 @@ enum ServiceBucketRoles {
                     siteID: gateway.$site.id, supporting: AgentProtocolCompatibility.objectStorage, on: db
                 ).contains(manager)
             else { throw Abort(.conflict, reason: "A current gateway agent and HTTPS SPIFFE issuer are required") }
-            let subjects = try await WorkloadRegistration.query(on: db).filter(\.$serviceAccount.$id == ownerID)
-                .filter(\.$kind == .serviceAccount).all(\.$spiffeID)
-                .filter { $0.hasPrefix("spiffe://\(domain)/") && DesiredObjectRole.supportsSubject($0) }
-            guard (1...20).contains(subjects.count) else {
+            let count = try await subjectCount(ownerID, domain: domain, on: db)
+            guard (1...DesiredObjectRole.maxServiceSubjects).contains(count) else {
                 throw Abort(.conflict, reason: "Register between 1 and 20 supported local SPIFFE identities first")
             }
             if let existing {
@@ -151,10 +149,12 @@ enum ServiceBucketRoles {
                 WHERE service_bucket_grants.access <> EXCLUDED.access RETURNING role_id
                 """
             ).first() != nil else { return false }
-            let count = try await sql.raw(
+            let bucketCount = try await sql.raw(
                 "SELECT count(*) AS total FROM service_bucket_grants WHERE role_id = \(bind: roleID)"
             ).first()
-            guard let count, try count.decode(column: "total", as: Int.self) <= ObjectStorageKey.maxBuckets else {
+            guard let bucketCount,
+                try bucketCount.decode(column: "total", as: Int.self) <= ObjectStorageKey.maxBuckets
+            else {
                 throw Abort(.conflict, reason: "Too many buckets for one role")
             }
         } else {
@@ -195,6 +195,34 @@ enum ServiceBucketRoles {
         }
     }
 
+    private static func subjectCount(_ owner: UUID, domain: String, on db: any Database) async throws -> Int {
+        try await WorkloadRegistration.query(on: db).filter(\.$serviceAccount.$id == owner)
+            .filter(\.$kind == .serviceAccount).all(\.$spiffeID)
+            .filter { $0.hasPrefix("spiffe://\(domain)/") && DesiredObjectRole.supportsSubject($0) }.count
+    }
+
+    /// The service account is locked by change.confirm. Check the inserted row
+    /// before rotating roles, so a rejected addition rolls back atomically.
+    static func identityAdded(_ subject: String, to owner: UUID, on db: any Database) async throws {
+        guard DesiredObjectRole.supportsSubject(subject) else { return }
+        let rows = try await db.requireSQL().raw(
+            """
+            SELECT DISTINCT r.trust_domain FROM service_bucket_roles r
+            JOIN service_bucket_grants x ON x.role_id = r.id
+            WHERE r.service_account_id = \(bind: owner)
+            """
+        ).all()
+        for row in rows {
+            let domain = try row.decode(column: "trust_domain", as: String.self)
+            guard subject.hasPrefix("spiffe://\(domain)/") else { continue }
+            guard try await subjectCount(owner, domain: domain, on: db) <= DesiredObjectRole.maxServiceSubjects else {
+                throw Abort(.conflict, reason: "An account with bucket access can have at most 20 local SPIFFE IDs")
+            }
+            try await identitiesChanged(owner, on: db)
+            return
+        }
+    }
+
     /// Replacement IDs cascade to the grants. A removed identity's credentials
     /// must never attach to a replacement role, even on immediate re-registration.
     static func identitiesChanged(_ owner: UUID, on db: any Database) async throws {
@@ -216,9 +244,14 @@ enum ServiceBucketRoles {
     }
 
     static func record(_ reports: [ObservedObjectRole], account: UUID, on db: any Database) async throws {
+        guard !reports.isEmpty else { return }
         let sql = try db.requireSQL()
+        let rows = try await sql.raw(
+            "SELECT id FROM service_bucket_roles WHERE account_id = \(bind: account)"
+        ).all()
+        let serviceIDs = Set(try rows.map { try $0.decode(column: "id", as: UUID.self) })
         for report in reports {
-            guard let id = UUID(uuidString: report.roleID) else { continue }
+            guard let id = UUID(uuidString: report.roleID), serviceIDs.contains(id) else { continue }
             if !report.hasLastError {
                 try await sql.raw(
                     """
@@ -235,7 +268,7 @@ enum ServiceBucketRoles {
                         ELSE generation END
                 WHERE id = \(bind: id) AND account_id = \(bind: account) AND generation = \(bind: report.generation)
                     AND (last_error IS DISTINCT FROM \(bind: report.optionalLastError)
-                         OR observed_generation <> generation)
+                         OR (NOT \(bind: report.hasLastError) AND observed_generation <> generation))
                 """
             ).run()
         }

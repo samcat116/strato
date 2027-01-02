@@ -20,6 +20,7 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
     case keysFirst
     case noTemporaryCredentials
     case noIssuer
+    case noServiceIdentity
     case tokenWithoutRSA(String)
     case tokenRefused(issuer: String)
     case holdsObjects
@@ -61,6 +62,7 @@ enum ObjectGatewayError: Error, Equatable, CustomStringConvertible, LocalizedErr
         case .noTemporaryCredentials:
             "The gateway gives out no temporary credentials, which VMs need. Set 'rgw_sts_key' to 16 characters of "
                 + "your own and 'rgw_s3_auth_use_sts' to true, and restart it"
+        case .noServiceIdentity: "The role needs an HTTPS issuer and 1 to 20 registered local SPIFFE identities"
         case .noIssuer: "This installation publishes no keys for identity tokens, so VMs can't use buckets"
         case .tokenWithoutRSA(let algorithm):
             "Strato signs identity tokens with a key for \(algorithm), and the gateway takes only RSA keys. Change the "

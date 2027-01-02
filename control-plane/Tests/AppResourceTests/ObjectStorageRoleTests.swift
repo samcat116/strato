@@ -129,6 +129,34 @@ struct ObjectStorageRoleTests {
         }
     }
 
+    @Test("Excess SPIFFE registrations cannot take down an active service role")
+    func serviceRegistrationLimit() async throws {
+        try await withVM { space, _ in
+            let fixture = space.fixture
+            let db = fixture.app.db
+            let bucket = try await space.made()
+            let owner = ServiceAccount(name: "ci", projectID: try fixture.project.requireID())
+            try await owner.create(on: db)
+            let id = try owner.requireID()
+            let domain = fixture.app.controlPlaneConfiguration.requiredString(.spireTrustDomain)
+            for index in 1...DesiredObjectRole.maxServiceSubjects {
+                try await WorkloadRegistration(
+                    spiffeID: "spiffe://\(domain)/ci/job-\(index)", kind: .serviceAccount, serviceAccountID: id
+                ).create(on: db)
+            }
+            let path = "/api/service-accounts/\(id)"
+            let grant = try await space.send(.PUT, "\(path)/buckets/\(bucket.id)", #"{"access":"readWrite"}"#)
+            #expect(grant.status == .ok)
+            let before = try await wanted(space)
+            #expect(before.first?.writes.values == [bucket.name])
+            let extra = #"{"spiffeId":"spiffe://\#(domain)/ci/extra"}"#
+            #expect(try await space.send(.POST, "\(path)/registrations", extra).status == .conflict)
+            #expect(try await wanted(space) == before)
+            let count = try await WorkloadRegistration.query(on: db).filter(\.$serviceAccount.$id == id).count()
+            #expect(count == DesiredObjectRole.maxServiceSubjects)
+        }
+    }
+
     @Test("A VM gets a role for its buckets, and its host hands out credentials once the gateway has it")
     func lifecycle() async throws {
         try await withVM { space, vm in
