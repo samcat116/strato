@@ -98,6 +98,30 @@ struct ObservedInventoryGuard {
             && Double(counts.destructiveAbsences) / Double(max(1, counts.placed)) > Double(percentOfPlaced) / 100
     }
 
+    /// The counts of a report that lists everything placed on its agent, or nil
+    /// for any other. Without an absence nothing can be refused, however much is
+    /// placed there, so the ordinary report needs no row for this.
+    static func countsWithoutLoss(
+        for report: ObservedStateReport, placed versions: InventoryVersions
+    ) throws -> [Section: Counts]? {
+        var reported: [WorkloadKind: Set<UUID>] = [
+            .vm: Set(try report.vms.values.map { try UUID(protocolString: $0.vmID) }),
+            .sandbox: Set(try report.sandboxes.values.map { try UUID(protocolString: $0.sandboxID) }),
+        ]
+        var counts: [Section: Counts] = [.workloads: Counts()]
+        if report.hasVolumes {
+            reported[.volume] = Set(try report.volumes.values.map { try UUID(protocolString: $0.volumeID) })
+            counts[.volumes] = Counts()
+        }
+        if report.hasSnapshots {
+            let ids = Set(try report.snapshots.values.map { try UUID(protocolString: $0.snapshotID) })
+            for kind: WorkloadKind in [.volumeSnapshot, .vmCheckpoint, .sandboxSnapshot] { reported[kind] = ids }
+            counts[.snapshots] = Counts()
+        }
+        let isComplete = versions.rows.keys.allSatisfy { reported[$0.kind]?.contains($0.id) ?? true }
+        return isComplete ? counts : nil
+    }
+
     /// Count only authoritative sections. Nil storage lists cannot establish a
     /// baseline, dilute the percentage, or imply deletion. Pending creates do
     /// not assert presence and therefore are not treated as lost resources, and

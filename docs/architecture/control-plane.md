@@ -146,7 +146,8 @@ The ones to know when navigating `Services/`:
   convergence transitions, deletion-by-absence, guest info, reservation
   release, and the teardown verdicts described below. Decoding, the ownership
   check, the agent-row refresh and per-agent ordering stay with
-  `AgentService`.
+  `AgentService`. Entries that only repeat what is settled are left out; see
+  [Reports that repeat themselves](#reports-that-repeat-themselves).
 - **`ResourceMutation`** — accepts one asynchronous lifecycle mutation on a
   VM, sandbox or volume. A controller names a transition and a dispatch
   strategy; `ResourceMutation` applies the desired-state change, stamps the
@@ -590,6 +591,39 @@ key lives in the [key service](../deployment/key-service.md).
 certificate on, with the domain's public roots. Deleting the organization
 marks the row `deleting`, which stops issuance for good. See
 [guest identity](./guest-identity.md#certificates).
+
+## Reports that repeat themselves
+
+Every agent reports its complete inventory about every 20 seconds, and nearly
+all of it says the same as before. Applying an entry costs a transaction with a
+row lock and several reads, so each replica remembers which entries changed
+nothing (`SettledObservations`) and leaves them out of the next report.
+
+An entry for a VM, volume or snapshot counts as settled only if the apply left
+the resource converged, with no error, phase or deadline. It is kept with a
+digest of the observation and the row versions (PostgreSQL's `xmin`) of
+everything the observation was judged by. At the start of each report one
+statement reads the current versions of all rows placed on that agent. If the
+digest and all versions are the same, the entry is skipped: applying it would
+have changed nothing when the versions were read.
+
+- **The memory is never the truth.** Any write to a row gives it another `xmin`
+  and sends its entry through the ordinary path again, whoever wrote it. Another
+  replica or a restarted one starts without entries, which costs one or two
+  ordinary reports.
+- **A report that leaves something out is applied in full for it.** Absence,
+  errors and steps in progress are judged each time.
+- **Something new that an observation is judged by belongs in the versions.** If
+  the apply of a VM, volume or snapshot starts to read another row, add that row
+  to `InventoryVersions.read`, or a change of it stays unnoticed while the host
+  repeats its report.
+- **Telemetry doesn't count as a change.** Resource telemetry, balloon
+  statistics and the guest agent and identity checks of settled VMs are written
+  with one statement for up to 200 VMs. It skips rows that changed or that
+  someone has locked, and the next report applies those in full. These writes
+  leave `updated_at` alone.
+- **Sandboxes, and VMs with a guest configuration, always take the ordinary
+  path.** Their reports carry evidence that is recorded each time.
 
 ## Background work
 

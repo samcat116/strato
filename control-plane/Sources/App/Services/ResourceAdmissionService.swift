@@ -152,10 +152,13 @@ enum ResourceAdmissionService {
                 // Duplicates make the whole acknowledgement set unknown.
                 if Set(keys).count == keys.count {
                     for ack in snapshot.acknowledgements.values {
-                        guard observedMatches(ack, report: report),
+                        // An acknowledgement only serves to release pending
+                        // claims. Nearly always there are none, so its proof is
+                        // only looked at where it would release one.
+                        let covered = coveredClaims(ack, pending: row.state.pending)
+                        guard !covered.isEmpty, observedMatches(ack, report: report),
                             try await matchesCommitted(ack, agent: agent, on: tx)
                         else { continue }
-                        let covered = coveredClaims(ack, pending: row.state.pending)
                         released.append(contentsOf: covered)
                         row.state.pending.removeAll { covered.contains($0.reservationID) }
                     }

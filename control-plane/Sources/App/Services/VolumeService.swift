@@ -118,21 +118,57 @@ enum VolumeService {
                     .map(\.$volume.id)))
     }
 
+    /// The SQL condition on `volumes d` for what `volumes(onAgent:)` returns, for
+    /// reads that run with every report and need only a few columns.
+    static func isPlaced(onAgent agentId: String) -> SQLQueryString {
+        """
+        (EXISTS (
+                SELECT 1 FROM volume_replicas placed WHERE placed.volume_id = d.id AND placed.agent_id = \(bind: agentId)
+                    AND (d.desired_status = \(bind: DesiredVolumeStatus.absent.protocolValue)
+                        OR placed.state IN (\(binds: authoritativeReplicaStates.map(\.rawValue)))))
+            OR (d.reconciler_agent_id = \(bind: agentId)
+                AND d.pool_id IN (SELECT id FROM storage_pools WHERE mode = \(bind: StoragePoolMode.ceph.rawValue))))
+        """
+    }
+
+    /// The configured I/O limits of an agent's volumes.
+    static func ioLimits(onAgent agentId: String, on db: any Database) async throws -> [UUID: VolumeIOLimits?] {
+        struct Record: Decodable {
+            let id: UUID
+            let iops_total: Int64?
+            let bps_total: Int64?
+        }
+        let records = try await db.requireSQL().raw(
+            "SELECT d.id, d.iops_total, d.bps_total FROM volumes d WHERE \(isPlaced(onAgent: agentId))"
+        ).all(decoding: Record.self)
+        return Dictionary(
+            records.map { ($0.id, VolumeIOLimits.normalized(iopsTotal: $0.iops_total, bpsTotal: $0.bps_total)) },
+            uniquingKeysWith: { first, _ in first })
+    }
+
     /// Every logical volume this agent must reconcile. Inactive copies are
     /// excluded from live placement, but remain visible while terminating.
-    static func volumes(onAgent agentId: String, on db: any Database) async throws -> [Volume] {
+    ///
+    /// `ids` narrows the result to some of them.
+    static func volumes(
+        onAgent agentId: String, only ids: Set<UUID>? = nil, on db: any Database
+    ) async throws -> [Volume] {
+        if ids?.isEmpty == true { return [] }
         let scope = try await replicaScope(onAgent: agentId, on: db)
+        let localVolumeIDs = ids.map(scope.allVolumeIDs.intersection) ?? scope.allVolumeIDs
         let localVolumes: [Volume]
-        if scope.allVolumeIDs.isEmpty {
+        if localVolumeIDs.isEmpty {
             localVolumes = []
         } else {
             localVolumes = try await Volume.query(on: db)
-                .filter(\.$id ~~ Array(scope.allVolumeIDs))
+                .filter(\.$id ~~ Array(localVolumeIDs))
                 .all()
                 .filter(scope.includes)
         }
-        let cephVolumes = try await Volume.query(on: db)
-            .filter(\.$reconcilerAgentId == agentId)
+        let cephQuery = Volume.query(on: db).filter(\.$reconcilerAgentId == agentId)
+        if let ids { cephQuery.filter(\.$id ~~ Array(ids)) }
+        let cephVolumes =
+            try await cephQuery
             .with(\.$pool)
             .all()
             .filter { $0.pool?.mode == .ceph }

@@ -425,6 +425,7 @@ extension AgentService {
         if observedInventorySessions[agentKey] == session {
             observedInventorySessions.removeValue(forKey: agentKey)
             acceptedInventorySections.removeValue(forKey: agentKey)
+            settledObservations.removeValue(forKey: agentKey)
             if reason != .revoked {
                 presenceRefreshedAt.removeValue(forKey: agentKey)
                 routeRefreshedAt.removeValue(forKey: agentKey)

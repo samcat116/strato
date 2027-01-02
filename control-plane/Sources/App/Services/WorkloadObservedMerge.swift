@@ -159,7 +159,7 @@ extension ObservedStateApplier {
         // alone — that's a transient probe miss, and nil-preserves-last-known.
         if vm.guestAgentEnabled, observed.status == .running,
             let observation = observed.optionalGuestAgentObservation,
-            observation.checkedAt.date > (vm.guestAgentObservation?.checkedAt.date ?? .distantPast)
+            Self.replaces(vm.guestAgentObservation, with: observation)
         {
             vm.guestAgentObservation = observation
             try await vm.update(on: db)
@@ -510,11 +510,7 @@ extension ObservedStateApplier {
     func persistMemoryStats(
         vm: VM, stats: VMMemoryStats, at instant: ClusterInstant, on db: Database
     ) async throws {
-        guard
-            vm.guestMemoryTotalBytes != stats.optionalTotalBytes
-                || vm.guestMemoryAvailableBytes != stats.optionalAvailableBytes
-                || vm.guestMemoryBalloonActualBytes != stats.optionalBalloonActualBytes
-        else { return }
+        guard VMTelemetry.Memory(vm) != VMTelemetry.Memory(stats) else { return }
         vm.guestMemoryTotalBytes = stats.optionalTotalBytes
         vm.guestMemoryAvailableBytes = stats.optionalAvailableBytes
         vm.guestMemoryBalloonActualBytes = stats.optionalBalloonActualBytes
@@ -544,6 +540,11 @@ extension ObservedStateApplier {
     /// transient probe miss, and nil-preserves-last-known keeps the UI stable.
     /// The balloon memory stats (issue #567) share this contract.
     static let guestInfoClearedByStatus: Set<VMStatus> = [.shutdown, .created, .error]
+
+    /// Whether to store `new`, which a late report may bring after a newer one.
+    static func replaces(_ stored: GuestAgentObservation?, with new: GuestAgentObservation) -> Bool {
+        new.checkedAt.date > (stored?.checkedAt.date ?? .distantPast)
+    }
 
     /// Whether to store `new`. An unchanged state is stored again only every 30
     /// seconds, which keeps it from looking stale without a write per report.
